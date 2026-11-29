@@ -5,8 +5,9 @@
 //! alignment and no length crosses the ABI; a compile-time check proves that the slot fits the
 //! struct (CABI-031). `_init` writes the slot's tag: a magic number per helper, the generation
 //! of the slot layout, and the slot's own address. Every later call checks the tag and fails
-//! with `ALDIS_ERR_INVALID_HANDLE` on uninitialized, deinitialized, foreign, or copied storage
-//! (CABI-032). `_deinit` clears the magic.
+//! with `ALDIS_ERR_INVALID_HANDLE` on zero-initialized (never-`_init`'d), deinitialized,
+//! foreign, or copied storage (CABI-032); passing indeterminate uninitialized storage to a call
+//! other than `_init` is undefined behaviour. `_deinit` clears the magic.
 //!
 //! The storage holds uninitialized padding bytes (the slot is smaller than the struct, and its
 //! own fields have padding), so a Rust caller must copy it as bytes (`copy_nonoverlapping`),
@@ -74,9 +75,12 @@ impl<T> Handle<T> {
         reason = "reads caller storage behind a checked tag (GEN-071)"
     )]
     pub(crate) fn load(&self) -> T {
+        const { assert!(!core::mem::needs_drop::<T>()) };
         let slot = self.slot.as_ptr();
         // SAFETY: `get` checked that the slot is non-null, aligned, and tagged by `init`, which
         // wrote an initialized `T`; the caller's contract keeps the storage valid for the call.
+        // The compile-time assertion ensures `T` has no drop glue, so duplicating its bytes is
+        // sound.
         unsafe { (&raw const (*slot).state).read() }
     }
 
@@ -85,10 +89,16 @@ impl<T> Handle<T> {
         unsafe_code,
         reason = "writes caller storage behind a checked tag (GEN-071)"
     )]
-    pub(crate) fn store(&self, state: T) {
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "mutates caller storage through NonNull; &mut self enforces exclusive access (GEN-071)"
+    )]
+    pub(crate) fn store(&mut self, state: T) {
+        const { assert!(!core::mem::needs_drop::<T>()) };
         let slot = self.slot.as_ptr();
-        // SAFETY: as for `load`; the old state has no drop glue to run (`T: Copy` or plain
-        // data), so overwriting it is sound.
+        // SAFETY: as for `load`; `&mut self` excludes concurrent borrows through this handle, and
+        // the compile-time assertion ensures the old state has no drop glue to run, so
+        // overwriting it is sound.
         unsafe { (&raw mut (*slot).state).write(state) }
     }
 
@@ -131,6 +141,20 @@ impl<T> Handle<T> {
     }
 }
 
+/// Checks that `storage` is non-null, aligned for `S`, and its `size_of::<S>()` octets do not
+/// wrap the address space (CABI-022).
+fn check_storage<S>(storage: *mut S) -> Result<NonNull<S>> {
+    match NonNull::new(storage) {
+        Some(s)
+            if s.as_ptr().is_aligned()
+                && s.as_ptr().addr().checked_add(size_of::<S>()).is_some() =>
+        {
+            Ok(s)
+        }
+        _ => Err(invalid_argument()),
+    }
+}
+
 /// Places `state` in `storage` and returns the handle (CABI-031, CABI-032).
 ///
 /// The build fails when the slot of the helper's state does not fit `S` (CABI-031). A live
@@ -138,20 +162,19 @@ impl<T> Handle<T> {
 /// uninitialized object (CABI-031).
 ///
 /// # Errors
-/// `InvalidField` (no field) when `storage` is `NULL` or misaligned for `S` (CABI-022).
+/// `InvalidField` (no field) when `storage` is `NULL`, misaligned for `S`, or its range wraps
+/// (CABI-022).
 ///
 /// # Safety
 /// A non-null, aligned `storage` must be valid for writes of one `S`.
 #[expect(unsafe_code, reason = "initializes caller storage (CABI-031, GEN-071)")]
 pub(crate) unsafe fn init<S: Storage>(storage: *mut S, state: S::State) -> Result<()> {
     const { assert!(fits::<S, S::State>()) };
-    if storage.is_null() || !storage.is_aligned() {
-        return Err(invalid_argument());
-    }
+    let storage = check_storage(storage)?.as_ptr();
     let slot = storage.cast::<Slot<S::State>>();
-    // SAFETY: non-null and aligned for `S`, checked above, hence for `Slot<T>` (its alignment is
-    // at most that of `S`); valid for `size_of::<Slot<T>>()` ≤ `size_of::<S>()` octets by the
-    // caller's contract and the check of `fits`.
+    // SAFETY: non-null, aligned for `S`, and non-wrapping, checked above, hence aligned for
+    // `Slot<T>` (its alignment is at most that of `S`); valid for `size_of::<Slot<T>>()` ≤
+    // `size_of::<S>()` octets by the caller's contract and the check of `fits`.
     unsafe {
         slot.write(Slot {
             magic: S::MAGIC,
@@ -170,7 +193,8 @@ pub(crate) unsafe fn init<S: Storage>(storage: *mut S, state: S::State) -> Resul
 /// live helper in `storage` is overwritten.
 ///
 /// # Errors
-/// `InvalidField` (no field) when `storage` is `NULL` or misaligned for `S` (CABI-022).
+/// `InvalidField` (no field) when `storage` is `NULL`, misaligned for `S`, or its range wraps
+/// (CABI-022).
 ///
 /// # Safety
 /// A non-null, aligned `storage` must be valid for writes of one `S`. `build` must initialize
@@ -184,13 +208,11 @@ pub(crate) unsafe fn init_with<S: Storage>(
     build: impl FnOnce(*mut S::State),
 ) -> Result<()> {
     const { assert!(fits::<S, S::State>()) };
-    if storage.is_null() || !storage.is_aligned() {
-        return Err(invalid_argument());
-    }
+    let storage = check_storage(storage)?.as_ptr();
     let slot = storage.cast::<Slot<S::State>>();
-    // SAFETY: non-null and aligned for `S`, hence for `Slot<T>`, and valid for
-    // `size_of::<Slot<T>>()` ≤ `size_of::<S>()` octets (the caller's contract and `fits`). The
-    // tag fields are written through raw field pointers, so no reference to the not yet
+    // SAFETY: non-null, aligned for `S`, and non-wrapping, hence aligned for `Slot<T>`, and valid
+    // for `size_of::<Slot<T>>()` ≤ `size_of::<S>()` octets (the caller's contract and `fits`).
+    // The tag fields are written through raw field pointers, so no reference to the not yet
     // initialized state exists.
     unsafe {
         (&raw mut (*slot).magic).write(S::MAGIC);
@@ -544,26 +566,24 @@ pub(crate) unsafe fn step_timed<S: TimedStep>(
 /// The handle `storage` checked against the magic of `S` (CABI-032).
 ///
 /// # Errors
-/// `InvalidField` (no field) for `NULL` or a misaligned pointer (CABI-022); `InvalidHandle`
-/// when the tag is not the one `init` wrote for this helper at this address.
+/// `InvalidField` (no field) for `NULL`, a misaligned pointer, or a wrapping range (CABI-022);
+/// `InvalidHandle` when the tag is not the one `init` wrote for this helper at this address.
 ///
 /// # Safety
-/// A non-null, aligned `storage` must be valid for reads of the tag (16 octets) and, when the tag
-/// matches, for reads and writes of the whole `S` during the call.
+/// A non-null, aligned `storage` must be valid for reads of an initialized tag (16 octets — e.g.
+/// zero-initialized `{0}` or previously `_init`'d storage, never indeterminate uninitialized
+/// memory) and, when the tag matches, for reads and writes of the whole `S` during the call.
 #[expect(
     unsafe_code,
     reason = "reads the tag of caller storage (CABI-032, GEN-071)"
 )]
 pub(crate) unsafe fn get<S: Storage>(storage: *mut S) -> Result<Handle<S::State>> {
     const { assert!(fits::<S, S::State>()) };
-    let storage = match NonNull::new(storage) {
-        Some(s) if s.as_ptr().is_aligned() => s,
-        _ => return Err(invalid_argument()),
-    };
+    let storage = check_storage(storage)?;
     let slot = storage.cast::<Slot<S::State>>();
     let p = slot.as_ptr();
-    // SAFETY: `slot` is NonNull and aligned, checked above; the caller's contract makes the
-    // tag readable. Only the tag's plain integers are read before it is checked.
+    // SAFETY: `slot` is NonNull, aligned, and non-wrapping, checked above; the caller's contract
+    // makes the tag readable. Only the tag's plain integers are read before it is checked.
     let (m, g, a) = unsafe {
         (
             (&raw const (*p).magic).read(),
@@ -661,7 +681,7 @@ mod tests {
             let odd = (&raw mut s).wrapping_byte_add(4);
             assert_eq!(init(odd, 7_u32), Err(invalid_argument()));
             init(&raw mut s, 7_u32).unwrap();
-            let h = get(&raw mut s).unwrap();
+            let mut h = get(&raw mut s).unwrap();
             assert_eq!(h.load(), 7);
             h.store(9);
             assert_eq!(get(&raw mut s).unwrap().load(), 9);

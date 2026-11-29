@@ -849,9 +849,9 @@ pub unsafe extern "C" fn aldis_tc_peek_length(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(TcFrame::peek_length(prefix)?);
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+            out_len.set(TcFrame::peek_length(prefix_bytes)?);
             Ok(())
         })
     }
@@ -883,9 +883,9 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out = abi::out(out)?;
-            out.write(header(&TcFrame::peek_header(prefix)?));
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out = abi::out_disjoint(out, &[(prefix, prefix_len)])?;
+            out.set(header(&TcFrame::peek_header(prefix_bytes)?));
             Ok(())
         })
     }
@@ -936,14 +936,14 @@ pub unsafe extern "C" fn aldis_tc_decode(
     unsafe {
         abi::call(err, || {
             let table = master_channel_at(mc, vcs, vc_count, maps, map_count)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || TcFrame::decode(bytes, &table),
-                || TcFrame::decode_lenient(bytes, &table),
+                || TcFrame::decode(bytes_slice, &table),
+                || TcFrame::decode_lenient(bytes_slice, &table),
             )?;
-            out.write(view(&frame, anomalies));
+            out.set(view(&frame, anomalies));
             Ok(())
         })
     }
@@ -1016,7 +1016,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
                 return Err(invalid_argument());
             }
             if current_offset == unit_len {
-                out.write(aldis_tc_stream_item_t {
+                out.set(aldis_tc_stream_item_t {
                     kind: ALDIS_TC_STREAM_END,
                     reserved: [0; 3],
                     range: aldis_range_t {
@@ -1046,7 +1046,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
             };
             match item {
                 None => {
-                    out.write(aldis_tc_stream_item_t {
+                    out.set(aldis_tc_stream_item_t {
                         kind: ALDIS_TC_STREAM_END,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1069,7 +1069,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
                     *offset_ref = current_offset
                         .checked_add(len)
                         .ok_or_else(invalid_argument)?;
-                    out.write(aldis_tc_stream_item_t {
+                    out.set(aldis_tc_stream_item_t {
                         kind: ALDIS_TC_STREAM_ACCEPTED,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1101,7 +1101,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
                         aldis::tc::DiscardReason::TruncatedFrame { declared_len } => declared_len,
                         _ => 0,
                     };
-                    out.write(aldis_tc_stream_item_t {
+                    out.set(aldis_tc_stream_item_t {
                         kind: ALDIS_TC_STREAM_DISCARDED,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1180,9 +1180,12 @@ pub unsafe extern "C" fn aldis_tc_encode(
                 }
                 Some(command) => FrameData::Control(command),
             };
-            let out = abi::bytes_mut(out, cap, &[(c.user_data, c.user_data_len)])?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(encode(&table, fields, data, out)?);
+            let out_buf = abi::bytes_mut(out, cap, &[(c.user_data, c.user_data_len)])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[(c.user_data, c.user_data_len), (out.cast_const(), cap)],
+            )?;
+            out_len.set(encode(&table, fields, data, out_buf)?);
             Ok(())
         })
     }
@@ -1212,11 +1215,11 @@ pub unsafe extern "C" fn aldis_tc_control_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let octets = abi::bytes(octets, len)?;
-            let out = abi::out(out)?;
-            let command = ControlCommand::parse(octets)
+            let octets_slice = abi::bytes(octets, len)?;
+            let out = abi::out_disjoint(out, &[(octets, len)])?;
+            let command = ControlCommand::parse(octets_slice)
                 .ok_or(Error::new(ErrorKind::ReservedValue).with_field(field::CONTROL_COMMAND))?;
-            out.write(control(Some(command)));
+            out.set(control(Some(command)));
             Ok(())
         })
     }
@@ -1248,14 +1251,15 @@ pub unsafe extern "C" fn aldis_tc_control_encode(
     unsafe {
         abi::call(err, || {
             let command = self::command(abi::read(command)?)?.ok_or_else(invalid_argument)?;
-            let out = abi::bytes_mut(out, cap, &[])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let octets = command.to_octets();
             let octets = octets.as_slice();
-            out.get_mut(..octets.len())
+            out_buf
+                .get_mut(..octets.len())
                 .ok_or(Error::buffer_too_small(octets.len()))?
                 .copy_from_slice(octets);
-            out_len.write(octets.len());
+            out_len.set(octets.len());
             Ok(())
         })
     }
@@ -1293,13 +1297,13 @@ pub unsafe extern "C" fn aldis_clcw_decode(
         abi::call(err, || {
             let mode = abi::mode(mode)?;
             let out = abi::out(out)?;
-            let anomalies = abi::out(anomalies)?;
+            let anomalies = abi::out_disjoint(anomalies, &[abi::ptr_range(out.as_ptr())])?;
             let (c, found) = mode.dispatch(
                 || Clcw::decode(word.to_be_bytes()),
                 || Clcw::decode_lenient(word.to_be_bytes()),
             )?;
-            out.write(clcw_struct(&c));
-            anomalies.write(found.bits());
+            out.set(clcw_struct(&c));
+            anomalies.set(found.bits());
             Ok(())
         })
     }
@@ -1334,7 +1338,7 @@ pub unsafe extern "C" fn aldis_clcw_encode(
         abi::call(err, || {
             let c = self::clcw(&abi::read(clcw)?)?;
             let out = abi::out(out)?;
-            out.write(c.to_word());
+            out.set(c.to_word());
             Ok(())
         })
     }

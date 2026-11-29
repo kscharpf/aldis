@@ -39,7 +39,7 @@ static void aos_smoke(void) {
     fields.vcid = 1;
     fields.vc_frame_count = 7;
     fields.pointer = ALDIS_AOS_POINTER_STARTS_AT;
-    uint8_t frame[16];
+    uint8_t frame[16] = {0};
     uint8_t zone[4];
     memset(zone, 0x5A, sizeof zone);
     aldis_aos_content_t content;
@@ -85,7 +85,7 @@ int main(void) {
     fields.apid = 0x0A0;
     fields.sequence_count = 5;
     const uint8_t user[1] = {0x42};
-    uint8_t packet[16];
+    uint8_t packet[16] = {0};
     size_t len = 0;
     aldis_error_detail_t err;
     memset(&err, 0, sizeof err);
@@ -123,7 +123,7 @@ int main(void) {
           "decoded CUC");
 
     /* An idle Encapsulation Packet of one octet. */
-    uint8_t idle[1];
+    uint8_t idle[1] = {0};
     check(aldis_epp_idle(1, 0, idle, sizeof idle, &len, NULL) == ALDIS_OK && idle[0] == 0xE0,
           "aldis_epp_idle");
 
@@ -148,7 +148,7 @@ int main(void) {
           "aldis_ocf_check names the Type Flag");
     aldis_oid_generator_t oid_storage;
     aldis_oid_generator_t *oid = &oid_storage;
-    uint8_t idle_data[6];
+    uint8_t idle_data[6] = {0};
     check(aldis_oid_generator_init(oid, ALDIS_OID_GALOIS, &err) == ALDIS_OK,
           "aldis_oid_generator_init");
     check(aldis_oid_generator_fill(oid, idle_data, sizeof idle_data, &err) == ALDIS_OK &&
@@ -175,7 +175,7 @@ int main(void) {
     tm.mc_frame_count = 1;
     tm.vc_frame_count = 2;
     tm.pointer = ALDIS_TM_POINTER_STARTS_AT;
-    uint8_t frame[16];
+    uint8_t frame[16] = {0};
     uint8_t tm_data[10];
     memset(tm_data, 0xD0, sizeof tm_data);
     aldis_tm_content_t content;
@@ -301,7 +301,7 @@ int main(void) {
     memset(&ucontent, 0, sizeof ucontent);
     ucontent.tfdf.rule = ALDIS_USLP_RULE_OCTET_STREAM;
     ucontent.tfdf.upid = ALDIS_USLP_UPID_OCTET_STREAM;
-    uint8_t uframe[64];
+    uint8_t uframe[64] = {0};
     uint8_t utfdz[4];
     memset(utfdz, 0xD0, sizeof utfdz);
     ucontent.tfdz = utfdz;

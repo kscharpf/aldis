@@ -301,7 +301,7 @@ pub(crate) fn split_by<'a>(
 
 fn decode(bytes: &[u8], mode: u32, out: Out<'_, aldis_spp_packet_t>) -> Result<()> {
     let (p, anomalies) = packet(bytes, abi::mode(mode)?)?;
-    out.write(view(&p, anomalies));
+    out.set(view(&p, anomalies));
     Ok(())
 }
 
@@ -322,7 +322,7 @@ fn split(
     let secondary_len = s.secondary_header().len();
     let end = PRIMARY_HEADER_LEN.saturating_add(secondary_len);
     let ancillary_len = s.ancillary_data().len();
-    out.write(aldis_spp_split_t {
+    out.set(aldis_spp_split_t {
         secondary_header: aldis_range_t {
             offset: PRIMARY_HEADER_LEN,
             len: secondary_len,
@@ -370,7 +370,11 @@ pub unsafe extern "C" fn aldis_spp_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            decode(abi::bytes(bytes, len)?, mode, abi::out(out)?)
+            decode(
+                abi::bytes(bytes, len)?,
+                mode,
+                abi::out_disjoint(out, &[(bytes, len)])?,
+            )
         })
     }
 }
@@ -399,9 +403,9 @@ pub unsafe extern "C" fn aldis_spp_peek_length(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(SpacePacket::peek_length(prefix)?);
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+            out_len.set(SpacePacket::peek_length(prefix_bytes)?);
             Ok(())
         })
     }
@@ -445,10 +449,18 @@ pub unsafe extern "C" fn aldis_spp_encode(
             let fields = self::fields(abi::read(fields)?)?;
             let sec = abi::bytes(secondary, secondary_len)?;
             let user_data = abi::bytes(user, user_len)?;
-            let out = abi::bytes_mut(out, cap, &[(secondary, secondary_len), (user, user_len)])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf =
+                abi::bytes_mut(out, cap, &[(secondary, secondary_len), (user, user_len)])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[
+                    (secondary, secondary_len),
+                    (user, user_len),
+                    (out.cast_const(), cap),
+                ],
+            )?;
             let packet = config.packet(fields, sec, user_data)?;
-            out_len.write(encode(&packet, out)?);
+            out_len.set(encode(&packet, out_buf)?);
             Ok(())
         })
     }
@@ -488,12 +500,13 @@ pub unsafe extern "C" fn aldis_spp_idle(
         abi::call(err, || {
             let config = config(abi::read(cfg)?)?;
             let pattern_bytes = abi::bytes(pattern, pattern_len)?;
-            let out = abi::bytes_mut(out, cap, &[(pattern, pattern_len)])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[(pattern, pattern_len)])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[(pattern, pattern_len), (out.cast_const(), cap)])?;
             let idle = IdlePacket::new(&config, total_len)?
                 .with_sequence_count(SeqCount::try_from(sequence_count)?)
                 .with_pattern(pattern_bytes);
-            out_len.write(idle.encode(out)?);
+            out_len.set(idle.encode(out_buf)?);
             Ok(())
         })
     }
@@ -542,12 +555,20 @@ pub unsafe extern "C" fn aldis_spp_octet_string_encode(
             let apid = Apid::try_from(apid)?;
             let counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
             let data = abi::bytes(octets, octets_len)?;
-            let out = abi::bytes_mut(out, cap, &[(octets, octets_len)])?;
-            let out_len = abi::out(out_len)?;
-            let next_count = abi::out(next_count)?;
+            let out_buf = abi::bytes_mut(out, cap, &[(octets, octets_len)])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[(octets, octets_len), (out.cast_const(), cap)])?;
+            let next_count = abi::out_disjoint(
+                next_count,
+                &[
+                    (octets, octets_len),
+                    (out.cast_const(), cap),
+                    abi::ptr_range(out_len.as_ptr()),
+                ],
+            )?;
             let mut enc = OctetStringEncoder::new(&config, packet_type, apid, counter)?;
-            out_len.write(enc.encode(secondary_header_indicator, data, out)?);
-            next_count.write(enc.counter().peek().get());
+            out_len.set(enc.encode(secondary_header_indicator, data, out_buf)?);
+            next_count.set(enc.counter().peek().get());
             Ok(())
         })
     }
@@ -576,7 +597,7 @@ pub unsafe extern "C" fn aldis_spp_sequence_count_next(
             let next = abi::out(next)?;
             let mut counter = SequenceCounter::new(SeqCount::try_from(count)?);
             counter.advance();
-            next.write(counter.peek().get());
+            next.set(counter.peek().get());
             Ok(())
         })
     }
@@ -635,9 +656,14 @@ pub unsafe extern "C" fn aldis_spp_split(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let layout = abi::read(layout)?;
-            split(bytes, mode, &layout, abi::out(out)?)
+            split(
+                bytes_slice,
+                mode,
+                &layout,
+                abi::out_disjoint(out, &[(bytes, len)])?,
+            )
         })
     }
 }

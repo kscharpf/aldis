@@ -346,12 +346,13 @@ pub unsafe extern "C" fn aldis_spp_tracker_track(
     unsafe {
         abi::call(err, || {
             let mut h = tracker(h)?;
+            let out = abi::out_disjoint(out, &[h.range()])?;
             let apid = Apid::try_from(apid)?;
             let count = SeqCount::try_from(count)?;
             // `track` returns `Err` only before it changes the state, so `?` after an in-place
             // `update` leaves the state as the by-value form did (API-058).
             let tracked = h.update(|state| state.track(apid, count))?;
-            out.write(continuity(tracked));
+            out.set(continuity(tracked));
             Ok(())
         })
     }
@@ -379,10 +380,10 @@ pub unsafe extern "C" fn aldis_spp_tracker_forget(
     unsafe {
         abi::call(err, || {
             let mut h = tracker(h)?;
-            let forgot = abi::out(forgot)?;
+            let forgot = abi::out_disjoint(forgot, &[h.range()])?;
             let apid = Apid::try_from(apid)?;
             let was = h.update(|state| state.tracker.forget(apid));
-            forgot.write(was);
+            forgot.set(was);
             Ok(())
         })
     }
@@ -411,12 +412,12 @@ pub unsafe extern "C" fn aldis_spp_tracker_last(
     unsafe {
         abi::call(err, || {
             let h = tracker(h)?;
-            let known = abi::out(known)?;
-            let count = abi::out(count)?;
+            let known = abi::out_disjoint(known, &[h.range()])?;
+            let count = abi::out_disjoint(count, &[h.range(), abi::ptr_range(known.as_ptr())])?;
             let apid = Apid::try_from(apid)?;
             let last = h.read(|state| state.tracker.last(apid));
-            known.write(last.is_some());
-            count.write(last.map_or(0, SeqCount::get));
+            known.set(last.is_some());
+            count.set(last.map_or(0, SeqCount::get));
             Ok(())
         })
     }
@@ -443,7 +444,7 @@ pub unsafe extern "C" fn aldis_spp_tracker_len(
     unsafe {
         abi::call(err, || {
             let h = tracker(h)?;
-            abi::out(len)?.write(h.read(|state| state.tracker.len()));
+            abi::out_disjoint(len, &[h.range()])?.set(h.read(|state| state.tracker.len()));
             Ok(())
         })
     }
@@ -555,22 +556,39 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            let h = segmenter(h)?;
+            let mut h = segmenter(h)?;
             let sdu_bytes = abi::bytes(sdu, sdu_len)?;
             let sec = abi::bytes(secondary, secondary_len)?;
-            let out = abi::bytes_mut(
+            let out_buf = abi::bytes_mut(
                 out,
                 cap,
                 &[(sdu, sdu_len), (secondary, secondary_len), h.range()],
             )?;
-            let out_len = abi::out(out_len)?;
-            let next_count = abi::out(next_count)?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[
+                    h.range(),
+                    (sdu, sdu_len),
+                    (secondary, secondary_len),
+                    (out.cast_const(), cap),
+                ],
+            )?;
+            let next_count = abi::out_disjoint(
+                next_count,
+                &[
+                    h.range(),
+                    (sdu, sdu_len),
+                    (secondary, secondary_len),
+                    (out.cast_const(), cap),
+                    abi::ptr_range(out_len.as_ptr()),
+                ],
+            )?;
             let mut counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
             let mut seg = h.load().resume(sdu_bytes)?;
-            let written = seg.next_packet(&mut counter, sec, out)?;
+            let written = seg.next_packet(&mut counter, sec, out_buf)?;
             h.store(seg.suspend());
-            out_len.write(written.unwrap_or(0));
-            next_count.write(counter.peek().get());
+            out_len.set(written.unwrap_or(0));
+            next_count.set(counter.peek().get());
             Ok(())
         })
     }
@@ -597,7 +615,7 @@ pub unsafe extern "C" fn aldis_spp_segmenter_remaining(
     unsafe {
         abi::call(err, || {
             let h = segmenter(h)?;
-            abi::out(remaining)?.write(h.read(SegmenterState::remaining));
+            abi::out_disjoint(remaining, &[h.range()])?.set(h.read(SegmenterState::remaining));
             Ok(())
         })
     }
@@ -691,14 +709,18 @@ pub unsafe extern "C" fn aldis_spp_reassembler_push(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            let h = reassembler(h)?;
+            let mut h = reassembler(h)?;
             let bytes = abi::bytes(packet, packet_len)?;
             let layout = secondary_layout(&abi::read(layout)?)?;
-            let buf = abi::bytes_mut(buf, buf_len, &[(packet, packet_len), h.range()])?;
+            let buf_slice = abi::bytes_mut(buf, buf_len, &[(packet, packet_len), h.range()])?;
+            let out = abi::out_disjoint(
+                out,
+                &[h.range(), (packet, packet_len), (buf.cast_const(), buf_len)],
+            )?;
             let mode = abi::mode(mode)?;
             let (p, _) = crate::spp::packet(bytes, mode)?;
             let user_data = crate::spp::split_by(&p, mode, layout)?.0.user_data();
-            let mut r = h.load().resume(buf)?;
+            let mut r = h.load().resume(buf_slice)?;
             let outcome = r.push(&p.header(), user_data)?;
             h.store(r.suspend());
             let (status, reason, sdu_len) = match outcome.status {
@@ -706,7 +728,7 @@ pub unsafe extern "C" fn aldis_spp_reassembler_push(
                 Status::Complete(n) => (ALDIS_SPP_REASSEMBLY_COMPLETE, ALDIS_SPP_DISCARD_NONE, n),
                 Status::Dropped(why) => (ALDIS_SPP_REASSEMBLY_DROPPED, discard(why), 0),
             };
-            out.write(aldis_spp_reassembly_t {
+            out.set(aldis_spp_reassembly_t {
                 discarded: outcome
                     .discarded
                     .map_or(ALDIS_SPP_DISCARD_NONE, |d| discard(d.reason)),
@@ -769,7 +791,8 @@ pub unsafe extern "C" fn aldis_spp_reassembler_is_assembling(
     unsafe {
         abi::call(err, || {
             let h = reassembler(h)?;
-            abi::out(assembling)?.write(h.read(ReassemblerState::is_assembling));
+            abi::out_disjoint(assembling, &[h.range()])?
+                .set(h.read(ReassemblerState::is_assembling));
             Ok(())
         })
     }

@@ -78,17 +78,23 @@ impl<T> Out<'_, T> {
         unsafe_code,
         reason = "write through a checked pointer (CABI-022, GEN-071)"
     )]
-    pub(crate) const fn write(self, value: T) {
-        // SAFETY: `out` checked that `ptr` is non-null and aligned for `T`; its caller
-        // guaranteed that it is valid for a write of `T`.
+    pub(crate) const fn set(self, value: T) {
+        // SAFETY: `out` checked that `ptr` is non-null, aligned for `T`, and does not wrap;
+        // its caller guaranteed that it is valid for a write of `T`.
         unsafe { self.ptr.as_ptr().write(value) }
     }
+}
+
+/// The address range `(ptr, size_of::<T>())` of a single `T`, for disjointness checks
+/// (`out_disjoint`, `inout`, `bytes_mut`, `bytes_disjoint`) (CABI-022).
+pub(crate) const fn ptr_range<T>(ptr: *const T) -> (*const u8, usize) {
+    (ptr.cast::<u8>(), size_of::<T>())
 }
 
 /// `ptr` as an output location (CABI-022).
 ///
 /// # Errors
-/// `InvalidField` (no field) when `ptr` is `NULL` or misaligned.
+/// `InvalidField` (no field) when `ptr` is `NULL`, misaligned, or its range wraps.
 ///
 /// # Safety
 /// A non-null, aligned `ptr` must be valid for one write of `T` for `'a`.
@@ -98,10 +104,15 @@ impl<T> Out<'_, T> {
 )]
 pub(crate) unsafe fn out<'a, T>(ptr: *mut T) -> Result<Out<'a, T>> {
     match NonNull::new(ptr) {
-        Some(ptr) if ptr.as_ptr().is_aligned() => Ok(Out {
-            ptr,
-            life: PhantomData,
-        }),
+        Some(ptr)
+            if ptr.as_ptr().is_aligned()
+                && range(ptr.as_ptr().cast::<u8>(), size_of::<T>()).is_some() =>
+        {
+            Ok(Out {
+                ptr,
+                life: PhantomData,
+            })
+        }
         _ => Err(invalid_argument()),
     }
 }
@@ -109,7 +120,7 @@ pub(crate) unsafe fn out<'a, T>(ptr: *mut T) -> Result<Out<'a, T>> {
 /// The `T` that `ptr` points to, read by value (CABI-022).
 ///
 /// # Errors
-/// `InvalidField` (no field) when `ptr` is `NULL` or misaligned.
+/// `InvalidField` (no field) when `ptr` is `NULL`, misaligned, or its range wraps.
 ///
 /// # Safety
 /// A non-null, aligned `ptr` must be valid for a read of an initialized `T`.
@@ -118,10 +129,11 @@ pub(crate) unsafe fn out<'a, T>(ptr: *mut T) -> Result<Out<'a, T>> {
     reason = "checked access to caller memory (CABI-022, GEN-071)"
 )]
 pub(crate) unsafe fn read<T: Copy>(ptr: *const T) -> Result<T> {
-    if ptr.is_null() || !ptr.is_aligned() {
+    if ptr.is_null() || !ptr.is_aligned() || range(ptr.cast::<u8>(), size_of::<T>()).is_none() {
         return Err(invalid_argument());
     }
-    // SAFETY: non-null and aligned, checked above; valid for a read by the caller's contract.
+    // SAFETY: non-null, aligned, and non-wrapping, checked above; valid for a read by the
+    // caller's contract.
     Ok(unsafe { ptr.read() })
 }
 
@@ -370,8 +382,8 @@ pub(crate) unsafe fn bytes_mut<'a>(
 /// Runs `f` and reports its result: [`ALDIS_OK`], or the catalogue code with the
 /// detail written to `detail` when it is not `NULL` (CABI-020, CABI-021).
 ///
-/// A misaligned `detail` is rejected before `f` runs, with `ALDIS_ERR_INVALID_FIELD`; the
-/// detail is then not written.
+/// A misaligned or wrapping `detail` is rejected before `f` runs, with `ALDIS_ERR_INVALID_FIELD`;
+/// the detail is then not written.
 ///
 /// # Safety
 /// A non-null, aligned `detail` must be valid for one write of `aldis_error_detail_t`.
@@ -385,7 +397,12 @@ pub(crate) unsafe fn call(
 ) -> u32 {
     let target = match NonNull::new(detail) {
         None => None,
-        Some(d) if d.as_ptr().is_aligned() => Some(d),
+        Some(d)
+            if d.as_ptr().is_aligned()
+                && range(d.as_ptr().cast::<u8>(), size_of::<aldis_error_detail_t>()).is_some() =>
+        {
+            Some(d)
+        }
         Some(_) => return ALDIS_ERR_INVALID_FIELD,
     };
     match f() {
@@ -566,5 +583,47 @@ mod tests {
             );
             assert!(!ran);
         }
+    }
+
+    #[test]
+    fn wrapping_pointers_are_rejected() {
+        // req: CABI-022, GEN-071
+        let cfg_wrap = usize::MAX & !(align_of::<Cfg>() - 1);
+        let detail_wrap = usize::MAX & !(align_of::<aldis_error_detail_t>() - 1);
+        // SAFETY: wrapping pointers are rejected before any read or write.
+        unsafe {
+            assert_eq!(
+                read(core::ptr::without_provenance::<Cfg>(cfg_wrap)),
+                Err(invalid_argument())
+            );
+            assert!(out(core::ptr::without_provenance_mut::<Cfg>(cfg_wrap)).is_err());
+            let mut ran = false;
+            assert_eq!(
+                call(
+                    core::ptr::without_provenance_mut::<aldis_error_detail_t>(detail_wrap),
+                    || {
+                        ran = true;
+                        Ok(())
+                    }
+                ),
+                ALDIS_ERR_INVALID_FIELD
+            );
+            assert!(!ran);
+        }
+    }
+
+    #[test]
+    fn out_disjoint_rejects_overlap_via_ptr_range() {
+        // req: CABI-022, GEN-071
+        let mut pair = [Cfg { value: 1 }, Cfg { value: 2 }];
+        let base = pair.as_mut_ptr();
+        // SAFETY: both pointers lie inside `pair`; overlapping ranges are rejected before write.
+        unsafe {
+            assert!(out_disjoint(base, &[ptr_range(base.cast_const())]).is_err());
+            let second = base.add(1);
+            let checked = out_disjoint(second, &[ptr_range(base.cast_const())]).unwrap();
+            checked.set(Cfg { value: 9 });
+        }
+        assert_eq!(pair[1], Cfg { value: 9 });
     }
 }

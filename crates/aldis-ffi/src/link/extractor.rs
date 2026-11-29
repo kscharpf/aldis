@@ -523,7 +523,7 @@ impl handle::Step for aldis_packet_extractor_t {
         }
         // `list` holds at most `EXTRACTOR_MAX_ACTIONS` actions, the length of `items`.
         result.count = list.len();
-        actions.write(result);
+        actions.set(result);
         Ok(())
     }
 }
@@ -590,7 +590,7 @@ pub unsafe extern "C" fn aldis_packet_extractor_status(
             let h = pe_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(PacketExtractorState::status);
-            status.write(aldis_packet_extractor_status_t {
+            status.set(aldis_packet_extractor_status_t {
                 fields_in: s.fields_in.get(),
                 packets_out: s.packets_out.get(),
                 incomplete_out: s.incomplete_out.get(),

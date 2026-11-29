@@ -401,7 +401,7 @@ static int run_spp(const jval *c) {
         size_t n = 0;
         uint8_t *sec = hex_to_heap(jstr(p, "secondary_header_hex"), &sec_len);
         uint8_t *user = hex_to_heap(jstr(p, "user_data_hex"), &user_len);
-        uint8_t out[ALDIS_SPP_MAX_PACKET_LEN];
+        uint8_t out[ALDIS_SPP_MAX_PACKET_LEN] = {0};
         cfg.max_packet_len = cfgj != NULL ? (uint32_t)jnum(cfgj, "max_packet_len")
                                           : (uint32_t)ALDIS_SPP_MAX_PACKET_LEN;
         f.packet_type = (uint8_t)jnum(p, "packet_type");
@@ -613,7 +613,7 @@ static int run_farm1(const jval *file) {
                 const jval *dl = jget(e0, "deliver");
                 size_t flen = 0;
                 uint8_t *fr = hex_to_heap(jstr(frame, "frame_hex"), &flen);
-                uint8_t out[16];
+                uint8_t out[16] = {0};
                 aldis_farm1_input_t input;
                 aldis_farm1_actions_t actions;
                 memset(&input, 0, sizeof input);

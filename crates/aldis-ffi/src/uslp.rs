@@ -1007,9 +1007,9 @@ pub unsafe extern "C" fn aldis_uslp_peek_length(
     unsafe {
         abi::call(err, || {
             let t = table_at(pc, vcs, vc_count, core::ptr::null(), 0)?;
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(UslpFrame::peek_length(prefix, &t)?);
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+            out_len.set(UslpFrame::peek_length(prefix_bytes, &t)?);
             Ok(())
         })
     }
@@ -1062,14 +1062,14 @@ pub unsafe extern "C" fn aldis_uslp_decode(
     unsafe {
         abi::call(err, || {
             let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || UslpFrame::decode(bytes, &t),
-                || UslpFrame::decode_lenient(bytes, &t),
+                || UslpFrame::decode(bytes_slice, &t),
+                || UslpFrame::decode_lenient(bytes_slice, &t),
             )?;
-            out.write(view(&frame, anomalies));
+            out.set(view(&frame, anomalies));
             Ok(())
         })
     }
@@ -1142,7 +1142,7 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
                 return Err(invalid_argument());
             }
             if current_offset == unit_len {
-                out.write(aldis_uslp_stream_item_t {
+                out.set(aldis_uslp_stream_item_t {
                     kind: ALDIS_USLP_STREAM_END,
                     reserved: [0; 3],
                     range: aldis_range_t {
@@ -1172,7 +1172,7 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
             };
             match item {
                 None => {
-                    out.write(aldis_uslp_stream_item_t {
+                    out.set(aldis_uslp_stream_item_t {
                         kind: ALDIS_USLP_STREAM_END,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1195,7 +1195,7 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
                     *offset_ref = current_offset
                         .checked_add(len)
                         .ok_or_else(invalid_argument)?;
-                    out.write(aldis_uslp_stream_item_t {
+                    out.set(aldis_uslp_stream_item_t {
                         kind: ALDIS_USLP_STREAM_ACCEPTED,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1229,7 +1229,7 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
                         }
                         _ => 0,
                     };
-                    out.write(aldis_uslp_stream_item_t {
+                    out.set(aldis_uslp_stream_item_t {
                         kind: ALDIS_USLP_STREAM_DISCARDED,
                         reserved: [0; 3],
                         range: aldis_range_t {
@@ -1303,9 +1303,10 @@ pub unsafe extern "C" fn aldis_uslp_encode(
             let c = abi::read(content)?;
             let content = frame_content(&c)?;
             let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-            let out = abi::bytes_mut(out, cap, &c.buffers())?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(encode(&t, fields, content, tfdz, out)?);
+            let [iz, tz, oc] = c.buffers();
+            let out_buf = abi::bytes_mut(out, cap, &[iz, tz, oc])?;
+            let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+            out_len.set(encode(&t, fields, content, tfdz, out_buf)?);
             Ok(())
         })
     }
@@ -1360,9 +1361,10 @@ pub unsafe extern "C" fn aldis_uslp_encode_truncated(
             empty(c.ocf_len)?;
             let header = tfdf(c.tfdf)?;
             let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-            let out = abi::bytes_mut(out, cap, &c.buffers())?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(encode_truncated(&t, channel, header, tfdz, out)?);
+            let [iz, tz, oc] = c.buffers();
+            let out_buf = abi::bytes_mut(out, cap, &[iz, tz, oc])?;
+            let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+            out_len.set(encode_truncated(&t, channel, header, tfdz, out_buf)?);
             Ok(())
         })
     }
@@ -1419,19 +1421,22 @@ pub unsafe extern "C" fn aldis_uslp_encode_oid(
             empty(c.tfdz_len)?;
             let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
             let ocf = ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-            let h = generator(oid)?;
+            let mut h = generator(oid)?;
             let [iz, tz, oc] = c.buffers();
-            let out = abi::bytes_mut(out, cap, &[iz, tz, oc, h.range()])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[iz, tz, oc, h.range()])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
             let mut state = h.load();
             let n = match &mut state {
-                GeneratorState::Fibonacci(g) => encode_oid(&t, fields, insert_zone, ocf, g, out)?,
+                GeneratorState::Fibonacci(g) => {
+                    encode_oid(&t, fields, insert_zone, ocf, g, out_buf)?
+                }
                 GeneratorState::Galois(g) => {
-                    encode_oid_galois(&t, fields, insert_zone, ocf, g, out)?
+                    encode_oid_galois(&t, fields, insert_zone, ocf, g, out_buf)?
                 }
             };
             h.store(state);
-            out_len.write(n);
+            out_len.set(n);
             Ok(())
         })
     }
