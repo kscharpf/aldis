@@ -96,7 +96,7 @@ impl HeaderFormat {
     }
 }
 
-/// Zero-copy view of a decoded Security Header (355.0-B-2 §4.1.1).
+/// Zero-copy view of a decoded Security Header (355.0-B-2 §4.1.1; API-070, API-071).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecurityHeaderView<'a> {
     spi: Spi,
@@ -106,11 +106,12 @@ pub struct SecurityHeaderView<'a> {
 }
 
 impl<'a> SecurityHeaderView<'a> {
-    /// Decodes a Security Header slice according to `format` (355.0-B-2 §4.1.1.1.3).
+    /// Decodes a Security Header slice according to `format` (355.0-B-2 §4.1.1.1.3; API-070,
+    /// API-071, API-082).
     ///
     /// # Errors
-    /// `LengthMismatch` if `bytes.len() != format.total_len()`; `ReservedValue` if the SPI is
-    /// `0` or `65535`.
+    /// `LengthMismatch` (`security_header_len`) if `bytes.len() != format.total_len()`;
+    /// `ReservedValue` (`spi`) if the SPI is `0` or `65535`.
     pub fn decode(bytes: &'a [u8], format: HeaderFormat) -> Result<Self> {
         if bytes.len() != format.total_len() {
             return Err(
@@ -129,35 +130,37 @@ impl<'a> SecurityHeaderView<'a> {
         })
     }
 
-    /// Security Parameter Index (§4.1.1.2).
+    /// Security Parameter Index (355.0-B-2 §4.1.1.2; API-070).
     #[must_use]
     pub const fn spi(&self) -> Spi {
         self.spi
     }
 
-    /// Initialization Vector slice (§4.1.1.3).
+    /// Initialization Vector slice (355.0-B-2 §4.1.1.3; API-070).
     #[must_use]
     pub const fn iv(&self) -> &'a [u8] {
         self.iv
     }
 
-    /// Sequence Number slice (§4.1.1.4).
+    /// Sequence Number slice (355.0-B-2 §4.1.1.4; API-070).
     #[must_use]
     pub const fn sn(&self) -> &'a [u8] {
         self.sn
     }
 
-    /// Pad Length slice (§4.1.1.5).
+    /// Pad Length slice (355.0-B-2 §4.1.1.5; API-070).
     #[must_use]
     pub const fn pad_len(&self) -> &'a [u8] {
         self.pad_len
     }
 }
 
-/// Decodes just the 16-bit SPI from the first 2 octets of a Security Header (355.0-B-2 §4.1.1.2).
+/// Decodes just the 16-bit SPI from the first 2 octets of a Security Header (355.0-B-2 §4.1.1.2;
+/// API-070, API-082).
 ///
 /// # Errors
-/// `LengthMismatch` if `header.len() < 2`; `ReservedValue` if SPI is `0` or `65535`.
+/// `LengthMismatch` (`security_header_len`) if `header.len() < 2`; `ReservedValue` (`spi`) if SPI
+/// is `0` or `65535`.
 pub fn decode_spi(header: &[u8]) -> Result<Spi> {
     let Some((&hi, &lo)) = header.first().zip(header.get(1)) else {
         return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::SECURITY_HEADER_LEN));
@@ -165,7 +168,7 @@ pub fn decode_spi(header: &[u8]) -> Result<Spi> {
     Spi::new(u16::from_be_bytes([hi, lo]))
 }
 
-/// Encodes a Security Header into `out` (355.0-B-2 §4.1.1.1.3).
+/// Encodes a Security Header into `out` (355.0-B-2 §4.1.1.1.3; API-070, API-071, API-082).
 ///
 /// # Errors
 /// `LengthMismatch` if `out.len() != format.total_len()` or any field slice length disagrees

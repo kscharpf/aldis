@@ -179,49 +179,49 @@ impl SaConfig {
         Ok(self)
     }
 
-    /// Security Parameter Index (`1..=65534`, §4.2.2.3).
+    /// Security Parameter Index (`1..=65534`, 355.0-B-2 §4.2.2.3; API-070).
     #[must_use]
     pub const fn spi(self) -> Spi {
         self.spi
     }
 
-    /// Global Virtual Channel or MAP bound to this SA (§4.2.2.2).
+    /// Global Virtual Channel or MAP bound to this SA (355.0-B-2 §4.2.2.2; API-073).
     #[must_use]
     pub const fn ctx(self) -> FrameCtx {
         self.ctx
     }
 
-    /// Cryptographic service type (§4.2.2.4).
+    /// Cryptographic service type (355.0-B-2 §4.2.2.4; OI-85).
     #[must_use]
     pub const fn service(self) -> ServiceType {
         self.service
     }
 
-    /// Opaque cryptographic key handle passed to the [`AeadProvider`] (OI-84).
+    /// Opaque cryptographic key handle passed to the [`AeadProvider`] (355.0-B-2 §4.2.2.5; OI-84).
     #[must_use]
     pub const fn key(self) -> KeyId {
         self.key
     }
 
-    /// Security Header field lengths (§4.1.1).
+    /// Security Header field lengths (355.0-B-2 §4.1.1; API-071).
     #[must_use]
     pub const fn header(self) -> HeaderFormat {
         self.header
     }
 
-    /// Security Trailer (MAC) length (§4.1.2).
+    /// Security Trailer (MAC) length (355.0-B-2 §4.1.2; API-071).
     #[must_use]
     pub const fn mac_len(self) -> MacLen {
         self.mac_len
     }
 
-    /// Anti-replay sequence number window width (`> 0`, §4.2.4.4 i).
+    /// Anti-replay sequence number window width (`> 0`, 355.0-B-2 §4.2.4.4 i; OI-85).
     #[must_use]
     pub const fn window(self) -> AntiReplayWindow {
         self.window
     }
 
-    /// Initial managed sequence number / IV counter (§4.2.3.4, §4.2.4.4).
+    /// Initial managed sequence number / IV counter (355.0-B-2 §4.2.3.4, §4.2.4.4; OI-85).
     #[must_use]
     pub const fn initial_sn(self) -> SequenceNumber {
         self.initial_sn

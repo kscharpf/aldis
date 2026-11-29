@@ -60,7 +60,7 @@ const USLP_VCID_LO_MAP_OCTET: usize = 3;
 const USLP_VCID_LO_MAP_MASK: u8 = 0xFE;
 
 /// Builds the masked Additional Authenticated Data (AAD) for `frame` into `out` and returns its
-/// length (355.0-B-2 §4.2.2.6.2, §4.2.3.2.2.3 a.2).
+/// length (355.0-B-2 §4.2.2.6.2, §4.2.3.2.2.3 a.2; API-070, API-073).
 ///
 /// `iv_range_in_header` is the byte range of the IV within the Security Header (e.g. `2..14` for
 /// the 96-bit AES-GCM baseline); those octets are masked to `0x00` per §4.2.2.6.2 h.

@@ -167,24 +167,27 @@ impl PlLen {
     }
 }
 
-/// Transmitted MAC (Security Trailer) length in octets, 0 or 8..=64 (355.0-B-2 §4.1.2, Table 6-1).
+/// Transmitted MAC (Security Trailer) length in octets, 0 or 8..=64 (355.0-B-2 §4.1.2, Table 6-1;
+/// API-071, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct MacLen(u8);
 
 impl MacLen {
-    /// Absent MAC field (0 octets).
+    /// Absent MAC field (0 octets; 355.0-B-2 §4.1.2, Table 6-1; API-071).
     pub const NONE: Self = Self(0);
-    /// AES-GCM baseline MAC length: 16 octets / 128 bits (355.0-B-2 Annex E1.1, E3.1, E4.1).
+    /// AES-GCM baseline MAC length: 16 octets / 128 bits (355.0-B-2 Annex E1.1, E3.1, E4.1;
+    /// API-071).
     pub const BASELINE_GCM: Self = Self(16);
-    /// Minimum non-zero MAC length (355.0-B-2 Table 6-1).
+    /// Minimum non-zero MAC length (355.0-B-2 Table 6-1; API-071).
     pub const MIN_NONZERO: u8 = 8;
-    /// Maximum MAC length (355.0-B-2 Table 6-1).
+    /// Maximum MAC length (355.0-B-2 Table 6-1; API-071).
     pub const MAX: u8 = 64;
 
-    /// Constructs a validated MAC length (0, or 8..=64 per 355.0-B-2 Table 6-1).
+    /// Constructs a validated MAC length (0, or 8..=64 per 355.0-B-2 §4.1.2, Table 6-1; API-071,
+    /// API-082, RS-020).
     ///
     /// # Errors
-    /// `InvalidConfig` if `len` is in `1..=7` or `> 64`.
+    /// `InvalidConfig` (`security_trailer_len`) if `len` is in `1..=7` or `> 64`.
     pub const fn new(len: u8) -> Result<Self> {
         if (len > 0 && len < Self::MIN_NONZERO) || len > Self::MAX {
             return Err(
@@ -194,7 +197,7 @@ impl MacLen {
         Ok(Self(len))
     }
 
-    /// Length in octets.
+    /// Length in octets (355.0-B-2 §4.1.2; API-071).
     #[must_use]
     pub const fn get(self) -> usize {
         u8_to_usize(self.0)
@@ -310,7 +313,7 @@ impl SequenceNumber {
         }
     }
 
-    /// Increments by one, refusing rollover past the width `octets` (355.0-B-2 §4.2.3.4 a).
+    /// Increments by one, refusing rollover past the width `octets` (355.0-B-2 §4.2.3.4 a; OI-85).
     ///
     /// Refusing rollover prevents silent AES-GCM nonce reuse.
     ///
@@ -326,7 +329,8 @@ impl SequenceNumber {
         Ok(Self(self.0.saturating_add(1)))
     }
 
-    /// Encodes the counter into `out` as big-endian octets (`1..=16` bytes).
+    /// Encodes the counter into `out` as big-endian octets (`1..=16` bytes; 355.0-B-2 §4.1.1.3–4;
+    /// OI-85).
     ///
     /// # Errors
     /// `Security` if `out.len()` is outside `1..=16` or the value does not fit in `out.len()`.
@@ -345,7 +349,7 @@ impl SequenceNumber {
         Ok(())
     }
 
-    /// Decodes a big-endian counter from `bytes` (`1..=16` bytes).
+    /// Decodes a big-endian counter from `bytes` (`1..=16` bytes; 355.0-B-2 §4.1.1.3–4; OI-85).
     ///
     /// # Errors
     /// `Security` if `bytes.len()` is outside `1..=16`.
@@ -361,7 +365,8 @@ impl SequenceNumber {
         Ok(Self(u128::from_be_bytes(full)))
     }
 
-    /// Checks whether `received` falls within `(self, self + window]` (355.0-B-2 §4.2.4.4 g–i).
+    /// Checks whether `received` falls within `(self, self + window]` (355.0-B-2 §4.2.4.4 g–i;
+    /// OI-85).
     #[must_use]
     pub const fn accepts(self, received: Self, window: AntiReplayWindow) -> bool {
         let Some(diff) = received.0.checked_sub(self.0) else {
