@@ -20,7 +20,7 @@ test-hooks = []
 aldis-aos = { path = "../aldis-aos", default-features = false }
 aldis-sdls = { path = ".", features = ["test-hooks"] }
 aldis-tc = { path = "../aldis-tc", default-features = false }
-aldis-testkit = { path = "../aldis-testkit" }
+aldis-testkit = { path = "../aldis-testkit", features = ["strategies"] }
 aldis-tm = { path = "../aldis-tm", default-features = false }
 aldis-uslp = { path = "../aldis-uslp", default-features = false }
 serde_json = "1.0.154"

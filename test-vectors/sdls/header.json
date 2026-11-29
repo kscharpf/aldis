@@ -20,7 +20,7 @@
       "operation": "decode_header",
       "config": {"iv_len": 12, "sn_len": 0, "pl_len": 0},
       "input_hex": "0000000000000000000000000001",
-      "expect": {"ok": false, "error": "ReservedValue", "field": 8}
+      "expect": {"ok": false, "error": "ReservedValue", "field": 300}
     },
     {
       "id": "sdls-hdr-decode-reserved-spi-max",
@@ -29,7 +29,7 @@
       "operation": "decode_header",
       "config": {"iv_len": 12, "sn_len": 0, "pl_len": 0},
       "input_hex": "FFFF000000000000000000000001",
-      "expect": {"ok": false, "error": "ReservedValue", "field": 8}
+      "expect": {"ok": false, "error": "ReservedValue", "field": 300}
     },
     {
       "id": "sdls-hdr-decode-length-mismatch",

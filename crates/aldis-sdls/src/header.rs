@@ -35,25 +35,25 @@ impl HeaderFormat {
         Self { iv, sn, pl }
     }
 
-    /// Initialization Vector field length in octets.
+    /// Initialization Vector field length in octets (355.0-B-2 §4.1.1.3; API-071).
     #[must_use]
     pub const fn iv_len(self) -> IvLen {
         self.iv
     }
 
-    /// Sequence Number field length in octets.
+    /// Sequence Number field length in octets (355.0-B-2 §4.1.1.4; API-071).
     #[must_use]
     pub const fn sn_len(self) -> SnLen {
         self.sn
     }
 
-    /// Pad Length field length in octets.
+    /// Pad Length field length in octets (355.0-B-2 §4.1.1.5; API-071).
     #[must_use]
     pub const fn pl_len(self) -> PlLen {
         self.pl
     }
 
-    /// Total Security Header length in octets (`2 + iv + sn + pl`).
+    /// Total Security Header length in octets (`2 + iv + sn + pl`; 355.0-B-2 §4.1.1.1.4; API-071).
     #[must_use]
     pub const fn total_len(self) -> usize {
         2_usize
@@ -62,20 +62,23 @@ impl HeaderFormat {
             .saturating_add(self.pl.get())
     }
 
-    /// Byte range of the IV field within the Security Header (`2..2 + iv_len`).
+    /// Byte range of the IV field within the Security Header (`2..2 + iv_len`; 355.0-B-2 §4.1.1.3;
+    /// API-070).
     #[must_use]
     pub const fn iv_range(self) -> Range<usize> {
         2..2_usize.saturating_add(self.iv.get())
     }
 
-    /// Byte range of the Sequence Number field within the Security Header.
+    /// Byte range of the Sequence Number field within the Security Header (355.0-B-2 §4.1.1.4;
+    /// API-070).
     #[must_use]
     pub const fn sn_range(self) -> Range<usize> {
         let start = 2_usize.saturating_add(self.iv.get());
         start..start.saturating_add(self.sn.get())
     }
 
-    /// Byte range of the Pad Length field within the Security Header.
+    /// Byte range of the Pad Length field within the Security Header (355.0-B-2 §4.1.1.5;
+    /// API-070).
     #[must_use]
     pub const fn pl_range(self) -> Range<usize> {
         let start = 2_usize

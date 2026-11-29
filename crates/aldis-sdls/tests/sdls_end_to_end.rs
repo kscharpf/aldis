@@ -3,7 +3,7 @@
     clippy::indexing_slicing,
     clippy::as_conversions,
     clippy::cast_possible_truncation,
-    reason = "integration test suite"
+    reason = "integration test helpers outside #[test] (RS-018)"
 )]
 
 use aldis_aos::{
@@ -130,7 +130,7 @@ fn tm_sdls_round_trip_and_mcfc_exclusion() {
     let spi = Spi::new(7).unwrap();
     let key = KeyId::new(1);
     let win = AntiReplayWindow::new(4).unwrap();
-    let cfg = SaConfig::baseline_gcm(spi, ctx, key, win);
+    let cfg = SaConfig::baseline_gcm(spi, ctx, key, win).unwrap();
 
     let mut tx = SdlsEngine::<_, 4>::new(XorMacProvider::new(key, 0x5A));
     let mut rx = SdlsEngine::<_, 4>::new(XorMacProvider::new(key, 0x5A));
@@ -230,7 +230,7 @@ fn tc_sdls_round_trip_and_aad_tamper() {
 
     let mut tc_tx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x33));
     let mut tc_rx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x33));
-    let tc_sa = SaConfig::baseline_gcm(spi, tc_ctx, key, win);
+    let tc_sa = SaConfig::baseline_gcm(spi, tc_ctx, key, win).unwrap();
     tc_tx.add_sa(tc_sa).unwrap();
     tc_rx.add_sa(tc_sa).unwrap();
 
@@ -306,7 +306,7 @@ fn aos_sdls_round_trip() {
 
     let mut aos_tx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x77));
     let mut aos_rx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x77));
-    let aos_sa = SaConfig::baseline_gcm(spi, aos_ctx, key, win);
+    let aos_sa = SaConfig::baseline_gcm(spi, aos_ctx, key, win).unwrap();
     aos_tx.add_sa(aos_sa).unwrap();
     aos_rx.add_sa(aos_sa).unwrap();
 
@@ -368,7 +368,7 @@ fn uslp_sdls_round_trip() {
 
     let mut uslp_tx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x99));
     let mut uslp_rx = SdlsEngine::<_, 2>::new(XorMacProvider::new(key, 0x99));
-    let uslp_sa = SaConfig::baseline_gcm(spi, uslp_ctx, key, win);
+    let uslp_sa = SaConfig::baseline_gcm(spi, uslp_ctx, key, win).unwrap();
     uslp_tx.add_sa(uslp_sa).unwrap();
     uslp_rx.add_sa(uslp_sa).unwrap();
 
@@ -683,7 +683,8 @@ fn sdls_exhaustive_error_and_branch_coverage() {
         noop_ctx,
         KeyId::new(1),
         AntiReplayWindow::new(4).unwrap(),
-    );
+    )
+    .unwrap();
     let mut noop_tx: SdlsEngine<NoOpProvider, 3> = SdlsEngine::new(NoOpProvider);
     let mut noop_rx: SdlsEngine<NoOpProvider, 3> = SdlsEngine::new(NoOpProvider);
     noop_tx.add_sa(noop_sa).unwrap();
@@ -867,7 +868,7 @@ fn sdls_exhaustive_error_and_branch_coverage() {
             SequenceNumber::ZERO,
         )
         .unwrap(),
-        SaConfig::baseline_gcm(spi, tm_ctx, KeyId::new(1), win)
+        SaConfig::baseline_gcm(spi, tm_ctx, KeyId::new(1), win).unwrap()
     );
     // AEAD with iv_len == 0
     assert_eq!(
@@ -1121,7 +1122,9 @@ fn sdls_exhaustive_error_and_branch_coverage() {
     let mut rx2 = SdlsEngine::<_, 2>::new(XorMacProvider::new(KeyId::new(9), 0x11));
     let mut tx2 = SdlsEngine::<_, 2>::new(XorMacProvider::new(KeyId::new(9), 0x11));
     let sa_a = SaConfig::baseline_gcm(Spi::new(10).unwrap(), tm_ctx, KeyId::new(9), win)
-        .with_initial_sn(SequenceNumber::new(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF));
+        .unwrap()
+        .with_initial_sn(SequenceNumber::new(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF))
+        .unwrap();
     tx2.add_sa(sa_a).unwrap();
     // Rollover during protect fails with Security.
     let mut f3 = [0_u8; 40];
@@ -1131,7 +1134,8 @@ fn sdls_exhaustive_error_and_branch_coverage() {
     );
     // Provider key mismatch during protect fails with Security, and the minted FreshNonce
     // counter is still burned so it can never be reused on a subsequent call.
-    let sa_bad_key = SaConfig::baseline_gcm(Spi::new(11).unwrap(), aos_ctx, KeyId::new(999), win);
+    let sa_bad_key =
+        SaConfig::baseline_gcm(Spi::new(11).unwrap(), aos_ctx, KeyId::new(999), win).unwrap();
     tx2.add_sa(sa_bad_key).unwrap();
     assert_eq!(
         tx2.protect(&aos_ctx, &mut f3, &ok_f).unwrap_err().kind(),
@@ -1143,8 +1147,8 @@ fn sdls_exhaustive_error_and_branch_coverage() {
     );
 
     // 2 SAs in rx2: verify frame for 2nd SA so the sn-update loop skips the 1st SA.
-    let sa1 = SaConfig::baseline_gcm(Spi::new(20).unwrap(), tm_ctx, KeyId::new(9), win);
-    let sa2 = SaConfig::baseline_gcm(Spi::new(21).unwrap(), aos_ctx, KeyId::new(9), win);
+    let sa1 = SaConfig::baseline_gcm(Spi::new(20).unwrap(), tm_ctx, KeyId::new(9), win).unwrap();
+    let sa2 = SaConfig::baseline_gcm(Spi::new(21).unwrap(), aos_ctx, KeyId::new(9), win).unwrap();
     let mut tx3 = SdlsEngine::<_, 2>::new(XorMacProvider::new(KeyId::new(9), 0x11));
     tx3.add_sa(sa1).unwrap();
     tx3.add_sa(sa2).unwrap();

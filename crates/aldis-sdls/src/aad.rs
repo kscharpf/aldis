@@ -23,7 +23,7 @@ use aldis_core::field;
 use aldis_core::security::{FrameCtx, Protocol, SecuredFields};
 
 /// Maximum AAD length in octets (Transfer Frame Primary Header + optional FSH/Insert Zone +
-/// Security Header, ≤ 256 octets).
+/// Security Header, ≤ 256 octets; 355.0-B-2 §4.2.2.6.2, GEN-010).
 pub const MAX_AAD_LEN: usize = 256;
 
 /// TM Transfer Frame Primary Header length in octets (132.0-B-3 §4.1.2).

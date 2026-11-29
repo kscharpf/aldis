@@ -19,6 +19,7 @@ The libraries are split into three layers plus a foreign-function boundary. Each
  │ Layer 1 — CODECS (stateless, bytes in → fields/bytes out)              │
  │   aldis-time  aldis-spp  aldis-epp  aldis-tm  aldis-tc  aldis-aos      │
  │   aldis-uslp  aldis-sync (ASM, CADU, randomizer, ASM search engine)    │
+ │   aldis-sdls (Security Header/Trailer, SA table, AAD, SecurityHook)    │
  ├────────────────────────────────────────────────────────────────────────┤
  │ Layer 0 — FOUNDATION                                       aldis-core  │
  │   errors, bit-field access, IDs, CRC-16, OID PN generator,             │

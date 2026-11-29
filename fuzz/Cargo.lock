@@ -64,6 +64,7 @@ dependencies = [
  "aldis-epp",
  "aldis-ffi",
  "aldis-link",
+ "aldis-sdls",
  "aldis-spp",
  "aldis-sync",
  "aldis-tc",

@@ -168,6 +168,8 @@ jobs:
           - sync_search
           - sync_ffi
           - link_frame_receiver
+          - sdls_header
+          - sdls_engine
     runs-on: ubuntu-24.04
     permissions:
       contents: read

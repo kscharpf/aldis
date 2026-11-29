@@ -55,6 +55,7 @@ pub const CODEC_CRATES: &[&str] = &[
     "aldis-tc",
     "aldis-aos",
     "aldis-uslp",
+    "aldis-sdls",
 ];
 
 /// The engine crates: only `rs020` reads them. An engine's checked constructor is `new(config)`,

@@ -4,7 +4,7 @@ use core::ops::Range;
 
 use aldis_core::error::{Error, ErrorKind, Result};
 use aldis_core::field;
-use aldis_core::security::{FrameCtx, HookLayout, SecuredFields, SecurityHook};
+use aldis_core::security::{FrameCtx, HookLayout, Protocol, SecuredFields, SecurityHook};
 
 use crate::aad::{MAX_AAD_LEN, build_aad};
 use crate::header::{HeaderFormat, SecurityHeaderView, decode_spi, encode_header};
@@ -27,17 +27,42 @@ pub struct SaConfig {
     initial_sn: SequenceNumber,
 }
 
+/// Only Idle Data Virtual Channel ID on AOS and USLP (732.0 §4.1.2.3, 732.1 §4.1.2.4),
+/// excluded from SDLS Security Associations (355.0-B-2 §4.2.2.2.3).
+const OID_VCID: u8 = 63;
+
+/// Whether `ctx` addresses the Only Idle Data virtual channel (VCID 63 on AOS or USLP).
+const fn is_oid_channel(ctx: FrameCtx) -> bool {
+    matches!(ctx.protocol(), Protocol::Aos | Protocol::Uslp) && ctx.vcid() == OID_VCID
+}
+
+/// Validates that `initial_sn` fits within the SA's counter field width (`counter_len` octets).
+const fn check_initial_sn(counter_len: usize, initial_sn: SequenceNumber) -> Result<()> {
+    let ok = if counter_len > 0 {
+        initial_sn.fits_in(counter_len)
+    } else {
+        initial_sn.get() == 0
+    };
+    if !ok {
+        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INITIAL_SN));
+    }
+    Ok(())
+}
+
 impl SaConfig {
-    /// Constructs a validated Security Association configuration (355.0-B-2 §4.2.2.5–8; RS-020).
+    /// Constructs a validated Security Association configuration (355.0-B-2 §4.2.2.2–8, Table 6-1;
+    /// API-070, API-071, API-082, RS-020).
     ///
     /// # Errors
     /// `InvalidConfig` if:
-    /// - `header.pl_len() > 0` (block-cipher padding is not supported in this phase);
-    /// - `header.sn_len() == 0` and `header.iv_len() > 16` (counter-mode IV exceeds the 128-bit
-    ///   [`SequenceNumber`] width);
-    /// - `service` is [`ServiceType::AuthenticatedEncryption`] and `mac_len == 0`, `iv_len == 0`
-    ///   (AEAD requires a nonce), or `sn_len > 0` (Annex E AEAD uses the IV as the anti-replay
-    ///   counter; a separate SN field would leave the AEAD nonce unpopulated).
+    /// - `ctx` addresses the Only Idle Data VCID 63 on AOS or USLP (`vc_id`; 355.0-B-2 §4.2.2.2.3);
+    /// - `header.pl_len() > 0` (`pl_len`; block-cipher padding is not supported in this phase);
+    /// - `header.sn_len() == 0` and `header.iv_len() > 16` (`iv_len`; counter-mode IV exceeds the
+    ///   128-bit [`SequenceNumber`] width);
+    /// - `service` is [`ServiceType::AuthenticatedEncryption`] and `mac_len == 0`
+    ///   (`security_trailer_len`), `iv_len == 0` (`iv_len`), or `sn_len > 0` (`sn_len`; Annex E
+    ///   AEAD uses the IV as the anti-replay counter);
+    /// - `initial_sn` does not fit within the active counter width (`initial_sn`; `RS-020`).
     #[expect(
         clippy::too_many_arguments,
         reason = "complete SA parameter set (Table 6-1)"
@@ -52,11 +77,14 @@ impl SaConfig {
         window: AntiReplayWindow,
         initial_sn: SequenceNumber,
     ) -> Result<Self> {
+        if is_oid_channel(ctx) {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+        }
         if header.pl_len().get() > 0 {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SECURITY_HEADER_LEN));
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::PL_LEN));
         }
         if header.sn_len().get() == 0 && header.iv_len().get() > SequenceNumber::MAX_OCTETS {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SECURITY_HEADER_LEN));
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::IV_LEN));
         }
         if matches!(service, ServiceType::AuthenticatedEncryption) {
             if mac_len.get() == 0 {
@@ -64,11 +92,20 @@ impl SaConfig {
                     Error::new(ErrorKind::InvalidConfig).with_field(field::SECURITY_TRAILER_LEN)
                 );
             }
-            if header.iv_len().get() == 0 || header.sn_len().get() > 0 {
-                return Err(
-                    Error::new(ErrorKind::InvalidConfig).with_field(field::SECURITY_HEADER_LEN)
-                );
+            if header.iv_len().get() == 0 {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::IV_LEN));
             }
+            if header.sn_len().get() > 0 {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SN_LEN));
+            }
+        }
+        let counter_len = if header.sn_len().get() > 0 {
+            header.sn_len().get()
+        } else {
+            header.iv_len().get()
+        };
+        if let Err(e) = check_initial_sn(counter_len, initial_sn) {
+            return Err(e);
         }
         Ok(Self {
             spi,
@@ -82,32 +119,34 @@ impl SaConfig {
         })
     }
 
-    /// Baseline AES-GCM Authenticated Encryption SA (355.0-B-2 Annex E1/E3/E4):
-    /// 14-octet Security Header (2 SPI + 12 IV), 16-octet Security Trailer (128-bit MAC).
-    #[must_use]
+    /// Baseline AES-GCM Authenticated Encryption SA (355.0-B-2 Annex E1/E3/E4; API-070, API-071,
+    /// RS-020): 14-octet Security Header (2 SPI + 12 IV), 16-octet Security Trailer (128-bit MAC).
+    ///
+    /// # Errors
+    /// `InvalidConfig` (`vc_id`) if `ctx` addresses OID VCID 63 on AOS or USLP (355.0-B-2 §4.2.2.2.3).
     pub const fn baseline_gcm(
         spi: Spi,
         ctx: FrameCtx,
         key: KeyId,
         window: AntiReplayWindow,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        Self::new(
             spi,
             ctx,
-            service: ServiceType::AuthenticatedEncryption,
+            ServiceType::AuthenticatedEncryption,
             key,
-            header: HeaderFormat::BASELINE_GCM,
-            mac_len: MacLen::BASELINE_GCM,
+            HeaderFormat::BASELINE_GCM,
+            MacLen::BASELINE_GCM,
             window,
-            initial_sn: SequenceNumber::ZERO,
-        }
+            SequenceNumber::ZERO,
+        )
     }
 
-    /// Clear Mode SA (355.0-B-2 §4.2.2.4) with no cryptographic transformation.
+    /// Clear Mode SA (355.0-B-2 §4.2.2.4; API-070, RS-020) with no cryptographic transformation.
     ///
     /// # Errors
-    /// `InvalidConfig` if `header.pl_len() > 0`, or if `header.sn_len() == 0` and
-    /// `header.iv_len() > 16`.
+    /// `InvalidConfig` if `ctx` addresses OID VCID 63 (`vc_id`), `header.pl_len() > 0` (`pl_len`),
+    /// or `header.sn_len() == 0` and `header.iv_len() > 16` (`iv_len`).
     pub const fn clear_mode(
         spi: Spi,
         ctx: FrameCtx,
@@ -127,11 +166,17 @@ impl SaConfig {
         )
     }
 
-    /// Returns a copy of this SA configuration with `initial_sn` as the starting counter.
-    #[must_use]
-    pub const fn with_initial_sn(mut self, initial_sn: SequenceNumber) -> Self {
+    /// Returns a copy of this SA configuration with `initial_sn` as the starting counter
+    /// (355.0-B-2 §4.2.3.4, §4.2.4.4; RS-020, OI-85).
+    ///
+    /// # Errors
+    /// `InvalidConfig` (`initial_sn`) if `initial_sn` does not fit within the SA's counter width.
+    pub const fn with_initial_sn(mut self, initial_sn: SequenceNumber) -> Result<Self> {
+        if let Err(e) = check_initial_sn(self.counter_len(), initial_sn) {
+            return Err(e);
+        }
         self.initial_sn = initial_sn;
-        self
+        Ok(self)
     }
 
     /// Security Parameter Index (`1..=65534`, §4.2.2.3).
@@ -209,7 +254,7 @@ pub struct SdlsEngine<P, const N: usize> {
 }
 
 impl<P, const N: usize> SdlsEngine<P, N> {
-    /// Creates an empty SDLS engine backed by `provider`.
+    /// Creates an empty SDLS engine backed by `provider` (355.0-B-2 §4.2.2; GEN-010, OI-84).
     #[must_use]
     pub const fn new(provider: P) -> Self {
         Self {
@@ -219,28 +264,30 @@ impl<P, const N: usize> SdlsEngine<P, N> {
         }
     }
 
-    /// Inserts a Security Association into the engine's table (355.0-B-2 §4.2.2.1–3).
+    /// Inserts a Security Association into the engine's table (355.0-B-2 §4.2.2.1–3; GEN-011,
+    /// API-082).
     ///
     /// # Errors
-    /// `InvalidConfig` if `config.spi()` is already registered or another SA is already active
-    /// for `config.ctx()` (§4.2.2.2.2); `CapacityExceeded` if all `N` slots are full.
+    /// `InvalidConfig` (`spi` or `vc_id`) if `config.spi()` is already registered or another SA is
+    /// already active for `config.ctx()` (§4.2.2.2.2); `CapacityExceeded` if all `N` slots are full.
     pub fn add_sa(&mut self, config: SaConfig) -> Result<()> {
         add_sa_slot(&mut self.sas, config)
     }
 
-    /// Returns the current managed sequence number of `spi` (for caller persistence, OI-85).
+    /// Returns the current managed sequence number of `spi` (355.0-B-2 §4.2.3.4, §4.2.4.4; OI-85).
     #[must_use]
     pub fn sequence_number(&self, spi: Spi) -> Option<SequenceNumber> {
         sequence_number_in(&self.sas, spi)
     }
 
-    /// Returns the `VerificationStatus` from the most recent `verify` call (355.0-B-2 §3.3.3.2).
+    /// Returns the `VerificationStatus` from the most recent `verify` call (355.0-B-2 §3.3.3.2;
+    /// OI-85).
     #[must_use]
     pub const fn last_status(&self) -> VerificationStatus {
         self.last_status
     }
 
-    /// Shared reference to the underlying cryptographic provider.
+    /// Shared reference to the underlying cryptographic provider (355.0-B-2 §4.2; OI-84).
     #[must_use]
     pub const fn provider(&self) -> &P {
         &self.provider
@@ -342,8 +389,11 @@ struct VerifyPlan {
 fn add_sa_slot(sas: &mut [Option<SaSlot>], config: SaConfig) -> Result<()> {
     // bound: `sas.len() == N`.
     for entry in sas.iter().flatten() {
-        if entry.config.spi == config.spi || entry.config.ctx == config.ctx {
-            return Err(Error::new(ErrorKind::InvalidConfig));
+        if entry.config.spi == config.spi {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPI));
+        }
+        if entry.config.ctx == config.ctx {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
         }
     }
     // bound: `sas.len() == N`.

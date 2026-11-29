@@ -93,10 +93,11 @@ pub trait AeadProvider {
     ) -> Result<()>;
 }
 
-/// Test-only no-op provider for Clear Mode SAs (355.0-B-2 §4.2.2.4 Note).
+/// Test-only no-op [`AeadProvider`] implementation (355.0-B-2 §4.2.2.4 Note).
 ///
 /// Leaves `data` unchanged and zeroes `tag_out` on seal; checks nothing on open. Intended only
-/// for development testing with [`crate::ServiceType::ClearMode`]. Never enable feature
+/// for development testing with [`crate::ServiceType::AuthenticatedEncryption`] (`SdlsEngine`
+/// skips the provider under [`crate::ServiceType::ClearMode`]). Never enable feature
 /// `test-hooks` in a flight build.
 #[cfg(any(test, feature = "test-hooks"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
