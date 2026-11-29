@@ -1133,15 +1133,15 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         }
         self.check_frame_len(octets)?;
         let len = P::physical(&self.config.channel).insert_zone_len();
+        let start = P::raw_insert_zone_offset(&self.config.channel, octets)?;
+        let sdu = octets
+            .get(start..start.saturating_add(len))
+            .ok_or(Error::new(ErrorKind::LengthMismatch).with_field(field::INSERT_ZONE_LEN))?;
         let needed = self.config.area_len();
         let dst = (out.capacity() >= needed)
             .then(|| out.init_range(0, len))
             .flatten()
             .ok_or(Error::buffer_too_small(needed))?;
-        let start = P::raw_insert_zone_offset(&self.config.channel, octets)?;
-        let sdu = octets
-            .get(start..start.saturating_add(len))
-            .ok_or(Error::new(ErrorKind::LengthMismatch).with_field(field::INSERT_ZONE_LEN))?;
         let range = OutRange::new(0, len);
         for (d, s) in dst.iter_mut().zip(sdu) {
             *d = *s;

@@ -543,6 +543,15 @@ enum Progress {
     Sending { sent: usize, qos: Qos },
 }
 
+/// Checked SDU framing plan computed before `out.init_range(...)` so a refused call leaves `out`
+/// untouched.
+enum SduPlan {
+    Whole { total: usize, blocked: usize },
+    First,
+    Last { sent: usize, remaining: usize },
+    Continuing { sent: usize },
+}
+
 /// The TFDZ of an octet stream that is being assembled (LNK-012).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct StreamTimer {
@@ -978,10 +987,9 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Option<SegmentedFdu<P>>> {
         let l = self.head.config.max_fdu_len;
-        let area = out.init_range(0, l).ok_or(Error::buffer_too_small(l))?;
         let Some(head) = self.eligible() else {
             return if self.head.queue_len == 0 || self.first_sdu().is_none() {
-                Ok(None)
+                crate::common::check_empty_area(out, l).map(|()| None)
             } else {
                 Err(Error::new(ErrorKind::InternalError))
             };
@@ -992,13 +1000,17 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             .map(head.map)
             .ok_or(Error::new(ErrorKind::InternalError))?;
         let header_len = P::header_len(&self.head.config.channel);
+        let capacity = l.saturating_sub(header_len);
+        let plan = (head.kind != Kind::Octets)
+            .then(|| self.plan_sdu(&head, &map, qos, capacity))
+            .transpose()?;
+        let area = out.init_range(0, l).ok_or(Error::buffer_too_small(l))?;
         let (header, zone) = area
             .split_at_mut_checked(header_len)
             .ok_or(Error::new(ErrorKind::InternalError))?;
-        let (framing, used) = if head.kind == Kind::Octets {
-            (Framing::Stream, self.stream_fdu(&head, zone, now)?)
-        } else {
-            self.sdu_fdu(&head, &map, qos, zone)?
+        let (framing, used) = match &plan {
+            None => (Framing::Stream, self.stream_fdu(&head, zone, now)?),
+            Some(plan) => self.write_sdu(&head, qos, capacity, plan, zone)?,
         };
         P::write_header(&self.head.config.channel, &map, framing, header);
         self.head.status.fdus_out.incr();
@@ -1035,16 +1047,14 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         (total, blocked)
     }
 
-    /// The FDU of the SDU or packets of `head`, written into `zone`; returns its framing and the
-    /// octets written (LNK-040, LNK-041, LNK-042).
-    fn sdu_fdu(
-        &mut self,
+    /// Validates `QoS` and framing for `head` before touching `out`.
+    fn plan_sdu(
+        &self,
         head: &Entry,
         map: &MapEntry<P>,
         qos: Qos,
-        zone: &mut [u8],
-    ) -> Result<(Framing, usize)> {
-        let capacity = zone.len();
+        capacity: usize,
+    ) -> Result<SduPlan> {
         let unsupported = || Error::new(ErrorKind::InvalidField).with_field(field::QOS);
         match self.head.progress {
             Progress::Idle if head.len <= capacity => {
@@ -1055,6 +1065,40 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 if !P::allows(&self.head.config.channel, qos, Framing::Whole, blocked > 1) {
                     return Err(unsupported());
                 }
+                Ok(SduPlan::Whole { total, blocked })
+            }
+            Progress::Idle => {
+                if !P::allows(&self.head.config.channel, qos, Framing::First, false) {
+                    return Err(unsupported());
+                }
+                Ok(SduPlan::First)
+            }
+            Progress::Sending { sent, qos: begun } => {
+                if qos != begun {
+                    return Err(unsupported());
+                }
+                let remaining = head.len.saturating_sub(sent);
+                if remaining <= capacity {
+                    Ok(SduPlan::Last { sent, remaining })
+                } else {
+                    Ok(SduPlan::Continuing { sent })
+                }
+            }
+        }
+    }
+
+    /// Writes the checked SDU plan of `head` into `zone`; returns its framing and the octets
+    /// written (LNK-040, LNK-041, LNK-042).
+    fn write_sdu(
+        &mut self,
+        head: &Entry,
+        qos: Qos,
+        capacity: usize,
+        plan: &SduPlan,
+        zone: &mut [u8],
+    ) -> Result<(Framing, usize)> {
+        match *plan {
+            SduPlan::Whole { total, blocked } => {
                 // Write the entries, then drop them from the queue.
                 let mut at = head.at;
                 let mut written = 0;
@@ -1070,10 +1114,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 self.head.octets = self.head.octets.saturating_sub(total);
                 Ok((Framing::Whole, total))
             }
-            Progress::Idle => {
-                if !P::allows(&self.head.config.channel, qos, Framing::First, false) {
-                    return Err(unsupported());
-                }
+            SduPlan::First => {
                 self.copy_payload(head, 0, capacity, zone, 0)?;
                 self.head.progress = Progress::Sending {
                     sent: capacity,
@@ -1082,26 +1123,21 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 self.head.octets = self.head.octets.saturating_sub(capacity);
                 Ok((Framing::First, capacity))
             }
-            Progress::Sending { sent, qos: begun } => {
-                if qos != begun {
-                    return Err(unsupported());
-                }
-                let remaining = head.len.saturating_sub(sent);
-                if remaining <= capacity {
-                    self.copy_payload(head, sent, remaining, zone, 0)?;
-                    self.remove_range(head.at, PREFIX.saturating_add(head.len));
-                    self.head.progress = Progress::Idle;
-                    self.head.octets = self.head.octets.saturating_sub(remaining);
-                    Ok((Framing::Last, remaining))
-                } else {
-                    self.copy_payload(head, sent, capacity, zone, 0)?;
-                    self.head.progress = Progress::Sending {
-                        sent: sent.saturating_add(capacity),
-                        qos: begun,
-                    };
-                    self.head.octets = self.head.octets.saturating_sub(capacity);
-                    Ok((Framing::Continuing, capacity))
-                }
+            SduPlan::Last { sent, remaining } => {
+                self.copy_payload(head, sent, remaining, zone, 0)?;
+                self.remove_range(head.at, PREFIX.saturating_add(head.len));
+                self.head.progress = Progress::Idle;
+                self.head.octets = self.head.octets.saturating_sub(remaining);
+                Ok((Framing::Last, remaining))
+            }
+            SduPlan::Continuing { sent } => {
+                self.copy_payload(head, sent, capacity, zone, 0)?;
+                self.head.progress = Progress::Sending {
+                    sent: sent.saturating_add(capacity),
+                    qos,
+                };
+                self.head.octets = self.head.octets.saturating_sub(capacity);
+                Ok((Framing::Continuing, capacity))
             }
         }
     }

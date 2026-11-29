@@ -455,11 +455,8 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Option<AccessField<P>>> {
         let field_len = self.head.config.field_len;
-        let area = out
-            .init_range(0, field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
         let Some(len) = self.head_len()? else {
-            return Ok(None);
+            return crate::common::check_empty_area(out, field_len).map(|()| None);
         };
         let zone_len = self.head.config.zone_len();
         let remaining = len.saturating_sub(self.head.sent);
@@ -468,6 +465,9 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         // The offset of the last octet of the SDU in the zone; it fits where a pointer is
         // written (USLP, `max_zone_len`), and the other protocols have none.
         let pointer = P::pointer(done.then(|| remaining.saturating_sub(1)))?;
+        let area = out
+            .init_range(0, field_len)
+            .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
             .split_at_mut_checked(P::SDU_HEADER_LEN)
             .ok_or(Error::new(ErrorKind::InternalError))?;

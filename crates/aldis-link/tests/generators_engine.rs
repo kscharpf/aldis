@@ -173,6 +173,11 @@ fn an_sdu_the_generator_cannot_take_is_refused_and_changes_nothing() {
     let a = g.step(AccessInput::Reconfigure(config), &mut out).unwrap();
     assert_eq!(a.get(0), Some(&AccessOutput::Discarded { octets: 12 + 16 }));
     assert_eq!(g.status().discarded_octets.get(), 28);
+    // Even with an empty queue, a short output area is rejected (LNK-075).
+    assert_eq!(
+        kind(g.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
     assert!(g.step(AccessInput::Release, &mut out).unwrap().is_empty());
     assert!(
         g.step(AccessInput::Reconfigure(config), &mut out)
@@ -195,6 +200,17 @@ fn the_queue_frees_what_a_release_takes() {
     // req: LNK-020, API-052
     let config = AccessGeneratorConfig::<Tm>::new(VcId::<3>::new(1).unwrap(), (), 4).unwrap();
     let mut g = AccessGenerator::<Tm, 12>::new(config).unwrap();
+    let mut short = [0; 3];
+    assert_eq!(
+        kind(g.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
+    let aos_cfg = AccessGeneratorConfig::<Aos>::new(VcId::<6>::new(1).unwrap(), (), 4).unwrap();
+    let mut ga = AccessGenerator::<Aos, 12>::new(aos_cfg).unwrap();
+    assert_eq!(
+        kind(ga.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
     let mut out = [0; 4];
     let sdu = |n: u8| [n; 4];
     g.step(AccessInput::SubmitSdu(&sdu(1)), &mut out).unwrap();
