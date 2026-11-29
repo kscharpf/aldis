@@ -1078,8 +1078,9 @@ fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
     };
     let user = [0x42_u8];
     let mut aligned = [0_u64; 8];
-    let out_ptr = aligned.as_mut_ptr().cast::<u8>();
-    let out_len_alias = aligned.as_mut_ptr().cast::<usize>();
+    let base = (&raw mut aligned).cast::<u64>();
+    let out_ptr = base.cast::<u8>();
+    let out_len_alias = base.cast::<usize>();
     // SAFETY: pointers lie inside `aligned`; overlap is rejected before any write.
     unsafe {
         assert_eq!(
@@ -1101,18 +1102,18 @@ fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
 
     // 2. Decoder `out` overlapping input `bytes`.
     let mut decode_buf = [0_u64; 16];
-    let pkt_bytes = decode_buf.as_mut_ptr().cast::<u8>();
+    let base = (&raw mut decode_buf).cast::<u64>();
     // Write a valid 7-byte SPP packet at the start of `decode_buf`.
     let valid_pkt: [u8; 7] = [0x00, 0x0A, 0xC0, 0x01, 0x00, 0x00, 0x42];
     // SAFETY: `decode_buf` is 128 bytes, aligned for `aldis_spp_packet_t`; overlap is rejected.
     unsafe {
-        core::ptr::copy_nonoverlapping(valid_pkt.as_ptr(), pkt_bytes, valid_pkt.len());
+        core::ptr::copy_nonoverlapping(valid_pkt.as_ptr(), base.cast::<u8>(), valid_pkt.len());
         assert_eq!(
             aldis_spp_decode(
-                pkt_bytes.cast_const(),
+                base.cast::<u8>().cast_const(),
                 valid_pkt.len(),
                 ALDIS_MODE_STRICT,
-                decode_buf.as_mut_ptr().cast::<aldis_spp_packet_t>(),
+                base.cast::<aldis_spp_packet_t>(),
                 null_mut(),
             ),
             ALDIS_ERR_INVALID_FIELD
@@ -1120,19 +1121,23 @@ fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
     }
 
     // 3. Multi-output `aldis_clcw_decode`: overlapping `out` and `anomalies`.
-    let mut clcw_buf = [0_u64; 8];
-    // SAFETY: aligned buffer; overlapping `out` and `anomalies` are rejected before write.
-    unsafe {
-        assert_eq!(
-            aldis_ffi::tc::aldis_clcw_decode(
-                0x0114_0C2A,
-                ALDIS_MODE_STRICT,
-                clcw_buf.as_mut_ptr().cast::<aldis_ffi::tc::aldis_clcw_t>(),
-                clcw_buf.as_mut_ptr().cast::<u32>(),
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
+    #[cfg(feature = "tc")]
+    {
+        let mut clcw_buf = [0_u64; 8];
+        let clcw_base = (&raw mut clcw_buf).cast::<u64>();
+        // SAFETY: aligned buffer; overlapping `out` and `anomalies` are rejected before write.
+        unsafe {
+            assert_eq!(
+                aldis_ffi::tc::aldis_clcw_decode(
+                    0x0114_0C2A,
+                    ALDIS_MODE_STRICT,
+                    clcw_base.cast::<aldis_ffi::tc::aldis_clcw_t>(),
+                    clcw_base.cast::<u32>(),
+                    null_mut(),
+                ),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
     }
 
     // 4. Multi-output `aldis_time_cuc_to_ns`: overlapping `seconds` and `nanoseconds`.
@@ -1141,15 +1146,11 @@ fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
         ..aldis_time_value_t::default()
     };
     let mut secs = 0_u64;
+    let secs_ptr = &raw mut secs;
     // SAFETY: `secs` is aligned for both `u64` and `u32`; overlap is rejected before write.
     unsafe {
         assert_eq!(
-            aldis_time_cuc_to_ns(
-                &raw const val,
-                &raw mut secs,
-                (&raw mut secs).cast::<u32>(),
-                null_mut(),
-            ),
+            aldis_time_cuc_to_ns(&raw const val, secs_ptr, secs_ptr.cast::<u32>(), null_mut()),
             ALDIS_ERR_INVALID_FIELD
         );
     }
@@ -1161,22 +1162,7 @@ fn wrapping_storage_pointers_are_rejected() {
     let tracker_wrap = core::ptr::without_provenance_mut::<aldis_spp_tracker_t>(
         usize::MAX & !(align_of::<aldis_spp_tracker_t>() - 1),
     );
-    let fop1_wrap = core::ptr::without_provenance_mut::<aldis_ffi::fop1::aldis_fop1_t>(
-        usize::MAX & !(align_of::<aldis_ffi::fop1::aldis_fop1_t>() - 1),
-    );
     let tracker_cfg = aldis_spp_tracker_config_t { capacity: 1 };
-    let fop1_cfg = aldis_ffi::fop1::aldis_fop1_config_t {
-        scid: 1,
-        vc_id: 1,
-        fecf: 1,
-        max_frame_len: 64,
-        t1_initial_us: 1_000,
-        transmission_limit: 3,
-        timeout_type: aldis_ffi::fop1::ALDIS_FOP1_TIMEOUT_TT0,
-        sliding_window_k: 2,
-        ad_repetitions: 1,
-        bc_repetitions: 1,
-    };
     let mut len = 0_usize;
     // SAFETY: aligned wrapping pointers are rejected before any read or write.
     unsafe {
@@ -1185,15 +1171,36 @@ fn wrapping_storage_pointers_are_rejected() {
             aldis_spp_tracker_init(tracker_wrap, &raw const tracker_cfg, null_mut()),
             ALDIS_ERR_INVALID_FIELD
         );
-        // `handle::init_with`
-        assert_eq!(
-            aldis_ffi::fop1::aldis_fop1_init(fop1_wrap, &raw const fop1_cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
         // `handle::get`
         assert_eq!(
             aldis_spp_tracker_len(tracker_wrap, &raw mut len, null_mut()),
             ALDIS_ERR_INVALID_FIELD
         );
+    }
+    #[cfg(all(feature = "cop1", feature = "tc"))]
+    {
+        let fop1_wrap = core::ptr::without_provenance_mut::<aldis_ffi::fop1::aldis_fop1_t>(
+            usize::MAX & !(align_of::<aldis_ffi::fop1::aldis_fop1_t>() - 1),
+        );
+        let fop1_cfg = aldis_ffi::fop1::aldis_fop1_config_t {
+            scid: 1,
+            vc_id: 1,
+            fecf: 1,
+            max_frame_len: 64,
+            t1_initial_us: 1_000,
+            transmission_limit: 3,
+            timeout_type: aldis_ffi::fop1::ALDIS_FOP1_TIMEOUT_TT0,
+            sliding_window_k: 2,
+            ad_repetitions: 1,
+            bc_repetitions: 1,
+        };
+        // SAFETY: aligned wrapping pointer is rejected before any read or write.
+        unsafe {
+            // `handle::init_with`
+            assert_eq!(
+                aldis_ffi::fop1::aldis_fop1_init(fop1_wrap, &raw const fop1_cfg, null_mut()),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
     }
 }
