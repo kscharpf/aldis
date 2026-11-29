@@ -768,8 +768,38 @@ pub const CHUNK_LEN: FieldId = FieldId::catalogued::<252>("chunk_len");
 /// Code 253, a parameter (131.0 §10.4.1–§10.4.2; SYNC-020; API-082).
 pub const RANDOMIZER_SEQUENCE: FieldId = FieldId::catalogued::<253>("randomizer_sequence");
 
+/// Security Parameter Index (1..=65534).
+///
+/// Code 300, a field (355.0 §4.1.1.2, Table 6-1; API-082).
+pub const SPI: FieldId = FieldId::catalogued::<300>("spi");
+
+/// Transmitted Initialization Vector length in octets (0..=32).
+///
+/// Code 301, a parameter (355.0 §4.1.1.3, Table 6-1; API-082).
+pub const IV_LEN: FieldId = FieldId::catalogued::<301>("iv_len");
+
+/// Transmitted Sequence Number length in octets (0, or 2..=8).
+///
+/// Code 302, a parameter (355.0 §4.1.1.4, Table 6-1; API-082).
+pub const SN_LEN: FieldId = FieldId::catalogued::<302>("sn_len");
+
+/// Transmitted Pad Length field width in octets (0..=2).
+///
+/// Code 303, a parameter (355.0 §4.1.1.5, Table 6-1; API-082).
+pub const PL_LEN: FieldId = FieldId::catalogued::<303>("pl_len");
+
+/// Anti-replay sequence number window width (> 0).
+///
+/// Code 304, a parameter (355.0 §4.2.4.4, Table 6-1; API-082).
+pub const ANTI_REPLAY_WINDOW: FieldId = FieldId::catalogued::<304>("anti_replay_window");
+
+/// Initial managed sequence number or IV counter of a Security Association.
+///
+/// Code 305, a parameter (355.0 §4.2.3.4, §4.2.4.4, Table 6-1; API-082).
+pub const INITIAL_SN: FieldId = FieldId::catalogued::<305>("initial_sn");
+
 /// Every field code, in code order from 1 (API-082).
-pub const ALL: [FieldId; 145] = [
+pub const ALL: [FieldId; 151] = [
     SPACECRAFT_ID,
     VC_ID,
     MAP_ID,
@@ -915,4 +945,10 @@ pub const ALL: [FieldId; 145] = [
     SYNC_PROTOCOL,
     CHUNK_LEN,
     RANDOMIZER_SEQUENCE,
+    SPI,
+    IV_LEN,
+    SN_LEN,
+    PL_LEN,
+    ANTI_REPLAY_WINDOW,
+    INITIAL_SN,
 ];

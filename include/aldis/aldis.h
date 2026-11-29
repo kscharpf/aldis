@@ -1309,6 +1309,48 @@
 #define ALDIS_FIELD_RANDOMIZER_SEQUENCE 253
 
 /**
+ * Security Parameter Index (1..=65534).
+ *
+ * Code 300, a field (355.0 §4.1.1.2, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_SPI 300
+
+/**
+ * Transmitted Initialization Vector length in octets (0..=32).
+ *
+ * Code 301, a parameter (355.0 §4.1.1.3, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_IV_LEN 301
+
+/**
+ * Transmitted Sequence Number length in octets (0, or 2..=8).
+ *
+ * Code 302, a parameter (355.0 §4.1.1.4, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_SN_LEN 302
+
+/**
+ * Transmitted Pad Length field width in octets (0..=2).
+ *
+ * Code 303, a parameter (355.0 §4.1.1.5, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_PL_LEN 303
+
+/**
+ * Anti-replay sequence number window width (> 0).
+ *
+ * Code 304, a parameter (355.0 §4.2.4.4, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_ANTI_REPLAY_WINDOW 304
+
+/**
+ * Initial managed sequence number or IV counter of a Security Association.
+ *
+ * Code 305, a parameter (355.0 §4.2.3.4, §4.2.4.4, Table 6-1; API-082, CABI-021).
+ */
+#define ALDIS_FIELD_INITIAL_SN 305
+
+/**
  * The most actions one `aldis_fop1_step` returns (COP-006): `fop1_max_actions` of the
  * `Sent_Queue` capacity, computed from Table 5-1.
  *

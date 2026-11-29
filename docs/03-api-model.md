@@ -243,23 +243,24 @@ An error that names a field (GEN-041), such as `InvalidField`, carries a **field
 | 150–199 | `cop1` | Pre-assigned 2026-10-24 to `aldis-cop1`, for M3 ([roadmap](08-roadmap.md) §1) |
 | 200–249 | `link` | Pre-assigned 2026-10-24 to `aldis-link`, for M4 ([roadmap](08-roadmap.md) §1) |
 | 250–299 | `sync` | Reserved 2026-11-05 for `aldis-sync`, for M5 ([M5 plan](milestones/m5-c-abi-completion.md) D2) |
+| 300–349 | `sdls` | Reserved 2026-11-29 for `aldis-sdls` (PR #761, OI-84/OI-85) |
 
-The next crate's block is 300–349. `cargo xtask fields` checks that the table of blocks has this shape (the legacy range, the common block, then one block of 50 per crate, each following the one before) and that every code lies in its owner's block: a code of 1–106 is grandfathered; above them, a code that one crate with a block names alone lies in that crate's block, a code of a crate's block is named by that crate, and every other code lies in the common block.
+The next crate's block is 350–399. `cargo xtask fields` checks that the table of blocks has this shape (the legacy range, the common block, then one block of 50 per crate, each following the one before) and that every code lies in its owner's block: a code of 1–106 is grandfathered; above them, a code that one crate with a block names alone lies in that crate's block, a code of a crate's block is named by that crate, and every other code lies in the common block.
 
 The table is the registry. `cargo xtask fields --write` generates from it the Rust module `aldis_core::field`, one `pub const` per row, [`test-vectors/core/fields.json`](../test-vectors/core/fields.json) for the C++ and binding runners, and the `ALDIS_FIELD_*` constants of the C ABI (`crates/aldis-ffi/src/field.rs`, which the header publishes); none of them is edited by hand. `cargo xtask fields`, part of `cargo xtask ci` and of the verification run, fails when a file differs from the table, when a code or name is used twice, the rows are not in code order, a code is not the next free code of its block or lies outside its owner's block, or when "Used by" names something other than a codec crate or the owner of a block. A vector case that expects an error may give the code it names (`expect.field`, [07](07-test-vectors.md) §2).
 
 | Code | Name | Kind | Meaning | Used by | Defined by |
 |---|---|---|---|---|---|
 | 1 | `spacecraft_id` | field | Spacecraft Identifier | core, tm, tc, uslp, aos | 132.0 §4.1.2.2.3; 232.0 §4.1.2.5; 732.0 §4.1.2.2.3; 732.1 §4.1.2.2.3 |
-| 2 | `vc_id` | field | Virtual Channel Identifier | core, tm, tc, uslp, aos, cop1, link | 132.0 §4.1.2.3; 232.0 §4.1.2.6; 732.0 §4.1.2.3; 732.1 §4.1.2.4 |
+| 2 | `vc_id` | field | Virtual Channel Identifier | core, tm, tc, uslp, aos, cop1, link, sdls | 132.0 §4.1.2.3; 232.0 §4.1.2.6; 732.0 §4.1.2.3; 732.1 §4.1.2.4 |
 | 3 | `map_id` | field | Multiplexer Access Point Identifier | core, tc, uslp, link | 232.0 §4.1.3.2.2.3; 732.1 §4.1.2.5 |
 | 4 | `packet_version` | field | Packet Version Number | core, spp, epp, link | 133.0 §4.1.3.2; 133.1 §4.1.2.2 |
 | 5 | `apid` | field | Application Process Identifier | core, spp | 133.0 §4.1.3.3.4 |
 | 6 | `sequence_count` | field | Packet Sequence Count or Packet Name | core | 133.0 §4.1.3.4.3 |
 | 7 | `frame_data_field` | field | Transfer Frame Data Field, as the frame layout places it | core, tm, tc, uslp, aos | 132.0 §4.1.4; 232.0 §4.1.3; 732.0 §4.1.4; 732.1 §4.1.4; CMN-041 |
-| 8 | `security_header_len` | parameter | Length of the Security Header on a Virtual Channel or MAP | core, tm, tc, aos, uslp, link | 355.0 §4.1.1.1.4; API-071 |
-| 9 | `security_trailer_len` | parameter | Length of the Security Trailer on a Virtual Channel or MAP | core, tm, tc, aos, uslp, link | 355.0 §4.1.2; API-071 |
-| 10 | `secured_fields` | parameter | Octet ranges of the Security Header, the data field, and the Security Trailer | core | 355.0 §4.1; API-070 |
+| 8 | `security_header_len` | parameter | Length of the Security Header on a Virtual Channel or MAP | core, tm, tc, aos, uslp, link, sdls | 355.0 §4.1.1.1.4; API-071 |
+| 9 | `security_trailer_len` | parameter | Length of the Security Trailer on a Virtual Channel or MAP | core, tm, tc, aos, uslp, link, sdls | 355.0 §4.1.2; API-071 |
+| 10 | `secured_fields` | parameter | Octet ranges of the Security Header, the data field, and the Security Trailer | core, sdls | 355.0 §4.1; API-070 |
 | 11 | `width` | parameter | Width of a bit field, 1 to 64 bits | core | GEN-050 |
 | 12 | `bit_offset` | parameter | Bit offset of a bit field in its buffer | core | GEN-050 |
 | 13 | `buf_bits` | parameter | Length of the buffer that holds a bit field, in bits | core | GEN-050 |
@@ -395,3 +396,9 @@ The table is the registry. `cargo xtask fields --write` generates from it the Ru
 | 251 | `sync_protocol` | parameter | Frame protocol (TM, AOS, USLP) a SYNC configuration is for, which limits the frame length | sync | 131.0 §11.1, §11.3; SYNC-002 |
 | 252 | `chunk_len` | parameter | Length of an input chunk of the ASM search, in octets | sync | SYNC-014 |
 | 253 | `randomizer_sequence` | parameter | Which pseudo-random sequence the randomizer uses: 131071 bits or the legacy 255 bits | sync | 131.0 §10.4.1–§10.4.2; SYNC-020 |
+| 300 | `spi` | field | Security Parameter Index (1..=65534) | sdls | 355.0 §4.1.1.2, Table 6-1 |
+| 301 | `iv_len` | parameter | Transmitted Initialization Vector length in octets (0..=32) | sdls | 355.0 §4.1.1.3, Table 6-1 |
+| 302 | `sn_len` | parameter | Transmitted Sequence Number length in octets (0, or 2..=8) | sdls | 355.0 §4.1.1.4, Table 6-1 |
+| 303 | `pl_len` | parameter | Transmitted Pad Length field width in octets (0..=2) | sdls | 355.0 §4.1.1.5, Table 6-1 |
+| 304 | `anti_replay_window` | parameter | Anti-replay sequence number window width (> 0) | sdls | 355.0 §4.2.4.4, Table 6-1 |
+| 305 | `initial_sn` | parameter | Initial managed sequence number or IV counter of a Security Association | sdls | 355.0 §4.2.3.4, §4.2.4.4, Table 6-1 |
