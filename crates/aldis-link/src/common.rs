@@ -259,7 +259,6 @@ impl IdlePacketKind {
     }
 }
 
-#[cfg(any(feature = "tm", feature = "aos", feature = "uslp", feature = "tc"))]
 /// Checks that `out` has capacity for `needed` octets without initializing it (LNK-075).
 pub(crate) fn check_empty_area(
     out: &dyn aldis_core::OutputBuffer,
