@@ -11,8 +11,9 @@
 #   2. No line of those files is longer than 100 bytes.
 #   3. Every scripts/test-* runs and exits 0.
 #   4. actionlint and zizmor (offline, configured by .github/zizmor.yml) report nothing on
-#      .github/workflows/. actionlint runs shellcheck on the `run:` scripts too. Silence a finding
-#      in the workflow (`# shellcheck disable=...`, `# zizmor: ignore[...]`) with its reason.
+#      .github/workflows/ (and zizmor on .github/actions/). actionlint runs shellcheck on the
+#      `run:` scripts too. Silence a finding in the workflow (`# shellcheck disable=...`,
+#      `# zizmor: ignore[...]`) with its reason.
 # A shell file outside scripts/, .claude/hooks/, specs/fetch.sh and xtask/ fails the check: the
 # paths of those are the inputs of the check (SHELL_INPUTS in xtask/src/verify/checks.rs), and a
 # change elsewhere would not run it. Add the path to the inputs, or move the file.
@@ -79,7 +80,7 @@ done
 echo "workflows: actionlint, zizmor"
 # -pyflakes=: no Python check, which would differ with the Python tools of the machine.
 actionlint -pyflakes= || status=1
-zizmor --offline --config .github/zizmor.yml .github/workflows || status=1
+zizmor --offline --config .github/zizmor.yml .github/workflows .github/actions || status=1
 
 for t in scripts/test-*; do
     echo "== $t"

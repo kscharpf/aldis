@@ -2,7 +2,11 @@ version: 2
 updates:
   # Keeps SHA-pinned actions current (the version comment is updated too).
   - package-ecosystem: github-actions
-    directories: ["/", "/.github/actions/setup-rust", "/.github/actions/setup-cpp"]
+    directories:
+      - "/"
+      - "/.github/actions/setup-rust"
+      - "/.github/actions/setup-cpp"
+      - "/.github/actions/get-xtask"
     schedule:
       interval: weekly
     groups:
@@ -10,8 +14,8 @@ updates:
         patterns: ["*"]
 
   # Dev-dependencies only; Layers 0-2 have no runtime dependencies (GEN-001).
-  # The exerciser and fuzz targets are separate workspaces with their own lock files.
+  # The exerciser, fuzz, refapp, and crosscheck directories are separate workspaces.
   - package-ecosystem: cargo
-    directories: ["/", "/exerciser", "/fuzz"]
+    directories: ["/", "/exerciser", "/fuzz", "/refapp", "/crosscheck"]
     schedule:
       interval: weekly

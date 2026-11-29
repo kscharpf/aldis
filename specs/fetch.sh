@@ -65,7 +65,7 @@ while IFS=$'\t' read -r g doc file sum url title; do
     target="$dest/$file"
 
     if [ "$check_urls" -eq 1 ]; then
-        if curl -fsSIL --retry 3 -o /dev/null "$url"; then
+        if curl --proto '=https' -fsSIL --retry 3 -o /dev/null "$url"; then
             printf 'ok      %-24s %s\n' "$doc" "$url"; ok=$((ok + 1))
         else
             printf 'FAILED  %-24s URL no longer answers: %s\n' "$doc" "$url"; failed=$((failed + 1))
@@ -76,11 +76,17 @@ while IFS=$'\t' read -r g doc file sum url title; do
     if [ "$verify_only" -eq 0 ] &&
         { [ ! -f "$target" ] || [ "$(sha256 "$target")" != "$sum" ]; }; then
         printf 'fetch   %-24s %s\n' "$doc" "$file"
-        if ! curl -fsSL --retry 3 -o "$target.part" "$url"; then
+        if ! curl --proto '=https' -fsSL --retry 3 -o "$target.part" "$url"; then
             rm -f "$target.part"
             printf 'FAILED  %-24s download failed; get "%s" manually (see specs/README.md)\n' \
                 "$doc" "$title"
             failed=$((failed + 1)); continue
+        fi
+        if [ "$(sha256 "$target.part")" != "$sum" ]; then
+            rm -f "$target.part"
+            printf 'CHANGED %-24s %s: checksum differs from manifest' "$doc" "$file"
+            printf ' (CCSDS may have issued an editorial update)\n'
+            mismatched=$((mismatched + 1)); continue
         fi
         mv "$target.part" "$target"
     fi
