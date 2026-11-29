@@ -420,6 +420,16 @@ impl<'a> UslpFrame<'a> {
     ///   `Malformed` (`fhp_lvo_pointer`) for a pointer beyond the TFDZ (USLP-006).
     /// - On VCID 63, `InvalidField` naming the deviating OID header field in strict mode,
     ///   [`UslpAnomaly::OidHeaderMismatch`] in lenient (OI-44 item 1).
+    ///
+    /// # Security
+    /// Decoding a frame from an SDLS-protected link with an unconfigured channel or
+    /// [`SecurityLayout::NONE`] and then calling
+    /// [`SecuritySlices::into_plain`](aldis_core::SecuritySlices::into_plain) with
+    /// [`NoSecurity`](aldis_core::security::NoSecurity) bypasses SDLS authenticity and
+    /// confidentiality without cryptographic verification. Use `into_plain(NoSecurity)` only on
+    /// links without SDLS; on SDLS-protected channels, verify with
+    /// [`Plain::verify_with`](aldis_core::Plain::verify_with) and a cryptographic
+    /// [`SecurityHook`](aldis_core::security::SecurityHook).
     pub fn decode<
         L: ChannelLookup<UslpSpacecraftId, UslpVcId, Vc = VcConfig>
             + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
@@ -579,6 +589,16 @@ impl<'a> UslpFrame<'a> {
         match self {
             UslpFrame::Full(f) => f.tfdz(),
             UslpFrame::Truncated(t) => t.tfdz(),
+        }
+    }
+
+    /// The Transfer Frame Data Field (TFDF Header and TFDZ) covered by SDLS (355.0 §4.1;
+    /// 732.1 §4.1.4, Annex D1.2.3).
+    #[must_use]
+    pub(crate) fn data_field(&self) -> &'a [u8] {
+        match self {
+            UslpFrame::Full(f) => f.framed.data(),
+            UslpFrame::Truncated(t) => t.data_field(),
         }
     }
 

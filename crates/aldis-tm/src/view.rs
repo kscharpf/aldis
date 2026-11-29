@@ -46,6 +46,17 @@ impl<'a> TmFrame<'a> {
     /// frame is on a channel that uses SDLS, and never reports that (TM-010, HZ-TM-07, OI-54);
     /// use [`decode_with`](Self::decode_with) for such a channel.
     ///
+    /// # Security
+    /// Because this method decodes with [`NoSdls`] (empty Security Header and Trailer), passing a
+    /// frame from an SDLS-protected link to `decode` and then calling
+    /// [`SecuritySlices::into_plain`](aldis_core::SecuritySlices::into_plain) with
+    /// [`NoSecurity`](aldis_core::security::NoSecurity) will succeed without cryptographic
+    /// verification, exposing unauthenticated ciphertext and SDLS fields as plaintext and
+    /// bypassing SDLS authenticity and confidentiality. Use `decode` only on links without SDLS;
+    /// on SDLS-protected channels, use [`Plain::verify_with`](aldis_core::Plain::verify_with)
+    /// with a cryptographic [`SecurityHook`](aldis_core::security::SecurityHook) and
+    /// [`decode_with`](Self::decode_with).
+    ///
     /// # Errors
     /// As for [`decode_with`](Self::decode_with), except `UnknownChannel`.
     pub fn decode(bytes: &'a [u8], pc: &TmPhysicalChannelConfig) -> Result<Self> {

@@ -10,7 +10,7 @@ use aldis_tm::{
 
 use super::{
     ChannelScope, DeliveryService, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput,
-    header, lay_out, ocf_of, spec, vc_of,
+    header, lay_out_with_security, ocf_of, spec, vc_of,
 };
 use crate::protocol::Tm;
 
@@ -209,7 +209,7 @@ impl ReceiveProtocol for Tm {
         } else {
             0
         };
-        let framed = lay_out(
+        let framed = lay_out_with_security(
             frame,
             spec(
                 frame.len(),
@@ -218,6 +218,8 @@ impl ReceiveProtocol for Tm {
                 ocf_flag,
                 cx.cfg().fecf(),
             ),
+            plain.security_header().len(),
+            plain.security_trailer().len(),
         )?;
         let params = cx.params(vc);
         if let Some(p) = params {

@@ -9,8 +9,16 @@ use crate::view::UslpFrame;
 /// too. `SecuritySlices` has one implementation for `UslpFrame`, and only this crate can write it:
 /// another crate that implements it for `UslpFrame` is refused (E0117).
 impl SecuritySlices for UslpFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        UslpFrame::octets(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         UslpFrame::security_header(self)
+    }
+
+    fn data_field(&self) -> &[u8] {
+        UslpFrame::data_field(self)
     }
 
     fn security_trailer(&self) -> &[u8] {
@@ -53,8 +61,29 @@ mod tests {
             .unwrap()
             .into_plain(NoSecurity)
             .unwrap();
+        assert_eq!(
+            SecuritySlices::frame_octets(plain.as_frame()),
+            bytes.as_slice()
+        );
+        assert_eq!(SecuritySlices::data_field(plain.as_frame()).len(), 47);
         assert_eq!(plain.octets(), bytes.as_slice());
         assert_eq!(plain.into_frame().len(), bytes.len());
+
+        // Truncated frame without SDLS also exposes its TFDF via SecuritySlices::data_field.
+        let mut trunc = std::vec![0xC0, 0x15, 0x58, 0x85, 0xE5];
+        trunc.extend(1..=7);
+        let trunc_plain = UslpFrame::decode(&trunc, &crate::config::tests::variable())
+            .unwrap()
+            .into_plain(NoSecurity)
+            .unwrap();
+        assert_eq!(
+            SecuritySlices::frame_octets(trunc_plain.as_frame()),
+            trunc.as_slice()
+        );
+        assert_eq!(
+            SecuritySlices::data_field(trunc_plain.as_frame()),
+            &trunc[4..12]
+        );
     }
 
     #[test]

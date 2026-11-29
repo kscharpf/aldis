@@ -897,6 +897,27 @@ pub(crate) fn lay_out(frame: &[u8], spec: LayoutSpec) -> Result<FramedBytes<'_>>
     FramedBytes::new(frame, layout)
 }
 
+/// The frame laid out with its parts and SDLS security lengths (355.0 §4.1; CMN-040, API-070).
+///
+/// # Errors
+/// `InvalidConfig` if `security_header_len` or `security_trailer_len` exceeds [`SecurityLayout`]
+/// limits; `Malformed` (`frame_data_field`) if the other fields leave no data octet (CMN-041).
+#[cfg_attr(
+    not(any(feature = "tm", feature = "aos", feature = "uslp")),
+    expect(dead_code, reason = "TC reads no layout here (GEN-009 subsets)")
+)]
+pub(crate) fn lay_out_with_security(
+    frame: &[u8],
+    mut spec: LayoutSpec,
+    security_header_len: usize,
+    security_trailer_len: usize,
+) -> Result<FramedBytes<'_>> {
+    SecurityLayout::new(security_header_len, security_trailer_len).and_then(|security| {
+        spec.security = security;
+        lay_out(frame, spec)
+    })
+}
+
 /// The layout of a frame of `frame_len` octets with the given fields and no SDLS.
 #[cfg_attr(
     not(any(feature = "tm", feature = "aos", feature = "uslp")),
@@ -1159,6 +1180,12 @@ mod tests {
         let e = lay_out(&[0; 8], spec(8, 6, 2, true, true)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Malformed);
         assert!(lay_out(&[0; 8], spec(7, 6, 0, false, false)).is_err());
+        assert_eq!(
+            super::lay_out_with_security(&[0; 8], spec(8, 6, 0, false, false), 65, 0)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidConfig
+        );
     }
 
     #[test]

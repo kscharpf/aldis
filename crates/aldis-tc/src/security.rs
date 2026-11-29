@@ -9,8 +9,16 @@ use crate::view::TcFrame;
 /// too. `SecuritySlices` has one implementation for `TcFrame`, and only this crate can write it:
 /// another crate that implements it for `TcFrame` is refused (E0117).
 impl SecuritySlices for TcFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        TcFrame::octets(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         TcFrame::security_header(self)
+    }
+
+    fn data_field(&self) -> &[u8] {
+        TcFrame::data_field(self)
     }
 
     fn security_trailer(&self) -> &[u8] {
@@ -37,6 +45,8 @@ mod tests {
             .unwrap()
             .into_plain(NoSecurity)
             .unwrap();
+        assert_eq!(SecuritySlices::frame_octets(plain.as_frame()), &bytes);
+        assert_eq!(SecuritySlices::data_field(plain.as_frame()), &[0xAB]);
         assert_eq!(plain.octets(), &bytes);
         assert_eq!(plain.into_frame().len(), bytes.len());
     }
