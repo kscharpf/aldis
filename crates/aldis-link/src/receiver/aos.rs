@@ -7,8 +7,8 @@ use aldis_core::ids::VcId;
 use aldis_core::{FrameFormat, Result};
 
 use super::{
-    ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput, header, lay_out,
-    ocf_of, spec, vc_of,
+    ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput, header,
+    lay_out_with_security, ocf_of, spec, vc_of,
 };
 use crate::protocol::Aos;
 
@@ -165,7 +165,7 @@ impl ReceiveProtocol for Aos {
         // The OCF is a service of the VC (VC_OCF): a frame of a VC that is not configured has
         // none to extract (732.0 §4.3.7.4).
         let ocf_present = params.is_some_and(|p| p.ocf);
-        let framed = lay_out(
+        let framed = lay_out_with_security(
             frame,
             spec(
                 frame.len(),
@@ -174,6 +174,8 @@ impl ReceiveProtocol for Aos {
                 ocf_present,
                 cx.cfg().fecf(),
             ),
+            plain.security_header().len(),
+            plain.security_trailer().len(),
         )?;
         // A B_PDU is read before any state changes: a pointer beyond the zone refuses the frame.
         let served_bitstream = !oid && params.is_some_and(|p| p.content == AosContent::Bitstream);

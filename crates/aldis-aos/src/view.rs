@@ -89,6 +89,16 @@ impl<'a> AosFrame<'a> {
     /// octets with no OCF and no SDLS fields so that an engine can count it, and
     /// [`check`](aldis_core::Check::check) rejects it (RS-023, 732.0 §4.3.5.4, §4.3.6.3).
     ///
+    /// # Security
+    /// Decoding a frame from an SDLS-protected link with an unconfigured channel or
+    /// [`SecurityLayout::NONE`] and then calling
+    /// [`SecuritySlices::into_plain`](aldis_core::SecuritySlices::into_plain) with
+    /// [`NoSecurity`](aldis_core::security::NoSecurity) bypasses SDLS authenticity and
+    /// confidentiality without cryptographic verification. Use `into_plain(NoSecurity)` only on
+    /// links without SDLS; on SDLS-protected channels, verify with
+    /// [`Plain::verify_with`](aldis_core::Plain::verify_with) and a cryptographic
+    /// [`SecurityHook`](aldis_core::security::SecurityHook).
+    ///
     /// # Errors
     /// In this order:
     /// - `LengthMismatch` (`frame_len`) if `bytes` is not the configured frame length (API-012);

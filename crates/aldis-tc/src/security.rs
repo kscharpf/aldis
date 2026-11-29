@@ -9,6 +9,10 @@ use crate::view::TcFrame;
 /// too. `SecuritySlices` has one implementation for `TcFrame`, and only this crate can write it:
 /// another crate that implements it for `TcFrame` is refused (E0117).
 impl SecuritySlices for TcFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        TcFrame::octets(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         TcFrame::security_header(self)
     }

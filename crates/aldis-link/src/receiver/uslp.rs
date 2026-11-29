@@ -10,7 +10,7 @@ use aldis_uslp::{PhysicalChannelConfig as UslpPhysicalChannelConfig, TransferFra
 
 use super::{
     ChannelScope, DeliveryService, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput,
-    header, lay_out, ocf_of, spec,
+    header, lay_out_with_security, ocf_of, spec,
 };
 use crate::protocol::Uslp;
 
@@ -207,7 +207,7 @@ impl ReceiveProtocol for Uslp {
         let count_len = vcf.len().get();
         let count = vcf.value();
         let channel = *cx.cfg().channel();
-        let framed = lay_out(
+        let framed = lay_out_with_security(
             frame,
             spec(
                 frame.len(),
@@ -216,6 +216,8 @@ impl ReceiveProtocol for Uslp {
                 ocf_flag,
                 cx.cfg().fecf(),
             ),
+            plain.security_header().len(),
+            plain.security_trailer().len(),
         )?;
         let oid = vc.get() == OID_VC;
         let params = cx.params(vc);

@@ -300,6 +300,16 @@ impl<'a> TcFrame<'a> {
     /// - `ReservedValue` (`control_command`) for a Type-C data field that is neither Unlock
     ///   nor Set V(R) ([`decode_lenient`](Self::decode_lenient) reports
     ///   [`TcAnomaly::UnknownControlCommand`] instead; TC-005).
+    ///
+    /// # Security
+    /// Decoding a frame from an SDLS-protected link with an unconfigured channel or
+    /// [`SecurityLayout::NONE`] and then calling
+    /// [`SecuritySlices::into_plain`](aldis_core::SecuritySlices::into_plain) with
+    /// [`NoSecurity`](aldis_core::security::NoSecurity) bypasses SDLS authenticity and
+    /// confidentiality without cryptographic verification. Use `into_plain(NoSecurity)` only on
+    /// links without SDLS; on SDLS-protected channels, verify with
+    /// [`Plain::verify_with`](aldis_core::Plain::verify_with) and a cryptographic
+    /// [`SecurityHook`](aldis_core::security::SecurityHook).
     pub fn decode<
         L: ChannelLookup<TcSpacecraftId, TcVcId, Vc = VcConfig>
             + MapLookup<TcSpacecraftId, TcVcId, TcMapId, Map = MapConfig>

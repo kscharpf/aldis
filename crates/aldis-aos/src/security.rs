@@ -9,6 +9,10 @@ use crate::view::AosFrame;
 /// too. `SecuritySlices` has one implementation for `AosFrame`, and only this crate can write it:
 /// another crate that implements it for `AosFrame` is refused (E0117).
 impl SecuritySlices for AosFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        AosFrame::as_bytes(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         AosFrame::security_header(self)
     }

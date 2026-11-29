@@ -14,6 +14,10 @@ use crate::view::TmFrame;
 /// use aldis_tm::TmFrame;
 ///
 /// impl SecuritySlices for TmFrame<'_> {
+///     fn frame_octets(&self) -> &[u8] {
+///         &[]
+///     }
+///
 ///     fn security_header(&self) -> &[u8] {
 ///         &[]
 ///     }
@@ -24,6 +28,10 @@ use crate::view::TmFrame;
 /// }
 /// ```
 impl SecuritySlices for TmFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        TmFrame::as_bytes(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         TmFrame::security_header(self)
     }

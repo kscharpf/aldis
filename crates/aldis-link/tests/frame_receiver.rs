@@ -1484,3 +1484,301 @@ fn a_channel_reports_the_physical_channel_it_embeds() {
     );
     assert!(uslp_variable(LEN, none).is_variable());
 }
+
+// ---- SDLS-verified frames through FrameReceiver ----
+
+struct XorSdlsHook {
+    layout: aldis_core::security::SecurityLayout,
+    mask: u8,
+}
+
+impl aldis_core::security::SecurityHook for XorSdlsHook {
+    fn layout(&self) -> aldis_core::security::HookLayout {
+        aldis_core::security::HookLayout::Exact(self.layout)
+    }
+
+    fn protect(
+        &mut self,
+        _: &aldis_core::security::FrameCtx,
+        frame: &mut [u8],
+        fields: &aldis_core::security::SecuredFields,
+    ) -> aldis_core::Result<()> {
+        frame[fields.header()].fill(0xA5);
+        for b in &mut frame[fields.data()] {
+            *b ^= self.mask;
+        }
+        frame[fields.trailer()].fill(0x5A);
+        Ok(())
+    }
+
+    fn verify(
+        &mut self,
+        _: &aldis_core::security::FrameCtx,
+        frame: &mut [u8],
+        fields: &aldis_core::security::SecuredFields,
+    ) -> aldis_core::Result<core::ops::Range<usize>> {
+        if !frame[fields.header()].iter().all(|&b| b == 0xA5)
+            || !frame[fields.trailer()].iter().all(|&b| b == 0x5A)
+        {
+            return Err(aldis_core::Error::new(ErrorKind::Security));
+        }
+        for b in &mut frame[fields.data()] {
+            *b ^= self.mask;
+        }
+        Ok(fields.data())
+    }
+}
+
+#[test]
+fn sdls_verified_tm_frame_recovers_data_field() {
+    // req: LNK-050, API-070, API-074, RS-023
+    use aldis_core::Plain;
+    use aldis_core::ids::SpacecraftId;
+    use aldis_core::security::{FrameCtx, SecuredFields, SecurityLayout};
+    use aldis_tm::{
+        DataFieldStatus, McFrameCount, PacketOffset, PacketPointer, TmFrame, TmFrameFields,
+        TmMasterChannelConfig, TmPlan, VcFrameCount,
+    };
+
+    let scid = SpacecraftId::<10>::new(0x123).unwrap();
+    let vcid = VcId::<3>::new(1).unwrap();
+    let sec = SecurityLayout::new(4, 8).unwrap();
+    let pc = TmPhysicalChannelConfig::new(64, true).unwrap();
+    let vc_cfg = TmVirtualChannelConfig::new(vcid, DataFieldContent::Packets).with_security(sec);
+    let mc = TmMasterChannelConfig::new(pc, scid, None, false)
+        .with_vc(vc_cfg)
+        .unwrap();
+
+    let ctx = FrameCtx::Tm { scid, vcid };
+    let mut hook = XorSdlsHook {
+        layout: sec,
+        mask: 0x3C,
+    };
+    let payload = b"TM-SDLS-PAYLOAD!";
+
+    let mut buf = [0_u8; 64];
+    let fields = TmFrameFields::new(
+        vcid,
+        McFrameCount::new(1),
+        VcFrameCount::new(1),
+        DataFieldStatus::Packets(PacketPointer::StartsAt(PacketOffset::try_from(0).unwrap())),
+    );
+    let mut writer = TmPlan::begin(&mut buf, &mc, &fields).unwrap();
+    writer.data_mut()[..payload.len()].copy_from_slice(payload);
+    let len = writer.protect(&mut hook, &ctx).unwrap().finalize().len();
+    assert_eq!(len, 64);
+
+    // 6-octet primary header, 4-octet sec header, 44-octet data field, 8-octet sec trailer, 2-octet FECF.
+    let sec_fields = SecuredFields::adjacent(6, 4, 64 - 6 - 4 - 8 - 2, 8);
+    let plain = Plain::verify_with(&mut hook, &ctx, &mut buf[..len], &sec_fields, true, |b| {
+        TmFrame::decode_with(b, &pc, &mc)
+    })
+    .unwrap();
+
+    let cfg = FrameReceiverConfig::<Tm, 4>::new(
+        TmChannel::new(pc, DeliveryService::None, DeliveryService::None),
+        &[VcEntry::new(vcid, TmVc::new(vc_cfg, true))],
+    )
+    .unwrap();
+    let mut rx = FrameReceiver::new(cfg);
+    let mut out = vec![0_u8; 128];
+    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let delivered = actions
+        .iter()
+        .find_map(|a| {
+            if let ReceiverOutput::DataField { vc, data, .. } = a
+                && *vc == vcid
+            {
+                Some(data.slice(&out).unwrap())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(delivered.len(), 44);
+    assert_eq!(&delivered[..payload.len()], payload);
+}
+
+#[test]
+fn sdls_verified_aos_frame_recovers_data_field() {
+    // req: LNK-050, API-070, API-074, RS-023
+    use aldis_aos::{
+        AosFrame, AosFrameFields, AosPlan, AosVirtualChannelConfig,
+        DataFieldContent as AosDataContent, PacketOffset as AosPacketOffset,
+        PacketPointer as AosPacketPointer, PduHeader, VcFrameCount as AosVcFrameCount,
+        VcTable as AosVcTable,
+    };
+    use aldis_core::Plain;
+    use aldis_core::ids::SpacecraftId;
+    use aldis_core::security::{FrameCtx, SecuredFields, SecurityLayout};
+
+    let scid = SpacecraftId::<10>::new(0x155).unwrap();
+    let vcid = VcId::<6>::new(3).unwrap();
+    let sec = SecurityLayout::new(4, 8).unwrap();
+    let pc = AosPhysicalChannelConfig::new(64, true, 2, true, AosEdition::Issue5).unwrap();
+    let vc_cfg = AosVirtualChannelConfig::new(scid, vcid, AosDataContent::Mpdu)
+        .unwrap()
+        .with_security(sec);
+    let table = AosVcTable::<2>::new(pc, &[vc_cfg]).unwrap();
+
+    let ctx = FrameCtx::Aos { scid, vcid };
+    let mut hook = XorSdlsHook {
+        layout: sec,
+        mask: 0x5A,
+    };
+    let payload = b"AOS-SDLS-PAYLOAD";
+
+    let mut buf = [0_u8; 64];
+    let fields = AosFrameFields::new(
+        scid,
+        vcid,
+        AosVcFrameCount::try_from(1).unwrap(),
+        PduHeader::Mpdu(AosPacketPointer::StartsAt(
+            AosPacketOffset::try_from(0).unwrap(),
+        )),
+    );
+    let mut writer = AosPlan::begin(&mut buf, &pc, &table, &fields).unwrap();
+    writer.secondary_mut().copy_from_slice(&[0xB1, 0xB2]);
+    writer.data_mut()[..payload.len()].copy_from_slice(payload);
+    let len = writer.protect(&mut hook, &ctx).unwrap().finalize().len();
+    assert_eq!(len, 64);
+
+    // 8-octet primary+FHEC, 2-octet insert zone, 4-octet sec header, 40-octet data (2-octet M_PDU hdr + 38-octet zone), 8-octet sec trailer, 2-octet FECF.
+    let sec_fields = SecuredFields::adjacent(10, 4, 64 - 10 - 4 - 8 - 2, 8);
+    let plain = Plain::verify_with(&mut hook, &ctx, &mut buf[..len], &sec_fields, true, |b| {
+        AosFrame::decode(b, &pc, &table)
+    })
+    .unwrap();
+
+    let cfg = FrameReceiverConfig::<Aos, 4>::new(
+        AosChannel::new(pc),
+        &[VcEntry::new(vcid, AosVc::new(AosContent::Packets, false))],
+    )
+    .unwrap();
+    let mut rx = FrameReceiver::new(cfg);
+    let mut out = vec![0_u8; 128];
+    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let insert = actions
+        .iter()
+        .find_map(|a| {
+            if let ReceiverOutput::InsertSdu { sdu, .. } = a {
+                Some(sdu.slice(&out).unwrap())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(insert, &[0xB1, 0xB2]);
+    let delivered = actions
+        .iter()
+        .find_map(|a| {
+            if let ReceiverOutput::DataField { vc, data, .. } = a
+                && *vc == vcid
+            {
+                Some(data.slice(&out).unwrap())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(delivered.len(), 40);
+    // First 2 octets are the M_PDU header (FHP = 0); payload follows immediately.
+    assert_eq!(&delivered[2..2 + payload.len()], payload);
+}
+
+#[test]
+fn sdls_verified_uslp_frame_recovers_data_field() {
+    // req: LNK-050, API-070, API-074, RS-023
+    use aldis_core::Plain;
+    use aldis_core::security::{FrameCtx, SecuredFields, SecurityLayout};
+    use aldis_uslp::{
+        FrameContent as UslpFrameContent, FrameFields as UslpFrameFields, FrameKind, MapConfig,
+        SecurityScope, SourceOrDestination, TfdfHeader, TfdzRule, Upid, UslpFrame, UslpMapId,
+        UslpPlan, UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcTable,
+    };
+
+    let scid = UslpSpacecraftId::new(0x1234).unwrap();
+    let vcid = UslpVcId::new(2).unwrap();
+    let map_id = UslpMapId::new(5).unwrap();
+    let sec = SecurityLayout::new(6, 12).unwrap();
+    let pc = UslpPhysicalChannelConfig::new(TransferFrameType::Variable, 128, 0, true).unwrap();
+    let mut vc_params = VcParams::new(TransferFrameType::Variable);
+    vc_params.security = SecurityScope::PerMap;
+    let table = VcTable::<2, 1>::new(
+        pc,
+        &[VcConfig::new(scid, vcid, vc_params).unwrap()],
+        &[MapConfig::new(scid, vcid, map_id, sec)],
+    )
+    .unwrap();
+
+    let ctx = FrameCtx::Uslp {
+        scid,
+        vcid,
+        map_id: Some(map_id),
+    };
+    let mut hook = XorSdlsHook {
+        layout: sec,
+        mask: 0x69,
+    };
+    let payload = b"USLP-SDLS-PAYLOAD";
+
+    let mut buf = [0_u8; 128];
+    let fields = UslpFrameFields {
+        spacecraft_id: scid,
+        source_or_destination: SourceOrDestination::Destination,
+        vc_id: vcid,
+        map_id,
+        kind: FrameKind::Expedited,
+        vcf_count: 0,
+    };
+    let content = UslpFrameContent {
+        tfdf: TfdfHeader {
+            rule: TfdzRule::OctetStream,
+            upid: Upid::OctetStream,
+        },
+        insert_zone: &[],
+        ocf: None,
+    };
+    let mut writer = UslpPlan::begin(&mut buf, &table, fields, content, payload.len()).unwrap();
+    writer.data_mut()[..payload.len()].copy_from_slice(payload);
+    let len = writer
+        .protect(payload.len(), &mut hook, &ctx)
+        .unwrap()
+        .finalize()
+        .len();
+
+    // 7-octet primary header (vcf_count_len = 0), 6-octet sec header, TFDF (1-octet hdr + payload), 12-octet sec trailer, 2-octet FECF.
+    let tfdf_len = len - 7 - 6 - 12 - 2;
+    let sec_fields = SecuredFields::adjacent(7, 6, tfdf_len, 12);
+    let plain = Plain::verify_with(&mut hook, &ctx, &mut buf[..len], &sec_fields, true, |b| {
+        UslpFrame::decode(b, &table)
+    })
+    .unwrap();
+
+    let cfg = FrameReceiverConfig::<Uslp, 4>::new(
+        UslpChannel::new(pc, DeliveryService::None).unwrap(),
+        &[VcEntry::new(
+            vcid,
+            UslpVc::new(MapSet::new(&[map_id]), false, true),
+        )],
+    )
+    .unwrap();
+    let mut rx = FrameReceiver::new(cfg);
+    let mut out = vec![0_u8; 128];
+    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let delivered = actions
+        .iter()
+        .find_map(|a| {
+            if let ReceiverOutput::DataField { vc, data, .. } = a
+                && *vc == vcid
+            {
+                Some(data.slice(&out).unwrap())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(delivered.len(), tfdf_len);
+    // First octet is the 1-octet TFDF header (OctetStream); payload follows immediately.
+    assert_eq!(&delivered[1..], payload);
+}

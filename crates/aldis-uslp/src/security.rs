@@ -9,6 +9,10 @@ use crate::view::UslpFrame;
 /// too. `SecuritySlices` has one implementation for `UslpFrame`, and only this crate can write it:
 /// another crate that implements it for `UslpFrame` is refused (E0117).
 impl SecuritySlices for UslpFrame<'_> {
+    fn frame_octets(&self) -> &[u8] {
+        UslpFrame::octets(self)
+    }
+
     fn security_header(&self) -> &[u8] {
         UslpFrame::security_header(self)
     }
