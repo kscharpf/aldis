@@ -501,7 +501,7 @@ impl handle::TimedStep for aldis_packet_generator_t {
         area: &mut [u8],
         actions: Out<'_, aldis_packet_generator_actions_t>,
     ) -> Result<()> {
-        actions.write(state.step(input, data, now, area)?);
+        actions.set(state.step(input, data, now, area)?);
         Ok(())
     }
 }
@@ -571,10 +571,11 @@ pub unsafe extern "C" fn aldis_packet_generator_next_deadline(
         abi::call(err, || {
             let h = pg_engine(h)?;
             let armed = abi::out_disjoint(armed, &[h.range()])?;
-            let deadline_us = abi::out_disjoint(deadline_us, &[h.range()])?;
+            let deadline_us =
+                abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])?;
             let deadline = h.read(PacketGeneratorState::next_deadline);
-            armed.write(u8::from(deadline.is_some()));
-            deadline_us.write(deadline.map_or(0, Instant::as_micros));
+            armed.set(u8::from(deadline.is_some()));
+            deadline_us.set(deadline.map_or(0, Instant::as_micros));
             Ok(())
         })
     }
@@ -604,7 +605,7 @@ pub unsafe extern "C" fn aldis_packet_generator_status(
             let h = pg_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(PacketGeneratorState::status);
-            status.write(aldis_packet_generator_status_t {
+            status.set(aldis_packet_generator_status_t {
                 packets_in: s.packets_in.get(),
                 fields_out: s.fields_out.get(),
                 idle_packets: s.idle_packets.get(),

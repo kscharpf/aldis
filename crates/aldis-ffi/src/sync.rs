@@ -286,8 +286,9 @@ pub unsafe extern "C" fn aldis_sync_attach(
             let config = config(&abi::read(cfg)?)?;
             let input = abi::bytes(frame, frame_len)?;
             let area = abi::bytes_mut(out, cap, &[(frame, frame_len)])?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(attach_asm(&config, input, area)?);
+            let out_len =
+                abi::out_disjoint(out_len, &[(frame, frame_len), (out.cast_const(), cap)])?;
+            out_len.set(attach_asm(&config, input, area)?);
             Ok(())
         })
     }
@@ -437,7 +438,7 @@ impl handle::Step for aldis_sync_search_t {
         }
         // `list` holds at most `ALDIS_SYNC_SEARCH_MAX_ACTIONS` actions, the length of `items`.
         result.count = list.len();
-        actions.write(result);
+        actions.set(result);
         Ok(())
     }
 }
@@ -502,7 +503,7 @@ pub unsafe extern "C" fn aldis_sync_search_status(
             let h = engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(Engine::status);
-            status.write(aldis_sync_search_status_t {
+            status.set(aldis_sync_search_status_t {
                 units_returned: s.units_returned(),
                 skipped_bits_total: s.skipped_bits_total(),
                 state: match s.state() {

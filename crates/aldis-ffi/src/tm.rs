@@ -675,9 +675,9 @@ pub unsafe extern "C" fn aldis_tm_peek_length(
     unsafe {
         abi::call(err, || {
             let pc = physical(&abi::read(cfg)?)?;
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(TmFrame::peek_length(prefix, &pc)?);
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+            out_len.set(TmFrame::peek_length(prefix_bytes, &pc)?);
             Ok(())
         })
     }
@@ -710,9 +710,9 @@ pub unsafe extern "C" fn aldis_tm_header_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let prefix = abi::bytes(prefix, prefix_len)?;
-            let out = abi::out(out)?;
-            out.write(header(&TmPrimaryHeader::decode(prefix)?));
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out = abi::out_disjoint(out, &[(prefix, prefix_len)])?;
+            out.set(header(&TmPrimaryHeader::decode(prefix_bytes)?));
             Ok(())
         })
     }
@@ -756,14 +756,14 @@ pub unsafe extern "C" fn aldis_tm_decode(
     unsafe {
         abi::call(err, || {
             let pc = physical(&abi::read(cfg)?)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode(bytes, &pc),
-                || TmFrame::decode_lenient(bytes, &pc),
+                || TmFrame::decode(bytes_slice, &pc),
+                || TmFrame::decode_lenient(bytes_slice, &pc),
             )?;
-            out.write(view(frame, anomalies)?);
+            out.set(view(frame, anomalies)?);
             Ok(())
         })
     }
@@ -805,14 +805,14 @@ pub unsafe extern "C" fn aldis_tm_decode_with(
     unsafe {
         abi::call(err, || {
             let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_with(bytes, mc.pc(), &mc),
-                || TmFrame::decode_with_lenient(bytes, mc.pc(), &mc),
+                || TmFrame::decode_with(bytes_slice, mc.pc(), &mc),
+                || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), &mc),
             )?;
-            out.write(view(frame, anomalies)?);
+            out.set(view(frame, anomalies)?);
             Ok(())
         })
     }
@@ -844,14 +844,14 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked(
     unsafe {
         abi::call(err, || {
             let pc = physical(&abi::read(cfg)?)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_unchecked(bytes, &pc, &NoSdls),
-                || TmFrame::decode_unchecked_lenient(bytes, &pc, &NoSdls),
+                || TmFrame::decode_unchecked(bytes_slice, &pc, &NoSdls),
+                || TmFrame::decode_unchecked_lenient(bytes_slice, &pc, &NoSdls),
             )?;
-            out.write(view(frame, anomalies)?);
+            out.set(view(frame, anomalies)?);
             Ok(())
         })
     }
@@ -884,14 +884,14 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked_with(
     unsafe {
         abi::call(err, || {
             let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_unchecked(bytes, mc.pc(), &mc),
-                || TmFrame::decode_unchecked_lenient(bytes, mc.pc(), &mc),
+                || TmFrame::decode_unchecked(bytes_slice, mc.pc(), &mc),
+                || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), &mc),
             )?;
-            out.write(view(frame, anomalies)?);
+            out.set(view(frame, anomalies)?);
             Ok(())
         })
     }
@@ -933,19 +933,19 @@ pub unsafe extern "C" fn aldis_tm_validate(
     unsafe {
         abi::call(err, || {
             let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes = abi::bytes(bytes, len)?;
-            let anomalies = abi::out(anomalies)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let anomalies = abi::out_disjoint(anomalies, &[(bytes, len)])?;
             let (_, found) = abi::mode(mode)?.dispatch(
                 || {
-                    TmFrame::decode_with(bytes, mc.pc(), &mc)
+                    TmFrame::decode_with(bytes_slice, mc.pc(), &mc)
                         .and_then(|f| f.check(&mc).map_err(Error::from))
                 },
                 || {
-                    TmFrame::decode_with_lenient(bytes, mc.pc(), &mc)
+                    TmFrame::decode_with_lenient(bytes_slice, mc.pc(), &mc)
                         .and_then(|l| l.try_map(|f| f.check(&mc).map_err(Error::from)))
                 },
             )?;
-            anomalies.write(found.bits());
+            anomalies.set(found.bits());
             Ok(())
         })
     }
@@ -1005,9 +1005,11 @@ pub unsafe extern "C" fn aldis_tm_encode(
                 security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
                 ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
             };
-            let out = abi::bytes_mut(out, cap, &c.buffers())?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(encode(&mc, fields.checked(&mc)?, &content, out)?);
+            let [fsh, sh, data, st, oc] = c.buffers();
+            let out_buf = abi::bytes_mut(out, cap, &[fsh, sh, data, st, oc])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[fsh, sh, data, st, oc, (out.cast_const(), cap)])?;
+            out_len.set(encode(&mc, fields.checked(&mc)?, &content, out_buf)?);
             Ok(())
         })
     }
@@ -1074,19 +1076,22 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
             empty(c.security_trailer_len)?;
             let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
             let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-            let h = generator(oid)?;
+            let mut h = generator(oid)?;
             let [fsh, _, _, _, oc] = c.buffers();
-            let out = abi::bytes_mut(out, cap, &[fsh, oc, h.range()])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[fsh, oc, h.range()])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[fsh, oc, h.range(), (out.cast_const(), cap)])?;
             let mut state = h.load();
             let n = match &mut state {
-                GeneratorState::Fibonacci(g) => encode_oid(&mc, &fields, fsh_data, ocf, g, out)?,
+                GeneratorState::Fibonacci(g) => {
+                    encode_oid(&mc, &fields, fsh_data, ocf, g, out_buf)?
+                }
                 GeneratorState::Galois(g) => {
-                    encode_oid_galois(&mc, &fields, fsh_data, ocf, g, out)?
+                    encode_oid_galois(&mc, &fields, fsh_data, ocf, g, out_buf)?
                 }
             };
             h.store(state);
-            out_len.write(n);
+            out_len.set(n);
             Ok(())
         })
     }

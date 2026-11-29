@@ -409,7 +409,7 @@ impl handle::Step for aldis_cltu_packer_t {
         }
         // `list` holds at most `CLTU_PACKER_MAX_ACTIONS` actions, the length of `items`.
         result.count = list.len();
-        actions.write(result);
+        actions.set(result);
         Ok(())
     }
 }
@@ -475,7 +475,7 @@ pub unsafe extern "C" fn aldis_cltu_packer_status(
             let h = cp_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(CltuPackerState::status);
-            status.write(aldis_cltu_packer_status_t {
+            status.set(aldis_cltu_packer_status_t {
                 frames_in: s.frames_in.get(),
                 units_out: s.units_out.get(),
                 refused: s.refused.get(),

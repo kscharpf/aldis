@@ -825,7 +825,7 @@ fn write_octets(octets: &[u8], out: &mut [u8], out_len: Out<'_, usize>) -> Resul
         .get_mut(..octets.len())
         .ok_or(Error::buffer_too_small(octets.len()))?;
     dst.copy_from_slice(octets);
-    out_len.write(octets.len());
+    out_len.set(octets.len());
     Ok(())
 }
 
@@ -856,14 +856,14 @@ pub unsafe extern "C" fn aldis_time_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (d, anomalies) = mode.dispatch(
-                || decode_with_pfield(bytes),
-                || decode_with_pfield_lenient(bytes),
+                || decode_with_pfield(bytes_slice),
+                || decode_with_pfield_lenient(bytes_slice),
             )?;
-            out.write(decoded(&d, anomalies));
+            out.set(decoded(&d, anomalies));
             Ok(())
         })
     }
@@ -893,15 +893,15 @@ pub unsafe extern "C" fn aldis_time_decode_implicit(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let bytes = abi::bytes(bytes, len)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
             let format = time_format(&abi::read(format)?)?;
             let mode = abi::mode(mode)?;
-            let out = abi::out(out)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
             let (d, anomalies) = mode.dispatch(
-                || decode_implicit(bytes, &format),
-                || decode_implicit_lenient(bytes, &format),
+                || decode_implicit(bytes_slice, &format),
+                || decode_implicit_lenient(bytes_slice, &format),
             )?;
-            out.write(decoded(&d, anomalies));
+            out.set(decoded(&d, anomalies));
             Ok(())
         })
     }
@@ -938,10 +938,10 @@ pub unsafe extern "C" fn aldis_time_encode(
         abi::call(err, || {
             let format = time_format(&abi::read(format)?)?;
             let value = abi::read(value)?;
-            let out = abi::bytes_mut(out, cap, &[])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let code = code_in(format, &value)?;
-            out_len.write(code.encode(include_pfield, out)?);
+            out_len.set(code.encode(include_pfield, out_buf)?);
             Ok(())
         })
     }
@@ -970,11 +970,11 @@ pub unsafe extern "C" fn aldis_time_pfield_parse(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let bytes = abi::bytes(bytes, len)?;
-            let out = abi::out(out)?;
-            let p = PField::parse(bytes)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let p = PField::parse(bytes_slice)?;
             let (octets, len) = pfield_octets(&p);
-            out.write(aldis_time_pfield_t {
+            out.set(aldis_time_pfield_t {
                 octets,
                 len,
                 time_code_id: p.id().bits(),
@@ -1009,12 +1009,12 @@ pub unsafe extern "C" fn aldis_time_format_pfield(
     unsafe {
         abi::call(err, || {
             let format = time_format(&abi::read(format)?)?;
-            let out = abi::bytes_mut(out, cap, &[])?;
-            let out_len = abi::out(out_len)?;
+            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let (octets, n) = pfield_octets(&format.pfield());
             write_octets(
                 octets.get(..usize::from(n)).unwrap_or_default(),
-                out,
+                out_buf,
                 out_len,
             )
         })
@@ -1043,7 +1043,7 @@ pub unsafe extern "C" fn aldis_time_format_t_len(
     unsafe {
         abi::call(err, || {
             let format = time_format(&abi::read(format)?)?;
-            abi::out(t_len)?.write(format.t_len());
+            abi::out(t_len)?.set(format.t_len());
             Ok(())
         })
     }
@@ -1077,10 +1077,10 @@ pub unsafe extern "C" fn aldis_time_cuc_to_ns(
         abi::call(err, || {
             let value = abi::read(value)?;
             let seconds = abi::out(seconds)?;
-            let nanoseconds = abi::out(nanoseconds)?;
+            let nanoseconds = abi::out_disjoint(nanoseconds, &[abi::ptr_range(seconds.as_ptr())])?;
             let (s, ns) = CucValue::new(value.coarse, fine_in(&value)?).to_seconds_nanos();
-            seconds.write(s);
-            nanoseconds.write(ns);
+            seconds.set(s);
+            nanoseconds.set(ns);
             Ok(())
         })
     }
@@ -1120,7 +1120,7 @@ pub unsafe extern "C" fn aldis_time_cuc_from_ns(
             };
             let out = abi::out(out)?;
             let cuc = Cuc::from_seconds_nanos(format, seconds, nanoseconds)?;
-            out.write(value_out(&TimeCode::Cuc(cuc)));
+            out.set(value_out(&TimeCode::Cuc(cuc)));
             Ok(())
         })
     }
@@ -1153,10 +1153,10 @@ pub unsafe extern "C" fn aldis_time_ascii_parse(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let text = abi::bytes(text, len)?;
+            let text_bytes = abi::bytes(text, len)?;
             let options = self::options(abi::read(options)?)?;
-            let out = abi::out(out)?;
-            out.write(ascii_out(&AsciiTime::parse(text, &options)?));
+            let out = abi::out_disjoint(out, &[(text, len)])?;
+            out.set(ascii_out(&AsciiTime::parse(text_bytes, &options)?));
             Ok(())
         })
     }
@@ -1188,9 +1188,9 @@ pub unsafe extern "C" fn aldis_time_ascii_format(
     unsafe {
         abi::call(err, || {
             let time = ascii_in(&abi::read(time)?)?;
-            let out = abi::bytes_mut(out, cap, &[])?;
-            let out_len = abi::out(out_len)?;
-            out_len.write(time.encode(out)?);
+            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
+            out_len.set(time.encode(out_buf)?);
             Ok(())
         })
     }
@@ -1219,7 +1219,7 @@ pub unsafe extern "C" fn aldis_time_ascii_encoded_len(
     unsafe {
         abi::call(err, || {
             let time = ascii_in(&abi::read(time)?)?;
-            abi::out(out_len)?.write(time.encoded_len());
+            abi::out(out_len)?.set(time.encoded_len());
             Ok(())
         })
     }
@@ -1251,10 +1251,10 @@ pub unsafe extern "C" fn aldis_time_ascii_subset_parse(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let text = abi::bytes(text, len)?;
+            let text_bytes = abi::bytes(text, len)?;
             let options = self::options(abi::read(options)?)?;
-            let out = abi::out(out)?;
-            out.write(subset_out(&AsciiSubset::parse(text, &options)?));
+            let out = abi::out_disjoint(out, &[(text, len)])?;
+            out.set(subset_out(&AsciiSubset::parse(text_bytes, &options)?));
             Ok(())
         })
     }
@@ -1289,7 +1289,7 @@ pub unsafe extern "C" fn aldis_time_convert(
             let from = abi::read(from)?;
             let cfg = abi::read(cfg)?;
             let out = abi::out(out)?;
-            out.write(convert(&from, &cfg)?);
+            out.set(convert(&from, &cfg)?);
             Ok(())
         })
     }

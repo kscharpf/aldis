@@ -948,10 +948,11 @@ pub unsafe extern "C" fn aldis_fop1_next_deadline(
             let h = engine(h)?;
             let range = h.range();
             let armed = abi::out_disjoint(armed, &[range])?;
-            let deadline_us = abi::out_disjoint(deadline_us, &[range])?;
+            let deadline_us =
+                abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())])?;
             let deadline = h.read(Engine::next_deadline);
-            armed.write(u8::from(deadline.is_some()));
-            deadline_us.write(deadline.map_or(0, Instant::as_micros));
+            armed.set(u8::from(deadline.is_some()));
+            deadline_us.set(deadline.map_or(0, Instant::as_micros));
             Ok(())
         })
     }
@@ -998,7 +999,7 @@ pub unsafe extern "C" fn aldis_fop1_status(
                 sent_queue_len: engine.sent_queue_len(),
                 t1_initial_us: engine.t1_initial().as_micros(),
             });
-            status.write(snapshot);
+            status.set(snapshot);
             Ok(())
         })
     }

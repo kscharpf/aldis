@@ -37,8 +37,8 @@ pub unsafe extern "C" fn aldis_crc16(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let data = abi::bytes(data, len)?;
-            abi::out(crc)?.write(crc16(data).get());
+            let bytes = abi::bytes(data, len)?;
+            abi::out_disjoint(crc, &[(data, len)])?.set(crc16(bytes).get());
             Ok(())
         })
     }

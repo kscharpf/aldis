@@ -94,7 +94,7 @@ pub unsafe extern "C" fn aldis_ocf_classify(
     unsafe {
         abi::call(err, || {
             let octets = octets(ocf, ocf_len)?;
-            abi::out(report)?.write(self::report(Ocf::decode(octets)));
+            abi::out_disjoint(report, &[(ocf, ocf_len)])?.set(self::report(Ocf::decode(octets)));
             Ok(())
         })
     }

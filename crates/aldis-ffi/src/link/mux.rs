@@ -1245,7 +1245,7 @@ impl handle::Step for aldis_channel_mux_t {
         area: &mut [u8],
         actions: Out<'_, aldis_channel_mux_actions_t>,
     ) -> Result<()> {
-        actions.write(state.step(input, data, area)?);
+        actions.set(state.step(input, data, area)?);
         Ok(())
     }
 }
@@ -1315,7 +1315,7 @@ pub unsafe extern "C" fn aldis_channel_mux_status(
             let h = mx_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(ChannelMuxState::status);
-            status.write(aldis_channel_mux_status_t {
+            status.set(aldis_channel_mux_status_t {
                 frames_out: s.frames_out.get(),
                 oid_frames: s.oid_frames.get(),
                 offers: s.offers.get(),

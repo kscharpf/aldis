@@ -332,7 +332,7 @@ impl handle::Step for aldis_bitstream_generator_t {
         // `list` holds at most `BITSTREAM_GENERATOR_MAX_ACTIONS` actions, the length of
         // `items`.
         result.count = list.len();
-        actions.write(result);
+        actions.set(result);
         Ok(())
     }
 }
@@ -392,7 +392,7 @@ pub unsafe extern "C" fn aldis_bitstream_generator_status(
         abi::call(err, || {
             let h = bg_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
-            status.write(h.read(bg_status));
+            status.set(h.read(bg_status));
             Ok(())
         })
     }
