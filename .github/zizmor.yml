@@ -1,4 +1,5 @@
-# Configuration of zizmor, which `scripts/check-shell` runs on .github/workflows/ (VER-071).
+# Configuration of zizmor, which `scripts/check-shell` runs on .github/workflows/ and
+# .github/actions/ (VER-071).
 rules:
   # Every job reaches its composite actions as `./.github/actions/<name>` (a documented, widely
   # used form that the local checkout resolves). The rule asks for GitHub's `$/` self-repository
