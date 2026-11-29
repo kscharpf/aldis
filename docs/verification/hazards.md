@@ -230,6 +230,23 @@ Each codec file has:
 | Proposals | — |
 | Claims | `ac:AC-5.1`; `ac:AC-5.2` |
 
+### HZ-X-09 Unfiltered APIDs exhaust SequenceTracker capacity
+
+| | |
+|---|---|
+| Category | `valid-rejected` |
+| Status | `residual` |
+| Severity | S3 |
+| Failure mode | `SequenceTracker` refuses to track a legitimate APID with `CapacityExceeded` once its fixed table of `N` entries is full, or loses sequence continuity for a legitimate APID if the caller evicts entries via `forget` to admit unverified APIDs |
+| Cause | Feeding Space Packets with untrusted, spoofed, or channel-corrupted APIDs into `SequenceTracker` without upstream APID allowlisting; the tracker has fixed compile-time capacity `N` and performs no automatic (e.g. LRU) eviction (GEN-011, `oi:OI-30`) |
+| Mission effect | Sequence continuity checks (`InSequence`, `Gap`, `Repeat`, `Backwards`) are denied for legitimate APIDs (availability), or reset to `First` if the caller blindly evicts tracked APIDs on overflow, masking packet loss or replay |
+| Requirements | SPP-011, GEN-011 |
+| Evidence | `test:crates/aldis-spp/src/sequence.rs::tracker_paths`; `oi:OI-30`; `file:crates/aldis-spp/src/sequence.rs` |
+| Residual risk | By design (`oi:OI-30`, GEN-011), `SequenceTracker` keeps no mission APID table and performs no automatic eviction: when `N` slots are occupied, every new APID fails with `CapacityExceeded` and leaves existing entries unchanged. Feeding unfiltered packets from an untrusted or noisy channel lets up to `N` unsolicited or spoofed APIDs fill the table and deny tracking to untracked legitimate APIDs; conversely, calling `forget` on `CapacityExceeded` without filtering lets spoofed APIDs evict legitimate tracking state and reset continuity to `First`. The integrator must filter packets against an APID allowlist (and size `N` to at least the count of allowlisted APIDs) before calling `track` |
+| Assumptions | — |
+| Proposals | — |
+| Claims | `ac:AC-1.7`; `ac:AC-4.1` |
+
 ## Proposals
 
 | ID | Kind | Proposal | Status |

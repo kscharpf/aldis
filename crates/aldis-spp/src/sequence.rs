@@ -55,6 +55,18 @@ struct Entry {
 
 /// Classifies received Packet Sequence Counts per APID for up to `N` APIDs (133.0 §4.3.2.2,
 /// SPP-011, GEN-011).
+///
+/// **Fixed capacity and APID allowlisting (OI-30, GEN-011).** The tracker stores at most `N`
+/// entries and performs **no** automatic (e.g. LRU) eviction: once `N` distinct APIDs are tracked,
+/// [`track`](Self::track) returns `CapacityExceeded` for any new APID and leaves existing entries
+/// unchanged until the caller frees a slot with [`forget`](Self::forget).
+///
+/// If packets from an untrusted or unfiltered channel are fed into [`track`](Self::track) without
+/// upstream APID allowlisting, up to `N` spoofed or unsolicited APIDs can exhaust the table and
+/// deny sequence tracking to legitimate APIDs. Conversely, reacting to `CapacityExceeded` by
+/// calling [`forget`](Self::forget) on an existing entry without filtering allows spoofed APIDs to
+/// evict legitimate tracking state and reset continuity to [`Tracked::First`]. Callers should
+/// filter against an allowlist of expected mission APIDs before calling [`track`](Self::track).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SequenceTracker<const N: usize> {
     entries: FixedVec<Entry, N>,

@@ -832,3 +832,95 @@ fn a_tc_reassembler_has_no_gap_to_see() {
     );
     assert_eq!(e.status().gap_discards.get(), 0);
 }
+
+#[test]
+fn a_gap_with_a_last_segment_abandons_pre_gap_partial_packets_across_maps() {
+    // req: LNK-070, LNK-071, LNK-051, API-058
+    // When `gap = true` arrives with `Unit::Last` on a Packets MAP that holds a pre-gap partial
+    // packet, `check` must not validate the post-gap tail against the pre-gap buffer that
+    // `gap_discard` is about to drop. All partial buffers on the VC (across multiple MAPs) must
+    // be cleanly abandoned and subsequent packets/SDUs must reassemble without corruption.
+    let mut e = uslp_engine();
+    // VC 1 MAP 0 (SDU) and MAP 1 (Packets) both have partial units in progress; VC 2 MAP 0 is
+    // on another VC and must remain untouched.
+    let pre_gap_pkt = spp(12);
+    assert_eq!(
+        uslp(&mut e, 1, 0, false, &variable(0b100, &[0xAA, 0xBB])),
+        Ok(vec![])
+    );
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b100, &pre_gap_pkt[..5])),
+        Ok(vec![])
+    );
+    assert_eq!(
+        uslp(&mut e, 2, 0, false, &variable(0b100, &[0x99, 0x88])),
+        Ok(vec![])
+    );
+    assert_eq!(e.status().assembly.current(), 2 + 5 + 2);
+
+    // Post-gap `Unit::Last` on VC 1 MAP 1: 5 + 2 = 7 != 12 (pre-gap packet's length), which
+    // would fail `single_packet` if checked against the pre-gap buffer.
+    let got = uslp(&mut e, 1, 1, true, &variable(0b110, &[0xDE, 0xAD])).unwrap();
+    assert_eq!(
+        got,
+        [
+            Got::Event(GapDiscard, 1, 1),
+            Got::Event(SequenceViolation, 1, 1),
+        ]
+    );
+    assert_eq!(e.status().refused.get(), 0);
+    assert_eq!(e.status().gap_discards.get(), 1);
+    assert_eq!(e.status().sequence_violations.get(), 1);
+    assert_eq!(e.status().discarded_octets.get(), 2 + 5);
+    assert_eq!(e.status().assembly.current(), 2);
+
+    // Subsequent units on VC 1 MAP 0, VC 1 MAP 1, and VC 2 MAP 0 all complete cleanly.
+    let post_gap_pkt = spp(9);
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b100, &post_gap_pkt[..4])),
+        Ok(vec![])
+    );
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b110, &post_gap_pkt[4..])),
+        Ok(vec![Got::Packets(1, 1, vec![post_gap_pkt])])
+    );
+    assert_eq!(
+        uslp(&mut e, 1, 0, false, &variable(0b100, &[0x11, 0x22])),
+        Ok(vec![])
+    );
+    assert_eq!(
+        uslp(&mut e, 1, 0, false, &variable(0b110, &[0x33])),
+        Ok(vec![Got::Sdu(1, 0, vec![0x11, 0x22, 0x33])])
+    );
+    assert_eq!(
+        uslp(&mut e, 2, 0, false, &variable(0b110, &[0x77])),
+        Ok(vec![Got::Sdu(2, 0, vec![0x99, 0x88, 0x77])])
+    );
+    assert_eq!(e.status().assembly.current(), 0);
+}
+
+#[test]
+fn a_non_gap_last_segment_still_validates_packet_length() {
+    // req: LNK-070, LNK-071, API-058
+    // Without a gap (`gap = false`), `Unit::Last` on a Packets MAP still checks `single_packet`
+    // before mutating state, rejecting mismatched lengths and completing valid ones.
+    let mut e = uslp_engine();
+    let pkt = spp(10);
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b100, &pkt[..6])),
+        Ok(vec![])
+    );
+    // Too short (6 + 2 != 10): refused before state change, partial packet preserved.
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b110, &pkt[6..8])),
+        Err((ErrorKind::LengthMismatch, Some(field::PACKET_LEN)))
+    );
+    assert_eq!(e.status().refused.get(), 1);
+    assert_eq!(e.status().assembly.current(), 6);
+    // Exact remaining tail (6 + 4 == 10): delivers the packet.
+    assert_eq!(
+        uslp(&mut e, 1, 1, false, &variable(0b110, &pkt[6..])),
+        Ok(vec![Got::Packets(1, 1, vec![pkt])])
+    );
+    assert_eq!(e.status().assembly.current(), 0);
+}

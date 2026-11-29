@@ -15,6 +15,18 @@
 //!
 //! The result depends only on the stream, not on how it is cut into chunks (SYNC-010).
 //!
+//! **Operational note — non-flywheel capture (OI-80, OI-81, SYNC-019).** Because the engine has
+//! no flywheel or lock-verification state machine and always captures the first bit position
+//! within the configured error tolerance (SYNC-008), a single false ASM match — from channel
+//! noise, unrandomized payload, or an injected marker pattern — immediately puts the engine into
+//! [`SearchState::Collecting`] for `8 × frame_len` bits without searching those bits (SYNC-009).
+//! Any true ASM falling inside that captured window is swallowed and missed, and a bogus unit is
+//! emitted. Higher error tolerances (up to 15 bits, OI-80) sharply raise the false-ASM capture
+//! rate (up to ~43% of random 32-bit windows at tolerance 15). Callers must not treat a returned
+//! unit as a verified or locked frame: verify frame spacing from [`SearchAction::skipped_bits`]
+//! (implementing a flywheel or lock check when the link requires one), derandomize if configured,
+//! and validate frame integrity (e.g. FECF, channel coding, or SDLS) before accepting it.
+//!
 //! **Capacities (GEN-011).** `FRAME` is the longest frame length the instance accepts and the
 //! size of its partial-unit storage; `CHUNK` is the longest input chunk in octets; `ACTIONS` is
 //! the action bound of an input and must be [`max_actions`]`(CHUNK)`, which the constructor
