@@ -29,8 +29,8 @@ runs:
         # rustup >= 1.28 installs the toolchain named in rust-toolchain.toml with no arguments.
         rustup toolchain install
         if [ -n "$EXTRA_TARGETS" ]; then
-          # shellcheck disable=SC2086 -- EXTRA_TARGETS is space-separated target triples.
-          rustup target add $EXTRA_TARGETS
+          read -r -a targets <<< "$EXTRA_TARGETS"
+          rustup target add "${targets[@]}"
         fi
         rustup show active-toolchain
         rustc --version --verbose
