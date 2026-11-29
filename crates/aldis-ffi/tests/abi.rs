@@ -935,16 +935,16 @@ fn the_library_reports_its_abi_version() {
 }
 
 #[test]
-#[expect(
-    clippy::cast_ptr_alignment,
-    reason = "tests pass intentionally misaligned pointers rejected before any write"
-)]
 fn spp_tracker_rejects_invalid_out_without_mutating() {
     // req: CABI-022, GEN-071
     let cfg = aldis_spp_tracker_config_t { capacity: 2 };
     let mut storage = tracker_storage();
     let h = &raw mut storage;
     let mut scratch = [0_u64; 4];
+    #[expect(
+        clippy::cast_ptr_alignment,
+        reason = "test passes an intentionally misaligned pointer rejected before any write"
+    )]
     let misaligned_tracked = scratch
         .as_mut_ptr()
         .cast::<u8>()
@@ -988,10 +988,6 @@ fn spp_tracker_rejects_invalid_out_without_mutating() {
 }
 
 #[test]
-#[expect(
-    clippy::cast_ptr_alignment,
-    reason = "tests pass intentionally misaligned pointers rejected before any write"
-)]
 fn spp_reassembler_rejects_invalid_out_without_mutating() {
     // req: CABI-022, GEN-071
     let mut rea = aldis_spp_reassembler_t {
@@ -1006,6 +1002,10 @@ fn spp_reassembler_rejects_invalid_out_without_mutating() {
     let packet: [u8; 8] = [0x00, 0x07, 0x40, 0x00, 0x00, 0x01, 0xAA, 0xBB];
     let mut buf = [0_u8; 16];
     let mut scratch = [0_u64; 8];
+    #[expect(
+        clippy::cast_ptr_alignment,
+        reason = "test passes an intentionally misaligned pointer rejected before any write"
+    )]
     let misaligned_reasm = scratch
         .as_mut_ptr()
         .cast::<u8>()
@@ -1150,6 +1150,49 @@ fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
                 (&raw mut secs).cast::<u32>(),
                 null_mut(),
             ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+}
+
+#[test]
+fn wrapping_storage_pointers_are_rejected() {
+    // req: CABI-022
+    let tracker_wrap = core::ptr::without_provenance_mut::<aldis_spp_tracker_t>(
+        usize::MAX & !(align_of::<aldis_spp_tracker_t>() - 1),
+    );
+    let fop1_wrap = core::ptr::without_provenance_mut::<aldis_ffi::fop1::aldis_fop1_t>(
+        usize::MAX & !(align_of::<aldis_ffi::fop1::aldis_fop1_t>() - 1),
+    );
+    let tracker_cfg = aldis_spp_tracker_config_t { capacity: 1 };
+    let fop1_cfg = aldis_ffi::fop1::aldis_fop1_config_t {
+        scid: 1,
+        vc_id: 1,
+        fecf: 1,
+        max_frame_len: 64,
+        t1_initial_us: 1_000,
+        transmission_limit: 3,
+        timeout_type: aldis_ffi::fop1::ALDIS_FOP1_TIMEOUT_TT0,
+        sliding_window_k: 2,
+        ad_repetitions: 1,
+        bc_repetitions: 1,
+    };
+    let mut len = 0_usize;
+    // SAFETY: aligned wrapping pointers are rejected before any read or write.
+    unsafe {
+        // `handle::init`
+        assert_eq!(
+            aldis_spp_tracker_init(tracker_wrap, &raw const tracker_cfg, null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // `handle::init_with`
+        assert_eq!(
+            aldis_ffi::fop1::aldis_fop1_init(fop1_wrap, &raw const fop1_cfg, null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // `handle::get`
+        assert_eq!(
+            aldis_spp_tracker_len(tracker_wrap, &raw mut len, null_mut()),
             ALDIS_ERR_INVALID_FIELD
         );
     }
