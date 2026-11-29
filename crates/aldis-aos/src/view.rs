@@ -685,6 +685,8 @@ pub(crate) mod tests {
             .unwrap()
             .into_plain(NoSecurity)
             .unwrap();
+        assert_eq!(SecuritySlices::frame_octets(p.as_frame()), bytes.as_slice());
+        assert_eq!(SecuritySlices::data_field(p.as_frame()), p.data_field());
         assert_eq!(p.as_bytes(), bytes.as_slice());
         assert_eq!(p.into_frame().len(), bytes.len());
         // 20 octets: 6 header, 2 Security Header, 10 data, 1 Security Trailer, 1 more data.

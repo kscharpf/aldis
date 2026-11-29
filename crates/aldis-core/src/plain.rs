@@ -8,12 +8,12 @@
 //!
 //! [`Plain`] has no public constructor. A value of it is made only by
 //! [`SecuritySlices::into_plain`], which needs a frame with no Security Header or Trailer to
-//! take through [`NoSecurity`]. [`SecuritySlices`] has no type parameter, so a frame type has
-//! one implementation, and only the crate that defines the frame can write it (the orphan
-//! rule: a foreign trait for a foreign type with no local type in it is refused, E0117): no
-//! other crate can make a `Plain` codec frame without the codec's own accessors. The
-//! compile-fail example on `aldis_tm`'s implementation shows the attack. The SDLS `verify` step
-//! of a channel that has SDLS is issue #230.
+//! take through [`NoSecurity`], or by [`Plain::verify_with`], which verifies an SDLS-protected
+//! buffer with a [`SecurityHook`] before decoding it. [`SecuritySlices`] has no type parameter,
+//! so a frame type has one implementation, and only the crate that defines the frame can write it
+//! (the orphan rule: a foreign trait for a foreign type with no local type in it is refused,
+//! E0117): no other crate can make a `Plain` codec frame without the codec's own accessors. The
+//! compile-fail example on `aldis_tm`'s implementation shows the attack.
 
 use core::ops::Deref;
 
@@ -25,10 +25,11 @@ use crate::finishing::{require_layout, require_unsecured};
 use crate::layout::FECF_LEN;
 use crate::security::{FrameCtx, NoSecurity, SecuredFields, SecurityHook, SecurityLayout};
 
-/// A frame `F` whose SDLS processing is done: the frame of a channel with no Security Header or
-/// Trailer, taken through [`NoSecurity`] (355.0 §2.3; RS-023, API-074).
+/// A frame `F` whose SDLS processing is done (355.0 §2.3; RS-023, API-074).
 ///
-/// [`SecuritySlices::into_plain`] returns it. It dereferences to the frame.
+/// Constructed either via [`SecuritySlices::into_plain`] with [`NoSecurity`] on a channel with no
+/// Security Header or Trailer, or via [`Plain::verify_with`] with a [`SecurityHook`] on an
+/// SDLS-protected channel. It dereferences to the frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plain<F> {
     frame: F,
@@ -59,8 +60,10 @@ impl<F> Plain<F> {
     /// Before calling `hook.verify`, `fields.trailer().end` is checked against the FECF boundary
     /// (or `buf.len()` when `fecf` is `false`). After `hook.verify`, the returned plaintext range
     /// must be non-inverted and lie within `fields.data()`. After `decode(buf)`, when `fecf` is
-    /// `true`, `frame.frame_octets().len()` must equal `buf.len()`, and the decoded security
-    /// header and trailer slices must match `fields` in both length and byte offset within `buf`.
+    /// `true`, `frame.frame_octets().len()` must equal `buf.len()`; in all cases `frame.frame_octets()`
+    /// must originate at `buf`, fit within `buf.len()`, and cover `fields.trailer().end`, and the
+    /// decoded security header, data field, and security trailer slices must match `fields` in
+    /// both length and byte offset within `buf`.
     ///
     /// # Errors
     /// - `InvalidConfig` if `fields` exceeds `SecurityLayout` limits;
@@ -69,7 +72,9 @@ impl<F> Plain<F> {
     ///   `fields.trailer().end` exceeds `buf.len()` or overlaps the FECF when `fecf` is `true`;
     /// - `CrcMismatch` if `fecf` is `true` and the wire FECF fails;
     /// - `Security` if `hook.verify` rejects the frame, returns an inverted or out-of-bounds
-    ///   plaintext range, or if the decoded security header/trailer offsets do not match `fields`;
+    ///   plaintext range, if `frame.frame_octets()` does not start at `buf`, exceeds `buf.len()`,
+    ///   or is shorter than `fields.trailer().end`, or if the decoded security header, data
+    ///   field, or security trailer length/offset does not match `fields`;
     /// - `LengthMismatch` (`frame_len`) if `fecf` is `true` and `frame.frame_octets().len()`
     ///   differs from `buf.len()`;
     /// - or any error returned by `decode`.
@@ -91,9 +96,12 @@ impl<F> Plain<F> {
         let buf_len = buf.len();
         let frame = decode(buf)?;
         check_decoded_security(
-            frame.frame_octets().len(),
-            frame.security_header(),
-            frame.security_trailer(),
+            &FrameParts {
+                octets: frame.frame_octets(),
+                header: frame.security_header(),
+                data: frame.data_field(),
+                trailer: frame.security_trailer(),
+            },
             buf_addr,
             buf_len,
             fields,
@@ -145,48 +153,68 @@ const fn usize_to_u64(v: usize) -> u64 {
     v as u64
 }
 
+struct FrameParts<'a> {
+    octets: &'a [u8],
+    header: &'a [u8],
+    data: &'a [u8],
+    trailer: &'a [u8],
+}
+
 fn check_decoded_security(
-    frame_len: usize,
-    header: &[u8],
-    trailer: &[u8],
+    parts: &FrameParts<'_>,
     buf_addr: usize,
     buf_len: usize,
     fields: &SecuredFields,
     fecf: bool,
 ) -> Result<()> {
-    if fecf && frame_len != buf_len {
+    if fecf && parts.octets.len() != buf_len {
         return Err(Error::new(ErrorKind::LengthMismatch)
             .with_field(field::FRAME_LEN)
             .with_detail(ErrorDetail::Expected {
                 expected: usize_to_u64(buf_len),
-                found: usize_to_u64(frame_len),
+                found: usize_to_u64(parts.octets.len()),
             }));
     }
     let expected_header = fields.header();
+    let expected_data = fields.data();
     let expected_trailer = fields.trailer();
-    if header.len() != expected_header.len() {
+    if parts.octets.len() > buf_len
+        || parts.octets.as_ptr().addr() != buf_addr
+        || expected_trailer.end > parts.octets.len()
+    {
+        return Err(Error::new(ErrorKind::Security).with_field(field::SECURED_FIELDS));
+    }
+    if parts.header.len() != expected_header.len() {
         return Err(Error::new(ErrorKind::InvalidField)
             .with_field(field::SECURITY_HEADER_LEN)
             .with_detail(ErrorDetail::Expected {
                 expected: usize_to_u64(expected_header.len()),
-                found: usize_to_u64(header.len()),
+                found: usize_to_u64(parts.header.len()),
             }));
     }
-    if trailer.len() != expected_trailer.len() {
+    if parts.trailer.len() != expected_trailer.len() {
         return Err(Error::new(ErrorKind::InvalidField)
             .with_field(field::SECURITY_TRAILER_LEN)
             .with_detail(ErrorDetail::Expected {
                 expected: usize_to_u64(expected_trailer.len()),
-                found: usize_to_u64(trailer.len()),
+                found: usize_to_u64(parts.trailer.len()),
             }));
     }
-    if !header.is_empty()
-        && header.as_ptr().addr().checked_sub(buf_addr) != Some(expected_header.start)
+    if parts.data.len() != expected_data.len() {
+        return Err(Error::new(ErrorKind::Security).with_field(field::SECURED_FIELDS));
+    }
+    if !parts.header.is_empty()
+        && parts.header.as_ptr().addr().checked_sub(buf_addr) != Some(expected_header.start)
     {
         return Err(Error::new(ErrorKind::Security).with_field(field::SECURED_FIELDS));
     }
-    if !trailer.is_empty()
-        && trailer.as_ptr().addr().checked_sub(buf_addr) != Some(expected_trailer.start)
+    if !parts.data.is_empty()
+        && parts.data.as_ptr().addr().checked_sub(buf_addr) != Some(expected_data.start)
+    {
+        return Err(Error::new(ErrorKind::Security).with_field(field::SECURED_FIELDS));
+    }
+    if !parts.trailer.is_empty()
+        && parts.trailer.as_ptr().addr().checked_sub(buf_addr) != Some(expected_trailer.start)
     {
         return Err(Error::new(ErrorKind::Security).with_field(field::SECURED_FIELDS));
     }
@@ -231,6 +259,10 @@ pub trait SecuritySlices: Sized {
     /// The Security Header octets: empty on a channel with no SDLS.
     fn security_header(&self) -> &[u8];
 
+    /// The Transfer Frame Data Field octets covered by SDLS, corresponding to
+    /// [`SecuredFields::data`] (355.0 §2.3, §4.1; RS-023, API-074).
+    fn data_field(&self) -> &[u8];
+
     /// The Security Trailer octets: empty on a channel with no SDLS.
     fn security_trailer(&self) -> &[u8];
 
@@ -265,6 +297,10 @@ impl<F: SecuritySlices> SecuritySlices for Checked<F> {
         self.as_frame().security_header()
     }
 
+    fn data_field(&self) -> &[u8] {
+        self.as_frame().data_field()
+    }
+
     fn security_trailer(&self) -> &[u8] {
         self.as_frame().security_trailer()
     }
@@ -285,19 +321,21 @@ mod tests {
         FrameCtx, HookLayout, NoSecurity, SecuredFields, SecurityHook, SecurityLayout,
     };
 
-    /// A frame borrowing its octets, Security Header, and Security Trailer.
+    /// A frame borrowing its octets, Security Header, Data Field, and Security Trailer.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct Demo<'a> {
         frame: &'a [u8],
         header: &'a [u8],
+        data: &'a [u8],
         trailer: &'a [u8],
     }
 
     impl<'a> Demo<'a> {
-        const fn new(frame: &'a [u8], header: &'a [u8], trailer: &'a [u8]) -> Self {
+        const fn new(frame: &'a [u8], header: &'a [u8], data: &'a [u8], trailer: &'a [u8]) -> Self {
             Self {
                 frame,
                 header,
+                data,
                 trailer,
             }
         }
@@ -310,6 +348,10 @@ mod tests {
 
         fn security_header(&self) -> &[u8] {
             self.header
+        }
+
+        fn data_field(&self) -> &[u8] {
+            self.data
         }
 
         fn security_trailer(&self) -> &[u8] {
@@ -360,49 +402,53 @@ mod tests {
     #[test]
     fn a_frame_without_sdls_becomes_plain() {
         // req: RS-023, API-017, API-074
-        let plain: Plain<Demo<'_>> = Demo::new(&[1, 2], &[], &[]).into_plain(NoSecurity).unwrap();
+        let plain: Plain<Demo<'_>> = Demo::new(&[1, 2], &[], &[1, 2], &[])
+            .into_plain(NoSecurity)
+            .unwrap();
         assert_eq!(plain.frame_octets(), &[1, 2]);
         assert_eq!(plain.security_header(), []);
-        assert_eq!(plain.as_frame(), &Demo::new(&[1, 2], &[], &[]));
-        assert_eq!(plain.into_frame(), Demo::new(&[1, 2], &[], &[]));
+        assert_eq!(plain.data_field(), &[1, 2]);
+        assert_eq!(plain.as_frame(), &Demo::new(&[1, 2], &[], &[1, 2], &[]));
+        assert_eq!(plain.into_frame(), Demo::new(&[1, 2], &[], &[1, 2], &[]));
     }
 
     #[test]
     fn a_checked_frame_becomes_plain_and_keeps_its_proof() {
         // req: RS-023, API-016, API-074
-        let checked = Demo::new(&[9, 8], &[], &[]).check(&()).unwrap();
+        let checked = Demo::new(&[9, 8], &[], &[9, 8], &[]).check(&()).unwrap();
         assert_eq!(checked.frame_octets(), &[9, 8]);
+        assert_eq!(checked.data_field(), &[9, 8]);
         let plain: Plain<Checked<Demo<'_>>> = checked.into_plain(NoSecurity).unwrap();
         assert_eq!(
             plain.into_frame().into_frame(),
-            Demo::new(&[9, 8], &[], &[])
+            Demo::new(&[9, 8], &[], &[9, 8], &[])
         );
     }
 
     #[test]
     fn a_checked_plain_frame_gives_up_the_check_and_keeps_plain() {
         // req: RS-023, API-016, API-017
-        let both: Plain<Checked<Demo<'_>>> = Demo::new(&[], &[], &[])
+        let both: Plain<Checked<Demo<'_>>> = Demo::new(&[], &[], &[], &[])
             .check(&())
             .unwrap()
             .into_plain(NoSecurity)
             .unwrap();
         let plain: Plain<Demo<'_>> = both.into();
-        assert_eq!(plain.into_frame(), Demo::new(&[], &[], &[]));
+        assert_eq!(plain.into_frame(), Demo::new(&[], &[], &[], &[]));
     }
 
     #[test]
     fn a_frame_with_sdls_fields_does_not() {
         // req: RS-023, API-070
-        let e = Demo::new(&[1], &[1], &[])
+        let e = Demo::new(&[1], &[1], &[], &[])
             .into_plain(NoSecurity)
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidField);
-        let e = Demo::new(&[1], &[], &[1])
+        let e = Demo::new(&[1], &[], &[], &[1])
             .into_plain(NoSecurity)
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidField);
-        let checked = Demo::new(&[1], &[1], &[]).check(&()).unwrap();
+        let checked = Demo::new(&[1], &[1], &[], &[]).check(&()).unwrap();
         assert!(checked.into_plain(NoSecurity).is_err());
     }
 
@@ -437,10 +483,10 @@ mod tests {
                 if b.get(8..10) != Some(&[0, 0]) {
                     let _ = verify_fecf(b);
                 }
-                Ok(Demo::new(b, &b[2..4], &b[6..8]))
+                Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
             }
-            Outcome::ShortHeader => Ok(Demo::new(b, &b[2..3], &b[6..8])),
-            Outcome::ShortTrailer => Ok(Demo::new(b, &b[2..4], &b[6..7])),
+            Outcome::ShortHeader => Ok(Demo::new(b, &b[2..3], &b[4..6], &b[6..8])),
+            Outcome::ShortTrailer => Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..7])),
             Outcome::Err => Err(crate::Error::new(ErrorKind::Malformed)),
         });
 
@@ -531,14 +577,27 @@ mod tests {
             ErrorKind::InvalidConfig
         );
 
-        // Unsecured 0/0 layout with empty slices succeeds.
+        // Unsecured 0/0 layout with empty security slices succeeds.
         let none = SecuredFields::adjacent(2, 0, 6, 0);
         let mut plain_buf = [0x01, 0x02, 0x10, 0x20, 0xAB, 0xCD, 0x30, 0x40];
         let p = Plain::verify_with(&mut NoSecurity, &ctx, &mut plain_buf, &none, false, |b| {
-            Ok(Demo::new(b, &[], &[]))
+            Ok(Demo::new(b, &[], &b[2..8], &[]))
         })
         .unwrap();
         assert_eq!(p.frame_octets().len(), 8);
+
+        // Empty data field with 0/0 layout also succeeds (exercises empty data branch).
+        let empty_data = SecuredFields::adjacent(2, 0, 0, 0);
+        let p = Plain::verify_with(
+            &mut NoSecurity,
+            &ctx,
+            &mut plain_buf,
+            &empty_data,
+            false,
+            |b| Ok(Demo::new(b, &[], &[], &[])),
+        )
+        .unwrap();
+        assert_eq!(p.data_field(), []);
     }
 
     #[test]
@@ -551,7 +610,7 @@ mod tests {
         // Trailer ends at 9, overlapping the 2-octet FECF at 8..10.
         let overlap_fecf = SecuredFields::adjacent(3, 2, 2, 2);
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &overlap_fecf, true, |b| {
-            Ok(Demo::new(b, &b[3..5], &b[7..9]))
+            Ok(Demo::new(b, &b[3..5], &b[5..7], &b[7..9]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidField);
@@ -561,7 +620,7 @@ mod tests {
         let mut tiny = [0x01];
         let none = SecuredFields::adjacent(0, 0, 0, 0);
         let e = Plain::verify_with(&mut NoSecurity, &ctx, &mut tiny, &none, true, |b| {
-            Ok(Demo::new(b, &[], &[]))
+            Ok(Demo::new(b, &[], &[], &[]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidField);
@@ -570,7 +629,7 @@ mod tests {
         // Trailer extends past buf.len() when fecf == false.
         let past_end = SecuredFields::adjacent(5, 2, 2, 2);
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &past_end, false, |b| {
-            Ok(Demo::new(b, &b[2..4], &b[6..8]))
+            Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidField);
@@ -615,7 +674,7 @@ mod tests {
             write_fecf(&mut buf).unwrap();
             let mut hook = BadRangeHook(bad.clone());
             let e = Plain::verify_with(&mut hook, &ctx, &mut buf, &fields, true, |b| {
-                Ok(Demo::new(b, &b[2..4], &b[6..8]))
+                Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
             })
             .unwrap_err();
             assert_eq!(e.kind(), ErrorKind::Security, "range {bad:?}");
@@ -632,7 +691,7 @@ mod tests {
 
         // Decoder consumes only an 8-octet prefix of the 10-octet buffer while fecf == true.
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, true, |b| {
-            Ok(Demo::new(&b[..8], &b[2..4], &b[6..8]))
+            Ok(Demo::new(&b[..8], &b[2..4], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::LengthMismatch);
@@ -650,12 +709,12 @@ mod tests {
     fn verify_with_rejects_security_slice_offset_mismatch() {
         // req: RS-023, API-070, API-074
         let ctx = tm_ctx();
-        let fields = SecuredFields::adjacent(2, 2, 2, 2); // header 2..4, trailer 6..8
+        let fields = SecuredFields::adjacent(2, 2, 2, 2); // header 2..4, data 4..6, trailer 6..8
         let mut buf = [0x01, 0x02, 0x10, 0x20, 0xAB, 0xCD, 0x30, 0x40];
 
         // Shifted security header slice inside buf (1..3 instead of 2..4).
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
-            Ok(Demo::new(b, &b[1..3], &b[6..8]))
+            Ok(Demo::new(b, &b[1..3], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Security);
@@ -663,7 +722,7 @@ mod tests {
 
         // Foreign security header slice outside buf.
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
-            Ok(Demo::new(b, &[0x10, 0x20], &b[6..8]))
+            Ok(Demo::new(b, &[0x10, 0x20], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Security);
@@ -671,7 +730,86 @@ mod tests {
 
         // Shifted security trailer slice inside buf (5..7 instead of 6..8).
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
-            Ok(Demo::new(b, &b[2..4], &b[5..7]))
+            Ok(Demo::new(b, &b[2..4], &b[4..6], &b[5..7]))
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Security);
+        assert_eq!(e.field(), Some(field::SECURED_FIELDS));
+    }
+
+    #[test]
+    fn verify_with_rejects_frame_origin_bounds_and_data_mismatch() {
+        // req: RS-023, API-070, API-074
+        static LONGER: [u8; 16] = [0; 16];
+        struct ExactHook(SecurityLayout);
+        impl SecurityHook for ExactHook {
+            fn layout(&self) -> HookLayout {
+                HookLayout::Exact(self.0)
+            }
+            fn protect(
+                &mut self,
+                _: &FrameCtx,
+                _: &mut [u8],
+                _: &SecuredFields,
+            ) -> crate::Result<()> {
+                Ok(())
+            }
+            fn verify(
+                &mut self,
+                _: &FrameCtx,
+                _: &mut [u8],
+                fields: &SecuredFields,
+            ) -> crate::Result<Range<usize>> {
+                Ok(fields.data())
+            }
+        }
+
+        let ctx = tm_ctx();
+        let mut buf = [0x01, 0x02, 0x10, 0x20, 0xAB, 0xCD, 0x30, 0x40, 0x50, 0x60];
+
+        // 1. fecf == false with SecurityLayout::new(2, 0) where decode consumes fewer bytes than
+        //    fields.trailer().end (6 < 8).
+        let hdr_only = SecuredFields::adjacent(2, 2, 4, 0); // header 2..4, data 4..8, trailer 8..8
+        let mut hdr_hook = ExactHook(SecurityLayout::new(2, 0).unwrap());
+        let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            Ok(Demo::new(&b[..6], &b[2..4], &b[4..6], &[]))
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Security);
+        assert_eq!(e.field(), Some(field::SECURED_FIELDS));
+
+        // 2. decode returning a shifted slice (&buf[1..]).
+        let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            Ok(Demo::new(&b[1..], &b[2..4], &b[4..8], &[]))
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Security);
+        assert_eq!(e.field(), Some(field::SECURED_FIELDS));
+
+        // 3. decode returning an unrelated longer static buffer.
+        let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            Ok(Demo::new(&LONGER, &b[2..4], &b[4..8], &[]))
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Security);
+        assert_eq!(e.field(), Some(field::SECURED_FIELDS));
+
+        // 4. SecurityLayout::new(2, 0) where fields.data() extends past decoded data_field
+        //    (e.g., frame has a 4-octet OCF after the data field, so data_field is 2 octets while
+        //    fields.data() is 4 octets).
+        let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            Ok(Demo::new(b, &b[2..4], &b[4..6], &[]))
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Security);
+        assert_eq!(e.field(), Some(field::SECURED_FIELDS));
+
+        // 5. SecurityLayout::new(0, 2) where data_field has matching length (4) but shifted
+        //    offset relative to fields.data() (3..7 instead of 2..6).
+        let trl_only = SecuredFields::adjacent(2, 0, 4, 2); // header 2..2, data 2..6, trailer 6..8
+        let mut trl_hook = ExactHook(SecurityLayout::new(0, 2).unwrap());
+        let e = Plain::verify_with(&mut trl_hook, &ctx, &mut buf, &trl_only, false, |b| {
+            Ok(Demo::new(b, &[], &b[3..7], &b[6..8]))
         })
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Security);

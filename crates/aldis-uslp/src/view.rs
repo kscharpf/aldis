@@ -592,6 +592,16 @@ impl<'a> UslpFrame<'a> {
         }
     }
 
+    /// The Transfer Frame Data Field (TFDF Header and TFDZ) covered by SDLS (355.0 §4.1;
+    /// 732.1 §4.1.4, Annex D1.2.3).
+    #[must_use]
+    pub(crate) fn data_field(&self) -> &'a [u8] {
+        match self {
+            UslpFrame::Full(f) => f.framed.data(),
+            UslpFrame::Truncated(t) => t.data_field(),
+        }
+    }
+
     /// The Security Header, empty without SDLS (732.1 §6.3.4, Annex D1.2.3; API-072).
     #[must_use]
     pub fn security_header(&self) -> &'a [u8] {

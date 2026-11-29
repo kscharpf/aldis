@@ -155,6 +155,13 @@ impl<'a> UslpTruncatedFrame<'a> {
         self.framed.data_zone()
     }
 
+    /// The Transfer Frame Data Field (TFDF Header and TFDZ) covered by SDLS (355.0 §4.1;
+    /// 732.1 Annex D1.2.3).
+    #[must_use]
+    pub(crate) fn data_field(&self) -> &'a [u8] {
+        self.framed.data()
+    }
+
     /// The Security Trailer: empty, or 16 octets with SDLS (Annex D1.2.3; API-072, API-075).
     #[must_use]
     pub fn security_trailer(&self) -> &'a [u8] {
