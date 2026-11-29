@@ -933,3 +933,274 @@ fn the_library_reports_its_abi_version() {
     assert_eq!((v >> 8) & 0xFF, ALDIS_ABI_VERSION_MINOR);
     assert_eq!(v & 0xFF, ALDIS_ABI_VERSION_PATCH);
 }
+
+#[test]
+fn spp_tracker_rejects_invalid_out_without_mutating() {
+    // req: CABI-022, GEN-071
+    let cfg = aldis_spp_tracker_config_t { capacity: 2 };
+    let mut storage = tracker_storage();
+    let h = &raw mut storage;
+    let mut scratch = [0_u64; 4];
+    #[expect(
+        clippy::cast_ptr_alignment,
+        reason = "test passes an intentionally misaligned pointer rejected before any write"
+    )]
+    let misaligned_tracked = scratch
+        .as_mut_ptr()
+        .cast::<u8>()
+        .wrapping_add(1)
+        .cast::<aldis_spp_tracked_t>();
+    // SAFETY: valid handle storage; invalid `out` pointers are rejected before any access.
+    unsafe {
+        assert_eq!(
+            aldis_spp_tracker_init(h, &raw const cfg, null_mut()),
+            ALDIS_OK
+        );
+        assert_eq!(
+            aldis_spp_tracker_track(h, 42, 7, null_mut(), null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_spp_tracker_track(h, 42, 7, misaligned_tracked, null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_spp_tracker_track(h, 42, 7, h.cast::<aldis_spp_tracked_t>(), null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // Handle state must be untouched (0 APIDs tracked).
+        let mut len = 99;
+        assert_eq!(aldis_spp_tracker_len(h, &raw mut len, null_mut()), ALDIS_OK);
+        assert_eq!(len, 0);
+        // Multi-output `aldis_spp_tracker_last`: overlapping `known` and `count` rejected.
+        let mut word = 0_u16;
+        assert_eq!(
+            aldis_spp_tracker_last(
+                h,
+                42,
+                (&raw mut word).cast::<bool>(),
+                &raw mut word,
+                null_mut()
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+}
+
+#[test]
+fn spp_reassembler_rejects_invalid_out_without_mutating() {
+    // req: CABI-022, GEN-071
+    let mut rea = aldis_spp_reassembler_t {
+        words: [0; ALDIS_SPP_REASSEMBLER_WORDS],
+    };
+    let rh = &raw mut rea;
+    let layout = aldis_spp_secondary_layout_t {
+        kind: ALDIS_SPP_SECONDARY_ABSENT,
+        ..aldis_spp_secondary_layout_t::default()
+    };
+    // First segment packet for APID 7, seq 0, user data [0xAA, 0xBB].
+    let packet: [u8; 8] = [0x00, 0x07, 0x40, 0x00, 0x00, 0x01, 0xAA, 0xBB];
+    let mut buf = [0_u8; 16];
+    let mut scratch = [0_u64; 8];
+    #[expect(
+        clippy::cast_ptr_alignment,
+        reason = "test passes an intentionally misaligned pointer rejected before any write"
+    )]
+    let misaligned_reasm = scratch
+        .as_mut_ptr()
+        .cast::<u8>()
+        .wrapping_add(1)
+        .cast::<aldis_spp_reassembly_t>();
+    // SAFETY: valid handle/buffers; invalid `out` pointers are rejected before any access.
+    unsafe {
+        assert_eq!(aldis_spp_reassembler_init(rh, 7, null_mut()), ALDIS_OK);
+        assert_eq!(
+            aldis_spp_reassembler_push(
+                rh,
+                packet.as_ptr(),
+                packet.len(),
+                ALDIS_MODE_STRICT,
+                &raw const layout,
+                buf.as_mut_ptr(),
+                buf.len(),
+                null_mut(),
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_spp_reassembler_push(
+                rh,
+                packet.as_ptr(),
+                packet.len(),
+                ALDIS_MODE_STRICT,
+                &raw const layout,
+                buf.as_mut_ptr(),
+                buf.len(),
+                misaligned_reasm,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_spp_reassembler_push(
+                rh,
+                packet.as_ptr(),
+                packet.len(),
+                ALDIS_MODE_STRICT,
+                &raw const layout,
+                buf.as_mut_ptr(),
+                buf.len(),
+                rh.cast::<aldis_spp_reassembly_t>(),
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        let mut assembling = true;
+        assert_eq!(
+            aldis_spp_reassembler_is_assembling(rh, &raw mut assembling, null_mut()),
+            ALDIS_OK
+        );
+        assert!(!assembling);
+    }
+}
+
+#[test]
+fn encoder_decoder_and_multi_out_aliasing_is_rejected() {
+    // req: CABI-022, GEN-071
+    // 1. Encoder `out_len` overlapping `out`.
+    let cfg = spp_cfg();
+    let fields = aldis_spp_fields_t {
+        packet_type: ALDIS_SPP_TELEMETRY,
+        sequence_flags: ALDIS_SPP_SEQ_UNSEGMENTED,
+        apid: 10,
+        sequence_count: 1,
+    };
+    let user = [0x42_u8];
+    let mut aligned = [0_u64; 8];
+    let base = (&raw mut aligned).cast::<u64>();
+    let out_ptr = base.cast::<u8>();
+    let out_len_alias = base.cast::<usize>();
+    // SAFETY: pointers lie inside `aligned`; overlap is rejected before any write.
+    unsafe {
+        assert_eq!(
+            aldis_spp_encode(
+                &raw const cfg,
+                &raw const fields,
+                null(),
+                0,
+                user.as_ptr(),
+                user.len(),
+                out_ptr,
+                64,
+                out_len_alias,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+
+    // 2. Decoder `out` overlapping input `bytes`.
+    let mut decode_buf = [0_u64; 16];
+    let base = (&raw mut decode_buf).cast::<u64>();
+    // Write a valid 7-byte SPP packet at the start of `decode_buf`.
+    let valid_pkt: [u8; 7] = [0x00, 0x0A, 0xC0, 0x01, 0x00, 0x00, 0x42];
+    // SAFETY: `decode_buf` is 128 bytes, aligned for `aldis_spp_packet_t`; overlap is rejected.
+    unsafe {
+        core::ptr::copy_nonoverlapping(valid_pkt.as_ptr(), base.cast::<u8>(), valid_pkt.len());
+        assert_eq!(
+            aldis_spp_decode(
+                base.cast::<u8>().cast_const(),
+                valid_pkt.len(),
+                ALDIS_MODE_STRICT,
+                base.cast::<aldis_spp_packet_t>(),
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+
+    // 3. Multi-output `aldis_clcw_decode`: overlapping `out` and `anomalies`.
+    #[cfg(feature = "tc")]
+    {
+        let mut clcw_buf = [0_u64; 8];
+        let clcw_base = (&raw mut clcw_buf).cast::<u64>();
+        // SAFETY: aligned buffer; overlapping `out` and `anomalies` are rejected before write.
+        unsafe {
+            assert_eq!(
+                aldis_ffi::tc::aldis_clcw_decode(
+                    0x0114_0C2A,
+                    ALDIS_MODE_STRICT,
+                    clcw_base.cast::<aldis_ffi::tc::aldis_clcw_t>(),
+                    clcw_base.cast::<u32>(),
+                    null_mut(),
+                ),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
+    }
+
+    // 4. Multi-output `aldis_time_cuc_to_ns`: overlapping `seconds` and `nanoseconds`.
+    let val = aldis_time_value_t {
+        coarse: 10,
+        ..aldis_time_value_t::default()
+    };
+    let mut secs = 0_u64;
+    let secs_ptr = &raw mut secs;
+    // SAFETY: `secs` is aligned for both `u64` and `u32`; overlap is rejected before write.
+    unsafe {
+        assert_eq!(
+            aldis_time_cuc_to_ns(&raw const val, secs_ptr, secs_ptr.cast::<u32>(), null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+}
+
+#[test]
+fn wrapping_storage_pointers_are_rejected() {
+    // req: CABI-022
+    let tracker_wrap = core::ptr::without_provenance_mut::<aldis_spp_tracker_t>(
+        usize::MAX & !(align_of::<aldis_spp_tracker_t>() - 1),
+    );
+    let tracker_cfg = aldis_spp_tracker_config_t { capacity: 1 };
+    let mut len = 0_usize;
+    // SAFETY: aligned wrapping pointers are rejected before any read or write.
+    unsafe {
+        // `handle::init`
+        assert_eq!(
+            aldis_spp_tracker_init(tracker_wrap, &raw const tracker_cfg, null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // `handle::get`
+        assert_eq!(
+            aldis_spp_tracker_len(tracker_wrap, &raw mut len, null_mut()),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+    #[cfg(all(feature = "cop1", feature = "tc"))]
+    {
+        let fop1_wrap = core::ptr::without_provenance_mut::<aldis_ffi::fop1::aldis_fop1_t>(
+            usize::MAX & !(align_of::<aldis_ffi::fop1::aldis_fop1_t>() - 1),
+        );
+        let fop1_cfg = aldis_ffi::fop1::aldis_fop1_config_t {
+            scid: 1,
+            vc_id: 1,
+            fecf: 1,
+            max_frame_len: 64,
+            t1_initial_us: 1_000,
+            transmission_limit: 3,
+            timeout_type: aldis_ffi::fop1::ALDIS_FOP1_TIMEOUT_TT0,
+            sliding_window_k: 2,
+            ad_repetitions: 1,
+            bc_repetitions: 1,
+        };
+        // SAFETY: aligned wrapping pointer is rejected before any read or write.
+        unsafe {
+            // `handle::init_with`
+            assert_eq!(
+                aldis_ffi::fop1::aldis_fop1_init(fop1_wrap, &raw const fop1_cfg, null_mut()),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
+    }
+}

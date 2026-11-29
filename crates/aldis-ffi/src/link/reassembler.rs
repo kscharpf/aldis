@@ -609,7 +609,7 @@ impl handle::Step for aldis_map_reassembler_t {
         area: &mut [u8],
         actions: Out<'_, aldis_map_reassembler_actions_t>,
     ) -> Result<()> {
-        actions.write(state.step(input, data, area)?);
+        actions.set(state.step(input, data, area)?);
         Ok(())
     }
 }
@@ -677,7 +677,7 @@ pub unsafe extern "C" fn aldis_map_reassembler_status(
             let h = ra_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(MapReassemblerState::status);
-            status.write(aldis_map_reassembler_status_t {
+            status.set(aldis_map_reassembler_status_t {
                 fdus_in: s.fdus_in.get(),
                 delivered: s.delivered.get(),
                 refused: s.refused.get(),

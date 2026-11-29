@@ -451,7 +451,7 @@ impl handle::Step for aldis_access_generator_t {
         area: &mut [u8],
         actions: Out<'_, aldis_access_generator_actions_t>,
     ) -> Result<()> {
-        actions.write(state.step(input, data, area)?);
+        actions.set(state.step(input, data, area)?);
         Ok(())
     }
 }
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn aldis_access_generator_status(
         abi::call(err, || {
             let h = ag_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
-            status.write(h.read(AccessGeneratorState::status));
+            status.set(h.read(AccessGeneratorState::status));
             Ok(())
         })
     }

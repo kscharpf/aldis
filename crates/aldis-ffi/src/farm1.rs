@@ -455,7 +455,7 @@ impl handle::TimedStep for aldis_farm1_t {
         }
         // `list` holds at most `FARM1_MAX_ACTIONS` actions, the length of `items`.
         result.count = list.len();
-        actions.write(result);
+        actions.set(result);
         Ok(())
     }
 }
@@ -535,7 +535,7 @@ pub unsafe extern "C" fn aldis_farm1_status(
                 farm_b_counter: state.farm.farm_b_counter().get(),
                 clcw: state.farm.clcw().to_word(),
             });
-            status.write(snapshot);
+            status.set(snapshot);
             Ok(())
         })
     }

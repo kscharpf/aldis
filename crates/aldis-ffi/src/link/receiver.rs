@@ -1074,7 +1074,7 @@ impl handle::Step for aldis_frame_receiver_t {
         area: &mut [u8],
         actions: Out<'_, aldis_frame_receiver_actions_t>,
     ) -> Result<()> {
-        actions.write(state.step(input, data, area)?);
+        actions.set(state.step(input, data, area)?);
         Ok(())
     }
 }
@@ -1140,7 +1140,7 @@ pub unsafe extern "C" fn aldis_frame_receiver_status(
             let h = rx_engine(h)?;
             let status = abi::out_disjoint(status, &[h.range()])?;
             let s = h.read(FrameReceiverState::status);
-            status.write(aldis_frame_receiver_status_t {
+            status.set(aldis_frame_receiver_status_t {
                 frames_in: s.frames_in.get(),
                 raw_frames_in: s.raw_frames_in.get(),
                 refused: s.refused.get(),
