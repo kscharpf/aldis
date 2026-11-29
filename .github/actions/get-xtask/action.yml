@@ -18,7 +18,7 @@ runs:
     - name: Use the xtask of this run
       id: xtask
       shell: bash
-      run: |
+      run: | # zizmor: ignore[github-env] -- writes only runner-defined RUNNER_TEMP path to XTASK
         bin="$RUNNER_TEMP/xtask-bin"
         # The artifact does not keep the executable bit.
         chmod +x "$bin/xtask" 2> /dev/null || true
@@ -39,6 +39,6 @@ runs:
     - name: Build xtask here
       if: steps.xtask.outputs.ok != 'true'
       shell: bash
-      run: |
+      run: | # zizmor: ignore[github-env] -- writes only runner-defined GITHUB_WORKSPACE path to XTASK
         cargo build --locked -p xtask
         echo "XTASK=$GITHUB_WORKSPACE/target/debug/xtask" >> "$GITHUB_ENV"

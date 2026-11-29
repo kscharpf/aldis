@@ -35,8 +35,15 @@ build)
     esac
     archive="yamcs-$version-linux-$arch.tar.gz"
     mkdir -p "$dir"
-    [ -f "$dir/$archive" ] || curl -fL -o "$dir/$archive" "$release/$archive"
-    echo "$sha  $dir/$archive" | shasum -a 256 -c -
+    if [ ! -f "$dir/$archive" ]; then
+        curl --proto '=https' -fL -o "$dir/$archive.part" "$release/$archive" ||
+            { rm -f "$dir/$archive.part"; exit 1; }
+        echo "$sha  $dir/$archive.part" | shasum -a 256 -c - ||
+            { rm -f "$dir/$archive.part"; exit 1; }
+        mv "$dir/$archive.part" "$dir/$archive"
+    else
+        echo "$sha  $dir/$archive" | shasum -a 256 -c -
+    fi
     "$tool" build -f "$root/refapp/interop/yamcs/Containerfile" --build-arg "ARCHIVE=$archive" \
         -t "$image" "$dir"
     "$tool" image inspect --format '{{.Id}}' "$image"
@@ -44,7 +51,9 @@ build)
 up)
     data="${2:?usage: $0 up <data-dir>}"
     mkdir -p "$data"
-    "$tool" run -d --name "$name" \
+    # Add --cap-drop=ALL once refapp/interop/yamcs/Containerfile runs non-root (rootful docker
+    # needs CAP_DAC_OVERRIDE to write host-owned $data).
+    "$tool" run -d --name "$name" --security-opt=no-new-privileges \
         -v "$root/refapp/interop/yamcs/etc:/opt/yamcs/etc:ro" -v "$(cd "$data" && pwd -P):/data" \
         -p 127.0.0.1:8090:8090/tcp -p 127.0.0.1:10015:10015/udp "$image"
     ;;

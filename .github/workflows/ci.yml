@@ -139,7 +139,7 @@ jobs:
           cache-key: big-endian
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cross
+          tool: cross@0.2.5
       # xtask is host tooling, and its tests need a newer git (`merge-tree --write-tree`, 2.38)
       # than the cross image has; the verify check `big-endian` still runs them.
       - run: cross test --workspace --all-features --target s390x-unknown-linux-gnu --exclude xtask
@@ -329,7 +329,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.20.2
       - run: cargo deny --all-features check
       # The reference application's own workspace, same policy (APP-106): cargo-deny finds the
       # root deny.toml by searching upwards from refapp/Cargo.toml.

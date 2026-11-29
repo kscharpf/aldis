@@ -22,12 +22,15 @@ runs:
   steps:
     - name: Install pinned toolchain (rust-toolchain.toml)
       shell: bash
+      env:
+        EXTRA_TARGETS: ${{ inputs.extra-targets }}
       run: |
         rustup --version
         # rustup >= 1.28 installs the toolchain named in rust-toolchain.toml with no arguments.
         rustup toolchain install
-        if [ -n "${{ inputs.extra-targets }}" ]; then
-          rustup target add ${{ inputs.extra-targets }}
+        if [ -n "$EXTRA_TARGETS" ]; then
+          read -r -a targets <<< "$EXTRA_TARGETS"
+          rustup target add "${targets[@]}"
         fi
         rustup show active-toolchain
         rustc --version --verbose
