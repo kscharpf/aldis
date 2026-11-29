@@ -765,6 +765,36 @@ pub const ALDIS_FIELD_CHUNK_LEN: u16 = 252;
 /// Code 253, a parameter (131.0 §10.4.1–§10.4.2; SYNC-020; API-082, CABI-021).
 pub const ALDIS_FIELD_RANDOMIZER_SEQUENCE: u16 = 253;
 
+/// Security Parameter Index (1..=65534).
+///
+/// Code 300, a field (355.0 §4.1.1.2, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_SPI: u16 = 300;
+
+/// Transmitted Initialization Vector length in octets (0..=32).
+///
+/// Code 301, a parameter (355.0 §4.1.1.3, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_IV_LEN: u16 = 301;
+
+/// Transmitted Sequence Number length in octets (0, or 2..=8).
+///
+/// Code 302, a parameter (355.0 §4.1.1.4, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_SN_LEN: u16 = 302;
+
+/// Transmitted Pad Length field width in octets (0..=2).
+///
+/// Code 303, a parameter (355.0 §4.1.1.5, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_PL_LEN: u16 = 303;
+
+/// Anti-replay sequence number window width (> 0).
+///
+/// Code 304, a parameter (355.0 §4.2.4.4, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_ANTI_REPLAY_WINDOW: u16 = 304;
+
+/// Initial managed sequence number or IV counter of a Security Association.
+///
+/// Code 305, a parameter (355.0 §4.2.3.4, §4.2.4.4, Table 6-1; API-082, CABI-021).
+pub const ALDIS_FIELD_INITIAL_SN: u16 = 305;
+
 // Each code is the code of its `aldis_core::field` constant (API-082).
 const _: () = {
     assert!(ALDIS_FIELD_SPACECRAFT_ID == field::SPACECRAFT_ID.code().get());
@@ -918,4 +948,10 @@ const _: () = {
     assert!(ALDIS_FIELD_SYNC_PROTOCOL == field::SYNC_PROTOCOL.code().get());
     assert!(ALDIS_FIELD_CHUNK_LEN == field::CHUNK_LEN.code().get());
     assert!(ALDIS_FIELD_RANDOMIZER_SEQUENCE == field::RANDOMIZER_SEQUENCE.code().get());
+    assert!(ALDIS_FIELD_SPI == field::SPI.code().get());
+    assert!(ALDIS_FIELD_IV_LEN == field::IV_LEN.code().get());
+    assert!(ALDIS_FIELD_SN_LEN == field::SN_LEN.code().get());
+    assert!(ALDIS_FIELD_PL_LEN == field::PL_LEN.code().get());
+    assert!(ALDIS_FIELD_ANTI_REPLAY_WINDOW == field::ANTI_REPLAY_WINDOW.code().get());
+    assert!(ALDIS_FIELD_INITIAL_SN == field::INITIAL_SN.code().get());
 };

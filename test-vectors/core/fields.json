@@ -725,6 +725,36 @@
       "code": 253,
       "name": "randomizer_sequence",
       "kind": "parameter"
+    },
+    {
+      "code": 300,
+      "name": "spi",
+      "kind": "field"
+    },
+    {
+      "code": 301,
+      "name": "iv_len",
+      "kind": "parameter"
+    },
+    {
+      "code": 302,
+      "name": "sn_len",
+      "kind": "parameter"
+    },
+    {
+      "code": 303,
+      "name": "pl_len",
+      "kind": "parameter"
+    },
+    {
+      "code": 304,
+      "name": "anti_replay_window",
+      "kind": "parameter"
+    },
+    {
+      "code": 305,
+      "name": "initial_sn",
+      "kind": "parameter"
     }
   ]
 }
