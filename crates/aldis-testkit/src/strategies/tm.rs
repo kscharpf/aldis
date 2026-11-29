@@ -217,8 +217,13 @@ pub fn frame_of(mc: TmMasterChannelConfig) -> impl Strategy<Value = EncodedTmFra
                 octets: Vec::new(),
             };
             let mut out = vec![0_u8; frame.mc.pc().frame_len()];
-            let n = encode(&frame.mc, &frame.fields, &frame.content(), &mut out)
-                .expect("an encodable frame");
+            let n = encode(
+                &frame.mc,
+                &frame.fields,
+                &frame.content(),
+                out.as_mut_slice(),
+            )
+            .expect("an encodable frame");
             out.truncate(n);
             frame.octets = out;
             frame

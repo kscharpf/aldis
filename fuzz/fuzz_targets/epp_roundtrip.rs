@@ -49,7 +49,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
         );
         return Ok(());
     };
-    match encode(&unit, size, &mut out) {
+    match encode(&unit, size, out.as_mut_slice()) {
         Err(_) => assert!(
             out.iter().all(|&b| b == 0xA5),
             "rejected encode wrote output"

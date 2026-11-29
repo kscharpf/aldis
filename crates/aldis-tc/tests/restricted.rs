@@ -205,7 +205,7 @@ fn frame_of_len(t: &VcTable<1, 1>, len: usize, fecf: bool) -> Result<Vec<u8>, Er
         segment_header: None,
         user_data: &user,
     };
-    let n = encode(t, fields(FrameType::Ad), data, &mut out)?;
+    let n = encode(t, fields(FrameType::Ad), data, out.as_mut_slice())?;
     out.truncate(n);
     Ok(out)
 }
@@ -413,7 +413,7 @@ proptest! {
         };
         let fields = FrameFields { frame_type: ty, ..f.channels.plain };
         let mut out = vec![0_u8; 64];
-        let n = encode(t, fields, data, &mut out).unwrap();
+        let n = encode(t, fields, data, out.as_mut_slice()).unwrap();
         prop_assert_eq!(TcFrame::decode(&out[..n], t).map(|d| d.frame_type()), Ok(ty));
     }
 }

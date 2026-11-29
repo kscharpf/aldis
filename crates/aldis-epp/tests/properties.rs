@@ -37,7 +37,7 @@ fn strict_re_encode_property(bytes: &[u8]) -> Result<(), TestCaseError> {
     .unwrap();
     let mut out = vec![0_u8; p.len()];
     let unit = accept_all().data_unit(fields, p.data()).unwrap();
-    let n = encode(&unit, HeaderSize::Fixed(p.header_len()), &mut out).unwrap();
+    let n = encode(&unit, HeaderSize::Fixed(p.header_len()), out.as_mut_slice()).unwrap();
     prop_assert_eq!(&out[..n], &bytes[..p.len()]);
     let lenient = EncapsulationPacket::decode_lenient(bytes).unwrap();
     prop_assert_eq!(*lenient, p);
@@ -72,7 +72,7 @@ proptest! {
     fn encode_then_decode_round_trips(p in encapsulation_packet(), tail in octets(0..4)) {
         // req: API-020, API-011, EPP-002, VER-023
         let mut out = vec![0_u8; p.data.len() + 8];
-        let n = encode(&p.data_unit(), p.size, &mut out).unwrap();
+        let n = encode(&p.data_unit(), p.size, out.as_mut_slice()).unwrap();
         out.truncate(n);
         out.extend_from_slice(&tail);
         let d = EncapsulationPacket::decode(&out).unwrap();
@@ -90,7 +90,7 @@ proptest! {
     fn a_rejected_encode_leaves_the_buffer_unchanged(p in encapsulation_packet(), fill in any::<u8>()) {
         // req: API-022
         let mut short = vec![fill; p.octets.len() - 1];
-        let e = encode(&p.data_unit(), p.size, &mut short).unwrap_err();
+        let e = encode(&p.data_unit(), p.size, short.as_mut_slice()).unwrap_err();
         prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         prop_assert!(short.iter().all(|&b| b == fill), "no partial packet written");
     }

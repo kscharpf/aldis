@@ -105,7 +105,10 @@ fuzz_target!(|data: &[u8]| {
     let mut sent = frame.clone();
     randomize(sequence, &mut sent);
     let mut cadu = vec![0_u8; frame.len() + ASM.len()];
-    assert_eq!(attach_asm(&config, &sent, &mut cadu), Ok(cadu.len()));
+    assert_eq!(
+        attach_asm(&config, &sent, cadu.as_mut_slice()),
+        Ok(cadu.len())
+    );
     let mut bits: Vec<bool> = vec![false; shift];
     bits.extend(
         cadu.iter()

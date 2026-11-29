@@ -301,7 +301,7 @@ enum Look {
 
 /// The output area and the actions of one input.
 struct Cx<'a> {
-    out: &'a mut [u8],
+    out: &'a mut dyn aldis_core::OutputBuffer,
     used: usize,
     actions: ExtractorActions,
     run_start: usize,
@@ -315,7 +315,7 @@ impl Cx<'_> {
         let end = start.saturating_add(octets.len());
         let dst = self
             .out
-            .get_mut(start..end)
+            .init_range(start, end)
             .ok_or(Error::buffer_too_small(end))?;
         for (d, s) in dst.iter_mut().zip(octets) {
             *d = *s;
@@ -476,7 +476,15 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     pub fn step(
         &mut self,
         input: ExtractorInput<'_, P>,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<ExtractorActions> {
+        self.step_inner(input, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: ExtractorInput<'_, P>,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<ExtractorActions> {
         match input {
             ExtractorInput::DataField(f) => self.data_field(f, out),
@@ -503,7 +511,11 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     }
 
     /// `DataField` (LNK-060…LNK-064).
-    fn data_field(&mut self, input: FieldIn<'_, P>, out: &mut [u8]) -> Result<ExtractorActions> {
+    fn data_field(
+        &mut self,
+        input: FieldIn<'_, P>,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<ExtractorActions> {
         let ParsedField { pointer, zone } = P::parse(
             &self.head.config.protocol,
             input.header_pointer,
@@ -518,7 +530,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
             .max_packet_len
             .saturating_sub(1)
             .saturating_add(zone.len());
-        if out.len() < needed {
+        if out.capacity() < needed {
             return Err(Error::buffer_too_small(needed));
         }
         let mut cx = Cx {

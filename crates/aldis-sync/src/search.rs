@@ -412,7 +412,15 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     pub fn step(
         &mut self,
         input: SearchInput<'_>,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<SearchActions<ACTIONS>> {
+        self.step_inner(input, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: SearchInput<'_>,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<SearchActions<ACTIONS>> {
         match input {
             SearchInput::Chunk(data) => self.chunk(data, out),
@@ -427,7 +435,11 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
         }
     }
 
-    fn chunk(&mut self, data: &[u8], out: &mut [u8]) -> Result<SearchActions<ACTIONS>> {
+    fn chunk(
+        &mut self,
+        data: &[u8],
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<SearchActions<ACTIONS>> {
         if data.len() > CHUNK {
             return Err(Error::out_of_range(
                 field::CHUNK_LEN,
@@ -452,7 +464,7 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
             }
         }
         let needed = completed.saturating_mul(frame_len);
-        if out.len() < needed {
+        if out.capacity() < needed {
             return Err(Error::buffer_too_small(needed));
         }
         let mut actions = SearchActions::new();
@@ -472,7 +484,7 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
                         let unit = OutRange::new(written, frame_len);
                         let (Some(from), Some(to)) = (
                             self.bufs.partial.get(..frame_len),
-                            out.get_mut(unit.start()..unit.end()),
+                            out.init_range(unit.start(), unit.end()),
                         ) else {
                             return Err(Error::new(ErrorKind::InternalError));
                         };

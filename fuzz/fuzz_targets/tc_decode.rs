@@ -126,12 +126,12 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
                 &table,
                 f.header().fields(),
                 FrameData::Control(cmd),
-                &mut out,
+                out.as_mut_slice(),
             )
         } else {
             let data = f.data_field();
             let mut w = TcPlan::begin(
-                &mut out,
+                out.as_mut_slice(),
                 &table,
                 f.header().fields(),
                 f.segment_header(),

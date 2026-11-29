@@ -888,7 +888,7 @@ fn rx_run<P: RxProtocol>(
     engine: &mut Fr<P>,
     input: &aldis_frame_receiver_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut dyn aldis::core::OutputBuffer,
 ) -> Result<aldis_frame_receiver_actions_t>
 where
     <P as Protocol>::Vc: Into<u8>,
@@ -958,7 +958,7 @@ impl FrameReceiverState {
         &mut self,
         input: &aldis_frame_receiver_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
     ) -> Result<aldis_frame_receiver_actions_t> {
         let reconfigure = parse::<aldis_frame_receiver_input>(input.kind)?
             == aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_RECONFIGURE;
@@ -1071,7 +1071,7 @@ impl handle::Step for aldis_frame_receiver_t {
         state: &mut FrameReceiverState,
         input: &aldis_frame_receiver_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_frame_receiver_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, area)?);

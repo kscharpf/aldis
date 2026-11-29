@@ -109,7 +109,7 @@ fn round_trip(
         ocf: None,
     };
     let mut out = vec![0_u8; pc.frame_len()];
-    let n = encode(&pc, t, &fields, &content, &mut out).unwrap();
+    let n = encode(&pc, t, &fields, &content, out.as_mut_slice()).unwrap();
     let f = AosFrame::decode(&out[..n], &pc, t).unwrap();
     (f.vc_frame_count(), f.vc_frame_count_cycle())
 }
@@ -569,7 +569,7 @@ fn re_encoded(
         ..f.fields
     };
     let mut out = vec![0_u8; pc.frame_len()];
-    let n = encode(&pc, &f.table, &fields, &f.content(), &mut out).unwrap();
+    let n = encode(&pc, &f.table, &fields, &f.content(), out.as_mut_slice()).unwrap();
     let d = AosFrame::decode(&out[..n], &pc, &f.table).unwrap();
     (d.vc_frame_count(), d.vc_frame_count_cycle())
 }
@@ -634,7 +634,7 @@ proptest! {
         };
         let content = AosFrameContent { insert_zone: &iz, security_header: &[], zone: &zone, security_trailer: &[], ocf: None };
         let mut out = vec![0_u8; pc.frame_len()];
-        let n = encode(&pc, &t, &fields, &content, &mut out).unwrap();
+        let n = encode(&pc, &t, &fields, &content, out.as_mut_slice()).unwrap();
         let f = AosFrame::decode(&out[..n], &pc, &t).unwrap();
         prop_assert_eq!((f.len(), f.scid(), f.vcid()), (pc.frame_len(), scid, vc.vcid()));
     }
@@ -705,7 +705,7 @@ fn vc_tables_accept_exactly_the_configurable_channels() {
             ocf: None,
         };
         let mut out = vec![0_u8; wide.frame_len()];
-        let n = encode(&wide, &t, &fields, &content, &mut out).unwrap();
+        let n = encode(&wide, &t, &fields, &content, out.as_mut_slice()).unwrap();
         let f = AosFrame::decode(&out[..n], &wide, &t).unwrap();
         assert_eq!((f.vcid().get(), f.data_unit().zone()), (v, zone.as_slice()));
     }

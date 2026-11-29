@@ -73,7 +73,7 @@ fn attach(case: &CodecCase) -> Outcome {
             usize::try_from(n).unwrap()
         });
     let mut out = vec![0xEE_u8; area];
-    match attach_asm(&config, &frame, &mut out) {
+    match attach_asm(&config, &frame, out.as_mut_slice()) {
         Ok(n) => ok(&json!({ "cadu_hex": hex::encode(out.get(..n).unwrap()) })),
         Err(e) => {
             assert!(

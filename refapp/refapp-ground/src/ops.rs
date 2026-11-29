@@ -319,8 +319,8 @@ fn build(apid: Apid, count: SeqCount, data: &[u8]) -> Result<Built, Error> {
         sequence_count: count,
     };
     let packet = SppConfig::new(usize::from(tc::MAX_PACKET_LENGTH))?.packet(fields, &[], data)?;
-    let mut octets = vec![0; packet.packet_len()];
-    let len = encode(&packet, &mut octets)?;
+    let mut octets = vec![0_u8; packet.packet_len()];
+    let len = encode(&packet, octets.as_mut_slice())?;
     octets.truncate(len);
     Ok(Built { apid, octets })
 }

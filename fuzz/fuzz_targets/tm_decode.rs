@@ -116,7 +116,10 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
             ocf: f.ocf(),
         };
         let mut out = vec![0_u8; bytes.len()];
-        assert_eq!(encode(&mc, &fields, &content, &mut out), Ok(bytes.len()));
+        assert_eq!(
+            encode(&mc, &fields, &content, out.as_mut_slice()),
+            Ok(bytes.len())
+        );
         assert_eq!(out, bytes);
     }
     Ok(())

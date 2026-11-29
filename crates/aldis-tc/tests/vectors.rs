@@ -170,7 +170,13 @@ fn encode_fdu(
     let n = encode(channels, frame_fields, fdu, out)?;
     // The two-phase writer must produce the same octets (API-020).
     let mut two = vec![0_u8; n];
-    let mut w = TcPlan::begin(&mut two, channels, frame_fields, segment, user.len())?;
+    let mut w = TcPlan::begin(
+        two.as_mut_slice(),
+        channels,
+        frame_fields,
+        segment,
+        user.len(),
+    )?;
     w.data_mut().copy_from_slice(&user);
     let ctx = FrameCtx::Tc {
         scid: frame_fields.spacecraft_id,

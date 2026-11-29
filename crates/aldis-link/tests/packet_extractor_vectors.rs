@@ -108,7 +108,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Opt
                         .and_then(|f| P::header_pointer_of(u16::try_from(num(f)).unwrap())),
                     gap: v["gap"].as_bool().unwrap(),
                 });
-                match engine.step(input, &mut area) {
+                match engine.step(input, area.as_mut_slice()) {
                     Ok(actions) => actions.iter().flat_map(|o| outputs(o, &area)).collect(),
                     Err(e) => {
                         let mut v = Map::new();
@@ -123,7 +123,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Opt
             "reconfigure" => {
                 let same = *engine.config();
                 let actions = engine
-                    .step(ExtractorInput::Reconfigure(same), &mut area)
+                    .step(ExtractorInput::Reconfigure(same), area.as_mut_slice())
                     .unwrap();
                 actions.iter().flat_map(|o| outputs(o, &area)).collect()
             }

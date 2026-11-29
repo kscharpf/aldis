@@ -64,12 +64,15 @@ fn encode_writes_only_the_frame() {
     };
     let before = pattern(BUFFER);
     let mut out = before.clone();
-    assert_eq!(encode(&mc, &fields, &content, &mut out), Ok(FRAME));
+    assert_eq!(
+        encode(&mc, &fields, &content, out.as_mut_slice()),
+        Ok(FRAME)
+    );
     assert_eq!(out[FRAME..], before[FRAME..]);
     assert!(TmFrame::decode(&out[..FRAME], mc.pc()).is_ok());
     // One octet short, and a data field of the wrong length: nothing is written.
     let mut short = before[..FRAME - 1].to_vec();
-    let e = encode(&mc, &fields, &content, &mut short).unwrap_err();
+    let e = encode(&mc, &fields, &content, short.as_mut_slice()).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
     assert_eq!(short, before[..FRAME - 1]);
     let wrong = TmFrameContent {
@@ -77,7 +80,7 @@ fn encode_writes_only_the_frame() {
         ..content
     };
     let mut out = before.clone();
-    let e = encode(&mc, &fields, &wrong, &mut out).unwrap_err();
+    let e = encode(&mc, &fields, &wrong, out.as_mut_slice()).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::LengthMismatch);
     assert_eq!(out, before);
 }

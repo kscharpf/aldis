@@ -106,12 +106,12 @@ proptest! {
             let len = 6 + sec.len() + seg.remaining().min(s.max_user);
             let mut short = vec![fill; len - 1];
             let (before, count) = (seg, counter.peek());
-            let e = seg.next_packet(&mut counter, sec, &mut short).unwrap_err();
+            let e = seg.next_packet(&mut counter, sec, short.as_mut_slice()).unwrap_err();
             prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
             prop_assert!(short.iter().all(|&b| b == fill), "no partial segment written");
             prop_assert_eq!((seg, counter.peek()), (before, count));
             let mut out = vec![0_u8; len];
-            prop_assert_eq!(seg.next_packet(&mut counter, sec, &mut out), Ok(Some(len)));
+            prop_assert_eq!(seg.next_packet(&mut counter, sec, out.as_mut_slice()), Ok(Some(len)));
         }
     }
 }

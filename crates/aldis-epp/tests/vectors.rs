@@ -158,7 +158,7 @@ fn run(case: &CodecCase) -> Result<Value, Error> {
             let mut out = vec![0_u8; data.len() + 8];
             let cfg = any_config();
             let unit = cfg.data_unit(fields(case)?, &data)?;
-            let n = encode(&unit, header_size(case), &mut out)?;
+            let n = encode(&unit, header_size(case), out.as_mut_slice())?;
             // The two-phase writer must produce the same octets (API-020).
             let mut two = vec![0_u8; data.len() + 8];
             let mut w = EncapsulationWriter::begin(
@@ -185,7 +185,7 @@ fn run(case: &CodecCase) -> Result<Value, Error> {
         "idle" => {
             let total = usize_param(case, "total_len");
             let mut out = vec![0_u8; total];
-            let n = idle(total, u8_param(case, "fill"), &mut out)?;
+            let n = idle(total, u8_param(case, "fill"), out.as_mut_slice())?;
             Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
         }
         "idle_header" => {

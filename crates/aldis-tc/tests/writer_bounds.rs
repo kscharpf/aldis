@@ -121,13 +121,13 @@ fn encode_writes_only_the_frame() {
     for (f, data) in cases {
         let before = pattern(BUFFER);
         let mut out = before.clone();
-        let n = encode(&t, f, data, &mut out).unwrap();
+        let n = encode(&t, f, data, out.as_mut_slice()).unwrap();
         assert!(n < BUFFER);
         assert_eq!(out[n..], before[n..], "{f:?}");
         assert!(check_frame(&out[..n], &t, DecodeMode::Strict).is_ok());
         // The buffer exactly as long as the frame.
         let mut exact = before[..n].to_vec();
-        assert_eq!(encode(&t, f, data, &mut exact), Ok(n));
+        assert_eq!(encode(&t, f, data, exact.as_mut_slice()), Ok(n));
         assert_eq!(exact, out[..n]);
     }
 }
@@ -174,12 +174,18 @@ fn a_rejected_encode_changes_nothing() {
     for (f, data, len) in cases {
         let before = pattern(len);
         let mut out = before.clone();
-        let e = encode(&t, f, data, &mut out).unwrap_err();
+        let e = encode(&t, f, data, out.as_mut_slice()).unwrap_err();
         assert_eq!(out, before, "{f:?}: {:?}", e.kind());
     }
     // The last case is the buffer error.
     let mut out = pattern(26);
-    let e = encode(&t, fields(FrameType::Ad, 1), fdu(None, &user[..]), &mut out).unwrap_err();
+    let e = encode(
+        &t,
+        fields(FrameType::Ad, 1),
+        fdu(None, &user[..]),
+        out.as_mut_slice(),
+    )
+    .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
 }
 
@@ -195,7 +201,7 @@ fn begin_and_finish_write_only_the_reservation() {
         for user_len in [max_user, 25, 1] {
             let before = pattern(BUFFER);
             let mut out = before.clone();
-            let mut w = TcPlan::begin(&mut out, &t, f, None, max_user).unwrap();
+            let mut w = TcPlan::begin(out.as_mut_slice(), &t, f, None, max_user).unwrap();
             let reserved = w.data_mut().len();
             assert_eq!(reserved, max_user);
             let security = w.security_header_mut().len() + w.security_trailer_mut().len();
@@ -222,7 +228,7 @@ fn begin_and_finish_write_only_the_reservation() {
         let before = pattern(BUFFER);
         let mut out = before.clone();
         let total = {
-            let mut w = TcPlan::begin(&mut out, &t, f, None, max_user).unwrap();
+            let mut w = TcPlan::begin(out.as_mut_slice(), &t, f, None, max_user).unwrap();
             5 + w.security_header_mut().len() + max_user + w.security_trailer_mut().len() + 2
         };
         assert_eq!(out[total..], before[total..]);
@@ -240,17 +246,17 @@ fn a_failed_begin_or_finish_changes_nothing_of_the_frame() {
     let before = pattern(BUFFER);
     // Too small for the reservation (5 + 40 + 2 = 47).
     let mut out = before[..46].to_vec();
-    let e = TcPlan::begin(&mut out, &t, f, None, 40).unwrap_err();
+    let e = TcPlan::begin(out.as_mut_slice(), &t, f, None, 40).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
     assert_eq!(out, before[..46]);
     // An unknown VC.
     let mut out = before.clone();
-    TcPlan::begin(&mut out, &t, fields(FrameType::Ad, 5), None, 40).unwrap_err();
+    TcPlan::begin(out.as_mut_slice(), &t, fields(FrameType::Ad, 5), None, 40).unwrap_err();
     assert_eq!(out, before);
     // A failed finish.
     for user_len in [0, 41] {
         let mut out = before.clone();
-        let w = TcPlan::begin(&mut out, &t, f, None, 40).unwrap();
+        let w = TcPlan::begin(out.as_mut_slice(), &t, f, None, 40).unwrap();
         let begun = {
             // The writer borrows the buffer: compare after it is gone.
             let ctx = FrameCtx::Tc {
@@ -264,7 +270,7 @@ fn a_failed_begin_or_finish_changes_nothing_of_the_frame() {
         };
         let mut again = before.clone();
         {
-            let _begun = TcPlan::begin(&mut again, &t, f, None, 40).unwrap();
+            let _begun = TcPlan::begin(again.as_mut_slice(), &t, f, None, 40).unwrap();
         }
         assert_eq!(begun, again, "user_len {user_len}");
         assert_eq!(begun[47..], before[47..]);

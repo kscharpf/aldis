@@ -149,7 +149,7 @@ mod spp {
         let config = SppConfig::new(MAX_PACKET_LEN).ok()?;
         let packet = config.packet(fields, secondary, user).ok()?;
         let mut out = vec![0_u8; data_len + PRIMARY_HEADER_LEN];
-        let n = encode(&packet, &mut out).ok()?;
+        let n = encode(&packet, out.as_mut_slice()).ok()?;
         out.truncate(n);
         Some(out)
     }
@@ -738,7 +738,7 @@ mod tc {
             }
         };
         let mut out = vec![0_u8; len];
-        let n = encode(&AnyChannel, fields, data, &mut out).ok()?;
+        let n = encode(&AnyChannel, fields, data, out.as_mut_slice()).ok()?;
         out.truncate(n);
         Some(out)
     }
@@ -1057,7 +1057,7 @@ mod aos {
             &AnyChannel,
             &fields,
             &AosFrameContent::new(&zone),
-            &mut out,
+            out.as_mut_slice(),
         )
         .ok()?;
         out.truncate(n);
@@ -1304,7 +1304,7 @@ mod uslp {
         let mut out = vec![0_u8; 65_536];
         if channels.truncated {
             let room = [0_u8; TRUNCATED_LEN - 5];
-            let n = encode_truncated(&channels, channel, tfdf, &room, &mut out).ok()?;
+            let n = encode_truncated(&channels, channel, tfdf, &room, out.as_mut_slice()).ok()?;
             out.truncate(n);
             return Some(out);
         }
@@ -1329,7 +1329,7 @@ mod uslp {
             insert_zone: &[],
             ocf: ocf.then(|| Ocf::decode([0; 4])),
         };
-        let n = encode(&channels, fields, content, &zone, &mut out).ok()?;
+        let n = encode(&channels, fields, content, &zone, out.as_mut_slice()).ok()?;
         out.truncate(n);
         Some(out)
     }

@@ -82,7 +82,16 @@ impl<'s> Segmenter<'s> {
         &mut self,
         counter: &mut SequenceCounter,
         secondary_header: &[u8],
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Option<usize>> {
+        self.next_packet_inner(counter, secondary_header, &mut out)
+    }
+
+    fn next_packet_inner(
+        &mut self,
+        counter: &mut SequenceCounter,
+        secondary_header: &[u8],
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Option<usize>> {
         let rest = self.sdu.get(self.offset..).unwrap_or_default();
         if rest.is_empty() {
@@ -257,12 +266,8 @@ pub struct Outcome {
 /// progress (OI-30).
 #[derive(Debug)]
 pub struct Reassembler<'b> {
-    apid: Apid,
+    state: ReassemblerState,
     buf: &'b mut [u8],
-    filled: usize,
-    assembling: bool,
-    complete: usize,
-    last: Option<SeqCount>,
 }
 
 impl<'b> Reassembler<'b> {
@@ -271,12 +276,8 @@ impl<'b> Reassembler<'b> {
     #[must_use]
     pub const fn new(apid: Apid, buf: &'b mut [u8]) -> Self {
         Reassembler {
-            apid,
+            state: ReassemblerState::new(apid),
             buf,
-            filled: 0,
-            assembling: false,
-            complete: 0,
-            last: None,
         }
     }
 
@@ -286,111 +287,26 @@ impl<'b> Reassembler<'b> {
     /// # Errors
     /// `InvalidField` (`apid`) for a packet of another APID; nothing changes.
     pub fn push(&mut self, header: &SpacePacketHeader, user_data: &[u8]) -> Result<Outcome> {
-        if header.apid() != self.apid {
-            return Err(invalid(field::APID).with_detail(ErrorDetail::Expected {
-                expected: u64::from(self.apid.get()),
-                found: u64::from(header.apid().get()),
-            }));
-        }
-        self.complete = 0;
-        let count = header.sequence_count();
-        let in_sequence = self
-            .last
-            .is_some_and(|last| last.classify(count) == Continuity::InSequence);
-        self.last = Some(count);
-        let mut discarded = None;
-        if self.assembling && !in_sequence {
-            self.assembling = false;
-            discarded = Some(Discarded {
-                reason: Discard::Gap,
-                octets: self.filled,
-            });
-        }
-        let status = match header.sequence_flags() {
-            SequenceFlags::First => {
-                if self.assembling {
-                    discarded = Some(Discarded {
-                        reason: Discard::Restarted,
-                        octets: self.filled,
-                    });
-                }
-                self.filled = 0;
-                self.assembling = self.append(user_data);
-                if self.assembling {
-                    Status::InProgress
-                } else {
-                    Status::Dropped(Discard::Overflow)
-                }
-            }
-            SequenceFlags::Unsegmented => {
-                if self.assembling {
-                    discarded = Some(Discarded {
-                        reason: Discard::Interrupted,
-                        octets: self.filled,
-                    });
-                }
-                self.assembling = false;
-                self.filled = 0;
-                if self.append(user_data) {
-                    self.complete = self.filled;
-                    Status::Complete(self.filled)
-                } else {
-                    Status::Dropped(Discard::Overflow)
-                }
-            }
-            SequenceFlags::Continuation | SequenceFlags::Last if !self.assembling => {
-                Status::Dropped(Discard::Orphan)
-            }
-            flags @ (SequenceFlags::Continuation | SequenceFlags::Last) => {
-                if !self.append(user_data) {
-                    self.assembling = false;
-                    discarded = Some(Discarded {
-                        reason: Discard::Overflow,
-                        octets: self.filled,
-                    });
-                    Status::Dropped(Discard::Overflow)
-                } else if flags == SequenceFlags::Last {
-                    self.assembling = false;
-                    self.complete = self.filled;
-                    Status::Complete(self.filled)
-                } else {
-                    Status::InProgress
-                }
-            }
-        };
-        Ok(Outcome { discarded, status })
-    }
-
-    /// Appends `data` after the stored octets; `false`, storing nothing, if it does not fit.
-    fn append(&mut self, data: &[u8]) -> bool {
-        let end = self.filled.saturating_add(data.len());
-        let Some(dst) = self.buf.get_mut(self.filled..end) else {
-            return false;
-        };
-        for (d, s) in dst.iter_mut().zip(data) {
-            *d = *s;
-        }
-        self.filled = end;
-        true
+        self.state.push_unchecked(header, user_data, &mut self.buf)
     }
 
     /// The SDU completed by the last push; empty after any other outcome (133.0 §4.1.3.4.2,
     /// SPP-013).
     #[must_use]
     pub fn sdu(&self) -> &[u8] {
-        self.buf.get(..self.complete).unwrap_or_default()
+        self.buf.get(..self.state.complete).unwrap_or_default()
     }
 
     /// Whether a partial SDU is in progress (133.0 §4.1.3.4.2, SPP-013).
     #[must_use]
     pub const fn is_assembling(&self) -> bool {
-        self.assembling
+        self.state.assembling
     }
 
     /// The APID this reassembler accepts (133.0 §4.1.3.4.2, SPP-013).
     #[must_use]
     pub const fn apid(&self) -> Apid {
-        self.apid
+        self.state.apid
     }
 
     /// The largest SDU the buffer holds (133.0 §4.1.3.4.2, SPP-013).
@@ -401,23 +317,17 @@ impl<'b> Reassembler<'b> {
 
     /// Discards any partial SDU and forgets the last count (133.0 §4.1.3.4.2, SPP-013).
     pub const fn reset(&mut self) {
-        self.filled = 0;
-        self.assembling = false;
-        self.complete = 0;
-        self.last = None;
+        self.state.filled = 0;
+        self.state.assembling = false;
+        self.state.complete = 0;
+        self.state.last = None;
     }
 
     /// Its state without the buffer, which [`ReassemblerState::resume`] continues with the
     /// same buffer (SPP-013, API-060; M2 plan D5).
     #[must_use]
     pub const fn suspend(&self) -> ReassemblerState {
-        ReassemblerState {
-            apid: self.apid,
-            filled: self.filled,
-            assembling: self.assembling,
-            complete: self.complete,
-            last: self.last,
-        }
+        self.state
     }
 }
 
@@ -457,14 +367,130 @@ impl ReassemblerState {
         if buf.len() < self.filled {
             return Err(Error::buffer_too_small(self.filled));
         }
-        Ok(Reassembler {
-            apid: self.apid,
-            buf,
-            filled: self.filled,
-            assembling: self.assembling,
-            complete: self.complete,
-            last: self.last,
-        })
+        Ok(Reassembler { state: self, buf })
+    }
+
+    /// Adds the user data of one packet directly into an [`OutputBuffer`](aldis_core::OutputBuffer),
+    /// initializing only the appended slice `filled..end` and leaving prior octets in `0..filled`
+    /// and the tail `end..capacity` untouched (133.0 §4.1.3.4.2; SPP-013, API-060, CABI-022).
+    ///
+    /// # Errors
+    /// `BufferTooSmall` (`needed` = `filled`) when `buf.capacity()` is shorter than the octets
+    /// already assembled; `InvalidField` (`apid`) for a packet of another APID. On error nothing
+    /// changes.
+    pub fn push_into(
+        &mut self,
+        header: &SpacePacketHeader,
+        user_data: &[u8],
+        mut buf: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Outcome> {
+        self.push_into_inner(header, user_data, &mut buf)
+    }
+
+    fn push_into_inner(
+        &mut self,
+        header: &SpacePacketHeader,
+        user_data: &[u8],
+        buf: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<Outcome> {
+        if buf.capacity() < self.filled {
+            return Err(Error::buffer_too_small(self.filled));
+        }
+        self.push_unchecked(header, user_data, buf)
+    }
+
+    fn push_unchecked(
+        &mut self,
+        header: &SpacePacketHeader,
+        user_data: &[u8],
+        buf: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<Outcome> {
+        if header.apid() != self.apid {
+            return Err(invalid(field::APID).with_detail(ErrorDetail::Expected {
+                expected: u64::from(self.apid.get()),
+                found: u64::from(header.apid().get()),
+            }));
+        }
+        self.complete = 0;
+        let count = header.sequence_count();
+        let in_sequence = self
+            .last
+            .is_some_and(|last| last.classify(count) == Continuity::InSequence);
+        self.last = Some(count);
+        let mut discarded = None;
+        if self.assembling && !in_sequence {
+            self.assembling = false;
+            discarded = Some(Discarded {
+                reason: Discard::Gap,
+                octets: self.filled,
+            });
+        }
+        let status = match header.sequence_flags() {
+            SequenceFlags::First => {
+                if self.assembling {
+                    discarded = Some(Discarded {
+                        reason: Discard::Restarted,
+                        octets: self.filled,
+                    });
+                }
+                self.filled = 0;
+                self.assembling = self.append(user_data, buf);
+                if self.assembling {
+                    Status::InProgress
+                } else {
+                    Status::Dropped(Discard::Overflow)
+                }
+            }
+            SequenceFlags::Unsegmented => {
+                if self.assembling {
+                    discarded = Some(Discarded {
+                        reason: Discard::Interrupted,
+                        octets: self.filled,
+                    });
+                }
+                self.assembling = false;
+                self.filled = 0;
+                if self.append(user_data, buf) {
+                    self.complete = self.filled;
+                    Status::Complete(self.filled)
+                } else {
+                    Status::Dropped(Discard::Overflow)
+                }
+            }
+            SequenceFlags::Continuation | SequenceFlags::Last if !self.assembling => {
+                Status::Dropped(Discard::Orphan)
+            }
+            flags @ (SequenceFlags::Continuation | SequenceFlags::Last) => {
+                if !self.append(user_data, buf) {
+                    self.assembling = false;
+                    discarded = Some(Discarded {
+                        reason: Discard::Overflow,
+                        octets: self.filled,
+                    });
+                    Status::Dropped(Discard::Overflow)
+                } else if flags == SequenceFlags::Last {
+                    self.assembling = false;
+                    self.complete = self.filled;
+                    Status::Complete(self.filled)
+                } else {
+                    Status::InProgress
+                }
+            }
+        };
+        Ok(Outcome { discarded, status })
+    }
+
+    /// Appends `data` after the stored octets; `false`, storing nothing, if it does not fit.
+    fn append(&mut self, data: &[u8], buf: &mut dyn aldis_core::OutputBuffer) -> bool {
+        let end = self.filled.saturating_add(data.len());
+        let Some(dst) = buf.init_range(self.filled, end) else {
+            return false;
+        };
+        for (d, s) in dst.iter_mut().zip(data) {
+            *d = *s;
+        }
+        self.filled = end;
+        true
     }
 
     /// The APID it accepts (133.0 §4.1.3.4.2, SPP-013).
@@ -779,5 +805,30 @@ mod tests {
             (e.kind(), e.detail()),
             (ErrorKind::BufferTooSmall, ErrorDetail::Needed(4))
         );
+    }
+
+    #[test]
+    fn push_into_appends_only_new_range_and_checks_filled() {
+        // req: SPP-013, API-060, CABI-022
+        let mut buf = [0xAA_u8; 8];
+        let mut state = ReassemblerState::new(apid(5));
+        assert_eq!(
+            state.push_into(&header(F, 1), &[1, 2], &mut buf).unwrap(),
+            outcome(None, Status::InProgress)
+        );
+        // Buffer shorter than `filled` (2) is rejected without changing state.
+        let err = state
+            .push_into(&header(L, 2), &[3], &mut [0_u8; 1])
+            .unwrap_err();
+        assert_eq!(
+            (err.kind(), err.detail()),
+            (ErrorKind::BufferTooSmall, ErrorDetail::Needed(2))
+        );
+        assert_eq!(
+            state.push_into(&header(L, 2), &[3, 4], &mut buf).unwrap(),
+            outcome(None, Status::Complete(4))
+        );
+        assert_eq!(&buf[..4], &[1, 2, 3, 4]);
+        assert_eq!(&buf[4..], &[0xAA; 4]);
     }
 }

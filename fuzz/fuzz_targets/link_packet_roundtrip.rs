@@ -105,7 +105,7 @@ fn extract<P: PacketProtocol>(
         header_pointer: pointer,
         gap: false,
     });
-    let actions = extractor.step(input, &mut area).unwrap();
+    let actions = extractor.step(input, area.as_mut_slice()).unwrap();
     for a in actions.iter() {
         let ExtractorOutput::Packets { run, .. } = a else {
             panic!("{a:?}");
@@ -127,10 +127,10 @@ fn flush<P: PacketProtocol>(
     *now += 100;
     let at = Instant::from_micros(*now);
     let _ = generator
-        .step(GeneratorInput::Timeout, at, &mut area)
+        .step(GeneratorInput::Timeout, at, area.as_mut_slice())
         .unwrap();
     let actions = generator
-        .step(GeneratorInput::Release, at, &mut area)
+        .step(GeneratorInput::Release, at, area.as_mut_slice())
         .unwrap();
     let mut any = false;
     for a in actions.iter() {
@@ -204,7 +204,11 @@ fn round_trip<P: PacketProtocol>(
                 // queue holds more than one field.
                 for _ in 0..=Q {
                     let at = Instant::from_micros(now);
-                    match generator.step(GeneratorInput::SubmitPacket(packet), at, &mut area) {
+                    match generator.step(
+                        GeneratorInput::SubmitPacket(packet),
+                        at,
+                        area.as_mut_slice(),
+                    ) {
                         Ok(_) => {
                             trip.sent.push(packet.clone());
                             break;
@@ -253,7 +257,7 @@ fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
             header_pointer: Some(FirstHeaderPointer::new(pointer).unwrap()),
             gap: u.arbitrary()?,
         });
-        match extractor.step(input, &mut area) {
+        match extractor.step(input, area.as_mut_slice()) {
             Ok(_) => {}
             Err(e) => {
                 assert_ne!(e.kind(), ErrorKind::InternalError);

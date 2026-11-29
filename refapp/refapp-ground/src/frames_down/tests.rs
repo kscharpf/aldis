@@ -72,7 +72,7 @@ pub(super) fn packet(apid: u16, count: u16, user_len: usize) -> Vec<u8> {
         .packet(fields, &secondary, &user)
         .unwrap();
     let mut out = vec![0; data.packet_len()];
-    let n = spp_encode(&data, &mut out).unwrap();
+    let n = spp_encode(&data, out.as_mut_slice()).unwrap();
     out.truncate(n);
     out
 }
@@ -90,7 +90,7 @@ pub(super) fn field(parts: &[&[u8]]) -> Vec<u8> {
     let user = vec![0; rest - 6];
     let idle = SppConfig::DEFAULT.packet(fields, &[], &user).unwrap();
     let mut out = vec![0; idle.packet_len()];
-    let n = spp_encode(&idle, &mut out).unwrap();
+    let n = spp_encode(&idle, out.as_mut_slice()).unwrap();
     data.extend_from_slice(&out[..n]);
     data
 }
@@ -111,7 +111,7 @@ pub(super) fn frame(vc: u8, mc: u8, vcc: u8, pointer: u16, data: &[u8], ocf: [u8
     let mut content = TmFrameContent::new(data);
     content.ocf = Some(Ocf::decode(ocf));
     let mut out = vec![0; 223];
-    let n = encode(&down.channel, &fields, &content, &mut out).unwrap();
+    let n = encode(&down.channel, &fields, &content, out.as_mut_slice()).unwrap();
     out.truncate(n);
     out
 }
@@ -129,7 +129,7 @@ fn oid_frame(mc: u8, vcc: u8, ocf: [u8; 4]) -> Vec<u8> {
         &[],
         Some(Ocf::decode(ocf)),
         &mut OidGenerator::new(),
-        &mut out,
+        out.as_mut_slice(),
     )
     .unwrap();
     out.truncate(n);
@@ -334,7 +334,7 @@ fn frame_with(vc: u8, data: &[u8], tweak: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> 
     let mut content = TmFrameContent::new(data);
     content.ocf = Some(Ocf::decode(INITIAL_OCF));
     let mut out = vec![0; 223];
-    let n = encode(&channel, &fields, &content, &mut out).unwrap();
+    let n = encode(&channel, &fields, &content, out.as_mut_slice()).unwrap();
     out.truncate(n);
     tweak(&mut out);
     out

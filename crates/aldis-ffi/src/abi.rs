@@ -10,9 +10,10 @@
 //! caller's part of the contract, stated in every function's `# Safety` section.
 
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
-use aldis::core::{DecodeMode, Error, ErrorKind, Result};
+use aldis::core::{DecodeMode, Error, ErrorKind, OutputBuffer, Result};
 
 use crate::mirror::{mirror, parse};
 
@@ -338,17 +339,22 @@ pub(crate) unsafe fn bytes_disjoint<'a>(
     Ok(slice)
 }
 
-/// `cap` octets at `ptr` as an output buffer: `(uint8_t *ptr, size_t cap)` (CABI-011,
-/// CABI-022). `NULL` is allowed for an empty buffer. `inputs` are the call's input buffers,
-/// which it must not overlap.
+/// `cap` octets at `ptr` as an in-place read-write buffer: `(uint8_t *ptr, size_t cap)`
+/// (CABI-011, CABI-022). `NULL` is allowed for an empty buffer. `inputs` are the call's input
+/// buffers, which it must not overlap.
+///
+/// Reserved for in-place read-write buffers whose bytes are caller-initialized
+/// (`aldis_sync_randomize`). Write-only output buffers must use [`bytes_uninit`] so that
+/// uninitialized caller memory is never materialized as `&mut [u8]`.
 ///
 /// # Errors
 /// `InvalidField` (no field) when `ptr` is `NULL` and `cap` is not 0, the range wraps or
 /// exceeds `isize::MAX`, or it overlaps one of `inputs`.
 ///
 /// # Safety
-/// For `cap` > 0, `ptr` must be valid for reads and writes of `cap` octets, accessed through
-/// nothing else during `'a`.
+/// For `cap` > 0, `ptr` must be valid for reads and writes of `cap` initialized octets, accessed
+/// through nothing else during `'a`.
+#[cfg(any(feature = "sync", test))]
 #[expect(
     unsafe_code,
     reason = "checked access to caller memory (CABI-022, GEN-071)"
@@ -374,9 +380,82 @@ pub(crate) unsafe fn bytes_mut<'a>(
         return Err(invalid_argument());
     }
     // SAFETY: non-null, a range that does not wrap and fits `isize`, disjoint from every input
-    // buffer, checked above; valid and exclusive by the caller's contract. `u8` has no
-    // alignment requirement, and any octet value is initialized.
+    // buffer, checked above; valid, initialized, and exclusive by the caller's contract.
     Ok(unsafe { core::slice::from_raw_parts_mut(ptr, cap) })
+}
+
+/// A write-only caller buffer over `MaybeUninit<u8>` (CABI-011, CABI-022, GEN-071).
+///
+/// Implements [`OutputBuffer`]: [`init_range`](OutputBuffer::init_range) zeroes only the
+/// requested sub-range `start..end` and returns `&mut [u8]` over it, leaving bytes outside
+/// `start..end` untouched (preserving previously written bytes in `0..start` while leaving an
+/// uninitialized tail in `end..capacity` untouched).
+pub(crate) struct UninitBuf<'a>(&'a mut [MaybeUninit<u8>]);
+
+impl OutputBuffer for UninitBuf<'_> {
+    fn capacity(&self) -> usize {
+        self.0.len()
+    }
+
+    #[expect(
+        unsafe_code,
+        reason = "initializes only the requested sub-range of caller MaybeUninit<u8> memory (CABI-022, GEN-071)"
+    )]
+    fn init_range(&mut self, start: usize, end: usize) -> Option<&mut [u8]> {
+        let slice = self.0.get_mut(start..end)?;
+        let len = slice.len();
+        let ptr = slice.as_mut_ptr().cast::<u8>();
+        // SAFETY: `slice` is a valid, exclusive `&mut [MaybeUninit<u8>]` of length `len`;
+        // `write_bytes` initializes every byte in `0..len` to 0, after which `from_raw_parts_mut`
+        // over the same non-null pointer and length is sound.
+        unsafe {
+            core::ptr::write_bytes(ptr, 0, len);
+            Some(core::slice::from_raw_parts_mut(ptr, len))
+        }
+    }
+}
+
+/// `cap` octets at `ptr` as a write-only output buffer over `MaybeUninit<u8>` (CABI-011,
+/// CABI-022, GEN-071). `NULL` is allowed for an empty buffer. `inputs` are the call's input
+/// buffers, which it must not overlap.
+///
+/// # Errors
+/// `InvalidField` (no field) when `ptr` is `NULL` and `cap` is not 0, the range wraps or
+/// exceeds `isize::MAX`, or it overlaps one of `inputs`.
+///
+/// # Safety
+/// For `cap` > 0, `ptr` must be valid for writes of `cap` octets (which may be uninitialized),
+/// accessed through nothing else during `'a`.
+#[expect(
+    unsafe_code,
+    reason = "checked access to caller memory (CABI-022, GEN-071)"
+)]
+pub(crate) unsafe fn bytes_uninit<'a>(
+    ptr: *mut u8,
+    cap: usize,
+    inputs: &[(*const u8, usize)],
+) -> Result<UninitBuf<'a>> {
+    if cap == 0 {
+        return Ok(UninitBuf(&mut []));
+    }
+    let Some((start, end)) = range(ptr, cap) else {
+        return Err(invalid_argument());
+    };
+    if ptr.is_null() || isize::try_from(cap).is_err() {
+        return Err(invalid_argument());
+    }
+    let overlaps = inputs
+        .iter()
+        .any(|&(p, len)| len != 0 && range(p, len).is_none_or(|(s, e)| s < end && start < e));
+    if overlaps {
+        return Err(invalid_argument());
+    }
+    // SAFETY: non-null, a range that does not wrap and fits `isize`, disjoint from every input
+    // buffer, checked above; valid for writes and exclusive by the caller's contract.
+    // `MaybeUninit<u8>` has alignment 1 and requires no prior initialization.
+    Ok(UninitBuf(unsafe {
+        core::slice::from_raw_parts_mut(ptr.cast::<MaybeUninit<u8>>(), cap)
+    }))
 }
 
 /// Runs `f` and reports its result: [`ALDIS_OK`], or the catalogue code with the

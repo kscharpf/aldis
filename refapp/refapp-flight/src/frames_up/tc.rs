@@ -89,17 +89,16 @@ impl UpProtocol for Tc {
                 kind: rejection.error().kind(),
             })?
             .into_view();
-        let plain = validated
-            .into_frame()
-            .into_plain(NoSecurity)
-            .map_err(|e| Refusal {
-                fecf: false,
-                kind: e.kind(),
-            })?;
+        let plain_checked = validated.into_plain(NoSecurity).map_err(|e| Refusal {
+            fecf: false,
+            kind: e.kind(),
+        })?;
+        let farm = Farm1Input::from_tc(&plain_checked, buffer_available);
+        let info = plain_checked.as_frame().segment_header();
         Ok(Admitted {
-            plain,
-            farm: Farm1Input::from_tc(&validated, buffer_available),
-            info: validated.segment_header(),
+            plain: plain_checked.into(),
+            farm,
+            info,
         })
     }
 

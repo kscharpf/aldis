@@ -259,8 +259,14 @@ pub fn frame_of(table: AosTable) -> impl Strategy<Value = EncodedAosFrame> {
                 };
                 let pc = frame.pc();
                 let mut out = vec![0_u8; pc.frame_len()];
-                let n = encode(&pc, &frame.table, &frame.fields, &frame.content(), &mut out)
-                    .expect("an encodable frame");
+                let n = encode(
+                    &pc,
+                    &frame.table,
+                    &frame.fields,
+                    &frame.content(),
+                    out.as_mut_slice(),
+                )
+                .expect("an encodable frame");
                 out.truncate(n);
                 frame.octets = out;
                 frame

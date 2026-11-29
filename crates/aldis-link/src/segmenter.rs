@@ -731,7 +731,16 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         &mut self,
         input: SegmenterInput<'_, P, M>,
         now: Instant,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<SegmenterActions<P>> {
+        self.step_inner(input, now, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: SegmenterInput<'_, P, M>,
+        now: Instant,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<SegmenterActions<P>> {
         let mut actions = SegmenterActions::new();
         match input {
@@ -966,10 +975,10 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         handle: Handle,
         qos: Qos,
         now: Instant,
-        out: &mut [u8],
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Option<SegmentedFdu<P>>> {
         let l = self.head.config.max_fdu_len;
-        let area = out.get_mut(..l).ok_or(Error::buffer_too_small(l))?;
+        let area = out.init_range(0, l).ok_or(Error::buffer_too_small(l))?;
         let Some(head) = self.eligible() else {
             return if self.head.queue_len == 0 || self.first_sdu().is_none() {
                 Ok(None)

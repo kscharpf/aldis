@@ -206,7 +206,13 @@ pub fn tc_frame() -> impl Strategy<Value = EncodedTcFrame> {
                     octets: Vec::new(),
                 };
                 let mut out = vec![0_u8; 1024];
-                let n = encode(&frame.channels.table, fields, frame.data(), &mut out).ok()?;
+                let n = encode(
+                    &frame.channels.table,
+                    fields,
+                    frame.data(),
+                    out.as_mut_slice(),
+                )
+                .ok()?;
                 out.truncate(n);
                 frame.octets = out;
                 Some(frame)

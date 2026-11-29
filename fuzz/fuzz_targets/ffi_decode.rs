@@ -242,7 +242,7 @@ fn time(data: &[u8], mode: DecodeMode, c_mode: u32) {
                 aldis_time_encode(
                     &raw const d.format,
                     &raw const d.value,
-                    true,
+                    1,
                     c_out.as_mut_ptr(),
                     c_out.len(),
                     &raw mut m,
@@ -355,7 +355,7 @@ fn core(data: &[u8]) {
     }
 
     let mut rust = vec![0_u8; data.len()];
-    OidGenerator::new().fill(&mut rust);
+    OidGenerator::new().fill(rust.as_mut_slice());
     for form in [ALDIS_OID_FIBONACCI, ALDIS_OID_GALOIS] {
         let mut storage = aldis_oid_generator_t {
             words: [0; ALDIS_OID_GENERATOR_WORDS],

@@ -413,22 +413,38 @@ impl AosPlan {
 /// Takes up the frame of a checked plan in `out`: zero-fills it and writes the Primary Header and
 /// the `M_PDU` or `B_PDU` Header.
 fn start(out: &mut [u8], plan: Plan) -> Result<AosFrameWriter<'_>> {
-    let header_octets = plan.header.to_octets();
-    // The FHEC, if any, is computed last, by `finalize` (RS-023).
     let fhec = plan.header.len() > PRIMARY_HEADER_LEN;
-    let mut writer = FrameWriter::reserve_fixed(out, plan.layout, AosPlan { fhec })?;
+    let header_octets = plan.header.to_octets();
+    Ok(finish_start(
+        FrameWriter::reserve_fixed(out, plan.layout, AosPlan { fhec })?,
+        &header_octets,
+        plan.pdu.as_ref().map_or(&[], |p| p.as_slice()),
+    ))
+}
+
+fn start_buf(out: &mut dyn aldis_core::OutputBuffer, plan: Plan) -> Result<AosFrameWriter<'_>> {
+    let fhec = plan.header.len() > PRIMARY_HEADER_LEN;
+    let header_octets = plan.header.to_octets();
+    Ok(finish_start(
+        FrameWriter::reserve_fixed_buf(out, plan.layout, AosPlan { fhec })?,
+        &header_octets,
+        plan.pdu.as_ref().map_or(&[], |p| p.as_slice()),
+    ))
+}
+
+fn finish_start<'b>(
+    mut writer: AosFrameWriter<'b>,
+    header_octets: &[u8],
+    pdu: &[u8],
+) -> AosFrameWriter<'b> {
     write_at(
         writer.primary_header_mut(),
         0,
         // The range is the plan's own, inside the buffer sized to the plan at `begin`: no wire input.
         header_octets.get(..PRIMARY_HEADER_LEN).unwrap_or_default(),
     );
-    write_at(
-        writer.data_header_mut(),
-        0,
-        plan.pdu.as_ref().map_or(&[], |p| p.as_slice()),
-    );
-    Ok(writer)
+    write_at(writer.data_header_mut(), 0, pdu);
+    writer
 }
 
 /// Encodes one frame of (`fields.scid`, `fields.vcid`) into the start of `out`; returns the
@@ -452,7 +468,19 @@ pub fn encode<
     vcs: &L,
     fields: &AosFrameFields,
     content: &AosFrameContent<'_>,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_inner(pc, vcs, fields, content, &mut out)
+}
+
+fn encode_inner<
+    L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelConfig> + ?Sized,
+>(
+    pc: &AosPhysicalChannelConfig,
+    vcs: &L,
+    fields: &AosFrameFields,
+    content: &AosFrameContent<'_>,
+    out: &mut dyn aldis_core::OutputBuffer,
 ) -> Result<usize> {
     let plan = Plan::new(pc, vcs, fields)?;
     let layout = &plan.layout;
@@ -494,7 +522,7 @@ pub fn encode<
             u64::from(content.ocf.is_some()),
         ));
     }
-    let mut writer = start(out, plan)?;
+    let mut writer = start_buf(out, plan)?;
     // Each field has the length checked above, so it fills its range exactly.
     write_at(writer.secondary_mut(), 0, content.insert_zone);
     write_at(writer.security_header_mut(), 0, content.security_header);
@@ -527,9 +555,9 @@ pub fn encode_oid<
     fields: &AosFrameFields,
     insert_zone: &[u8],
     oid: &mut OidGenerator,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, out, |zone| {
+    oid_frame(pc, vcs, fields, insert_zone, &mut out, |zone| {
         oid.fill(zone);
     })
 }
@@ -551,9 +579,9 @@ pub fn encode_oid_galois<
     fields: &AosFrameFields,
     insert_zone: &[u8],
     oid: &mut OidGeneratorGalois,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, out, |zone| {
+    oid_frame(pc, vcs, fields, insert_zone, &mut out, |zone| {
         oid.fill(zone);
     })
 }
@@ -565,7 +593,7 @@ fn oid_frame<L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelC
     vcs: &L,
     fields: &AosFrameFields,
     insert_zone: &[u8],
-    out: &mut [u8],
+    out: &mut dyn aldis_core::OutputBuffer,
     fill: impl FnOnce(&mut [u8]),
 ) -> Result<usize> {
     let plan = Plan::oid(pc, vcs, fields)?;
@@ -578,7 +606,7 @@ fn oid_frame<L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelC
             len_u64(insert_zone.len()),
         ));
     }
-    let mut writer = start(out, plan)?;
+    let mut writer = start_buf(out, plan)?;
     write_at(writer.secondary_mut(), 0, insert_zone);
     fill(writer.data_mut());
     // The one-shot encoders take the Security Header and Trailer as given (API-072).

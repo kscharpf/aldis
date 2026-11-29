@@ -268,10 +268,11 @@ fn encode_case(case: &CodecCase) -> Result<Value, Error> {
     };
     let tfdz = bytes_of(params, "tfdz_hex");
     let mut out = vec![0_u8; 70_000];
-    let len = encode(&tbl, frame_fields, content, &tfdz, &mut out)?;
+    let len = encode(&tbl, frame_fields, content, &tfdz, out.as_mut_slice())?;
     // The two-phase writer produces the same octets (API-020).
     let mut two = vec![0xA5_u8; len];
-    let mut writer = UslpPlan::begin(&mut two, &tbl, frame_fields, content, tfdz.len()).unwrap();
+    let mut writer =
+        UslpPlan::begin(two.as_mut_slice(), &tbl, frame_fields, content, tfdz.len()).unwrap();
     writer.data_mut().copy_from_slice(&tfdz);
     let ctx = FrameCtx::Uslp {
         scid: frame_fields.spacecraft_id,
@@ -303,7 +304,7 @@ fn encode_oid_case(case: &CodecCase) -> Result<Value, Error> {
     }
     let mut out = vec![0_u8; 70_000];
     let iz = bytes_of(p, "insert_zone_hex");
-    let n = encode_oid(&t, fields(p)?, &iz, ocf(p), &mut oid, &mut out)?;
+    let n = encode_oid(&t, fields(p)?, &iz, ocf(p), &mut oid, out.as_mut_slice())?;
     Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
 }
 

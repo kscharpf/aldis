@@ -31,12 +31,24 @@ pub const ASM: [u8; ASM_LEN] = [0x1A, 0xCF, 0xFC, 0x1D];
 /// `LengthMismatch` naming `frame_len` when the frame is not `config.frame_len()` octets;
 /// `BufferTooSmall{needed}` when `out` is shorter than the CADU. Nothing is written on error
 /// (SYNC-003).
-pub fn attach_asm(config: &SyncConfig, frame: &[u8], out: &mut [u8]) -> Result<usize> {
+pub fn attach_asm(
+    config: &SyncConfig,
+    frame: &[u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    attach_asm_inner(config, frame, &mut out)
+}
+
+fn attach_asm_inner(
+    config: &SyncConfig,
+    frame: &[u8],
+    out: &mut dyn aldis_core::OutputBuffer,
+) -> Result<usize> {
     if frame.len() != config.frame_len() {
         return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN));
     }
     let needed = ASM_LEN.saturating_add(frame.len());
-    let Some(area) = out.get_mut(..needed) else {
+    let Some(area) = out.init_range(0, needed) else {
         return Err(Error::buffer_too_small(needed));
     };
     // The ASM, then the frame: `area` is exactly as long as the two together.

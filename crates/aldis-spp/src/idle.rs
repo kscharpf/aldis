@@ -82,7 +82,11 @@ impl<'p> IdlePacket<'p> {
     /// # Errors
     /// `BufferTooSmall` (`needed` = total length) if `out` is too short; `out` is then unchanged
     /// (API-022).
-    pub fn encode(&self, out: &mut [u8]) -> Result<usize> {
+    pub fn encode(&self, mut out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
+        self.encode_inner(&mut out)
+    }
+
+    fn encode_inner(&self, out: &mut dyn aldis_core::OutputBuffer) -> Result<usize> {
         let fields = PacketFields {
             packet_type: PacketType::Telemetry,
             apid: Apid::IDLE,
@@ -92,7 +96,7 @@ impl<'p> IdlePacket<'p> {
         let data_len = self.total_len.saturating_sub(PRIMARY_HEADER_LEN);
         let header = SpacePacketHeader::new(fields, false, data_len);
         let dst = out
-            .get_mut(..self.total_len)
+            .init_range(0, self.total_len)
             .ok_or(Error::buffer_too_small(self.total_len))?;
         let fill = self.pattern.iter().cycle().take(data_len);
         for (d, s) in dst.iter_mut().zip(header.octets().iter().chain(fill)) {

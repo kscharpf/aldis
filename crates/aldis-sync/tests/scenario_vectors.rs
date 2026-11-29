@@ -97,7 +97,7 @@ fn run_scenario<const F: usize, const C: usize, const A: usize>(
             }
         } else if step.input.contains_key("reset") {
             let actions = engine
-                .step(SearchInput::Reset { config: None }, &mut area)
+                .step(SearchInput::Reset { config: None }, area.as_mut_slice())
                 .unwrap();
             assert!(actions.is_empty());
             Vec::new()

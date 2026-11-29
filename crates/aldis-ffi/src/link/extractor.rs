@@ -329,7 +329,7 @@ fn pe_run<P: PacketProtocol>(
     data: &[u8],
     params: Result<P::Params>,
     header_pointer: fn(u16) -> Result<P::HeaderPointer>,
-    area: &mut [u8],
+    area: &mut dyn aldis::core::OutputBuffer,
 ) -> Result<ExtractorActions> {
     let input = match parse::<aldis_packet_extractor_input>(input.kind)? {
         aldis_packet_extractor_input::ALDIS_PACKET_EXTRACTOR_INPUT_DATA_FIELD => {
@@ -356,7 +356,7 @@ impl PacketExtractorState {
         &mut self,
         input: &aldis_packet_extractor_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
     ) -> Result<ExtractorActions> {
         let reconfigure = parse::<aldis_packet_extractor_input>(input.kind)?
             == aldis_packet_extractor_input::ALDIS_PACKET_EXTRACTOR_INPUT_RECONFIGURE;
@@ -513,7 +513,7 @@ impl handle::Step for aldis_packet_extractor_t {
         state: &mut PacketExtractorState,
         input: &aldis_packet_extractor_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_packet_extractor_actions_t>,
     ) -> Result<()> {
         let list = state.step(input, data, area)?;

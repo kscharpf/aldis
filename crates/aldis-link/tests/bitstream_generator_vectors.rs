@@ -70,7 +70,7 @@ fn the_bitstream_generator_scenarios_match_exactly() {
                 other => panic!("unknown input {other}"),
             };
             area.fill(0xEE);
-            let got: Vec<Value> = match engine.step(input, &mut area) {
+            let got: Vec<Value> = match engine.step(input, area.as_mut_slice()) {
                 Ok(actions) => actions
                     .iter()
                     .map(|o| match o {

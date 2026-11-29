@@ -159,7 +159,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
         u.int_in_range(0..=320)?
     };
     let mut out = vec![0xA5_u8; cap];
-    match encode(&pc, &vcs_table, &fields, &content, &mut out) {
+    match encode(&pc, &vcs_table, &fields, &content, out.as_mut_slice()) {
         Err(_) => assert!(
             out.iter().all(|&b| b == 0xA5),
             "rejected encode wrote output"
@@ -248,8 +248,8 @@ fn oid_frame(
     let mut reference = OidGenerator::new();
     let skip: u8 = u.arbitrary()?;
     let mut skipped = vec![0_u8; usize::from(skip)];
-    oid.fill(&mut skipped);
-    reference.fill(&mut skipped);
+    oid.fill(skipped.as_mut_slice());
+    reference.fill(skipped.as_mut_slice());
     let before = oid.clone();
     let count = VcFrameCount::new(u.int_in_range(0..=0xFF_FFFF)?).unwrap();
     let mut frame = vec![0_u8; cap];
@@ -266,7 +266,7 @@ fn oid_frame(
             let f = AosFrame::decode(&frame[..n], pc, vcs_table).unwrap();
             assert!(f.is_oid());
             let mut expected = vec![0_u8; f.data_field().len()];
-            reference.fill(&mut expected);
+            reference.fill(expected.as_mut_slice());
             assert_eq!(f.data_unit(), DataUnit::IdleData(&expected));
             assert_eq!(oid, reference);
         }

@@ -401,25 +401,40 @@ proptest! {
             let before = f.state();
             let stepped = match op {
                 FarmOp::Ad(n, buffer_available, data) => {
+                    use aldis_core::{SecuritySlices, security::NoSecurity};
                     let seq = match n {
                         Ok(o) => f.v_r().get().wrapping_add(*o),
                         Err(abs) => abs.get(),
                     };
                     let wire = build(0x00, seq, data);
-                    let checked = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient).unwrap();
-                    f.step(Farm1Input::from_tc(&checked, *buffer_available), Instant::from_micros(0), &mut area)
+                    let plain = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient)
+                        .unwrap()
+                        .into_view()
+                        .into_plain(NoSecurity)
+                        .unwrap();
+                    f.step(Farm1Input::from_tc(&plain, *buffer_available), Instant::from_micros(0), &mut area)
                 }
                 FarmOp::Bd(data) => {
+                    use aldis_core::{SecuritySlices, security::NoSecurity};
                     let wire = build(0x20, 0, data);
-                    let checked = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient).unwrap();
-                    f.step(Farm1Input::from_tc(&checked, true), Instant::from_micros(0), &mut area)
+                    let plain = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient)
+                        .unwrap()
+                        .into_view()
+                        .into_plain(NoSecurity)
+                        .unwrap();
+                    f.step(Farm1Input::from_tc(&plain, true), Instant::from_micros(0), &mut area)
                 }
                 FarmOp::Bc(command) => {
+                    use aldis_core::{SecuritySlices, security::NoSecurity};
                     let cmd = command.map(ControlCommand::to_octets);
                     let payload = cmd.as_ref().map_or(&[0xFF][..], |c| c.as_slice());
                     let wire = build(0x30, 0, payload);
-                    let checked = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient).unwrap();
-                    f.step(Farm1Input::from_tc(&checked, true), Instant::from_micros(0), &mut area)
+                    let plain = aldis_tc::check_frame(&wire, &table, aldis_core::DecodeMode::Lenient)
+                        .unwrap()
+                        .into_view()
+                        .into_plain(NoSecurity)
+                        .unwrap();
+                    f.step(Farm1Input::from_tc(&plain, true), Instant::from_micros(0), &mut area)
                 }
                 FarmOp::Invalid => f.step(Farm1Input::InvalidFrame, Instant::from_micros(0), &mut area),
                 FarmOp::Release => f.step(Farm1Input::BufferReleased, Instant::from_micros(0), &mut area),

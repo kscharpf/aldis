@@ -343,13 +343,25 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     ///   than twice the Maximum Length of Data Unit (LNK-075).
     /// - `Flush`: `BufferTooSmall` if `out` is shorter than the Maximum Length of Data Unit.
     /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
-    pub fn step(&mut self, input: CltuInput<'_, P>, out: &mut [u8]) -> Result<CltuActions> {
+    pub fn step(
+        &mut self,
+        input: CltuInput<'_, P>,
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<CltuActions> {
+        self.step_inner(input, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: CltuInput<'_, P>,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<CltuActions> {
         let mut actions = CltuActions::new();
         match input {
             CltuInput::AddFrame(frame) => self.add_frame(&frame, out, &mut actions)?,
             CltuInput::Flush => {
                 let area = self.head.config.max_unit_len;
-                if out.len() < area {
+                if out.capacity() < area {
                     return Err(Error::buffer_too_small(area));
                 }
                 if let Some(unit) = self.emit(out, 0)? {
@@ -376,7 +388,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     fn add_frame(
         &mut self,
         input: &FrameIn<'_>,
-        out: &mut [u8],
+        out: &mut dyn aldis_core::OutputBuffer,
         actions: &mut CltuActions,
     ) -> Result<()> {
         let max = self.head.config.max_unit_len;
@@ -401,7 +413,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
             return Err(refuse(&mut self.head.status, e));
         }
         let area = max.saturating_mul(2);
-        if out.len() < area {
+        if out.capacity() < area {
             return Err(Error::buffer_too_small(area));
         }
         let repetitions = match input.qos {
@@ -457,7 +469,11 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     }
 
     /// Writes the unit in progress to `out` at `at`, and empties it (LNK-044).
-    fn emit(&mut self, out: &mut [u8], at: usize) -> Result<Option<DataUnit>> {
+    fn emit(
+        &mut self,
+        out: &mut dyn aldis_core::OutputBuffer,
+        at: usize,
+    ) -> Result<Option<DataUnit>> {
         let (frames, repetitions, truncated) = match self.head.unit {
             Unit::Open {
                 frames,
@@ -467,7 +483,9 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
             Unit::Empty => return Ok(None),
         };
         let end = at.saturating_add(self.head.len);
-        let dst = out.get_mut(at..end).ok_or(Error::buffer_too_small(end))?;
+        let dst = out
+            .init_range(at, end)
+            .ok_or(Error::buffer_too_small(end))?;
         let src = self
             .bufs
             .unit

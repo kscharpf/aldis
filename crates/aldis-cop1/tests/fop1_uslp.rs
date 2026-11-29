@@ -682,9 +682,13 @@ fn fop1_and_farm1_deliver_over_uslp_frames_through_a_loss() {
                 dropped = true;
                 continue;
             }
-            let checked = aldis_uslp::check_frame(&frame, &t, aldis_core::DecodeMode::Strict)
-                .unwrap()
-                .into_view();
+            let checked = aldis_core::SecuritySlices::into_plain(
+                aldis_uslp::check_frame(&frame, &t, aldis_core::DecodeMode::Strict)
+                    .unwrap()
+                    .into_view(),
+                aldis_core::security::NoSecurity,
+            )
+            .unwrap();
             let (after, actions) = farm
                 .step(
                     Farm1Input::from_uslp(&checked, true).unwrap(),

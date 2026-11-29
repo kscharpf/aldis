@@ -16,12 +16,14 @@ use crate::header::{
 /// `BufferTooSmall` (`needed` = total length) if `out` is too short; `out` is then unchanged
 /// (API-022).
 pub(crate) fn write_packet(
-    out: &mut [u8],
+    out: &mut dyn aldis_core::OutputBuffer,
     header: &SpacePacketHeader,
     parts: [&[u8]; 2],
 ) -> Result<usize> {
     let total = header.packet_len();
-    let dst = out.get_mut(..total).ok_or(Error::buffer_too_small(total))?;
+    let dst = out
+        .init_range(0, total)
+        .ok_or(Error::buffer_too_small(total))?;
     let octets = header.octets();
     let body = parts.iter().flat_map(|p| p.iter());
     for (d, s) in dst.iter_mut().zip(octets.iter().chain(body)) {
@@ -37,12 +39,15 @@ pub(crate) fn write_packet(
 /// # Errors
 /// `BufferTooSmall` (`needed` = total length) if `out` is too short. On error `out` is
 /// unchanged (API-022).
-pub fn encode(packet: &PacketData<'_>, out: &mut [u8]) -> Result<usize> {
+pub fn encode(
+    packet: &PacketData<'_>,
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
     let secondary = packet.secondary_header();
     let user = packet.user_data();
     let data_len = secondary.len().saturating_add(user.len());
     let header = SpacePacketHeader::new(packet.fields(), !secondary.is_empty(), data_len);
-    write_packet(out, &header, [secondary, user])
+    write_packet(&mut out, &header, [secondary, user])
 }
 
 /// Two-phase writer: [`begin`](Self::begin) reserves the header, the secondary header, and up

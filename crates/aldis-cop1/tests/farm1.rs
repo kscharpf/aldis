@@ -17,7 +17,7 @@ use aldis_cop1::{
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::security::SecurityLayout;
 use aldis_core::time::Instant;
-use aldis_core::{DecodeMode, ErrorDetail, ErrorKind, Result, field};
+use aldis_core::{DecodeMode, ErrorDetail, ErrorKind, Result, SecuritySlices, field};
 use aldis_tc::{
     ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, PhysicalChannelConfig, SegmentHeaderUse,
     TcSpacecraftId, TcVcId, VcConfig, VcTable, check_frame,
@@ -173,9 +173,12 @@ fn step_in(
             )
             .unwrap();
             let table = VcTable::<1, 0>::new(pc, &[vcc], &[]).unwrap();
-            let checked =
-                check_frame(wire.get(..total).unwrap(), &table, DecodeMode::Lenient).unwrap();
-            f.step(Farm1Input::from_tc(&checked, buffer_available), now, out)
+            let plain = check_frame(wire.get(..total).unwrap(), &table, DecodeMode::Lenient)
+                .unwrap()
+                .into_view()
+                .into_plain(aldis_core::security::NoSecurity)
+                .unwrap();
+            f.step(Farm1Input::from_tc(&plain, buffer_available), now, out)
         };
     match input.into() {
         TestInput::Ad {
@@ -1006,9 +1009,14 @@ fn the_input_of_a_validated_frame_carries_its_type_vcid_and_data() {
                  expected_ns: Option<FrameSeqNum>,
                  expected_data: Option<&[u8]>,
                  expected_cmd: Option<ControlCommand>| {
+        use aldis_core::{SecuritySlices, security::NoSecurity};
         let mut bytes = [0_u8; F];
         let n = encode(&channels, fields(frame_type), data, &mut bytes).unwrap();
-        let valid = check_frame(&bytes[..n], &channels, DecodeMode::Strict).unwrap();
+        let valid = check_frame(&bytes[..n], &channels, DecodeMode::Strict)
+            .unwrap()
+            .into_view()
+            .into_plain(NoSecurity)
+            .unwrap();
         let Farm1Input::Frame(checked) = Farm1Input::from_tc(&valid, buffer_available) else {
             panic!("expected Frame input");
         };

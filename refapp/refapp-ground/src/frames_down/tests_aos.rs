@@ -49,7 +49,7 @@ fn idle_packet(len: usize) -> Vec<u8> {
     let user = vec![0; len - 6];
     let data = SppConfig::DEFAULT.packet(fields, &[], &user).unwrap();
     let mut out = vec![0; data.packet_len()];
-    let n = spp_encode(&data, &mut out).unwrap();
+    let n = spp_encode(&data, out.as_mut_slice()).unwrap();
     out.truncate(n);
     out
 }
@@ -103,7 +103,7 @@ fn frame_of(
         ..AosFrameContent::new(zone)
     };
     let mut out = vec![0; 223];
-    let n = encode(&pc, &table, &fields, &content, &mut out).unwrap();
+    let n = encode(&pc, &table, &fields, &content, out.as_mut_slice()).unwrap();
     assert_eq!(n, 223);
     out
 }
@@ -473,7 +473,7 @@ fn an_oid_frame_gives_no_packet_and_no_event() {
         &fields,
         &[],
         &mut OidGenerator::new(),
-        &mut oid,
+        oid.as_mut_slice(),
     )
     .unwrap();
     let mut n = node();

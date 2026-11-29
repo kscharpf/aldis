@@ -431,7 +431,7 @@ fn build_oid(c: &UslpChannels, common: Common, skip: usize) -> Option<EncodedUsl
     };
     let ocf = (oid_vc.ocf() == OcfUse::Required).then(|| Ocf::decode(common.ocf_octets));
     let mut generator = OidGenerator::new();
-    generator.fill(&mut vec![0_u8; skip]);
+    generator.fill(vec![0_u8; skip].as_mut_slice());
     let mut out = vec![0_u8; 600];
     let insert_zone = common.insert_zone;
     let n = encode_oid(
@@ -440,7 +440,7 @@ fn build_oid(c: &UslpChannels, common: Common, skip: usize) -> Option<EncodedUsl
         &insert_zone,
         ocf,
         &mut generator,
-        &mut out,
+        out.as_mut_slice(),
     )
     .ok()?;
     out.truncate(n);
@@ -487,7 +487,7 @@ fn build_truncated(
     let room = len.checked_sub(5 + if sdls { 22 } else { 0 })?;
     let zone: Vec<u8> = data.iter().copied().cycle().take(room).collect();
     let mut out = vec![0_u8; 64];
-    let n = encode_truncated(&c.table, channel, tfdf, &zone, &mut out).ok()?;
+    let n = encode_truncated(&c.table, channel, tfdf, &zone, out.as_mut_slice()).ok()?;
     out.truncate(n);
     Some(EncodedUslpFrame {
         channels: c.clone(),
@@ -523,7 +523,7 @@ fn build_full(
         ocf,
     };
     let mut out = vec![0_u8; 600];
-    let n = encode(&c.table, fields, content, &zone, &mut out).ok()?;
+    let n = encode(&c.table, fields, content, &zone, out.as_mut_slice()).ok()?;
     out.truncate(n);
     Some(EncodedUslpFrame {
         channels: c.clone(),

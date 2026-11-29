@@ -68,7 +68,7 @@ use aldis_core::format::FrameFormat;
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::security::SecurityLayout;
 use aldis_core::time::{Duration, Instant};
-use aldis_core::{Error, ErrorDetail, ErrorKind, Result, field};
+use aldis_core::{Error, ErrorKind, Result, field};
 use aldis_tc::{
     Clcw, ControlCommand, FrameType, PhysicalChannelConfig, SegmentHeaderUse, TcFormat,
     TcSpacecraftId, TcVcId, VcConfig, VcTable,
@@ -543,19 +543,22 @@ impl<P: Fop1Format> Fop1Target<P> {
         payload: Payload<'_>,
         out: &mut OutArea<'_>,
     ) -> Result<OutRange> {
-        let start = out.used;
-        let area = out
-            .area
-            .get_mut(start..)
-            .ok_or(Error::buffer_too_small(start))?;
-        let len = self.encode(sequence_number, payload, area).map_err(|e| {
-            match (e.kind(), e.detail()) {
-                (ErrorKind::BufferTooSmall, ErrorDetail::Needed(n)) => {
-                    Error::buffer_too_small(start.saturating_add(n))
-                }
-                _ => e,
+        let command;
+        let octets = match payload {
+            Payload::Ad(user_data) | Payload::Bd(user_data) => user_data,
+            Payload::Bc(c) => {
+                command = c.to_octets();
+                command.as_slice()
             }
-        })?;
+        };
+        let start = out.used;
+        let needed = P::frame_len(&self.channel, payload.frame_type(), octets.len());
+        let end = start.saturating_add(needed);
+        let dst = out
+            .area
+            .init_range(start, end)
+            .ok_or(Error::buffer_too_small(end))?;
+        let len = self.encode(sequence_number, payload, dst)?;
         out.used = start.saturating_add(len);
         Ok(OutRange::new(start, len))
     }
@@ -1367,7 +1370,16 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         &'e mut self,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
+        self.decide_inner(input, now, &mut out)
+    }
+
+    fn decide_inner<'e, 'a>(
+        &'e mut self,
+        input: Fop1Input<'a>,
+        now: Instant,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let classified = self.classify(input, now)?;
         let fdu = classified.as_ref().map_or(&[][..], |(_, ctx)| ctx.fdu);
@@ -1393,7 +1405,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         event: Fop1Event,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
+        self.decide_event_inner(event, input, now, &mut out)
+    }
+
+    fn decide_event_inner<'e, 'a>(
+        &'e mut self,
+        event: Fop1Event,
+        input: Fop1Input<'a>,
+        now: Instant,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let mut ctx = Context {
             event,
@@ -1438,7 +1460,12 @@ impl<'e, 'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format>
     }
 
     /// Runs the cell of `event` on the draft, reading the engine's target and store.
-    fn run(&mut self, event: Fop1Event, ctx: &Context<'_>, out: &mut [u8]) -> Result<()> {
+    fn run(
+        &mut self,
+        event: Fop1Event,
+        ctx: &Context<'_>,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<()> {
         let base = Base {
             target: &self.engine.head.target,
             store: &self.engine.store,
@@ -1466,7 +1493,7 @@ impl<'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'a
         base: &Base<'_, Q, F, P>,
         event: Fop1Event,
         ctx: &Context<'_>,
-        out: &mut [u8],
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<()> {
         let prior = self.core.state;
         let cell = cell(prior, event);
@@ -1516,13 +1543,13 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
 /// The caller's output area and the octets of it that the actions of this input have taken, so
 /// that the ranges of one input do not overlap (API-061).
 struct OutArea<'o> {
-    area: &'o mut [u8],
+    area: &'o mut dyn aldis_core::OutputBuffer,
     used: usize,
 }
 
 impl<'o> OutArea<'o> {
     /// An output area with nothing written.
-    const fn new(area: &'o mut [u8]) -> Self {
+    fn new(area: &'o mut dyn aldis_core::OutputBuffer) -> Self {
         OutArea { area, used: 0 }
     }
 
@@ -1536,7 +1563,7 @@ impl<'o> OutArea<'o> {
         let end = start.saturating_add(len);
         let area = self
             .area
-            .get_mut(start..end)
+            .init_range(start, end)
             .ok_or(Error::buffer_too_small(end))?;
         for (d, s) in area.iter_mut().zip(frame) {
             *d = *s;

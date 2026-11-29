@@ -851,7 +851,7 @@ impl handle::TimedStep for aldis_fop1_t {
         input: &aldis_fop1_input_t,
         now: Instant,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_fop1_actions_t>,
     ) -> Result<()> {
         let input = engine_input(input, data)?;

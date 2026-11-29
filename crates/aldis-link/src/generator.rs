@@ -430,7 +430,16 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
         &mut self,
         input: GeneratorInput<'_, P>,
         now: Instant,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<GeneratorActions<P>> {
+        self.step_inner(input, now, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: GeneratorInput<'_, P>,
+        now: Instant,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<GeneratorActions<P>> {
         let mut actions = GeneratorActions::new();
         match input {
@@ -572,9 +581,13 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     }
 
     /// `Release` (LNK-011…LNK-014).
-    fn release(&mut self, now: Instant, out: &mut [u8]) -> Result<Option<DataField<P>>> {
+    fn release(
+        &mut self,
+        now: Instant,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<Option<DataField<P>>> {
         let field_len = self.head.config.field_len;
-        if out.len() < field_len {
+        if out.capacity() < field_len {
             return Err(Error::buffer_too_small(field_len));
         }
         if self.head.releasable {
@@ -617,10 +630,14 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     /// Writes the releasable field to `out`: header, packet zone, and the idle completion; the
     /// octets of an idle packet that did not fit go to `spill` (LNK-013). Changes no state but
     /// the idle counter.
-    fn write_field(&mut self, out: &mut [u8], spill: &mut [u8]) -> Result<(DataField<P>, usize)> {
+    fn write_field(
+        &mut self,
+        out: &mut dyn aldis_core::OutputBuffer,
+        spill: &mut [u8],
+    ) -> Result<(DataField<P>, usize)> {
         let field_len = self.head.config.field_len;
         let area = out
-            .get_mut(..field_len)
+            .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
             .split_at_mut_checked(P::PACKET_HEADER_LEN)
@@ -718,10 +735,10 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
 
     /// Writes the field of only idle data of the `IdleField` policy to `out` (LNK-014). The
     /// started field and the queue stay as they are.
-    fn write_idle_field(&self, out: &mut [u8]) -> Result<DataField<P>> {
+    fn write_idle_field(&self, out: &mut dyn aldis_core::OutputBuffer) -> Result<DataField<P>> {
         let field_len = self.head.config.field_len;
         let area = out
-            .get_mut(..field_len)
+            .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
             .split_at_mut_checked(P::PACKET_HEADER_LEN)

@@ -111,7 +111,7 @@ fn run_scenarios<P: Proto, const Q: usize>(
             }
             other => panic!("unknown input {other}"),
         };
-        let got: Vec<Value> = match engine.step(input, now, &mut area) {
+        let got: Vec<Value> = match engine.step(input, now, area.as_mut_slice()) {
             Ok(actions) => actions.iter().map(|o| output(o, &area)).collect(),
             Err(e) => {
                 let mut v = Map::new();

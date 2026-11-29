@@ -167,7 +167,7 @@ fn frame(
         ocf: None,
     };
     let mut out = vec![0_u8; LONGEST];
-    let n = encode(t, f, content, zone, &mut out)?;
+    let n = encode(t, f, content, zone, out.as_mut_slice())?;
     out.truncate(n);
     Ok(out)
 }

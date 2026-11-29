@@ -38,7 +38,7 @@ fn check_frame(
         content.ocf,
     );
     let mut out = vec![fill; 420];
-    match encode(table, fields, content, zone, &mut out) {
+    match encode(table, fields, content, zone, out.as_mut_slice()) {
         Ok(frame_len_out) => {
             let frame = &out[..frame_len_out];
             let dec = UslpFrame::decode(frame, table).unwrap();
@@ -58,7 +58,8 @@ fn check_frame(
             assert_eq!(hdr.frame_len(), frame_len_out);
             assert!(aldis_uslp::check_frame(frame, table, DecodeMode::Strict).is_ok());
             let mut two = vec![!fill; frame_len_out];
-            let mut writer = UslpPlan::begin(&mut two, table, fields, content, zone.len()).unwrap();
+            let mut writer =
+                UslpPlan::begin(two.as_mut_slice(), table, fields, content, zone.len()).unwrap();
             writer.data_mut().copy_from_slice(zone);
             let ctx = FrameCtx::Uslp {
                 scid,
@@ -87,7 +88,7 @@ fn check_oid(
 ) -> Result<()> {
     let mut oid = OidGenerator::new();
     let mut skip = vec![0_u8; u.int_in_range(0..=20)?];
-    oid.fill(&mut skip);
+    oid.fill(skip.as_mut_slice());
     let before = oid.clone();
     let oid_fields = FrameFields {
         vc_id: UslpVcId::new(63).unwrap(),
@@ -95,12 +96,18 @@ fn check_oid(
         ..fields
     };
     let mut out = vec![fill; 420];
-    if let Ok(frame_len_out) = encode_oid(table, oid_fields, insert_zone, None, &mut oid, &mut out)
-    {
+    if let Ok(frame_len_out) = encode_oid(
+        table,
+        oid_fields,
+        insert_zone,
+        None,
+        &mut oid,
+        out.as_mut_slice(),
+    ) {
         let dec = UslpFrame::decode(&out[..frame_len_out], table).unwrap();
         let mut reference = before;
         let mut expect = vec![0_u8; dec.tfdz().len()];
-        reference.fill(&mut expect);
+        reference.fill(expect.as_mut_slice());
         assert_eq!(dec.tfdz(), expect.as_slice());
         assert_eq!(oid, reference);
         assert_eq!(dec.tfdf_header().upid, Upid::OnlyIdleData);

@@ -137,9 +137,13 @@ impl UpProtocol for Uslp {
                 kind: rejection.error().kind(),
             })?
             .into_view();
-        let farm =
-            Farm1Input::from_uslp(&validated, buffer_available).map_err(|e| refuse(e.kind()))?;
-        let full = validated
+        let plain_checked = validated
+            .into_plain(NoSecurity)
+            .map_err(|e| refuse(e.kind()))?;
+        let farm = Farm1Input::from_uslp(&plain_checked, buffer_available)
+            .map_err(|e| refuse(e.kind()))?;
+        let full = plain_checked
+            .as_frame()
             .as_frame()
             .full()
             .ok_or_else(|| refuse(ErrorKind::InvalidField))?;
@@ -148,11 +152,11 @@ impl UpProtocol for Uslp {
             // FARM-1 lets no gap through, so no frame follows a gap (APP-186).
             gap: false,
         };
-        let plain = validated
-            .into_frame()
-            .into_plain(NoSecurity)
-            .map_err(|e| refuse(e.kind()))?;
-        Ok(Admitted { plain, farm, info })
+        Ok(Admitted {
+            plain: plain_checked.into(),
+            farm,
+            info,
+        })
     }
 
     /// FARM-1 delivered the TFDF, which is the FDU of the reassembler as it is.

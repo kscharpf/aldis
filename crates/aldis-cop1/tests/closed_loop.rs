@@ -395,8 +395,10 @@ impl World {
 
     /// A frame arrives at the flight end.
     fn frame_arrives(&mut self, bytes: &[u8]) {
+        use aldis_core::{SecuritySlices, security::NoSecurity};
         if let Ok(valid) = check_frame(bytes, &self.channels, DecodeMode::Strict) {
-            let input = Farm1Input::from_tc(&valid, self.buffer_free);
+            let plain = valid.into_view().into_plain(NoSecurity).unwrap();
+            let input = Farm1Input::from_tc(&plain, self.buffer_free);
             self.flight_input(input);
         } else {
             self.outcome.discarded += 1;

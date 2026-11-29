@@ -49,7 +49,7 @@ fn strict_re_encode_property(
         ocf: f.ocf(),
     };
     let mut out = vec![0_u8; bytes.len()];
-    let n = encode(mc, &fields, &content, &mut out).unwrap();
+    let n = encode(mc, &fields, &content, out.as_mut_slice()).unwrap();
     prop_assert_eq!(&out[..n], bytes);
     let lenient = TmFrame::decode_with_lenient(bytes, mc.pc(), mc).unwrap();
     prop_assert_eq!(lenient.into_view(), f.into_frame());
@@ -153,7 +153,7 @@ proptest! {
         // req: API-022, GEN-042, VER-023
         let len = f.octets.len().saturating_sub(short);
         let mut out = vec![0xEE_u8; len];
-        let e = encode(&f.mc, &f.fields, &f.content(), &mut out).unwrap_err();
+        let e = encode(&f.mc, &f.fields, &f.content(), out.as_mut_slice()).unwrap_err();
         prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         prop_assert!(out.iter().all(|&b| b == 0xEE));
     }

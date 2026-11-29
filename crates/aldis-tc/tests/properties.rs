@@ -56,7 +56,7 @@ proptest! {
         prop_assume!(f.control.is_none());
         let t = &f.channels.table;
         let mut two = vec![fill; f.octets.len()];
-        let mut w = TcPlan::begin(&mut two, t, f.fields, f.segment_header, f.user_data.len()).unwrap();
+        let mut w = TcPlan::begin(two.as_mut_slice(), t, f.fields, f.segment_header, f.user_data.len()).unwrap();
         w.data_mut().copy_from_slice(&f.user_data);
         let ctx = FrameCtx::Tc { scid: f.fields.spacecraft_id, vcid: f.fields.vc_id, map_id: None };
         let done = w.protect(f.user_data.len(), &mut PreFilledSecurity, &ctx).unwrap().finalize();
@@ -64,7 +64,7 @@ proptest! {
         prop_assert_eq!(&two, &f.octets);
         // One octet short: nothing is written (API-022).
         let mut short = vec![fill; f.octets.len() - 1];
-        let e = encode(t, f.fields, f.data(), &mut short).unwrap_err();
+        let e = encode(t, f.fields, f.data(), short.as_mut_slice()).unwrap_err();
         prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         prop_assert!(short.iter().all(|&b| b == fill));
     }

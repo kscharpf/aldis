@@ -277,7 +277,7 @@ fn spp(t: &mut Tally) {
                 bb(ALDIS_SPP_TELEMETRY),
                 bb(5),
                 bb(16_383),
-                bb(false),
+                bb(0),
                 packet.as_ptr(),
                 bb(3),
                 out.as_mut_ptr(),
@@ -478,7 +478,7 @@ fn time(t: &mut Tally) {
             aldis_time_encode(
                 &raw const decoded.format,
                 &raw const decoded.value,
-                bb(true),
+                bb(1),
                 out.as_mut_ptr(),
                 out.len(),
                 &raw mut written,
@@ -659,9 +659,7 @@ fn epp(t: &mut Tally) {
                 &raw mut det,
             ) == ALDIS_OK,
         );
-        t.check(
-            aldis_epp_check(&raw const cfg, bb(2), bb(false), 0, bb(3), &raw mut det) == ALDIS_OK,
-        );
+        t.check(aldis_epp_check(&raw const cfg, bb(2), bb(0), 0, bb(3), &raw mut det) == ALDIS_OK);
         t.check(
             aldis_epp_header_encode(
                 &raw const cfg,

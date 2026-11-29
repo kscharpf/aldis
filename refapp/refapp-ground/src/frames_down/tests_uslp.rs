@@ -39,7 +39,7 @@ const fn offset(n: u16) -> TfdzOffset {
 /// An Encapsulation Idle Packet of `len` octets (LNK-013).
 fn idle(len: usize) -> Vec<u8> {
     let mut out = vec![0; len];
-    let n = aldis::epp::idle(len, 0, &mut out).unwrap();
+    let n = aldis::epp::idle(len, 0, out.as_mut_slice()).unwrap();
     assert_eq!(n, len);
     out
 }
@@ -78,7 +78,7 @@ fn frame(vc: u8, count: u64, pointer: Option<u16>, tfdz: &[u8], ocf: [u8; 4]) ->
         ocf: Some(Ocf::decode(ocf)),
     };
     let mut out = vec![0; 223];
-    let n = encode(&table, fields(vc, count), content, tfdz, &mut out).unwrap();
+    let n = encode(&table, fields(vc, count), content, tfdz, out.as_mut_slice()).unwrap();
     assert_eq!(n, 223);
     out
 }
@@ -93,7 +93,7 @@ fn oid_frame(ocf: [u8; 4]) -> Vec<u8> {
         &[],
         Some(Ocf::decode(ocf)),
         &mut OidGenerator::new(),
-        &mut out,
+        out.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, 223);

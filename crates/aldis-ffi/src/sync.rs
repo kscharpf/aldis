@@ -285,10 +285,10 @@ pub unsafe extern "C" fn aldis_sync_attach(
         abi::call(err, || {
             let config = config(&abi::read(cfg)?)?;
             let input = abi::bytes(frame, frame_len)?;
-            let area = abi::bytes_mut(out, cap, &[(frame, frame_len)])?;
+            let mut area = abi::bytes_uninit(out, cap, &[(frame, frame_len)])?;
             let out_len =
                 abi::out_disjoint(out_len, &[(frame, frame_len), (out.cast_const(), cap)])?;
-            out_len.set(attach_asm(&config, input, area)?);
+            out_len.set(attach_asm(&config, input, &mut area)?);
             Ok(())
         })
     }
@@ -349,7 +349,7 @@ fn run(
     engine: &mut Engine,
     input: &aldis_sync_search_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut dyn aldis::core::OutputBuffer,
 ) -> Result<Actions> {
     let input = match parse::<aldis_sync_search_input>(input.kind)? {
         aldis_sync_search_input::ALDIS_SYNC_SEARCH_INPUT_CHUNK => SearchInput::Chunk(data),
@@ -425,7 +425,7 @@ impl handle::Step for aldis_sync_search_t {
         state: &mut Engine,
         input: &aldis_sync_search_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_sync_search_actions_t>,
     ) -> Result<()> {
         let list = run(state, input, data, area)?;

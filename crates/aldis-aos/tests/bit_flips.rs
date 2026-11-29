@@ -126,7 +126,10 @@ fn frame(len: usize, extras: bool, seed: u32) -> Frame {
         ocf: extras.then(|| Ocf::decode([0x01, 0x14, 0x0C, 0x2A])),
     };
     let mut octets = vec![0_u8; len];
-    assert_eq!(encode(&pc, &table, &fields, &content, &mut octets), Ok(len));
+    assert_eq!(
+        encode(&pc, &table, &fields, &content, octets.as_mut_slice()),
+        Ok(len)
+    );
     let f = Frame { table, octets };
     for mode in [DecodeMode::Strict, DecodeMode::Lenient] {
         assert!(f.decode(&f.octets, mode).is_ok());

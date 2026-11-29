@@ -57,7 +57,7 @@ fuzz_target!(|data: &[u8]| {
             EppConfig::new(0, MAX_DATA_LEN, epis, ExtendedEpiSet::from_bits(u16::MAX)).unwrap();
         let unit = config.data_unit(fields, p.data()).unwrap();
         let mut out = vec![0_u8; p.len()];
-        let n = encode(&unit, HeaderSize::Fixed(p.header_len()), &mut out).unwrap();
+        let n = encode(&unit, HeaderSize::Fixed(p.header_len()), out.as_mut_slice()).unwrap();
         assert_eq!(&out[..n], &data[..p.len()]);
     }
 });

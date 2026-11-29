@@ -415,7 +415,7 @@ impl Assembly {
 
 /// The output area and the actions of one input.
 struct Cx<'a, P: ReassemblerProtocol> {
-    out: &'a mut [u8],
+    out: &'a mut dyn aldis_core::OutputBuffer,
     actions: ReassemblerActions<P>,
 }
 
@@ -425,7 +425,7 @@ impl<P: ReassemblerProtocol> Cx<'_, P> {
         let total = head.len().saturating_add(tail.len());
         let dst = self
             .out
-            .get_mut(..total)
+            .init_range(0, total)
             .ok_or(Error::buffer_too_small(total))?;
         for (d, s) in dst.iter_mut().zip(head.iter().chain(tail)) {
             *d = *s;
@@ -560,7 +560,15 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     pub fn step(
         &mut self,
         input: ReassemblerInput<'_, P, M>,
-        out: &mut [u8],
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<ReassemblerActions<P>> {
+        self.step_inner(input, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: ReassemblerInput<'_, P, M>,
+        out: &mut dyn aldis_core::OutputBuffer,
     ) -> Result<ReassemblerActions<P>> {
         match input {
             ReassemblerInput::Fdu(fdu) => self.fdu(&fdu, out),
@@ -581,7 +589,11 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// `Fdu` (LNK-070…LNK-072).
-    fn fdu(&mut self, input: &FduIn<'_, P>, out: &mut [u8]) -> Result<ReassemblerActions<P>> {
+    fn fdu(
+        &mut self,
+        input: &FduIn<'_, P>,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<ReassemblerActions<P>> {
         let parsed = match P::parse(&self.head.config.channel, &input.meta, input.data) {
             Ok(parsed) => parsed,
             Err(e) => {
@@ -592,7 +604,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
         let vc = input.vc;
         let found = self.head.config.find(vc, parsed.map);
         if let Some(index) = found
-            && let Err(e) = self.check(index, &parsed, out.len())
+            && let Err(e) = self.check(index, &parsed, out.capacity())
         {
             self.head.status.refused.incr();
             return Err(e);

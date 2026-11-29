@@ -17,10 +17,10 @@ use aldis_cop1::{
     Farm1Window, FduKind, Fop1, Fop1Config, Fop1Input, Fop1Output, Fop1State, Fop1Target,
     FrameKind, TimeoutType, TransferNotification, fop1_max_actions,
 };
-use aldis_core::DecodeMode;
 use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::SecurityLayout;
+use aldis_core::security::{NoSecurity, SecurityLayout};
 use aldis_core::time::{Duration, Instant};
+use aldis_core::{DecodeMode, SecuritySlices};
 use aldis_tc::{
     Clcw, ClcwStatus, PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig,
     VcTable, check_frame,
@@ -186,7 +186,10 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
                     bytes[bit / 8] ^= 1 << (bit % 8);
                 }
                 let input = match check_frame(&bytes, &channels, DecodeMode::Strict) {
-                    Ok(valid) => Farm1Input::from_tc(&valid, buffer_free),
+                    Ok(valid) => {
+                        let plain = valid.into_view().into_plain(NoSecurity).unwrap();
+                        Farm1Input::from_tc(&plain, buffer_free)
+                    }
                     Err(_) => Farm1Input::InvalidFrame,
                 };
                 let mut area = [0_u8; F];

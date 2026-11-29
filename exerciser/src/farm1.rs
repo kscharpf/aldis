@@ -7,11 +7,10 @@ use aldis_cop1::{
     Actions, FARM1_MAX_ACTIONS, FARM1_TABLE, Farm1, Farm1Config, Farm1Event, Farm1Frame,
     Farm1Input, Farm1Notify, Farm1Output, Farm1State, Farm1Window, FduKind, OutRange,
 };
-use aldis_core::DecodeMode;
 use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::SecurityLayout;
+use aldis_core::security::{NoSecurity, SecurityLayout};
 use aldis_core::time::Instant;
-use aldis_core::{ErrorKind, field};
+use aldis_core::{DecodeMode, ErrorKind, Plain, SecuritySlices, field};
 use aldis_tc::{
     ClcwStatus, ControlCommand, CopInEffect, FrameData, FrameFields, FrameType,
     PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig, VcTable,
@@ -75,7 +74,11 @@ fn tc_group(t: &mut Tally) {
             t.check(false);
             continue;
         };
-        let mapped = Farm1Frame::from_tc(&frame);
+        let Ok(plain) = frame.into_view().into_plain(NoSecurity) else {
+            t.check(false);
+            continue;
+        };
+        let mapped = Farm1Frame::from_tc(&plain);
         t.check(match frame_type {
             FrameType::Ad => {
                 mapped.kind() == FrameType::Ad
@@ -161,25 +164,28 @@ fn uslp_group(t: &mut Tally) {
             t.check(false);
             continue;
         };
-        let checked = checked.into_view();
-        check_uslp_farm1(t, kind, header.upid, set, &checked);
+        let Ok(plain) = checked.into_view().into_plain(NoSecurity) else {
+            t.check(false);
+            continue;
+        };
+        check_uslp_farm1(t, kind, header.upid, set, &plain);
     }
 }
 
-/// Checks `Farm1Frame::from_uslp` and `Farm1Input::from_uslp` on one checked USLP frame.
+/// Checks `Farm1Frame::from_uslp` and `Farm1Input::from_uslp` on one checked, plain USLP frame.
 fn check_uslp_farm1(
     t: &mut Tally,
     kind: aldis_uslp::FrameKind,
     upid: aldis_uslp::Upid,
     set: ControlCommand,
-    checked: &aldis_core::Checked<aldis_uslp::UslpFrame<'_>>,
+    plain: &Plain<aldis_core::Checked<aldis_uslp::UslpFrame<'_>>>,
 ) {
     use aldis_uslp as u;
     let is_bad_bc = kind == u::FrameKind::ProtocolControl && upid != u::Upid::Cop1ControlCommands;
     let is_reserved_cmd = |e: aldis_core::Error| {
         e.kind() == ErrorKind::ReservedValue && e.field() == Some(field::CONTROL_COMMAND)
     };
-    let frame = Farm1Frame::from_uslp(checked);
+    let frame = Farm1Frame::from_uslp(plain);
     t.check(match (kind, is_bad_bc, frame) {
         (u::FrameKind::SequenceControlled, _, Ok(f)) => {
             f.kind() == FrameType::Ad && f.sequence_number() == Some(FrameSeqNum::new(7))
@@ -191,7 +197,7 @@ fn check_uslp_farm1(
         (u::FrameKind::ProtocolControl, true, Err(e)) => is_reserved_cmd(e),
         _ => false,
     });
-    let input = Farm1Input::from_uslp(checked, bb(true));
+    let input = Farm1Input::from_uslp(plain, bb(true));
     t.check(match (is_bad_bc, input) {
         (true, Err(e)) => is_reserved_cmd(e),
         (false, Ok(Farm1Input::Frame(f))) => f.vc_id().get() == 5 && f.buffer_available(),
@@ -259,11 +265,8 @@ fn step_tc(
         .get(..total)
         .ok_or(aldis_core::Error::new(ErrorKind::InternalError))?;
     let checked = check_frame(bb(slice), &table, DecodeMode::Lenient).map_err(|r| r.error())?;
-    f.step(
-        bb(Farm1Input::from_tc(&checked, buffer_available)),
-        NOW,
-        out,
-    )
+    let plain = checked.into_view().into_plain(NoSecurity)?;
+    f.step(bb(Farm1Input::from_tc(&plain, buffer_available)), NOW, out)
 }
 
 /// The accepted FDU: E1.

@@ -820,9 +820,13 @@ fn convert(
     })
 }
 
-fn write_octets(octets: &[u8], out: &mut [u8], out_len: Out<'_, usize>) -> Result<()> {
+fn write_octets(
+    octets: &[u8],
+    out: &mut dyn aldis::core::OutputBuffer,
+    out_len: Out<'_, usize>,
+) -> Result<()> {
     let dst = out
-        .get_mut(..octets.len())
+        .init_range(0, octets.len())
         .ok_or(Error::buffer_too_small(octets.len()))?;
     dst.copy_from_slice(octets);
     out_len.set(octets.len());
@@ -927,7 +931,7 @@ pub unsafe extern "C" fn aldis_time_decode_implicit(
 pub unsafe extern "C" fn aldis_time_encode(
     format: *const aldis_time_format_t,
     value: *const aldis_time_value_t,
-    include_pfield: bool,
+    include_pfield: u8,
     out: *mut u8,
     cap: usize,
     out_len: *mut usize,
@@ -938,10 +942,11 @@ pub unsafe extern "C" fn aldis_time_encode(
         abi::call(err, || {
             let format = time_format(&abi::read(format)?)?;
             let value = abi::read(value)?;
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let include_pfield = abi::flag(include_pfield)?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let code = code_in(format, &value)?;
-            out_len.set(code.encode(include_pfield, out_buf)?);
+            out_len.set(code.encode(include_pfield, &mut out_buf)?);
             Ok(())
         })
     }
@@ -1009,12 +1014,12 @@ pub unsafe extern "C" fn aldis_time_format_pfield(
     unsafe {
         abi::call(err, || {
             let format = time_format(&abi::read(format)?)?;
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let (octets, n) = pfield_octets(&format.pfield());
             write_octets(
                 octets.get(..usize::from(n)).unwrap_or_default(),
-                out_buf,
+                &mut out_buf,
                 out_len,
             )
         })
@@ -1188,9 +1193,9 @@ pub unsafe extern "C" fn aldis_time_ascii_format(
     unsafe {
         abi::call(err, || {
             let time = ascii_in(&abi::read(time)?)?;
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
-            out_len.set(time.encode(out_buf)?);
+            out_len.set(time.encode(&mut out_buf)?);
             Ok(())
         })
     }

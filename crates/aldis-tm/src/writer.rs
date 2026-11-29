@@ -293,12 +293,31 @@ impl TmPlan {
 /// Takes up the frame of a checked plan in `out`: zero-fills it and writes the Primary Header and
 /// the Identification Field.
 fn start(out: &mut [u8], plan: Plan) -> Result<TmFrameWriter<'_>> {
-    let mut writer = FrameWriter::reserve_fixed(out, plan.layout, TmPlan)?;
-    write_at(writer.primary_header_mut(), 0, &plan.header.to_octets());
-    if let Some(octet) = plan.fsh.map(FshLen::id_octet) {
+    Ok(finish_start(
+        FrameWriter::reserve_fixed(out, plan.layout, TmPlan)?,
+        &plan.header.to_octets(),
+        plan.fsh,
+    ))
+}
+
+fn start_buf(out: &mut dyn aldis_core::OutputBuffer, plan: Plan) -> Result<TmFrameWriter<'_>> {
+    Ok(finish_start(
+        FrameWriter::reserve_fixed_buf(out, plan.layout, TmPlan)?,
+        &plan.header.to_octets(),
+        plan.fsh,
+    ))
+}
+
+fn finish_start<'b>(
+    mut writer: TmFrameWriter<'b>,
+    header: &[u8],
+    fsh: Option<FshLen>,
+) -> TmFrameWriter<'b> {
+    write_at(writer.primary_header_mut(), 0, header);
+    if let Some(octet) = fsh.map(FshLen::id_octet) {
         write_at(writer.secondary_mut(), 0, &[octet]);
     }
-    Ok(writer)
+    writer
 }
 
 /// Encodes one frame of `fields.vcid` into the start of `out`; returns the frame length
@@ -319,7 +338,16 @@ pub fn encode(
     mc: &TmMasterChannelConfig,
     fields: &TmFrameFields,
     content: &TmFrameContent<'_>,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_inner(mc, fields, content, &mut out)
+}
+
+fn encode_inner(
+    mc: &TmMasterChannelConfig,
+    fields: &TmFrameFields,
+    content: &TmFrameContent<'_>,
+    out: &mut dyn aldis_core::OutputBuffer,
 ) -> Result<usize> {
     let plan = Plan::new(mc, fields)?;
     let layout = &plan.layout;
@@ -363,7 +391,7 @@ pub fn encode(
             u64::from(content.ocf.is_some()),
         ));
     }
-    let mut writer = start(out, plan)?;
+    let mut writer = start_buf(out, plan)?;
     // Each field has the length checked above, so it fills its range exactly.
     write_at(
         writer.secondary_data_mut(),
@@ -401,9 +429,9 @@ pub fn encode_oid(
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGenerator,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(mc, fields, secondary_header_data, ocf, out, |data| {
+    oid_frame(mc, fields, secondary_header_data, ocf, &mut out, |data| {
         oid.fill(data);
     })
 }
@@ -423,9 +451,9 @@ pub fn encode_oid_galois(
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGeneratorGalois,
-    out: &mut [u8],
+    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(mc, fields, secondary_header_data, ocf, out, |data| {
+    oid_frame(mc, fields, secondary_header_data, ocf, &mut out, |data| {
         oid.fill(data);
     })
 }
@@ -437,7 +465,7 @@ fn oid_frame(
     fields: &TmFrameFields,
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
-    out: &mut [u8],
+    out: &mut dyn aldis_core::OutputBuffer,
     fill: impl FnOnce(&mut [u8]),
 ) -> Result<usize> {
     let plan = Plan::oid(mc, fields)?;
@@ -458,7 +486,7 @@ fn oid_frame(
             u64::from(ocf.is_some()),
         ));
     }
-    let mut writer = start(out, plan)?;
+    let mut writer = start_buf(out, plan)?;
     // Each field has the length checked above, so it fills its range exactly.
     write_at(writer.secondary_data_mut(), 0, secondary_header_data);
     if let Some(ocf) = ocf {

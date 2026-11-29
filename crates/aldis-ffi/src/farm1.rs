@@ -14,9 +14,9 @@ use aldis::cop1::{
     Farm1Output, Farm1State, Farm1Window, FduKind,
 };
 use aldis::core::ids::FrameSeqNum;
-use aldis::core::security::SecurityLayout;
+use aldis::core::security::{NoSecurity, SecurityLayout};
 use aldis::core::time::Instant;
-use aldis::core::{DecodeMode, Result};
+use aldis::core::{DecodeMode, Result, SecuritySlices};
 use aldis::tc::{
     ClcwStatus, PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig, VcTable,
     check_frame,
@@ -366,16 +366,17 @@ fn step_engine(
     input: &aldis_farm1_input_t,
     now: Instant,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut dyn aldis::core::OutputBuffer,
 ) -> Result<(Farm1, Farm1Actions)> {
     match parse::<aldis_farm1_input>(input.kind)? {
         aldis_farm1_input::ALDIS_FARM1_INPUT_FRAME => {
             let buffer_available = flag(input.buffer_available)?;
             let checked =
                 check_frame(data, &state.table, DecodeMode::Lenient).map_err(|r| r.error())?;
+            let plain = checked.into_view().into_plain(NoSecurity)?;
             state
                 .farm
-                .step(Farm1Input::from_tc(&checked, buffer_available), now, area)
+                .step(Farm1Input::from_tc(&plain, buffer_available), now, area)
         }
         aldis_farm1_input::ALDIS_FARM1_INPUT_INVALID_FRAME => {
             state.farm.step(Farm1Input::InvalidFrame, now, area)
@@ -444,7 +445,7 @@ impl handle::TimedStep for aldis_farm1_t {
         input: &aldis_farm1_input_t,
         now: Instant,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_farm1_actions_t>,
     ) -> Result<()> {
         let (next, list) = step_engine(state, input, now, data, area)?;

@@ -4,7 +4,10 @@ The CCSDS 232.1-B-2 Communications Operation Procedure-1 as sans-I/O engines: FO
 
 ```rust
 use aldis_cop1::{Farm1, Farm1Config, Farm1Input, Farm1Window};
-use aldis_core::{DecodeMode, ids::FrameSeqNum, security::SecurityLayout, time::Instant};
+use aldis_core::{
+    DecodeMode, SecuritySlices, ids::FrameSeqNum, security::{NoSecurity, SecurityLayout},
+    time::Instant,
+};
 use aldis_tc::{
     ClcwStatus, FrameData, FrameFields, FrameType, PhysicalChannelConfig, SegmentHeaderUse,
     TcSpacecraftId, TcVcId, VcConfig, VcTable, check_frame, encode,
@@ -28,7 +31,10 @@ let n = encode(
     FrameData::Fdu { segment_header: None, user_data: &[0xA1, 0xB2] },
     &mut wire,
 )?;
-let checked = check_frame(&wire[..n], &table, DecodeMode::Strict).expect("valid frame").into_view();
+let plain = check_frame(&wire[..n], &table, DecodeMode::Strict)
+    .expect("valid frame")
+    .into_view()
+    .into_plain(NoSecurity)?;
 
 let config = Farm1Config {
     vc_id: vc,
@@ -36,7 +42,7 @@ let config = Farm1Config {
     window: Farm1Window::retransmission_allowed(16)?,
 };
 let farm = Farm1::new(config, FrameSeqNum::new(0));
-let input = Farm1Input::from_tc(&checked, true);
+let input = Farm1Input::from_tc(&plain, true);
 let mut out = [0_u8; 16];
 let (farm, actions) = farm.step(input, Instant::from_micros(0), &mut out)?;
 assert_eq!(farm.clcw().report_value, FrameSeqNum::new(1));

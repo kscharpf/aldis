@@ -346,7 +346,19 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     ///   `WouldBlock` if the queue cannot take the SDU whole (API-052).
     /// - `Release`: `BufferTooSmall` if `out` is shorter than the data field (LNK-075).
     /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
-    pub fn step(&mut self, input: AccessInput<'_, P>, out: &mut [u8]) -> Result<AccessActions<P>> {
+    pub fn step(
+        &mut self,
+        input: AccessInput<'_, P>,
+        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<AccessActions<P>> {
+        self.step_inner(input, &mut out)
+    }
+
+    fn step_inner(
+        &mut self,
+        input: AccessInput<'_, P>,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<AccessActions<P>> {
         let mut actions = AccessActions::new();
         match input {
             AccessInput::SubmitSdu(sdu) => self.submit(sdu)?,
@@ -438,10 +450,13 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     }
 
     /// `Release` (LNK-020).
-    fn release(&mut self, out: &mut [u8]) -> Result<Option<AccessField<P>>> {
+    fn release(
+        &mut self,
+        out: &mut dyn aldis_core::OutputBuffer,
+    ) -> Result<Option<AccessField<P>>> {
         let field_len = self.head.config.field_len;
         let area = out
-            .get_mut(..field_len)
+            .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
         let Some(len) = self.head_len()? else {
             return Ok(None);

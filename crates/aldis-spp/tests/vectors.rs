@@ -181,7 +181,7 @@ fn encode_case(case: &CodecCase) -> Result<Value, Error> {
     let user = hex_param(case, "user_data_hex");
     let packet = cfg.packet(fields(case), &sec, &user)?;
     let mut out = vec![0_u8; packet.packet_len()];
-    let n = encode(&packet, &mut out)?;
+    let n = encode(&packet, out.as_mut_slice())?;
     // The two-phase writer must produce the same octets (API-020).
     let mut two = vec![0_u8; n];
     let mut w = SpacePacketWriter::begin(&mut two, &cfg, fields(case), sec.len(), user.len())?;
@@ -229,7 +229,7 @@ fn segment_case(case: &CodecCase) -> Result<Value, Error> {
     let mut counter = SequenceCounter::new(count(param(case, "sequence_count")));
     let mut packets = Vec::new();
     let mut out = vec![0_u8; 70_000];
-    while let Some(n) = seg.next_packet(&mut counter, &sec, &mut out)? {
+    while let Some(n) = seg.next_packet(&mut counter, &sec, out.as_mut_slice())? {
         packets.push(json!(hex::encode(&out[..n])));
         assert!(
             packets.len() <= sdu.len(),
@@ -374,7 +374,7 @@ fn run(case: &CodecCase) -> Result<Value, Error> {
                 .with_sequence_count(count(param(case, "sequence_count")))
                 .with_pattern(&pattern);
             let mut out = vec![0_u8; idle.total_len()];
-            let n = idle.encode(&mut out)?;
+            let n = idle.encode(out.as_mut_slice())?;
             Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
         }
         "octet_string" => {
@@ -384,7 +384,7 @@ fn run(case: &CodecCase) -> Result<Value, Error> {
             let mut enc = OctetStringEncoder::new(&config(case)?, ptype, apid(case), counter)?;
             let indicator = param(case, "secondary_header_indicator").as_bool().unwrap();
             let mut out = vec![0_u8; octets.len() + 6];
-            let n = enc.encode(indicator, &octets, &mut out)?;
+            let n = enc.encode(indicator, &octets, out.as_mut_slice())?;
             Ok(json!({
                 "output_hex": hex::encode(&out[..n]),
                 "next_count": enc.counter().peek().get(),

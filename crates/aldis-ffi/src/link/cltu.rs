@@ -251,7 +251,7 @@ fn cp_run<P: CltuProtocol>(
     engine: &mut Cp<P>,
     input: &aldis_cltu_packer_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut dyn aldis::core::OutputBuffer,
 ) -> Result<CltuActions> {
     let input = match parse::<aldis_cltu_packer_input>(input.kind)? {
         aldis_cltu_packer_input::ALDIS_CLTU_PACKER_INPUT_ADD_FRAME => {
@@ -276,7 +276,7 @@ impl CltuPackerState {
         &mut self,
         input: &aldis_cltu_packer_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
     ) -> Result<CltuActions> {
         let reconfigure = parse::<aldis_cltu_packer_input>(input.kind)?
             == aldis_cltu_packer_input::ALDIS_CLTU_PACKER_INPUT_RECONFIGURE;
@@ -399,7 +399,7 @@ impl handle::Step for aldis_cltu_packer_t {
         state: &mut CltuPackerState,
         input: &aldis_cltu_packer_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut dyn aldis::core::OutputBuffer,
         actions: Out<'_, aldis_cltu_packer_actions_t>,
     ) -> Result<()> {
         let list = state.step(input, data, area)?;

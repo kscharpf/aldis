@@ -140,7 +140,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
             other => panic!("unknown input {other}"),
         };
         area.fill(0xEE);
-        let got: Vec<Value> = match engine.step(input, &mut area) {
+        let got: Vec<Value> = match engine.step(input, area.as_mut_slice()) {
             Ok(actions) => actions.iter().map(|o| output(o, &area)).collect(),
             Err(e) => {
                 let mut v = Map::new();
