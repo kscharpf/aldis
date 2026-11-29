@@ -651,29 +651,18 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             return Err(Error::buffer_too_small(needed));
         }
         if map.service == MapService::Packets {
-            match parsed.unit {
-                Unit::Whole(data) => {
-                    count_packets(data)?;
-                }
-                Unit::Last(data) => {
-                    let held = self.head.slots.get(index).map(|slot| match slot {
-                        Assembly::Building { len } => *len,
-                        Assembly::Idle => 0,
-                    });
-                    let (held, buf) = self
-                        .bufs
-                        .maps
-                        .get(index)
-                        .zip(held)
-                        .and_then(|(whole, held)| whole.get(..held).map(|buf| (held, buf)))
-                        .ok_or(Error::new(ErrorKind::InternalError))?;
-                    // A packet that is too long is the event `SduTooLong`, not an error.
-                    if held.saturating_add(data.len()) <= map.max_sdu_len && held > 0 {
-                        single_packet(buf, data)?;
-                    }
-                }
-                Unit::First(_) | Unit::Continuing(_) | Unit::Stream(_) | Unit::Idle => {}
-            }
+            let held = self.head.slots.get(index).map(|slot| match slot {
+                Assembly::Building { len } => *len,
+                Assembly::Idle => 0,
+            });
+            let buf = self
+                .bufs
+                .maps
+                .get(index)
+                .zip(held)
+                .and_then(|(whole, held)| whole.get(..held))
+                .ok_or(Error::new(ErrorKind::InternalError))?;
+            check_packets(parsed.unit, parsed.gap, buf, map.max_sdu_len)?;
         }
         Ok(())
     }
@@ -898,6 +887,27 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             }
         }
     }
+}
+
+/// Checks the packet-length constraint for a `Packets` MAP before any state change (LNK-070,
+/// LNK-071, API-058).
+///
+/// On a gap, `gap_discard` drops every partial SDU on the VC before `apply` runs, so `Unit::Last`
+/// becomes `SequenceViolation` rather than completing the pre-gap buffer.
+fn check_packets(unit: Unit<'_>, gap: bool, buf: &[u8], max_sdu_len: usize) -> Result<()> {
+    match unit {
+        Unit::Whole(data) => {
+            count_packets(data)?;
+        }
+        Unit::Last(data) if !gap => {
+            // A packet that is too long is the event `SduTooLong`, not an error.
+            if buf.len().saturating_add(data.len()) <= max_sdu_len && !buf.is_empty() {
+                single_packet(buf, data)?;
+            }
+        }
+        Unit::Last(_) | Unit::First(_) | Unit::Continuing(_) | Unit::Stream(_) | Unit::Idle => {}
+    }
+    Ok(())
 }
 
 /// How many packets the octets `data` hold, each as long as its own length field says, with no
