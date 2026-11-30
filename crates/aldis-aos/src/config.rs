@@ -1001,6 +1001,9 @@ pub(crate) mod tests {
             run(p, &[Ok(a), Ok(b), Ok(c)]).map_err(|e| (e.kind(), e.field())),
             Err((ErrorKind::CapacityExceeded, Some(field::VC_ID)))
         );
+
+        // Helper boundary: `before` past slice end.
+        assert!(!super::has_vc_before(&[], 1, a.scid(), a.vcid()));
     }
 }
 
