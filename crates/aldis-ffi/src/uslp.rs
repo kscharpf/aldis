@@ -718,6 +718,14 @@ unsafe fn with_table<R>(
     if maps.len() > ALDIS_USLP_MAX_MAPS {
         return Err(capacity(field::MAP_ID));
     }
+    // Check every VC and MAP's own fields before table-level checks (uslp-frame.md §2.1,
+    // uslp-cfg-053), without materializing staging arrays on the stack.
+    for i in 0..vcs.len() {
+        virtual_channel(&vcs.get(i)?)?;
+    }
+    for i in 0..maps.len() {
+        map_channel(&maps.get(i)?)?;
+    }
     let table = Table::try_from_iter(
         physical,
         (0..vcs.len()).map(|i| virtual_channel(&vcs.get(i)?)),
