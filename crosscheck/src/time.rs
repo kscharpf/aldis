@@ -315,7 +315,7 @@ impl CucScope {
 fn written(time: &impl TimeWriter) -> Vec<u8> {
     let mut buf = [0_u8; MAX_CODE_LEN];
     let len = time
-        .write_to_bytes(&mut buf)
+        .write_to_slice(&mut buf)
         .unwrap_or_else(|e| panic!("spacepackets cannot write a time code: {e}"));
     buf[..len].to_vec()
 }
