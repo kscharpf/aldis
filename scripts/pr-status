@@ -8,8 +8,7 @@
 # removed. A PR of a train branch (`train/*`) and a PR that is not OPEN get neither. A label is
 # changed only when it differs; a missing label is created first (`gh label create --force`). A
 # label that cannot be set is reported and makes the exit status 2. The labels are advisory:
-# scripts/train and the verdict above never read them (.github/workflows/train-labels.yml runs
-# this flag so that they stay current; docs/process/coordinator.md, Merge trains).
+# scripts/train and the verdict above never read them (docs/process/coordinator.md, Merge trains).
 #
 # Verdicts. Default: the merge gate's verdict, `READY` or `NOT READY: <reasons>`, for a PR that
 # merges alone and for a train PR (head branch `train/*`). With --train: the verdict of a
