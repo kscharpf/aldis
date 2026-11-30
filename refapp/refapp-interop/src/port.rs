@@ -2,7 +2,7 @@
 //! merged, or split.
 
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// Maximum accepted UDP datagram payload in octets (APP-159). Datagrams larger than this are
@@ -34,6 +34,7 @@ pub trait Port {
 pub struct UdpPort {
     socket: UdpSocket,
     peer: SocketAddr,
+    allowed_peer: Option<IpAddr>,
     buf: Vec<u8>,
 }
 
@@ -42,20 +43,34 @@ impl UdpPort {
     ///
     /// Allocates one reusable receive buffer of [`MAX_DATAGRAM`] + 1 octets so oversized
     /// datagrams can be detected and dropped without truncating or allocating 64 KiB per call.
+    /// By default, incoming datagrams are accepted only from `peer.ip()`; override with
+    /// [`UdpPort::with_allowed_peer`].
     #[must_use]
     pub fn new(socket: UdpSocket, peer: SocketAddr) -> Self {
         Self {
             socket,
             peer,
+            allowed_peer: Some(peer.ip()),
             buf: vec![0_u8; MAX_DATAGRAM + 1],
         }
+    }
+
+    /// Sets the allowed source IP for incoming datagrams (`None` accepts any host).
+    #[must_use]
+    pub const fn with_allowed_peer(mut self, peer_ip: Option<IpAddr>) -> Self {
+        self.allowed_peer = peer_ip;
+        self
+    }
+
+    fn accepts_sender(&self, addr: SocketAddr) -> bool {
+        self.allowed_peer.is_none_or(|ip| addr.ip() == ip)
     }
 
     fn recv_nonblocking(&mut self) -> io::Result<Option<Vec<u8>>> {
         for _ in 0..MAX_IGNORED_PER_RECV {
             match self.socket.recv_from(&mut self.buf) {
                 Ok((n, addr)) => {
-                    if addr.ip() != self.peer.ip() || n > MAX_DATAGRAM {
+                    if !self.accepts_sender(addr) || n > MAX_DATAGRAM {
                         continue;
                     }
                     return Ok(Some(self.buf[..n].to_vec()));
@@ -76,21 +91,23 @@ impl UdpPort {
 
     fn recv_blocking(&mut self, wait: Duration) -> io::Result<Option<Vec<u8>>> {
         self.socket.set_nonblocking(false)?;
-        let deadline = Instant::now() + wait;
+        let deadline = Instant::now().checked_add(wait);
         for attempt in 0..MAX_IGNORED_PER_RECV {
-            let remaining = if attempt == 0 {
-                wait
-            } else {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Ok(None);
+            let timeout = match (attempt, deadline) {
+                (_, None) => None,
+                (0, Some(_)) => Some(wait),
+                (_, Some(dl)) => {
+                    let left = dl.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Ok(None);
+                    }
+                    Some(left)
                 }
-                left
             };
-            self.socket.set_read_timeout(Some(remaining))?;
+            self.socket.set_read_timeout(timeout)?;
             match self.socket.recv_from(&mut self.buf) {
                 Ok((n, addr)) => {
-                    if addr.ip() != self.peer.ip() || n > MAX_DATAGRAM {
+                    if !self.accepts_sender(addr) || n > MAX_DATAGRAM {
                         continue;
                     }
                     return Ok(Some(self.buf[..n].to_vec()));
@@ -206,6 +223,21 @@ mod tests {
         assert_eq!(
             pb.recv(Duration::from_secs(2)).unwrap().as_deref(),
             Some(&[9, 8, 7, 6][..])
+        );
+    }
+
+    #[test]
+    fn recv_with_duration_max_does_not_panic() {
+        // req: APP-159
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        let mut pa = UdpPort::new(a, ba);
+        let mut pb = UdpPort::new(b, aa);
+        pa.send(&[0xDE, 0xAD]).unwrap();
+        assert_eq!(
+            pb.recv(Duration::MAX).unwrap().as_deref(),
+            Some(&[0xDE, 0xAD][..])
         );
     }
 }

@@ -6,7 +6,7 @@
 
 use std::fs::File;
 use std::io::BufWriter;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 
 use refapp_interop::Error;
@@ -23,6 +23,7 @@ options:
   --case <id>             the case whose level and end instant the run takes (required)
   --tm <host:port>        where the TM frames go: the ground system's TM port (required)
   --tc-listen <host:port> where the TC frames arrive: bind this address (required)
+  --tc-peer <ip>          expected source IP for TC datagrams (default: IP of --tm)
   --log <file>            the run log, JSON Lines (required; not a golden trace, not committed)
   --loss-script <id>      drop the units that the faults of this case's script drop (default:
                           none; a fault other than drop is refused)
@@ -38,6 +39,7 @@ struct Options {
     case: Option<String>,
     tm: Option<String>,
     tc_listen: Option<String>,
+    tc_peer: Option<String>,
     log: Option<String>,
     loss_script: Option<String>,
     drop: Option<String>,
@@ -58,6 +60,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--case" => &mut o.case,
             "--tm" => &mut o.tm,
             "--tc-listen" => &mut o.tc_listen,
+            "--tc-peer" => &mut o.tc_peer,
             "--log" => &mut o.log,
             "--loss-script" => &mut o.loss_script,
             "--drop" => &mut o.drop,
@@ -88,6 +91,12 @@ fn run(args: &[String]) -> Result<(), String> {
     let case_id = required(o.case.as_ref(), "--case")?;
     let tm = address(required(o.tm.as_ref(), "--tm")?)?;
     let tc = address(required(o.tc_listen.as_ref(), "--tc-listen")?)?;
+    let tc_peer: IpAddr = match o.tc_peer.as_deref() {
+        Some(text) => text
+            .parse::<IpAddr>()
+            .map_err(|e| format!("--tc-peer `{text}`: {e}"))?,
+        None => tm.ip(),
+    };
     let log_path = required(o.log.as_ref(), "--log")?;
     let (scenario, case) = load_case(case_id).map_err(|e| e.to_string())?;
     let loss = match (&o.loss_script, &o.drop) {
@@ -102,7 +111,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut flight = flight_node(case.level).map_err(|e| e.to_string())?;
     let slot = downlink_slot(&scenario).map_err(|e| e.to_string())?;
     let socket = UdpSocket::bind(tc).map_err(|e| format!("{tc}: {e}"))?;
-    let mut port = UdpPort::new(socket, tm);
+    let mut port = UdpPort::new(socket, tm).with_allowed_peer(Some(tc_peer));
     let header = Header {
         case: case.id.clone(),
         ground_version: o.ground_version,

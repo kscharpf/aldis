@@ -265,7 +265,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{NodeRun, bless_cmd, run_cmd, run_node_cmd, sequence_diagram};
+    use super::{NodeRun, bless_cmd, compare_cmd, run_cmd, run_node_cmd, sequence_diagram};
 
     #[test]
     fn traversal_case_ids_are_rejected_before_touching_filesystem() {
@@ -286,6 +286,7 @@ mod tests {
                 transport: &["stdio", "/bin/true"],
             };
             assert!(run_node_cmd(&node_run).is_err(), "run_node_cmd({bad:?})");
+            assert!(compare_cmd(Some(bad)).is_err(), "compare_cmd({bad:?})");
             assert!(bless_cmd(bad).is_err(), "bless_cmd({bad:?})");
             assert!(sequence_diagram(bad).is_err(), "sequence_diagram({bad:?})");
             assert!(

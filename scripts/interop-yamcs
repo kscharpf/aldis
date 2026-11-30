@@ -52,7 +52,7 @@ up)
     data="${2:?usage: $0 up <data-dir>}"
     mkdir -p "$data"
     if [ "$(basename "$tool")" = podman ]; then
-        user_args=(--userns=keep-id)
+        user_args=(--userns=keep-id --user "$(id -u):$(id -g)")
     else
         user_args=(--user "$(id -u):$(id -g)")
     fi

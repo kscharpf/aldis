@@ -56,7 +56,8 @@ def call(method, url, body=None):
             text = response.read().decode()
             return response.status, (json.loads(text) if text else None)
     except urllib.error.HTTPError as error:
-        text = error.read().decode()
+        with error:
+            text = error.read().decode()
         try:
             return error.code, json.loads(text)
         except ValueError:
