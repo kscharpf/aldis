@@ -86,8 +86,6 @@ impl<const V: usize> super::FrameReceiverConfig<Tc, V> {
     /// # Errors
     /// As [`Self::new`].
     pub const fn new_const(channel: TcChannel, vcs: &[super::VcEntry<Tc>]) -> Result<Self> {
-        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
-        let frame_len = channel.physical.max_frame_len();
         if vcs.len() > V {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
         }
@@ -105,9 +103,6 @@ impl<const V: usize> super::FrameReceiverConfig<Tc, V> {
                     return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                 }
                 later = l_tail;
-            }
-            if !tc_fits(frame_len, &channel) {
-                return Err(bad_len);
             }
             *slot = Some(*entry);
             dst = d_tail;

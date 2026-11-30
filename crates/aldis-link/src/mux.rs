@@ -1117,38 +1117,14 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                     .flatten()
                     .fold(0_usize, |n, h| n.saturating_add(h.len));
                 let mut new_counts = [VcCounts::ZERO; V];
-                let old_oid_unconfigured = self.head.config.oid_vc().is_none();
-                let old_oid_vcid = P::oid_vc(&self.head.config.channel).into();
                 for (dst, vc_cfg) in new_counts.iter_mut().zip(config.vcs()) {
-                    let vcid = vc_cfg.vc().into();
-                    if let Some((old_pos, _)) = self.head.config.find(vcid) {
-                        if let Some(&old) = self.bufs.counts.get(old_pos) {
-                            *dst = old;
+                    for (old_vc, &old_count) in self.head.config.vcs().zip(&self.bufs.counts) {
+                        if old_vc.vc() == vc_cfg.vc() {
+                            *dst = old_count;
                         }
-                    } else if old_oid_unconfigured && old_oid_vcid == vcid {
-                        *dst = self.bufs.oid_counts;
-                    } else {
-                        // Newly configured VC starts at zero.
                     }
                 }
-                let new_oid = if config.oid_vc().is_some() {
-                    VcCounts::ZERO
-                } else {
-                    let new_oid_vcid = P::oid_vc(&config.channel).into();
-                    if let Some((old_pos, _)) = self.head.config.find(new_oid_vcid) {
-                        self.bufs
-                            .counts
-                            .get(old_pos)
-                            .copied()
-                            .unwrap_or(VcCounts::ZERO)
-                    } else if old_oid_unconfigured && old_oid_vcid == new_oid_vcid {
-                        self.bufs.oid_counts
-                    } else {
-                        VcCounts::ZERO
-                    }
-                };
                 self.bufs.counts = new_counts;
-                self.bufs.oid_counts = new_oid;
                 self.head.config = config;
                 self.head.held = [None; V];
                 self.head.selector = Selector::new();
@@ -1182,11 +1158,16 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     fn try_offer(&mut self, offer: &Offer<'_, P>) -> Result<()> {
-        let (pos, vc) = self
+        let Some(((vc, slot), held)) = self
             .head
             .config
-            .find(offer.vc.into())
-            .ok_or(Error::new(ErrorKind::UnknownChannel))?;
+            .vcs()
+            .zip(self.bufs.slots.iter_mut())
+            .zip(self.head.held.iter_mut())
+            .find(|((v, _), _)| v.vc().into() == offer.vc.into())
+        else {
+            return Err(Error::new(ErrorKind::UnknownChannel));
+        };
         let admitted = P::admit(&vc.params, &offer.meta)?;
         if offer.field.len()
             != self
@@ -1196,15 +1177,6 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         {
             return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FIELD_LEN));
         }
-        let Some((slot, held)) = self
-            .bufs
-            .slots
-            .iter_mut()
-            .zip(self.head.held.iter_mut())
-            .nth(pos)
-        else {
-            return Err(Error::new(ErrorKind::InternalError));
-        };
         if held.is_some() {
             return Err(Error::new(ErrorKind::WouldBlock));
         }
@@ -1301,7 +1273,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         if out.capacity() < frame_len {
             return Err(Error::buffer_too_small(frame_len));
         }
-        let (selector, pick) = self.pick()?;
+        let (selector, pick) = self.pick();
         let fields = self.fields(&pick);
         let layout = FrameLayout::compute(
             &self
@@ -1347,7 +1319,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// Chooses the VC of the next frame by the policy, on a copy of the policy state (LNK-031).
-    fn pick(&self) -> Result<(Selector, Pick<P>)> {
+    fn pick(&self) -> (Selector, Pick<P>) {
         let cfg = &self.head.config;
         let held = &self.head.held;
         let mut selector = self.head.selector;
@@ -1358,27 +1330,26 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             |i| cfg.vcs().nth(i).map_or(0, VcConfig::priority),
             |i| cfg.vcs().nth(i).map_or(Weight::ONE, VcConfig::weight),
         );
-        let pick = if let Some(p) = selected {
-            let (Some(vc), Some(h)) = (cfg.vcs().nth(p), held.get(p).copied().flatten()) else {
-                return Err(Error::new(ErrorKind::InternalError));
-            };
+        let pick = if let Some((p, (vc, Some(h)))) =
+            selected.and_then(|p| cfg.vcs().zip(held.iter().copied()).enumerate().nth(p))
+        {
             Pick {
-                selected,
-                vc_pos: selected,
+                selected: Some(p),
+                vc_pos: Some(p),
                 vc: Some(*vc),
                 held: Some(h),
             }
         } else {
             selector.forfeit();
-            let oid = cfg.oid_vc();
+            let (vc_pos, vc) = cfg.oid_vc().unzip();
             Pick {
-                selected,
-                vc_pos: oid.map(|(p, _)| p),
-                vc: oid.map(|(_, v)| *v),
+                selected: None,
+                vc_pos,
+                vc: vc.copied(),
                 held: None,
             }
         };
-        Ok((selector, pick))
+        (selector, pick)
     }
 
     /// The values of the primary header: the counts are those of the frame selected (LNK-032).
@@ -1712,5 +1683,17 @@ mod tests {
         let reordered = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc2, vc1]).unwrap();
         let _ = m.step(MuxInput::Reconfigure(reordered), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 2);
+        // Reconfigure introducing a brand-new VC (VC 3) that was not in the previous config.
+        let vc3 = VcConfig::<Aos>::new(AosVc::new(
+            AosVirtualChannelConfig::new(
+                SpacecraftId::<10>::new(421).unwrap(),
+                VcId::<6>::new(3).unwrap(),
+                DataFieldContent::VcaSdu,
+            )
+            .unwrap(),
+        ));
+        let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
+        let _ = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
+        assert_eq!(next(&mut m).0, 3);
     }
 }

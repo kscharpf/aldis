@@ -46,9 +46,6 @@ pub trait AccessProtocol: Protocol {
 
     /// The longest zone whose every offset has a Last Valid Octet Pointer value.
     const MAX_ZONE_LEN: usize;
-
-    /// The longest zone whose every offset has a Last Valid Octet Pointer value.
-    fn max_zone_len(params: &Self::Params) -> usize;
     /// The MAP and `QoS` the fields are sent on (USLP).
     fn route(params: &Self::Params) -> Option<Route>;
     /// The pointer of a field whose SDU ends at offset `end` of the zone, counted from 0, or
@@ -56,7 +53,7 @@ pub trait AccessProtocol: Protocol {
     ///
     /// # Errors
     /// `OutOfRange` (`fhp_lvo_pointer`) for an offset the pointer cannot hold, which a zone of
-    /// at most [`max_zone_len`](Self::max_zone_len) octets never has.
+    /// at most [`MAX_ZONE_LEN`](Self::MAX_ZONE_LEN) octets never has.
     fn pointer(end: Option<usize>) -> Result<Option<Self::Pointer>>;
     /// Writes the data field header into `header`, `SDU_HEADER_LEN` octets: rule `001`, or `010`
     /// for a `continuation`, with the Last Valid Octet Pointer `pointer` (LNK-020).
@@ -94,14 +91,10 @@ impl<P: AccessProtocol> AccessGeneratorConfig<P> {
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const fn new(vc: P::Vc, params: P::Params, field_len: usize) -> Result<Self> {
         let zone = field_len.saturating_sub(P::SDU_HEADER_LEN);
-        let limit = if P::MAX_ZONE_LEN < MAX_SDU {
-            P::MAX_ZONE_LEN
-        } else {
-            MAX_SDU
-        };
+        const { assert!(MAX_SDU <= P::MAX_ZONE_LEN) };
         // The queue holds the length of an SDU in 16 bits, so a zone above 65 535 octets could
         // take an SDU it cannot count (LNK-020: unchanged).
-        if zone == 0 || zone > limit {
+        if zone == 0 || zone > MAX_SDU {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FIELD_LEN));
         }
         Ok(Self {
@@ -564,10 +557,6 @@ mod tm_impl {
 
         const MAX_ZONE_LEN: usize = usize::MAX;
 
-        fn max_zone_len(&(): &()) -> usize {
-            Self::MAX_ZONE_LEN
-        }
-
         fn route(&(): &()) -> Option<Route> {
             None
         }
@@ -597,10 +586,6 @@ mod aos_impl {
         const SPANNING: bool = false;
 
         const MAX_ZONE_LEN: usize = usize::MAX;
-
-        fn max_zone_len(&(): &()) -> usize {
-            Self::MAX_ZONE_LEN
-        }
 
         fn route(&(): &()) -> Option<Route> {
             None
@@ -634,10 +619,6 @@ mod uslp_impl {
             reason = "lossless widening u16 -> usize on 16-bit+ targets"
         )]
         const MAX_ZONE_LEN: usize = (TfdzOffset::MAX as usize).saturating_add(1);
-
-        fn max_zone_len(_: &UslpParams) -> usize {
-            Self::MAX_ZONE_LEN
-        }
 
         fn route(params: &UslpParams) -> Option<Route> {
             Some(Route {

@@ -287,17 +287,16 @@ impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
                 inner = i_tail;
             }
             let mut dst: &mut [Option<VcConfig<Uslp>>] = &mut sorted;
-            let mut rem = rank;
+            let mut pos = 0usize;
             // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
-                if rem == 0 {
+                if pos == rank {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    break;
                 }
-                rem = rem.saturating_sub(1);
+                pos = pos.saturating_add(1);
                 dst = d_tail;
             }
             outer = o_tail;
@@ -316,9 +315,7 @@ impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
             return Err(e);
         }
         let frame_len = cfg.channel.physical.frame_len();
-        if frame_len <= uslp_overhead(&cfg.channel, None, false)
-            || frame_len <= uslp_overhead(&cfg.channel, None, true)
-        {
+        if frame_len <= uslp_overhead(&cfg.channel, None, false) {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         let mut rest: &[Option<VcConfig<Uslp>>] = &cfg.vcs;

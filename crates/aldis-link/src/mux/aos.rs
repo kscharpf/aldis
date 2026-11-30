@@ -146,20 +146,15 @@ const fn aos_check_channel(channel: &AosChannel, vcs: &[Option<VcConfig<Aos>>]) 
     Ok(())
 }
 
-const fn aos_overhead(channel: &AosChannel, vc: Option<&VcConfig<Aos>>) -> usize {
+const fn aos_overhead(channel: &AosChannel, v: &VcConfig<Aos>) -> usize {
     let primary_header_len = if channel.physical.fhec() {
         Aos::PRIMARY_HEADER_LEN.saturating_add(2)
     } else {
         Aos::PRIMARY_HEADER_LEN
     };
     let secondary_len = channel.physical.insert_zone_len();
-    let (sec_h, sec_t, vc_ocf) = match vc {
-        Some(v) => {
-            let s = v.params.config.security();
-            (s.header_len(), s.trailer_len(), v.params.config.ocf())
-        }
-        None => (0, 0, false),
-    };
+    let s = v.params.config.security();
+    let (sec_h, sec_t, vc_ocf) = (s.header_len(), s.trailer_len(), v.params.config.ocf());
     let ocf = if vc_ocf { OCF_LEN } else { 0 };
     let fecf = if channel.physical.fecf() { 2 } else { 0 };
     primary_header_len
@@ -198,17 +193,16 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
                 inner = i_tail;
             }
             let mut dst: &mut [Option<VcConfig<Aos>>] = &mut sorted;
-            let mut rem = rank;
+            let mut pos = 0usize;
             // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
-                if rem == 0 {
+                if pos == rank {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    break;
                 }
-                rem = rem.saturating_sub(1);
+                pos = pos.saturating_add(1);
                 dst = d_tail;
             }
             outer = o_tail;
@@ -227,14 +221,11 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
             return Err(e);
         }
         let frame_len = cfg.channel.physical.frame_len();
-        if frame_len <= aos_overhead(&cfg.channel, None) {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-        }
         let mut rest: &[Option<VcConfig<Aos>>] = &cfg.vcs;
         // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(v) = slot
-                && frame_len <= aos_overhead(&cfg.channel, Some(v))
+                && frame_len <= aos_overhead(&cfg.channel, v)
             {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
             }

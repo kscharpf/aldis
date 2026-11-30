@@ -163,21 +163,16 @@ impl TmVc {
     }
 }
 
-const fn tm_fits(frame_len: usize, channel: &TmChannel, vc: Option<&TmVc>) -> bool {
+const fn tm_fits(frame_len: usize, channel: &TmChannel, v: &TmVc) -> bool {
     let fecf = channel.physical.fecf();
     let fixed = PRIMARY_HEADER_LEN
         .saturating_add(if fecf { 2 } else { 0 })
         .saturating_add(1);
-    let own = match vc {
+    let fsh = match v.fsh_len() {
+        Some(n) => n,
         None => 0,
-        Some(v) => {
-            let fsh = match v.fsh_len() {
-                Some(n) => n,
-                None => 0,
-            };
-            fsh.saturating_add(if v.ocf() { 4 } else { 0 })
-        }
     };
+    let own = fsh.saturating_add(if v.ocf() { 4 } else { 0 });
     frame_len >= fixed.saturating_add(own)
 }
 
@@ -214,7 +209,7 @@ impl<const V: usize> super::FrameReceiverConfig<Tm, V> {
             if !tm_agrees(entry.vc, &entry.params) {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
-            if !tm_fits(frame_len, &channel, Some(&entry.params)) {
+            if !tm_fits(frame_len, &channel, &entry.params) {
                 return Err(bad_len);
             }
             *slot = Some(*entry);
@@ -258,7 +253,16 @@ impl ReceiveProtocol for Tm {
     }
 
     fn fits(frame_len: usize, channel: &TmChannel, vc: Option<&TmVc>) -> bool {
-        tm_fits(frame_len, channel, vc)
+        let fecf = channel.physical.fecf();
+        let fixed = PRIMARY_HEADER_LEN
+            .saturating_add(if fecf { 2 } else { 0 })
+            .saturating_add(1);
+        let own = vc.map_or(0, |v| {
+            v.fsh_len()
+                .unwrap_or(0)
+                .saturating_add(if v.ocf() { 4 } else { 0 })
+        });
+        frame_len >= fixed.saturating_add(own)
     }
 
     fn agrees(vc: VcId<3>, params: &TmVc) -> bool {

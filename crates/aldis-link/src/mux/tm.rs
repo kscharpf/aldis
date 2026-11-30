@@ -213,17 +213,16 @@ impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
                 inner = i_tail;
             }
             let mut dst: &mut [Option<VcConfig<Tm>>] = &mut sorted;
-            let mut rem = rank;
+            let mut pos = 0usize;
             // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
-                if rem == 0 {
+                if pos == rank {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    break;
                 }
-                rem = rem.saturating_sub(1);
+                pos = pos.saturating_add(1);
                 dst = d_tail;
             }
             outer = o_tail;

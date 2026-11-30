@@ -169,8 +169,6 @@ impl<const V: usize> super::FrameReceiverConfig<Uslp, V> {
     /// # Errors
     /// As [`Self::new`].
     pub const fn new_const(channel: UslpChannel, vcs: &[super::VcEntry<Uslp>]) -> Result<Self> {
-        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
-        let frame_len = channel.physical.frame_len();
         if vcs.len() > V {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
         }
@@ -188,9 +186,6 @@ impl<const V: usize> super::FrameReceiverConfig<Uslp, V> {
                     return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                 }
                 later = l_tail;
-            }
-            if !uslp_fits(frame_len, &channel) {
-                return Err(bad_len);
             }
             *slot = Some(*entry);
             dst = d_tail;
