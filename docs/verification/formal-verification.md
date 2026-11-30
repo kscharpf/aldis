@@ -29,7 +29,7 @@ The compiler proves a property for all inputs, with no bound and no run time, bu
 ### 1.3 Gaps
 
 - **Whether the types encode the Blue Book's rule is inspection.** The compiler enforces the order the types give. That it is the order of 355.0-B-2 §2.3, 232.0, or 232.1 is checked by a person (method I of RS-021 and RS-023).
-- **Rejected transitions are not yet demonstrated.** The only `compile_fail` doctests in the repository are two cases of `anomaly_flags!` (`file:crates/aldis-core/src/anomaly.rs`, the documentation of `anomaly_flags!`). There is none for a forbidden transition, such as finalizing a writer that is not `Protected`, or passing a `Checked` frame to an engine. `compile_fail` cases for each forbidden transition are planned as follow-up work, with no date. Until then, the statement that an out-of-order operation does not compile rests on the shape of the types.
+- **Rejected transitions are demonstrated by `compile_fail` doctests.** Alongside the two cases of `anomaly_flags!` (`file:crates/aldis-core/src/anomaly.rs`), `compile_fail` doctests demonstrate that external types cannot implement the sealed `FrameState` trait (`file:crates/aldis-core/src/finishing.rs`), that `TmFrameWriter` rejects `finalize` on `Unprotected`, `octets` on `Protected`, and a second `unsecured` transition (`file:crates/aldis-tm/src/writer.rs`), that `UncheckedTmFrame` cannot be passed where a checked `TmFrame` is required (`file:crates/aldis-tm/src/view.rs`), and that `SppConfig` cannot be mutated after construction (`file:crates/aldis-spp/src/config.rs`).
 
 ## 2. Kani spike (OI-42): the tool
 

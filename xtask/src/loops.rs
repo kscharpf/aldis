@@ -19,7 +19,7 @@
 //! and has none, and on an annotation that is not directly above a loop. Recursion is not
 //! checked here: the verify check `stack` fails on any call cycle (VER-011).
 //!
-//! **What counts as a loop.** In the library code of each crate of [`CRATES`] (the modules
+//! **What counts as a loop.** In the library code of each crate of [`crates`] (the modules
 //! reachable from `src/lib.rs`, without those and the items gated on `cfg(test)` or `cfg(kani)`):
 //! - the loop expressions `for … in`, `while` (also `while let`), and `loop`;
 //! - a call of an iterator method that consumes the iterator, and so runs a loop: [`CONSUMERS`];
@@ -46,21 +46,10 @@ use std::path::Path;
 use crate::repo;
 use crate::rs020::{Tok, tokens};
 
-/// The library crates (Layers 0–2, the facade, and the C ABI).
-pub const CRATES: &[&str] = &[
-    "aldis-core",
-    "aldis-time",
-    "aldis-spp",
-    "aldis-epp",
-    "aldis-tm",
-    "aldis-tc",
-    "aldis-aos",
-    "aldis-uslp",
-    "aldis-link",
-    "aldis-cop1",
-    "aldis",
-    "aldis-ffi",
-];
+/// The library crates (Layers 0–2, the facade, and the C ABI), derived from `layers::LAYERS`.
+pub fn crates() -> Vec<&'static str> {
+    crate::layers::all_library_and_ffi_crates()
+}
 
 /// Iterator methods that consume the iterator.
 pub const CONSUMERS: &[&str] = &[
@@ -634,7 +623,7 @@ pub fn run(args: &[&str]) -> Result<usize, String> {
         rest => (false, rest),
     };
     let crates: Vec<&str> = if names.is_empty() {
-        CRATES.to_vec()
+        crates()
     } else {
         names.to_vec()
     };
@@ -816,7 +805,7 @@ mod tests {
     // req: GEN-022
     #[test]
     fn the_library_has_no_unannotated_loop() {
-        for krate in CRATES {
+        for krate in crates() {
             assert_eq!(crate_problems(krate).unwrap(), Vec::<String>::new());
         }
     }
@@ -825,7 +814,7 @@ mod tests {
     #[test]
     fn reads_every_library_crate() {
         let mut total = 0;
-        for krate in CRATES {
+        for krate in crates() {
             let loops = crate_loops(krate).unwrap();
             // The Kani proofs and the test modules are not library code.
             assert!(loops.iter().all(|l| l.file != "proofs.rs"), "{krate}");

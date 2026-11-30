@@ -235,6 +235,33 @@ impl FinishPlan for TmPlan {
 /// `begin` zero-fills every octet after the headers, so until `finalize` the frame is defined:
 /// its headers final, the fields the caller has not filled zero, and the FECF, if configured,
 /// zero (API-023).
+///
+/// Skipping `protect` / `unsecured` before `finalize` does not compile:
+/// ```compile_fail
+/// use aldis_core::finishing::Unprotected;
+/// use aldis_tm::TmFrameWriter;
+/// fn bad(w: TmFrameWriter<'_, Unprotected>) {
+///     let _ = w.finalize();
+/// }
+/// ```
+///
+/// Exposing octets before `finalize` does not compile:
+/// ```compile_fail
+/// use aldis_core::finishing::Protected;
+/// use aldis_tm::TmFrameWriter;
+/// fn bad(w: TmFrameWriter<'_, Protected>) {
+///     let _ = w.octets();
+/// }
+/// ```
+///
+/// Applying `unsecured` twice does not compile:
+/// ```compile_fail
+/// use aldis_core::finishing::Protected;
+/// use aldis_tm::TmFrameWriter;
+/// fn bad(w: TmFrameWriter<'_, Protected>) {
+///     let _ = w.unsecured();
+/// }
+/// ```
 pub type TmFrameWriter<'b, S = Unprotected> = FrameWriter<'b, Fixed, TmPlan, S>;
 
 impl TmPlan {

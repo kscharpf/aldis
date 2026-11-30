@@ -25,8 +25,10 @@ const PROSE_FILES: [&str; 2] = [
     "docs/verification/formal-verification.md",
 ];
 const HEADER: &str = "include/aldis/aldis.h";
-const CODECS: [&str; 8] = ["X", "TM", "TC", "AOS", "USLP", "COP1", "LINK", "SYNC"];
-const FILE_CODECS: [(&str, &str); 7] = [
+const CODECS: [&str; 9] = [
+    "X", "TM", "TC", "AOS", "USLP", "COP1", "LINK", "SYNC", "SDLS",
+];
+const FILE_CODECS: [(&str, &str); 8] = [
     ("tm.md", "TM"),
     ("tc.md", "TC"),
     ("aos.md", "AOS"),
@@ -34,6 +36,7 @@ const FILE_CODECS: [(&str, &str); 7] = [
     ("cop1.md", "COP1"),
     ("link.md", "LINK"),
     ("sync.md", "SYNC"),
+    ("sdls.md", "SDLS"),
 ];
 const SLUGS: [&str; 12] = [
     "corrupt-accepted",

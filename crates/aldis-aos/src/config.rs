@@ -399,6 +399,46 @@ impl<const N: usize> VcTable<N> {
     pub fn frame_layout(&self, scid: SpacecraftId<10>, vcid: VcId<6>) -> Option<FrameLayout> {
         slots_layout(&self.pc, &self.vcs, scid, vcid)
     }
+
+    /// Builds a table directly from a fallible iterator of Virtual Channels without an
+    /// intermediate staging array (732.0 §5; GEN-060, API-040, VER-011).
+    ///
+    /// # Errors
+    /// First iterator error, or the same configuration errors and order as [`Self::new`].
+    pub fn try_from_iter(
+        pc: AosPhysicalChannelConfig,
+        vcs: impl IntoIterator<Item = Result<AosVirtualChannelConfig>>,
+    ) -> Result<Self> {
+        let mut slots = [None; N];
+        let mut len = 0_usize;
+        for item in vcs {
+            push_vc_slot(&mut slots, &mut len, &pc, item?)?;
+        }
+        if len == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+        }
+        Ok(Self { pc, vcs: slots })
+    }
+}
+
+/// Validates and stores one Virtual Channel in `slots[*len]` (VER-024: non-generic so one copy is
+/// compiled and measured whatever the capacity).
+fn push_vc_slot(
+    slots: &mut [Option<AosVirtualChannelConfig>],
+    len: &mut usize,
+    pc: &AosPhysicalChannelConfig,
+    vc: AosVirtualChannelConfig,
+) -> Result<()> {
+    if find(slots, vc.scid, vc.vcid).is_some() {
+        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+    }
+    check_vc(pc, &vc)?;
+    let slot = slots
+        .get_mut(*len)
+        .ok_or_else(|| Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
+    *slot = Some(vc);
+    *len = len.saturating_add(1);
+    Ok(())
 }
 
 // The work of `VcTable` is done over its slots as a slice, so that one copy of each function is
@@ -848,6 +888,52 @@ pub(crate) mod tests {
         );
         assert_eq!(t.frame_layout(scid(8), vcid(63)), None);
         assert_eq!(t.frame_layout(scid(9), vcid(3)), None);
+    }
+
+    #[test]
+    fn try_from_iter_covers_every_branch() {
+        // req: GEN-060, API-040, VER-011, VER-024
+        let p = pc(40, false, 0, true, AosEdition::Issue5);
+        let a = vc(7, 1, DataFieldContent::Mpdu);
+        let b = vc(7, 2, DataFieldContent::Bpdu);
+        let c = vc(7, 3, DataFieldContent::VcaSdu);
+        let run = |p, items: &[aldis_core::Result<AosVirtualChannelConfig>]| {
+            VcTable::<2>::try_from_iter(p, items.iter().copied())
+        };
+
+        // Parity with VcTable::new.
+        let built = run(p, &[Ok(a), Ok(b)]).unwrap();
+        assert_eq!(built, VcTable::<2>::new(p, &[a, b]).unwrap());
+
+        // Iterator error propagation.
+        let iter_err = Error::new(ErrorKind::InvalidField);
+        assert_eq!(run(p, &[Ok(a), Err(iter_err)]), Err(iter_err));
+
+        // Empty iterator.
+        assert_eq!(
+            run(p, &[]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+
+        // Duplicate VC.
+        assert_eq!(
+            run(p, &[Ok(a), Ok(a)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+
+        // check_vc failure (Issue 4 SCID > 255).
+        let p4 = pc(40, false, 0, true, AosEdition::Issue4Compatible);
+        let wide = vc(300, 1, DataFieldContent::VcaSdu);
+        assert_eq!(
+            run(p4, &[Ok(wide)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::SPACECRAFT_ID)))
+        );
+
+        // CapacityExceeded.
+        assert_eq!(
+            run(p, &[Ok(a), Ok(b), Ok(c)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::CapacityExceeded, Some(field::VC_ID)))
+        );
     }
 }
 

@@ -36,7 +36,7 @@ use aldis::tc::{
     TcFrameHeader, TcMapId, TcSpacecraftId, TcVcId, VcConfig, VcTable, encode,
 };
 
-use crate::abi::{self, Configs, invalid_argument};
+use crate::abi::{self, invalid_argument};
 use crate::capacities::ALDIS_TC_MAX_MAPS;
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
@@ -511,71 +511,22 @@ fn map_channel(scid: TcSpacecraftId, m: aldis_tc_map_config_t) -> Result<MapConf
     Ok(MapConfig::new(scid, vcid, map_id, security))
 }
 
-/// Up to `N` parsed configurations, in array order.
-struct Parsed<T, const N: usize> {
-    items: [T; N],
-    len: usize,
-}
-
-/// The configurations of `configs`, each parsed by `parse`, or `full` for more than `N`
-/// (GEN-011, GEN-022: the loop is bounded by `N`).
-fn parse_all<C: Copy, T: Copy, const N: usize>(
-    configs: &Configs<'_, C>,
-    full: Error,
-    parse: impl Fn(&C) -> Result<T>,
-) -> Result<Option<Parsed<T, N>>> {
-    if configs.len() > N {
-        return Err(full);
-    }
-    if configs.len() == 0 {
-        return Ok(None);
-    }
-    let first = parse(&configs.get(0)?)?;
-    let mut items = [first; N];
-    for (i, slot) in items.iter_mut().enumerate().take(configs.len()).skip(1) {
-        *slot = parse(&configs.get(i)?)?;
-    }
-    Ok(Some(Parsed {
-        items,
-        len: configs.len(),
-    }))
-}
-
-/// The parsed configurations as a slice; empty for none.
-fn slice<T, const N: usize>(parsed: Option<&Parsed<T, N>>) -> &[T] {
-    parsed.map_or(&[], |p| p.items.get(..p.len).unwrap_or_default())
-}
-
-/// The master channel of C structs: its physical channel and Spacecraft ID, then each virtual
-/// channel and each MAP in array order, then the checks of `VcTable::new` (232.0 §5; GEN-060,
-/// API-040, API-070).
-fn master_channel(
-    mc: &aldis_tc_mc_config_t,
-    vcs: &Configs<'_, aldis_tc_vc_config_t>,
-    maps: &Configs<'_, aldis_tc_map_config_t>,
-) -> Result<Table> {
-    let pc = physical(&mc.pc)?;
-    let scid = TcSpacecraftId::try_from(mc.scid)?;
-    let vc_full = Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID);
-    let vcs = parse_all::<_, _, ALDIS_TC_MAX_VCS>(vcs, vc_full, |v| virtual_channel(scid, v))?;
-    let map_full = Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID);
-    let maps = parse_all::<_, _, ALDIS_TC_MAX_MAPS>(maps, map_full, |m| map_channel(scid, *m))?;
-    Table::new(pc, slice(vcs.as_ref()), slice(maps.as_ref()))
-}
-
-/// The master channel at `mc` with the `vc_count` virtual channels at `vcs` and the
-/// `map_count` MAPs at `maps` (CABI-022).
+/// Builds a master channel table in place on its own stack frame and passes `&Table` to `f`,
+/// avoiding intermediate `Parsed` arrays and by-value `Table` returns (232.0 §5; GEN-060,
+/// API-040, API-070, VER-011).
 ///
 /// # Safety
 /// As for `abi::read` and `abi::configs`.
 #[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
-unsafe fn master_channel_at(
+#[inline(never)]
+unsafe fn with_master_channel<R>(
     mc: *const aldis_tc_mc_config_t,
     vcs: *const aldis_tc_vc_config_t,
     vc_count: usize,
     maps: *const aldis_tc_map_config_t,
     map_count: usize,
-) -> Result<Table> {
+    f: impl FnOnce(&Table) -> Result<R>,
+) -> Result<R> {
     // SAFETY: forwarded from the caller.
     let (mc, vcs, maps) = unsafe {
         (
@@ -584,7 +535,20 @@ unsafe fn master_channel_at(
             abi::configs(maps, map_count)?,
         )
     };
-    master_channel(&mc, &vcs, &maps)
+    let pc = physical(&mc.pc)?;
+    let scid = TcSpacecraftId::try_from(mc.scid)?;
+    if vcs.len() > ALDIS_TC_MAX_VCS {
+        return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+    }
+    if maps.len() > ALDIS_TC_MAX_MAPS {
+        return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
+    }
+    let table = Table::try_from_iter(
+        pc,
+        (0..vcs.len()).map(|i| virtual_channel(scid, &vcs.get(i)?)),
+        (0..maps.len()).map(|i| map_channel(scid, maps.get(i)?)),
+    )?;
+    f(&table)
 }
 
 /// The sender's fields of a C struct, each parsed into its type (232.0 §4.1.2, §4.1.3.2.2;
@@ -818,7 +782,7 @@ pub unsafe extern "C" fn aldis_tc_mc_config_check(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            master_channel_at(mc, vcs, vc_count, maps, map_count).map(drop)
+            with_master_channel(mc, vcs, vc_count, maps, map_count, |_| Ok(()))
         })
     }
 }
@@ -935,16 +899,17 @@ pub unsafe extern "C" fn aldis_tc_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let table = master_channel_at(mc, vcs, vc_count, maps, map_count)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || TcFrame::decode(bytes_slice, &table),
-                || TcFrame::decode_lenient(bytes_slice, &table),
-            )?;
-            out.set(view(&frame, anomalies));
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
+                let bytes_slice = abi::bytes(bytes, len)?;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+                let (frame, anomalies) = mode.dispatch(
+                    || TcFrame::decode(bytes_slice, table),
+                    || TcFrame::decode_lenient(bytes_slice, table),
+                )?;
+                out.set(view(&frame, anomalies));
+                Ok(())
+            })
         })
     }
 }
@@ -999,53 +964,23 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            let table = master_channel_at(mc, vcs, vc_count, maps, map_count)?;
-            let unit = abi::bytes(unit, unit_len)?;
-            let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
-            let current_offset = *offset_ref;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(
-                out,
-                &[
-                    (unit.as_ptr(), unit.len()),
-                    (offset.cast::<u8>(), core::mem::size_of::<usize>()),
-                ],
-            )?;
+            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
+                let unit = abi::bytes(unit, unit_len)?;
+                let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
+                let current_offset = *offset_ref;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(
+                    out,
+                    &[
+                        (unit.as_ptr(), unit.len()),
+                        (offset.cast::<u8>(), core::mem::size_of::<usize>()),
+                    ],
+                )?;
 
-            if current_offset > unit_len {
-                return Err(invalid_argument());
-            }
-            if current_offset == unit_len {
-                out.set(aldis_tc_stream_item_t {
-                    kind: ALDIS_TC_STREAM_END,
-                    reserved: [0; 3],
-                    range: aldis_range_t {
-                        offset: current_offset,
-                        len: 0,
-                    },
-                    declared_len: 0,
-                    frame: aldis_tc_frame_t::default(),
-                    discard_reason: 0,
-                    error_code: 0,
-                    error_field: 0,
-                    reserved2: [0; 2],
-                });
-                return Ok(());
-            }
-
-            let Some(rest) = unit.get(current_offset..) else {
-                return Err(invalid_argument());
-            };
-            let item = match mode {
-                DecodeMode::Strict => FrameStream::new(rest, &table, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
-                DecodeMode::Lenient => LenientFrameStream::new(rest, &table, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(Lenient::into_parts)),
-            };
-            match item {
-                None => {
+                if current_offset > unit_len {
+                    return Err(invalid_argument());
+                }
+                if current_offset == unit_len {
                     out.set(aldis_tc_stream_item_t {
                         kind: ALDIS_TC_STREAM_END,
                         reserved: [0; 3],
@@ -1060,64 +995,97 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
                         error_field: 0,
                         reserved2: [0; 2],
                     });
+                    return Ok(());
                 }
-                Some(IntakeItem::Accepted {
-                    frame: (frame, anomalies),
-                    ..
-                }) => {
-                    let len = frame.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    out.set(aldis_tc_stream_item_t {
-                        kind: ALDIS_TC_STREAM_ACCEPTED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len: len,
-                        frame: view(&frame, anomalies),
-                        discard_reason: 0,
-                        error_code: 0,
-                        error_field: 0,
-                        reserved2: [0; 2],
-                    });
+
+                let Some(rest) = unit.get(current_offset..) else {
+                    return Err(invalid_argument());
+                };
+                let item = match mode {
+                    DecodeMode::Strict => FrameStream::new(rest, table, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
+                    DecodeMode::Lenient => LenientFrameStream::new(rest, table, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(Lenient::into_parts)),
+                };
+                match item {
+                    None => {
+                        out.set(aldis_tc_stream_item_t {
+                            kind: ALDIS_TC_STREAM_END,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len: 0,
+                            },
+                            declared_len: 0,
+                            frame: aldis_tc_frame_t::default(),
+                            discard_reason: 0,
+                            error_code: 0,
+                            error_field: 0,
+                            reserved2: [0; 2],
+                        });
+                    }
+                    Some(IntakeItem::Accepted {
+                        frame: (frame, anomalies),
+                        ..
+                    }) => {
+                        let len = frame.len();
+                        *offset_ref = current_offset
+                            .checked_add(len)
+                            .ok_or_else(invalid_argument)?;
+                        out.set(aldis_tc_stream_item_t {
+                            kind: ALDIS_TC_STREAM_ACCEPTED,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len,
+                            },
+                            declared_len: len,
+                            frame: view(&frame, anomalies),
+                            discard_reason: 0,
+                            error_code: 0,
+                            error_field: 0,
+                            reserved2: [0; 2],
+                        });
+                    }
+                    Some(IntakeItem::Discarded {
+                        reason,
+                        octets,
+                        error,
+                    }) => {
+                        let len = octets.len();
+                        *offset_ref = current_offset
+                            .checked_add(len)
+                            .ok_or_else(invalid_argument)?;
+                        #[expect(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
+                        )]
+                        let declared_len = match reason {
+                            aldis::tc::DiscardReason::TruncatedFrame { declared_len } => {
+                                declared_len
+                            }
+                            _ => 0,
+                        };
+                        out.set(aldis_tc_stream_item_t {
+                            kind: ALDIS_TC_STREAM_DISCARDED,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len,
+                            },
+                            declared_len,
+                            frame: aldis_tc_frame_t::default(),
+                            discard_reason: u32::from(reason.code()),
+                            error_code: crate::error::status(error),
+                            error_field: error.field().map_or(0, |f| f.code().get()),
+                            reserved2: [0; 2],
+                        });
+                    }
                 }
-                Some(IntakeItem::Discarded {
-                    reason,
-                    octets,
-                    error,
-                }) => {
-                    let len = octets.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    #[expect(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
-                    )]
-                    let declared_len = match reason {
-                        aldis::tc::DiscardReason::TruncatedFrame { declared_len } => declared_len,
-                        _ => 0,
-                    };
-                    out.set(aldis_tc_stream_item_t {
-                        kind: ALDIS_TC_STREAM_DISCARDED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len,
-                        frame: aldis_tc_frame_t::default(),
-                        discard_reason: u32::from(reason.code()),
-                        error_code: crate::error::status(error),
-                        error_field: error.field().map_or(0, |f| f.code().get()),
-                        reserved2: [0; 2],
-                    });
-                }
-            }
-            Ok(())
+                Ok(())
+            })
         })
     }
 }
@@ -1166,27 +1134,28 @@ pub unsafe extern "C" fn aldis_tc_encode(
     // overlap.
     unsafe {
         abi::call(err, || {
-            let table = master_channel_at(mc, vcs, vc_count, maps, map_count)?;
-            let (fields, segment_header) = self::fields(abi::read(fields)?)?;
-            let c = abi::read(content)?;
-            let user_data = abi::bytes(c.user_data, c.user_data_len)?;
-            let data = match command(c.control)? {
-                None => FrameData::Fdu {
-                    segment_header,
-                    user_data,
-                },
-                Some(_) if !user_data.is_empty() || segment_header.is_some() => {
-                    return Err(invalid_argument());
-                }
-                Some(command) => FrameData::Control(command),
-            };
-            let mut out_buf = abi::bytes_uninit(out, cap, &[(c.user_data, c.user_data_len)])?;
-            let out_len = abi::out_disjoint(
-                out_len,
-                &[(c.user_data, c.user_data_len), (out.cast_const(), cap)],
-            )?;
-            out_len.set(encode(&table, fields, data, &mut out_buf)?);
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
+                let (fields, segment_header) = self::fields(abi::read(fields)?)?;
+                let c = abi::read(content)?;
+                let user_data = abi::bytes(c.user_data, c.user_data_len)?;
+                let data = match command(c.control)? {
+                    None => FrameData::Fdu {
+                        segment_header,
+                        user_data,
+                    },
+                    Some(_) if !user_data.is_empty() || segment_header.is_some() => {
+                        return Err(invalid_argument());
+                    }
+                    Some(command) => FrameData::Control(command),
+                };
+                let mut out_buf = abi::bytes_uninit(out, cap, &[(c.user_data, c.user_data_len)])?;
+                let out_len = abi::out_disjoint(
+                    out_len,
+                    &[(c.user_data, c.user_data_len), (out.cast_const(), cap)],
+                )?;
+                out_len.set(encode(table, fields, data, &mut out_buf)?);
+                Ok(())
+            })
         })
     }
 }

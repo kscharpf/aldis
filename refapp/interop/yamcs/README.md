@@ -13,6 +13,7 @@ The configuration this project writes for the independent ground system of the A
 | `ops.py` | The ops script of the nominal timeline (§2.4), run through YAMCS's HTTP API: sets the timeout type, starts COP-1, issues each command at its release instant, reads the command history back |
 | `judge.py` | Lists the facts of the pass criteria (§11.5) from a run: the driver's run log, the ops log, the golden trace, YAMCS's log |
 | `readback.py`, `malformed-frames.py` | Compare a run with its run log; send malformed frames to the link |
+| `crosscheck-frames.py` | Replay TM conformance vectors from `test-vectors/tm/` against the YAMCS `UdpTmFrameLink` (`DF-9` / `OI-32`); supports `--validate-vectors` for offline checking |
 
 From the repository root, with podman or docker (`CONTAINER_TOOL` names one; the TC link reaches the host as `host.containers.internal`, which docker names `host.docker.internal`: change `host` in `etc/yamcs.aldis.yaml`):
 

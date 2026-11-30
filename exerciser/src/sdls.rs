@@ -26,7 +26,9 @@ impl AeadProvider for NonceInspectProvider {
         data: &mut [u8],
         tag_out: &mut [u8],
     ) -> aldis_core::error::Result<()> {
-        let _ = bb(nonce.as_bytes().len());
+        if nonce.as_bytes().len() > 32 {
+            return Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidField));
+        }
         NoOpProvider.seal_in_place(key, nonce, aad, data, tag_out)
     }
 

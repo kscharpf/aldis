@@ -13,6 +13,13 @@ use crate::header::{
 };
 
 /// The managed parameter Maximum Packet Length (133.0 Table 5-1, SPP-006).
+///
+/// Immutable after construction (GEN-061):
+/// ```compile_fail
+/// use aldis_spp::SppConfig;
+/// let mut cfg = SppConfig::DEFAULT;
+/// cfg.max_packet_len = 0;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SppConfig {
     max_packet_len: usize,

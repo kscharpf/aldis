@@ -494,29 +494,21 @@ struct Master {
 }
 
 /// The master channel of C structs: its physical channel and SCID, then each virtual channel in
-/// array order, and then the checks of `VcTable::new` (Tables 5-1 to 5-3; API-040).
+/// array order, built incrementally without intermediate staging arrays (Tables 5-1 to 5-3;
+/// API-040, VER-011).
 fn master_channel(
     mc: &aldis_aos_mc_config_t,
     vcs: &Configs<'_, aldis_aos_vc_config_t>,
 ) -> Result<Master> {
     let pc = physical(&mc.pc)?;
     let scid = SpacecraftId::try_from(mc.scid)?;
-    let mut list = [None; TABLE];
     for i in 0..vcs.len() {
-        let vc = virtual_channel(scid, vcs.get(i)?)?;
-        if let Some(slot) = list.get_mut(i) {
-            *slot = Some(vc);
-        }
+        let _ = virtual_channel(scid, vcs.get(i)?)?;
     }
-    // The first `TABLE` channels, in array order; a longer array names a VCID twice among them.
-    let n = vcs.len().min(TABLE);
-    let vcs = match list.first().copied().flatten() {
-        None => VcTable::new(pc, &[])?,
-        Some(first) => {
-            let channels = list.map(|vc| vc.unwrap_or(first));
-            VcTable::new(pc, channels.get(..n).unwrap_or_default())?
-        }
-    };
+    let vcs = VcTable::<TABLE>::try_from_iter(
+        pc,
+        (0..vcs.len().min(TABLE)).map(|i| virtual_channel(scid, vcs.get(i)?)),
+    )?;
     Ok(Master { pc, scid, vcs })
 }
 
