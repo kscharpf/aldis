@@ -419,58 +419,69 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
         };
         let mut vc_len = 0_usize;
         for item in vcs {
-            let vc = item?;
-            if find_vc(&table.vcs, vc.spacecraft_id, vc.vc_id).is_some() {
-                return Err(table_error(ErrorKind::InvalidConfig, field::VC_ID));
-            }
-            let secondary = if vc.has_segment_header() {
-                SEGMENT_HEADER_LEN
-            } else {
-                0
-            };
-            longest_frame(&physical, vc.max_frame_len, secondary, vc.security()).check_room(0)?;
-            let slot = table
-                .vcs
-                .get_mut(vc_len)
-                .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::VC_ID))?;
-            *slot = Some(vc);
-            vc_len = vc_len.saturating_add(1);
+            push_vc_slot(&mut table.vcs, &mut vc_len, &physical, item?)?;
         }
         if vc_len == 0 {
             return Err(table_error(ErrorKind::InvalidConfig, field::VC_ID));
         }
         let mut map_len = 0_usize;
         for item in maps {
-            let map = item?;
-            let Some(vc) = find_vc(&table.vcs, map.spacecraft_id, map.vc_id) else {
-                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
-            };
-            if !vc.has_segment_header() {
-                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
-            }
-            if table.maps.iter().flatten().any(|m| {
-                m.spacecraft_id == map.spacecraft_id
-                    && m.vc_id == map.vc_id
-                    && m.map_id == map.map_id
-            }) {
-                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
-            }
-            longest_frame(
-                &physical,
-                vc.max_frame_len,
-                SEGMENT_HEADER_LEN,
-                map.security,
-            )
-            .check_room(0)?;
-            let slot = table
-                .maps
-                .get_mut(map_len)
-                .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::MAP_ID))?;
-            *slot = Some(map);
-            map_len = map_len.saturating_add(1);
+            push_map_slot(&table.vcs, &mut table.maps, &mut map_len, &physical, item?)?;
         }
         Ok(table)
     }
+}
+
+/// Validates and stores one Virtual Channel in `vcs[*vc_len]` (VER-024: non-generic).
+fn push_vc_slot(
+    vcs: &mut [Option<VcConfig>],
+    vc_len: &mut usize,
+    physical: &PhysicalChannelConfig,
+    vc: VcConfig,
+) -> Result<()> {
+    if find_vc(vcs, vc.spacecraft_id, vc.vc_id).is_some() {
+        return Err(table_error(ErrorKind::InvalidConfig, field::VC_ID));
+    }
+    let secondary = if vc.has_segment_header() {
+        SEGMENT_HEADER_LEN
+    } else {
+        0
+    };
+    longest_frame(physical, vc.max_frame_len, secondary, vc.security()).check_room(0)?;
+    let slot = vcs
+        .get_mut(*vc_len)
+        .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::VC_ID))?;
+    *slot = Some(vc);
+    *vc_len = vc_len.saturating_add(1);
+    Ok(())
+}
+
+/// Validates and stores one MAP in `maps[*map_len]` (VER-024: non-generic).
+fn push_map_slot(
+    vcs: &[Option<VcConfig>],
+    maps: &mut [Option<MapConfig>],
+    map_len: &mut usize,
+    physical: &PhysicalChannelConfig,
+    map: MapConfig,
+) -> Result<()> {
+    let Some(vc) = find_vc(vcs, map.spacecraft_id, map.vc_id) else {
+        return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+    };
+    if !vc.has_segment_header() {
+        return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+    }
+    if maps.iter().flatten().any(|m| {
+        m.spacecraft_id == map.spacecraft_id && m.vc_id == map.vc_id && m.map_id == map.map_id
+    }) {
+        return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+    }
+    longest_frame(physical, vc.max_frame_len, SEGMENT_HEADER_LEN, map.security).check_room(0)?;
+    let slot = maps
+        .get_mut(*map_len)
+        .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::MAP_ID))?;
+    *slot = Some(map);
+    *map_len = map_len.saturating_add(1);
+    Ok(())
 }
 
 /// Whether one of the first `before` entries of `vcs` is the Virtual Channel (`spacecraft_id`,
@@ -870,41 +881,39 @@ pub(crate) mod tests {
         r.map_err(|e| (e.kind(), e.field()))
     }
 
+    fn run_iter(
+        pc: PhysicalChannelConfig,
+        vcs: &[aldis_core::Result<VcConfig>],
+        maps: &[aldis_core::Result<MapConfig>],
+    ) -> aldis_core::Result<VcTable<3, 3>> {
+        VcTable::<3, 3>::try_from_iter(pc, vcs.iter().copied(), maps.iter().copied())
+    }
+
     #[test]
     fn try_from_iter_vc_branches() {
         // req: GEN-060, API-040, TC-004, VER-011, VER-024
         let pc = PhysicalChannelConfig::new(20, true).unwrap();
         let v_plain = plain(1);
         let v_seg = VcConfig::new(scid(0x155), vcid(2), 20, SegmentHeaderUse::Present).unwrap();
+        let v_extra = plain(3);
+        let v_over = plain(4);
         let m0 = map(2, 0, 0, 0);
         let m1 = map(2, 1, 0, 0);
 
-        let built =
-            VcTable::<2, 2>::try_from_iter(pc, [Ok(v_plain), Ok(v_seg)], [Ok(m0), Ok(m1)]).unwrap();
+        let built = run_iter(pc, &[Ok(v_plain), Ok(v_seg)], &[Ok(m0), Ok(m1)]).unwrap();
         assert_eq!(
             built,
-            VcTable::<2, 2>::new(pc, &[v_plain, v_seg], &[m0, m1]).unwrap()
+            VcTable::<3, 3>::new(pc, &[v_plain, v_seg], &[m0, m1]).unwrap()
         );
 
         let iter_err = aldis_core::Error::new(ErrorKind::InvalidField);
+        assert_eq!(run_iter(pc, &[Err(iter_err)], &[]), Err(iter_err));
         assert_eq!(
-            VcTable::<2, 2>::try_from_iter(pc, [Err(iter_err)], core::iter::empty()),
-            Err(iter_err)
-        );
-        assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                core::iter::empty(),
-                core::iter::empty()
-            )),
+            err_kind(run_iter(pc, &[], &[])),
             Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
         );
         assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                [Ok(v_plain), Ok(v_plain)],
-                core::iter::empty()
-            )),
+            err_kind(run_iter(pc, &[Ok(v_plain), Ok(v_plain)], &[])),
             Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
         );
         let tight_vc = VcConfig::new(
@@ -915,18 +924,14 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                [Ok(tight_vc)],
-                core::iter::empty()
-            )),
+            err_kind(run_iter(pc, &[Ok(tight_vc)], &[])),
             Err((ErrorKind::InvalidConfig, Some(field::FRAME_DATA_FIELD)))
         );
         assert_eq!(
-            err_kind(VcTable::<1, 2>::try_from_iter(
+            err_kind(run_iter(
                 pc,
-                [Ok(v_plain), Ok(v_seg)],
-                core::iter::empty()
+                &[Ok(v_plain), Ok(v_seg), Ok(v_extra), Ok(v_over)],
+                &[]
             )),
             Err((ErrorKind::CapacityExceeded, Some(field::VC_ID)))
         );
@@ -938,52 +943,48 @@ pub(crate) mod tests {
         let pc = PhysicalChannelConfig::new(20, true).unwrap();
         let v_plain = plain(1);
         let v_seg = VcConfig::new(scid(0x155), vcid(2), 20, SegmentHeaderUse::Present).unwrap();
+        let v_seg_other_vc =
+            VcConfig::new(scid(0x155), vcid(3), 20, SegmentHeaderUse::Present).unwrap();
+        let v_seg_alt_craft =
+            VcConfig::new(scid(0x156), vcid(2), 20, SegmentHeaderUse::Present).unwrap();
         let m0 = map(2, 0, 0, 0);
         let m1 = map(2, 1, 0, 0);
+        let m_other_vc = map(3, 0, 0, 0);
+        let m_alt_craft = MapConfig::new(scid(0x156), vcid(2), mapid(0), SecurityLayout::NONE);
         let iter_err = aldis_core::Error::new(ErrorKind::InvalidField);
 
-        assert_eq!(
-            VcTable::<2, 2>::try_from_iter(pc, [Ok(v_seg)], [Err(iter_err)]),
-            Err(iter_err)
-        );
-        assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
+        // Distinct scid, vcid, and map_id cover all `&&` arms in duplicate-MAP check.
+        assert!(
+            run_iter(
                 pc,
-                [Ok(v_seg)],
-                [Ok(map(5, 0, 0, 0))]
-            )),
+                &[Ok(v_seg), Ok(v_seg_other_vc), Ok(v_seg_alt_craft)],
+                &[Ok(m0), Ok(m_other_vc), Ok(m_alt_craft)]
+            )
+            .is_ok()
+        );
+        assert_eq!(run_iter(pc, &[Ok(v_seg)], &[Err(iter_err)]), Err(iter_err));
+        assert_eq!(
+            err_kind(run_iter(pc, &[Ok(v_seg)], &[Ok(map(5, 0, 0, 0))])),
             Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
         );
         assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                [Ok(v_plain)],
-                [Ok(map(1, 0, 0, 0))]
-            )),
+            err_kind(run_iter(pc, &[Ok(v_plain)], &[Ok(map(1, 0, 0, 0))])),
             Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
         );
         assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                [Ok(v_seg)],
-                [Ok(m0), Ok(m0)]
-            )),
+            err_kind(run_iter(pc, &[Ok(v_seg)], &[Ok(m0), Ok(m0)])),
             Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
         );
-        let tight_seg = VcConfig::new(scid(0x155), vcid(4), 8, SegmentHeaderUse::Present).unwrap();
+        let tight_seg = VcConfig::new(scid(0x155), vcid(4), 10, SegmentHeaderUse::Present).unwrap();
         assert_eq!(
-            err_kind(VcTable::<2, 2>::try_from_iter(
-                pc,
-                [Ok(tight_seg)],
-                [Ok(map(4, 0, 0, 0))]
-            )),
+            err_kind(run_iter(pc, &[Ok(tight_seg)], &[Ok(map(4, 0, 2, 0))])),
             Err((ErrorKind::InvalidConfig, Some(field::FRAME_DATA_FIELD)))
         );
         assert_eq!(
-            err_kind(VcTable::<2, 1>::try_from_iter(
+            err_kind(run_iter(
                 pc,
-                [Ok(v_seg)],
-                [Ok(m0), Ok(m1)]
+                &[Ok(v_seg)],
+                &[Ok(m0), Ok(m1), Ok(map(2, 2, 0, 0)), Ok(map(2, 3, 0, 0))]
             )),
             Err((ErrorKind::CapacityExceeded, Some(field::MAP_ID)))
         );
