@@ -149,8 +149,9 @@ fn is_extern_block(toks: &[Tok], i: usize) -> bool {
     toks.get(i + 1).is_some_and(|t| t.text == "{")
 }
 
-/// Whether `toks[i..]` starts an outer attribute `#[cfg(test)]` or `#[cfg(kani)]` (including
-/// compound `cfg(any(test, ...))` or `cfg(all(test, ...))`).
+/// Whether `toks[i..]` starts an outer attribute that is only active under `test` or `kani`:
+/// `#[cfg(test)]`, `#[cfg(kani)]`, `#[cfg(all(..., test|kani, ...))]` (without any `not`), or
+/// `#[cfg(any(test, kani))]` where every branch is `test` or `kani`.
 fn is_test_or_kani_cfg(toks: &[Tok], i: usize) -> bool {
     if toks.get(i).map(|t| t.text.as_str()) != Some("#")
         || toks.get(i + 1).map(|t| t.text.as_str()) != Some("[")
@@ -160,14 +161,26 @@ fn is_test_or_kani_cfg(toks: &[Tok], i: usize) -> bool {
         return false;
     }
     let end = match_delim(toks, i + 1, "[", "]");
-    let inner = &toks[i + 4..end.saturating_sub(1)];
-    // Skip `not(test)` / `not(kani)` — those are production code.
-    if inner.first().map(|t| t.text.as_str()) == Some("not") {
+    // Strip the outer `)` of `cfg(...)` and `]` of `#[...]`.
+    let inner = &toks[i + 4..end.saturating_sub(2)];
+    if inner.iter().any(|t| t.text == "not") {
         return false;
     }
-    inner
-        .iter()
-        .any(|t| matches!(t.text.as_str(), "test" | "kani"))
+    match inner.first().map(|t| t.text.as_str()) {
+        Some("test" | "kani") if inner.len() == 1 => true,
+        Some("all") => inner
+            .iter()
+            .any(|t| matches!(t.text.as_str(), "test" | "kani")),
+        Some("any") => {
+            let args = inner.get(2..inner.len().saturating_sub(1)).unwrap_or(&[]);
+            !args.is_empty()
+                && args
+                    .iter()
+                    .filter(|t| t.text != ",")
+                    .all(|t| matches!(t.text.as_str(), "test" | "kani"))
+        }
+        _ => false,
+    }
 }
 
 /// Skips a `#[cfg(test)]` / `#[cfg(kani)]` attribute, any stacked attributes on the same item,
@@ -268,5 +281,22 @@ mod tests {
         "#;
         let hits = scan(src, false);
         assert_eq!(hits.len(), 5);
+    }
+
+    #[test]
+    fn scans_compound_cfg_with_not_or_prod_any() {
+        // req: GEN-031, GEN-032
+        let src = r#"
+            #[cfg(all(not(test), feature = "foo"))]
+            static BAD1: u32 = 1;
+
+            #[cfg(any(test, feature = "foo"))]
+            static BAD2: u32 = 2;
+
+            #[cfg(any(test, kani))]
+            static OK_TEST_ONLY: u32 = 3;
+        "#;
+        let hits = scan(src, false);
+        assert_eq!(hits.len(), 2);
     }
 }
