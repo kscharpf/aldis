@@ -40,7 +40,11 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     run, ops, golden = load(sys.argv[1]), load(sys.argv[2]), load(sys.argv[3])
-    ylog = open(sys.argv[4], encoding="utf-8").read().splitlines() if len(sys.argv) > 4 else None
+    if len(sys.argv) > 4:
+        with open(sys.argv[4], encoding="utf-8") as yf:
+            ylog = yf.read().splitlines()
+    else:
+        ylog = None
     ok = True
 
     def fact(text):

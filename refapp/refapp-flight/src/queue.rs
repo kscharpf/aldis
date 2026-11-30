@@ -7,6 +7,12 @@ use crate::command::{Command, Reject};
 /// Capacity of the time-tag queue, commands (§2.3, APP-012).
 pub const CAPACITY: usize = 8;
 
+/// Upper future horizon for a queued command's time tag, 24 hours in µs (§2.3, APP-012, APP-013).
+///
+/// Commands tagged further ahead than `now + MAX_FUTURE_HORIZON_US` are rejected at delivery
+/// with [`Reject::Malformed`] (reason 3) so far-future tags cannot pin queue slots indefinitely.
+pub const MAX_FUTURE_HORIZON_US: u64 = 86_400_000_000;
+
 /// A queued command with its execution instant and its place in the delivery order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Queued {
@@ -17,6 +23,10 @@ struct Queued {
 
 /// Up to [`CAPACITY`] time-tagged commands, executed by execution time and, for equal times, in
 /// delivery order (§2.3, APP-012).
+///
+/// Per APP-012 and APP-013, function-code and argument validation for a queued command is
+/// intentionally deferred until its execution instant; delivery-time checks are limited to past
+/// time tags, the 24-hour upper future horizon ([`MAX_FUTURE_HORIZON_US`]), and queue capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TimeTagQueue {
     slots: [Option<Queued>; CAPACITY],

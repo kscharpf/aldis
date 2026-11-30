@@ -24,13 +24,13 @@ def main() -> int:
             rec = json.loads(line)
             if rec.get("kind") == "unit_sent" and rec.get("dir") == "up":
                 frames.append((rec["t_us"], bytes.fromhex(rec["hex"])))
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    start = time.monotonic()
-    for t_us, frame in frames:
-        wait = start + t_us / 1e6 - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        sock.sendto(frame, (host, int(port)))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        start = time.monotonic()
+        for t_us, frame in frames:
+            wait = start + t_us / 1e6 - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            sock.sendto(frame, (host, int(port)))
     print(f"sent {len(frames)} frames", file=sys.stderr)
     return 0
 

@@ -272,6 +272,30 @@ fn rejection_reason_2_time_tag_in_the_past_at_delivery() {
 }
 
 #[test]
+fn time_tag_within_future_horizon_is_queued_and_beyond_is_rejected_with_reason_3() {
+    // req: APP-012, APP-013
+    use crate::queue::MAX_FUTURE_HORIZON_US;
+
+    let mut run = Run::default();
+    let now = 1_000_000_u64;
+    // Exactly at the 24-hour upper horizon: accepted and queued.
+    let at_limit = now.saturating_add(MAX_FUTURE_HORIZON_US);
+    run.step(now, &[noop(10, Some(at_limit))]);
+    assert_eq!(events(&run.rec), [received(1, 10)]);
+    assert_eq!(run.node.status().queue_occupancy, 1);
+    assert_eq!(run.node.status().commands_rejected, 0);
+
+    // Beyond the 24-hour horizon (1 s past the limit so CUC coarse seconds advance): rejected at
+    // delivery with reason 3 (`Reject::Malformed`), leaving the remaining queue slots free.
+    run.clear();
+    let beyond = at_limit.saturating_add(1_000_000);
+    run.step(now, &[noop(11, Some(beyond))]);
+    assert_eq!(events(&run.rec), [received(1, 11), rejected(1, 11, 3)]);
+    assert_eq!(run.node.status().queue_occupancy, 1);
+    assert_eq!(run.node.status().commands_rejected, 1);
+}
+
+#[test]
 fn rejection_reason_3_malformed_arguments_at_execution() {
     // req: APP-013, APP-024, APP-129
     let mut run = Run::default();

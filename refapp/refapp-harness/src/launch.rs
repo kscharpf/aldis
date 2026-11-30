@@ -27,6 +27,13 @@ pub const CFS_EXECUTABLE: &str = "core-cpu1";
 /// of the clock.
 const POLL: Duration = Duration::from_millis(10);
 
+/// Maximum number of [`POLL`] iterations [`accept`] waits for the child to connect (~30 s),
+/// preserving the invariant that the harness never reads a clock.
+const MAX_ACCEPT_POLLS: usize = 3_000;
+
+/// Read and write timeout applied to an accepted loopback TCP stream before cloning.
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A child process that is killed and reaped when it goes out of scope.
 struct ChildGuard(Child);
 
@@ -156,13 +163,27 @@ pub fn run_cfs_bound(
 
 /// Waits for the one connection, watching that the child is still there.
 fn accept(listener: &TcpListener, child: &mut Child) -> Result<TcpStream, String> {
-    // bound: ends when the child connects or exits; a child that does neither is ended by the
-    // job timeout (§8.2).
-    loop {
+    accept_with_limit(listener, child, MAX_ACCEPT_POLLS)
+}
+
+fn accept_with_limit(
+    listener: &TcpListener,
+    child: &mut Child,
+    max_polls: usize,
+) -> Result<TcpStream, String> {
+    // bound: at most `max_polls` iterations of `POLL`, ending earlier if the child connects or
+    // exits (§8.2, §10.6).
+    for _ in 0..max_polls {
         match listener.accept() {
             Ok((stream, _)) => {
                 stream
                     .set_nonblocking(false)
+                    .map_err(|e| format!("socket: {e}"))?;
+                stream
+                    .set_read_timeout(Some(IO_TIMEOUT))
+                    .map_err(|e| format!("socket: {e}"))?;
+                stream
+                    .set_write_timeout(Some(IO_TIMEOUT))
                     .map_err(|e| format!("socket: {e}"))?;
                 return Ok(stream);
             }
@@ -174,5 +195,50 @@ fn accept(listener: &TcpListener, child: &mut Child) -> Result<TcpStream, String
             }
             Err(e) => return Err(format!("accepting the node: {e}")),
         }
+    }
+    Err("timed out waiting for the node to connect".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::process::{Command, Stdio};
+
+    use super::{ChildGuard, IO_TIMEOUT, accept_with_limit};
+
+    fn spawn_idle_child() -> ChildGuard {
+        let child = Command::new("sleep")
+            .arg("10")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        ChildGuard(child)
+    }
+
+    #[test]
+    fn accept_sets_read_and_write_timeouts_on_stream() {
+        // req: APP-092, APP-118
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let mut child = spawn_idle_child();
+        let _client = TcpStream::connect(addr).unwrap();
+        let stream = accept_with_limit(&listener, &mut child.0, 100).unwrap();
+        assert_eq!(stream.read_timeout().unwrap(), Some(IO_TIMEOUT));
+        assert_eq!(stream.write_timeout().unwrap(), Some(IO_TIMEOUT));
+    }
+
+    #[test]
+    fn accept_times_out_when_child_never_connects() {
+        // req: APP-092, APP-118
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let mut child = spawn_idle_child();
+        let err = accept_with_limit(&listener, &mut child.0, 3).unwrap_err();
+        assert_eq!(err, "timed out waiting for the node to connect");
     }
 }

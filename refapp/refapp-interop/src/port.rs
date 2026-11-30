@@ -3,10 +3,15 @@
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// The largest UDP payload; a receive buffer of this size never truncates a datagram.
-const MAX_DATAGRAM: usize = 65_536;
+/// Maximum accepted UDP datagram payload in octets (APP-159). Datagrams larger than this are
+/// dropped rather than truncated or allocated at 64 KiB.
+pub const MAX_DATAGRAM: usize = 4_096;
+
+/// Maximum number of ignored datagrams (oversized or from an unexpected host) drained in one
+/// [`UdpPort::recv`] call before returning `Ok(None)` so a flood cannot stall the caller.
+const MAX_IGNORED_PER_RECV: usize = 64;
 
 /// Where a datagram goes and comes from.
 pub trait Port {
@@ -24,18 +29,84 @@ pub trait Port {
     fn recv(&mut self, wait: Duration) -> io::Result<Option<Vec<u8>>>;
 }
 
-/// A UDP socket with the address of the peer it sends to.
+/// A UDP socket with the address of the peer it sends to and a reusable receive buffer.
 #[derive(Debug)]
 pub struct UdpPort {
     socket: UdpSocket,
     peer: SocketAddr,
+    buf: Vec<u8>,
 }
 
 impl UdpPort {
     /// A port that receives on `socket` and sends to `peer`.
+    ///
+    /// Allocates one reusable receive buffer of [`MAX_DATAGRAM`] + 1 octets so oversized
+    /// datagrams can be detected and dropped without truncating or allocating 64 KiB per call.
     #[must_use]
-    pub const fn new(socket: UdpSocket, peer: SocketAddr) -> Self {
-        Self { socket, peer }
+    pub fn new(socket: UdpSocket, peer: SocketAddr) -> Self {
+        Self {
+            socket,
+            peer,
+            buf: vec![0_u8; MAX_DATAGRAM + 1],
+        }
+    }
+
+    fn recv_nonblocking(&mut self) -> io::Result<Option<Vec<u8>>> {
+        for _ in 0..MAX_IGNORED_PER_RECV {
+            match self.socket.recv_from(&mut self.buf) {
+                Ok((n, addr)) => {
+                    if addr.ip() != self.peer.ip() || n > MAX_DATAGRAM {
+                        continue;
+                    }
+                    return Ok(Some(self.buf[..n].to_vec()));
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(None)
+    }
+
+    fn recv_blocking(&mut self, wait: Duration) -> io::Result<Option<Vec<u8>>> {
+        self.socket.set_nonblocking(false)?;
+        let deadline = Instant::now() + wait;
+        for attempt in 0..MAX_IGNORED_PER_RECV {
+            let remaining = if attempt == 0 {
+                wait
+            } else {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(None);
+                }
+                left
+            };
+            self.socket.set_read_timeout(Some(remaining))?;
+            match self.socket.recv_from(&mut self.buf) {
+                Ok((n, addr)) => {
+                    if addr.ip() != self.peer.ip() || n > MAX_DATAGRAM {
+                        continue;
+                    }
+                    return Ok(Some(self.buf[..n].to_vec()));
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -53,31 +124,13 @@ impl Port for UdpPort {
     }
 
     fn recv(&mut self, wait: Duration) -> io::Result<Option<Vec<u8>>> {
-        let mut buffer = vec![0_u8; MAX_DATAGRAM];
-        let result = if wait.is_zero() {
+        if wait.is_zero() {
             self.socket.set_nonblocking(true)?;
-            let r = self.socket.recv(&mut buffer);
-            self.socket.set_nonblocking(false)?;
-            r
+            let result = self.recv_nonblocking();
+            let restore = self.socket.set_nonblocking(false);
+            result.and_then(|v| restore.map(|()| v))
         } else {
-            self.socket.set_nonblocking(false)?;
-            self.socket.set_read_timeout(Some(wait))?;
-            self.socket.recv(&mut buffer)
-        };
-        match result {
-            Ok(n) => {
-                buffer.truncate(n);
-                Ok(Some(buffer))
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+            self.recv_blocking(wait)
         }
     }
 }
@@ -87,7 +140,7 @@ mod tests {
     use std::net::UdpSocket;
     use std::time::Duration;
 
-    use super::{Port, UdpPort};
+    use super::{MAX_DATAGRAM, Port, UdpPort};
 
     #[test]
     fn one_frame_per_datagram_in_order() {
@@ -107,5 +160,52 @@ mod tests {
             assert_eq!(got, f, "no merge, no split, no reorder");
         }
         assert_eq!(pb.recv(Duration::from_millis(5)).unwrap(), None);
+    }
+
+    #[test]
+    fn oversized_datagrams_are_dropped() {
+        // req: APP-159
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        let mut pa = UdpPort::new(a, ba);
+        let mut pb = UdpPort::new(b, aa);
+
+        let oversized = vec![0xEE_u8; MAX_DATAGRAM + 1];
+        pa.send(&oversized).unwrap();
+        assert_eq!(pb.recv(Duration::from_millis(20)).unwrap(), None);
+
+        // An oversized datagram followed by a valid one drops only the oversized one.
+        pa.send(&oversized).unwrap();
+        pa.send(&[0xAA, 0xBB, 0xCC]).unwrap();
+        assert_eq!(
+            pb.recv(Duration::from_secs(2)).unwrap().as_deref(),
+            Some(&[0xAA, 0xBB, 0xCC][..])
+        );
+    }
+
+    #[test]
+    fn reuses_receive_buffer_across_datagrams() {
+        // req: APP-159
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        let mut pa = UdpPort::new(a, ba);
+        let mut pb = UdpPort::new(b, aa);
+
+        let full = vec![0x5A_u8; MAX_DATAGRAM];
+        pa.send(&full).unwrap();
+        pa.send(&[1, 2]).unwrap();
+        pa.send(&[9, 8, 7, 6]).unwrap();
+
+        assert_eq!(pb.recv(Duration::from_secs(2)).unwrap(), Some(full));
+        assert_eq!(
+            pb.recv(Duration::from_secs(2)).unwrap().as_deref(),
+            Some(&[1, 2][..])
+        );
+        assert_eq!(
+            pb.recv(Duration::from_secs(2)).unwrap().as_deref(),
+            Some(&[9, 8, 7, 6][..])
+        );
     }
 }
