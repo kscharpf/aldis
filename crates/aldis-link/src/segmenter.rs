@@ -764,7 +764,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             }
             SegmenterInput::NextFdu { handle, qos } => {
                 if let Some(fdu) = self.next_fdu(handle, qos, now, out)? {
-                    actions.push(SegmenterOutput::Fdu(fdu))?;
+                    actions = SegmenterActions::one(SegmenterOutput::Fdu(fdu));
                 }
             }
             SegmenterInput::Timeout => {
@@ -787,7 +787,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.queue.set(0);
                 if octets > 0 {
-                    actions.push(SegmenterOutput::Discarded { octets })?;
+                    actions = SegmenterActions::one(SegmenterOutput::Discarded { octets });
                 }
             }
         }
@@ -871,16 +871,20 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             self.insert_at(self.head.queue_len, data);
             if kind == Kind::Octets {
                 // The first octet of a TFDZ starts it (LNK-012).
-                let index = self
+                for (entry, timer) in self
                     .head
                     .config
-                    .position(map)
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                if let Some(timer) = self.head.streams.get_mut(index) {
-                    *timer = StreamTimer {
-                        started: Some(now),
-                        due: false,
-                    };
+                    .maps
+                    .iter()
+                    .zip(self.head.streams.iter_mut())
+                {
+                    if entry.is_some_and(|e| raw(e.id()) == map) {
+                        *timer = StreamTimer {
+                            started: Some(now),
+                            due: false,
+                        };
+                        break;
+                    }
                 }
             }
         }

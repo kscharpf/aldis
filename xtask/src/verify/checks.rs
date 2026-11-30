@@ -821,6 +821,9 @@ cargo xtask refapp-deps
 # the lint nowhere, and every manifest keeps the workspace table or its own deny or forbid
 # (GEN-070, GEN-071, VER-002).
 cargo xtask unsafe-forbid
+# Layers 0-2 and the facade have no global mutable state, interior mutability, std/alloc, or
+# extern blocks outside #[cfg(test)] / #[cfg(kani)] (GEN-031, GEN-032).
+cargo xtask purity
 ";
 
 const SHELL: &str = "\

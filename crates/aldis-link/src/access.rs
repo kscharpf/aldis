@@ -364,7 +364,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
             AccessInput::SubmitSdu(sdu) => self.submit(sdu)?,
             AccessInput::Release => {
                 if let Some(field) = self.release(out)? {
-                    actions.push(AccessOutput::DataField(field))?;
+                    actions = AccessActions::one(AccessOutput::DataField(field));
                 }
             }
             AccessInput::Reconfigure(config) => {
@@ -377,7 +377,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.queue.set(0);
                 if octets > 0 {
-                    actions.push(AccessOutput::Discarded { octets })?;
+                    actions = AccessActions::one(AccessOutput::Discarded { octets });
                 }
             }
         }

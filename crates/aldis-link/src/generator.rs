@@ -446,7 +446,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
             GeneratorInput::SubmitPacket(packet) => self.submit(packet, now)?,
             GeneratorInput::Release => {
                 if let Some(field) = self.release(now, out)? {
-                    actions.push(GeneratorOutput::DataField(field))?;
+                    actions = GeneratorActions::one(GeneratorOutput::DataField(field));
                 }
             }
             GeneratorInput::Timeout => self.timeout(now),
@@ -460,7 +460,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
                 self.head.status.discarded_octets.add(octets);
                 self.refresh_occupancy();
                 if octets > 0 {
-                    actions.push(GeneratorOutput::Discarded { octets })?;
+                    actions = GeneratorActions::one(GeneratorOutput::Discarded { octets });
                 }
             }
         }

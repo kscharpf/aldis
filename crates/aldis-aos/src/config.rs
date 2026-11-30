@@ -366,12 +366,17 @@ impl<const N: usize> VcTable<N> {
     ///   (`frame_data_field`) for a Bitstream Data Zone longer than 2 047 octets, each with its
     ///   limit;
     /// - `CapacityExceeded` (`vc_id`) for more than `N` virtual channels (GEN-011).
-    pub fn new(pc: AosPhysicalChannelConfig, vcs: &[AosVirtualChannelConfig]) -> Result<Self> {
+    pub const fn new(
+        pc: AosPhysicalChannelConfig,
+        vcs: &[AosVirtualChannelConfig],
+    ) -> Result<Self> {
         if vcs.is_empty() {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
         }
         let mut slots = [None; N];
-        fill(&mut slots, &pc, vcs)?;
+        if let Err(e) = fill(&mut slots, &pc, vcs) {
+            return Err(e);
+        }
         Ok(Self { pc, vcs: slots })
     }
 
@@ -445,35 +450,78 @@ fn push_vc_slot(
 // compiled and measured whatever the capacity (VER-024).
 
 /// Fills `slots` with `vcs` in order, checking each as [`VcTable::new`] documents.
-fn fill(
+const fn fill(
     slots: &mut [Option<AosVirtualChannelConfig>],
     pc: &AosPhysicalChannelConfig,
     vcs: &[AosVirtualChannelConfig],
 ) -> Result<()> {
-    for (i, vc) in vcs.iter().enumerate() {
-        if find(slots, vc.scid, vc.vcid).is_some() {
+    let mut index = 0_usize;
+    let mut rest = vcs;
+    // bound: each pass drops the first entry of `rest`, so at most `vcs.len()`.
+    while let [vc, tail @ ..] = rest {
+        if has_vc_before(vcs, index, vc.scid, vc.vcid) {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
         }
-        check_vc(pc, vc)?;
-        let slot = slots
-            .get_mut(i)
-            .ok_or(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
+        if let Err(e) = check_vc(pc, vc) {
+            return Err(e);
+        }
+        if index >= slots.len() {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+        }
+        rest = tail;
+        index = index.saturating_add(1);
+    }
+    let mut dst = slots;
+    let mut src = vcs;
+    // bound: each pass drops the first entry of `src`, so at most `vcs.len()`.
+    while let ([vc, tail @ ..], [slot, others @ ..]) = (src, dst) {
         *slot = Some(*vc);
+        src = tail;
+        dst = others;
     }
     Ok(())
 }
 
+/// Whether (`scid`, `vcid`) appears in the first `before` entries of `vcs`.
+const fn has_vc_before(
+    vcs: &[AosVirtualChannelConfig],
+    mut before: usize,
+    scid: SpacecraftId<10>,
+    vcid: VcId<6>,
+) -> bool {
+    let mut rest = vcs;
+    // bound: `before` decreases by 1 each pass, so at most `before`.
+    while let [vc, tail @ ..] = rest {
+        if before == 0 {
+            return false;
+        }
+        if vc.scid.get() == scid.get() && vc.vcid.get() == vcid.get() {
+            return true;
+        }
+        rest = tail;
+        before = before.saturating_sub(1);
+    }
+    false
+}
+
 /// The virtual channel (`scid`, `vcid`) of `slots`.
-pub(crate) fn find(
+pub(crate) const fn find(
     slots: &[Option<AosVirtualChannelConfig>],
     scid: SpacecraftId<10>,
     vcid: VcId<6>,
 ) -> Option<AosVirtualChannelConfig> {
-    slots
-        .iter()
-        .flatten()
-        .find(|vc| vc.scid == scid && vc.vcid == vcid)
-        .copied()
+    let mut rest = slots;
+    // bound: each pass drops the first entry of `rest`, so at most `slots.len()`.
+    while let [slot, tail @ ..] = rest {
+        if let Some(vc) = slot
+            && vc.scid.get() == scid.get()
+            && vc.vcid.get() == vcid.get()
+        {
+            return Some(*vc);
+        }
+        rest = tail;
+    }
+    None
 }
 
 /// Whether `slots` hold a virtual channel of `scid`.
@@ -500,20 +548,39 @@ fn slots_layout(
     frame_layout(pc, security, ocf).ok()
 }
 
+/// Widens a `u16` to `u64` in `const` context (`u64::from` is not `const`).
+#[expect(
+    clippy::as_conversions,
+    reason = "lossless widening u16 to u64 in const fn"
+)]
+const fn u16_u64(n: u16) -> u64 {
+    n as u64
+}
+
 /// The checks of [`VcTable::new`] for one virtual channel after the duplicate check.
-fn check_vc(pc: &AosPhysicalChannelConfig, vc: &AosVirtualChannelConfig) -> Result<()> {
+const fn check_vc(pc: &AosPhysicalChannelConfig, vc: &AosVirtualChannelConfig) -> Result<()> {
     let max_scid = pc.edition.max_scid();
     if vc.scid.get() > max_scid {
         return Err(mismatch(
             ErrorKind::InvalidConfig,
             field::SPACECRAFT_ID,
-            u64::from(max_scid),
-            u64::from(vc.scid.get()),
+            u16_u64(max_scid),
+            u16_u64(vc.scid.get()),
         ));
     }
-    let layout = frame_layout(pc, vc.security, vc.ocf)?;
+    let spec = LayoutSpec {
+        frame_len: pc.frame_len,
+        primary_header_len: pc.primary_header_len(),
+        secondary_len: pc.insert_zone_len,
+        security: vc.security,
+        ocf: vc.ocf,
+        fecf: pc.fecf,
+    };
+    if let Err(e) = spec.check_room(0) {
+        return Err(e);
+    }
+    let data = spec.frame_len.saturating_sub(spec.overhead());
     let header = pdu_header_len(vc.content);
-    let data = layout.data().len();
     if data <= header {
         return Err(mismatch(
             ErrorKind::InvalidConfig,
@@ -522,8 +589,8 @@ fn check_vc(pc: &AosPhysicalChannelConfig, vc: &AosVirtualChannelConfig) -> Resu
             len_u64(data),
         ));
     }
-    if vc.content == DataFieldContent::Bpdu {
-        if pc.edition == AosEdition::Issue5 && pc.frame_len > MAX_BITSTREAM_FRAME_LEN {
+    if matches!(vc.content, DataFieldContent::Bpdu) {
+        if matches!(pc.edition, AosEdition::Issue5) && pc.frame_len > MAX_BITSTREAM_FRAME_LEN {
             return Err(mismatch(
                 ErrorKind::InvalidConfig,
                 field::FRAME_LEN,

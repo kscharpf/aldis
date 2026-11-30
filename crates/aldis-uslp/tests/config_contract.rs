@@ -69,6 +69,10 @@ static TRUNCATED_VC: VcConfig = match VcConfig::new(
     Err(_) => panic!("valid"),
 };
 static MAP: MapConfig = MapConfig::new(SCID, VCID, MAPID, SecurityLayout::NONE);
+static TABLE: VcTable<2, 2> = match VcTable::new(PC, &[VC], &[MAP]) {
+    Ok(t) => t,
+    Err(_) => panic!("valid"),
+};
 
 #[test]
 fn configurations_are_plain_data_built_in_const_context() {
@@ -94,6 +98,9 @@ fn configurations_are_plain_data_built_in_const_context() {
     assert_eq!((VC.spacecraft_id(), VC.vc_id()), (SCID, VCID));
     assert_eq!(VC.params(), PARAMS);
     assert_eq!(VC.ocf(), OcfUse::Allowed);
+    assert_eq!(TABLE.physical(), PC);
+    assert_eq!(TABLE.vcs().copied().collect::<Vec<_>>(), [VC]);
+    assert_eq!(TABLE.maps().copied().collect::<Vec<_>>(), [MAP]);
     assert_eq!(
         (
             MAP.spacecraft_id(),
@@ -132,6 +139,9 @@ fn a_configuration_cannot_change_after_construction() {
     params.vcf_count_len_sequence = VcfCountLen::new(2).unwrap();
     assert_eq!(VC.params(), PARAMS);
     assert_eq!(VC.ocf(), OcfUse::Allowed);
+    assert_eq!(TABLE.physical(), PC);
+    assert_eq!(TABLE.vcs().copied().collect::<Vec<_>>(), [VC]);
+    assert_eq!(TABLE.maps().copied().collect::<Vec<_>>(), [MAP]);
     let other_vc = VcConfig::new(SCID, VCID, params).unwrap();
     assert_ne!(other_vc, VC);
     let other = PhysicalChannelConfig::new(TransferFrameType::Variable, 512, 0, false).unwrap();

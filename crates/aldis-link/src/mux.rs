@@ -1026,7 +1026,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.slots.set(0);
                 if octets > 0 {
-                    actions.push(MuxOutput::Discarded { octets })?;
+                    actions = MuxActions::one(MuxOutput::Discarded { octets });
                 }
             }
         }
@@ -1186,7 +1186,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         let written = writer.leave_unsealed().len();
         // The frame is built: commit the state (API-058).
         self.commit(selector, &pick, &fields);
-        actions.push(MuxOutput::Transmit(Transmit {
+        let transmit = MuxOutput::Transmit(Transmit {
             class: if fields.oid {
                 FrameClass::Oid
             } else {
@@ -1197,14 +1197,22 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             security_header: out_range(&layout.security_header()),
             data: out_range(&layout.data()),
             security_trailer: out_range(&layout.security_trailer()),
-        }))?;
-        if self.head.config.insert_zone_len() > 0 {
-            if !self.head.insert_fresh {
+        });
+        let repeated = if self.head.config.insert_zone_len() > 0 {
+            let r = !self.head.insert_fresh;
+            if r {
                 self.head.status.insert_repeated.incr();
-                actions.push(MuxOutput::InsertSduRepeated)?;
             }
             self.head.insert_fresh = false;
-        }
+            r
+        } else {
+            false
+        };
+        *actions = if repeated {
+            MuxActions::two(transmit, MuxOutput::InsertSduRepeated)
+        } else {
+            MuxActions::one(transmit)
+        };
         Ok(())
     }
 

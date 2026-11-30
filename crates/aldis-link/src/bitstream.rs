@@ -322,7 +322,7 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
             BitstreamInput::SubmitBits { bits, bit_len } => self.submit(bits, bit_len)?,
             BitstreamInput::Release => {
                 let field = self.release(out)?;
-                actions.push(BitstreamOutput::DataField(field))?;
+                actions = BitstreamActions::one(BitstreamOutput::DataField(field));
             }
             BitstreamInput::Reconfigure(config) => {
                 let octets = self.head.bits.div_ceil(8);
@@ -332,7 +332,7 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.queue.set(0);
                 if octets > 0 {
-                    actions.push(BitstreamOutput::Discarded { octets })?;
+                    actions = BitstreamActions::one(BitstreamOutput::Discarded { octets });
                 }
             }
         }

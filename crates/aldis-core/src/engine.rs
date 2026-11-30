@@ -71,6 +71,34 @@ impl<A: Copy, const N: usize> Actions<A, N> {
     }
 }
 
+impl<A: Copy> Actions<A, 1> {
+    /// A list holding one action (API-057, RS-022).
+    pub const fn one(action: A) -> Self {
+        Self {
+            items: [Some(action)],
+            len: 1,
+        }
+    }
+}
+
+impl<A: Copy> Actions<A, 2> {
+    /// A list holding one action (API-057, RS-022).
+    pub const fn one(action: A) -> Self {
+        Self {
+            items: [Some(action), None],
+            len: 1,
+        }
+    }
+
+    /// A list holding two actions, in order (API-057, RS-022).
+    pub const fn two(first: A, second: A) -> Self {
+        Self {
+            items: [Some(first), Some(second)],
+            len: 2,
+        }
+    }
+}
+
 impl<A: Copy, const N: usize> Default for Actions<A, N> {
     fn default() -> Self {
         Self::new()
@@ -146,6 +174,15 @@ mod tests {
         assert_eq!((it.next(), it.next(), it.next()), (Some(7), Some(9), None));
         assert_eq!((a.get(0), a.get(1), a.get(2)), (Some(&7), Some(&9), None));
         assert_eq!(Actions::<u8, 2>::default(), Actions::new());
+        let one1 = Actions::<u8, 1>::one(3);
+        assert_eq!((one1.len(), one1.get(0)), (1, Some(&3)));
+        let one2 = Actions::<u8, 2>::one(4);
+        assert_eq!((one2.len(), one2.get(0), one2.get(1)), (1, Some(&4), None));
+        let two2 = Actions::<u8, 2>::two(5, 6);
+        assert_eq!(
+            (two2.len(), two2.get(0), two2.get(1)),
+            (2, Some(&5), Some(&6))
+        );
     }
 
     #[test]
