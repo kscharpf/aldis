@@ -863,6 +863,131 @@ pub(crate) mod tests {
         assert!(!super::given_map(&[m, n], 1, n));
         assert!(!super::given_map(&[], 1, n));
     }
+
+    fn err_kind<T>(
+        r: aldis_core::Result<T>,
+    ) -> core::result::Result<T, (ErrorKind, Option<aldis_core::FieldId>)> {
+        r.map_err(|e| (e.kind(), e.field()))
+    }
+
+    #[test]
+    fn try_from_iter_vc_branches() {
+        // req: GEN-060, API-040, TC-004, VER-011, VER-024
+        let pc = PhysicalChannelConfig::new(20, true).unwrap();
+        let v_plain = plain(1);
+        let v_seg = VcConfig::new(scid(0x155), vcid(2), 20, SegmentHeaderUse::Present).unwrap();
+        let m0 = map(2, 0, 0, 0);
+        let m1 = map(2, 1, 0, 0);
+
+        let built =
+            VcTable::<2, 2>::try_from_iter(pc, [Ok(v_plain), Ok(v_seg)], [Ok(m0), Ok(m1)]).unwrap();
+        assert_eq!(
+            built,
+            VcTable::<2, 2>::new(pc, &[v_plain, v_seg], &[m0, m1]).unwrap()
+        );
+
+        let iter_err = aldis_core::Error::new(ErrorKind::InvalidField);
+        assert_eq!(
+            VcTable::<2, 2>::try_from_iter(pc, [Err(iter_err)], core::iter::empty()),
+            Err(iter_err)
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                core::iter::empty(),
+                core::iter::empty()
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(v_plain), Ok(v_plain)],
+                core::iter::empty()
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+        let tight_vc = VcConfig::new(
+            scid(0x155),
+            vcid(3),
+            8,
+            SegmentHeaderUse::Absent(SecurityLayout::new(1, 0).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(tight_vc)],
+                core::iter::empty()
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::FRAME_DATA_FIELD)))
+        );
+        assert_eq!(
+            err_kind(VcTable::<1, 2>::try_from_iter(
+                pc,
+                [Ok(v_plain), Ok(v_seg)],
+                core::iter::empty()
+            )),
+            Err((ErrorKind::CapacityExceeded, Some(field::VC_ID)))
+        );
+    }
+
+    #[test]
+    fn try_from_iter_map_branches() {
+        // req: GEN-060, API-040, TC-004, VER-011, VER-024
+        let pc = PhysicalChannelConfig::new(20, true).unwrap();
+        let v_plain = plain(1);
+        let v_seg = VcConfig::new(scid(0x155), vcid(2), 20, SegmentHeaderUse::Present).unwrap();
+        let m0 = map(2, 0, 0, 0);
+        let m1 = map(2, 1, 0, 0);
+        let iter_err = aldis_core::Error::new(ErrorKind::InvalidField);
+
+        assert_eq!(
+            VcTable::<2, 2>::try_from_iter(pc, [Ok(v_seg)], [Err(iter_err)]),
+            Err(iter_err)
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(v_seg)],
+                [Ok(map(5, 0, 0, 0))]
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(v_plain)],
+                [Ok(map(1, 0, 0, 0))]
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(v_seg)],
+                [Ok(m0), Ok(m0)]
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::MAP_ID)))
+        );
+        let tight_seg = VcConfig::new(scid(0x155), vcid(4), 8, SegmentHeaderUse::Present).unwrap();
+        assert_eq!(
+            err_kind(VcTable::<2, 2>::try_from_iter(
+                pc,
+                [Ok(tight_seg)],
+                [Ok(map(4, 0, 0, 0))]
+            )),
+            Err((ErrorKind::InvalidConfig, Some(field::FRAME_DATA_FIELD)))
+        );
+        assert_eq!(
+            err_kind(VcTable::<2, 1>::try_from_iter(
+                pc,
+                [Ok(v_seg)],
+                [Ok(m0), Ok(m1)]
+            )),
+            Err((ErrorKind::CapacityExceeded, Some(field::MAP_ID)))
+        );
+    }
 }
 
 #[cfg(test)]

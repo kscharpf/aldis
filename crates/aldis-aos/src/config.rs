@@ -878,6 +878,51 @@ pub(crate) mod tests {
         assert_eq!(t.frame_layout(scid(8), vcid(63)), None);
         assert_eq!(t.frame_layout(scid(9), vcid(3)), None);
     }
+
+    #[test]
+    fn try_from_iter_covers_every_branch() {
+        // req: GEN-060, API-040, VER-011, VER-024
+        let p = pc(40, false, 0, true, AosEdition::Issue5);
+        let a = vc(7, 1, DataFieldContent::Mpdu);
+        let b = vc(7, 2, DataFieldContent::Bpdu);
+
+        // Parity with VcTable::new.
+        let built = VcTable::<2>::try_from_iter(p, [Ok(a), Ok(b)]).unwrap();
+        assert_eq!(built, VcTable::<2>::new(p, &[a, b]).unwrap());
+
+        // Iterator error propagation.
+        let iter_err = Error::new(ErrorKind::InvalidField);
+        assert_eq!(
+            VcTable::<2>::try_from_iter(p, [Ok(a), Err(iter_err)]),
+            Err(iter_err)
+        );
+
+        // Empty iterator.
+        assert_eq!(
+            VcTable::<2>::try_from_iter(p, core::iter::empty()).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+
+        // Duplicate VC.
+        assert_eq!(
+            VcTable::<2>::try_from_iter(p, [Ok(a), Ok(a)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::VC_ID)))
+        );
+
+        // check_vc failure (Issue 4 SCID > 255).
+        let p4 = pc(40, false, 0, true, AosEdition::Issue4Compatible);
+        let wide = vc(300, 1, DataFieldContent::VcaSdu);
+        assert_eq!(
+            VcTable::<2>::try_from_iter(p4, [Ok(wide)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::InvalidConfig, Some(field::SPACECRAFT_ID)))
+        );
+
+        // CapacityExceeded.
+        assert_eq!(
+            VcTable::<1>::try_from_iter(p, [Ok(a), Ok(b)]).map_err(|e| (e.kind(), e.field())),
+            Err((ErrorKind::CapacityExceeded, Some(field::VC_ID)))
+        );
+    }
 }
 
 #[cfg(test)]
