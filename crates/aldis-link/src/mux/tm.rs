@@ -133,6 +133,7 @@ pub struct TmOffer {
 const fn tm_check_channel(channel: &TmChannel, vcs: &[Option<VcConfig<Tm>>]) -> Result<()> {
     let mut rest = vcs;
     let mut found: Option<&VcConfig<Tm>> = None;
+    // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
     while let Some((slot, tail)) = rest.split_first() {
         if let Some(v) = slot
             && v.params.config.vcid().get() == channel.oid_vc.get()
@@ -199,10 +200,12 @@ impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
         }
         let mut sorted = [None; V];
         let mut outer = vcs;
+        // bound: at most `V` iterations (`outer` shrinks by one each step).
         while let Some((v, o_tail)) = outer.split_first() {
             let vid = v.params.config.vcid().get();
             let mut rank = 0usize;
             let mut inner = vcs;
+            // bound: at most `V` iterations (`inner` shrinks by one each step).
             while let Some((o, i_tail)) = inner.split_first() {
                 if o.params.config.vcid().get() < vid {
                     rank = rank.saturating_add(1);
@@ -211,21 +214,17 @@ impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
             }
             let mut dst: &mut [Option<VcConfig<Tm>>] = &mut sorted;
             let mut rem = rank;
-            let mut placed = false;
+            // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
                 if rem == 0 {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    placed = true;
                     break;
                 }
                 rem = rem.saturating_sub(1);
                 dst = d_tail;
-            }
-            if !placed {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
             outer = o_tail;
         }
@@ -249,7 +248,7 @@ impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         let mut rest: &[Option<VcConfig<Tm>>] = &cfg.vcs;
-        let mut oid_vc: Option<&VcConfig<Tm>> = None;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(v) = slot {
                 if mc_ocf && v.params.config.ocf() {
@@ -261,14 +260,8 @@ impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
                 if frame_len <= tm_overhead(&cfg.channel, Some(v)) {
                     return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
                 }
-                if v.params.config.vcid().get() == cfg.channel.oid_vc.get() {
-                    oid_vc = Some(v);
-                }
             }
             rest = tail;
-        }
-        if frame_len.saturating_sub(tm_overhead(&cfg.channel, oid_vc)) == Tm::SDU_HEADER_LEN {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         Ok(cfg)
     }
@@ -291,6 +284,7 @@ impl<const V: usize, const F: usize> super::ChannelMux<Tm, V, F> {
         let mut src: &[Option<VcConfig<Tm>>] = vcs;
         let mut d_ocf: &mut [Option<[u8; OCF_LEN]>] = &mut vc_ocf;
         let mut d_fsh: &mut [Option<Fsh>] = &mut vc_fsh;
+        // bound: at most `V` iterations (`src`, `d_ocf`, and `d_fsh` shrink by one each step).
         while let (Some((v, s_tail)), Some((o, o_tail)), Some((f, f_tail))) = (
             src.split_first(),
             d_ocf.split_first_mut(),

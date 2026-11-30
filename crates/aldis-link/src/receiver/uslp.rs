@@ -91,6 +91,7 @@ impl MapSet {
     pub const fn new(maps: &[MapId<4>]) -> Self {
         let mut set = 0u16;
         let mut rest = maps;
+        // bound: at most `maps.len()` iterations (`rest` shrinks by one each step).
         while let Some((map, tail)) = rest.split_first() {
             set |= 1u16.wrapping_shl(map.get() as u32);
             rest = tail;
@@ -176,10 +177,12 @@ impl<const V: usize> super::FrameReceiverConfig<Uslp, V> {
         let mut table = [None; V];
         let mut dst: &mut [Option<super::VcEntry<Uslp>>] = &mut table;
         let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
         while let (Some((slot, d_tail)), Some((entry, e_tail))) =
             (dst.split_first_mut(), rest.split_first())
         {
             let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
             while let Some((other, l_tail)) = later.split_first() {
                 if other.vc.get() == entry.vc.get() {
                     return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));

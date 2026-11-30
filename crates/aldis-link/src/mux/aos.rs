@@ -134,6 +134,7 @@ impl AosVc {
 
 const fn aos_check_channel(channel: &AosChannel, vcs: &[Option<VcConfig<Aos>>]) -> Result<()> {
     let mut rest = vcs;
+    // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
     while let Some((slot, tail)) = rest.split_first() {
         if let Some(v) = slot
             && v.params.config.scid().get() != channel.scid.get()
@@ -184,10 +185,12 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
         }
         let mut sorted = [None; V];
         let mut outer = vcs;
+        // bound: at most `V` iterations (`outer` shrinks by one each step).
         while let Some((v, o_tail)) = outer.split_first() {
             let vid = v.params.config.vcid().get();
             let mut rank = 0usize;
             let mut inner = vcs;
+            // bound: at most `V` iterations (`inner` shrinks by one each step).
             while let Some((o, i_tail)) = inner.split_first() {
                 if o.params.config.vcid().get() < vid {
                     rank = rank.saturating_add(1);
@@ -196,21 +199,17 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
             }
             let mut dst: &mut [Option<VcConfig<Aos>>] = &mut sorted;
             let mut rem = rank;
-            let mut placed = false;
+            // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
                 if rem == 0 {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    placed = true;
                     break;
                 }
                 rem = rem.saturating_sub(1);
                 dst = d_tail;
-            }
-            if !placed {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
             outer = o_tail;
         }
@@ -232,6 +231,7 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         let mut rest: &[Option<VcConfig<Aos>>] = &cfg.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(v) = slot
                 && frame_len <= aos_overhead(&cfg.channel, Some(v))
@@ -239,9 +239,6 @@ impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
             }
             rest = tail;
-        }
-        if frame_len.saturating_sub(aos_overhead(&cfg.channel, None)) == Aos::SDU_HEADER_LEN {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         Ok(cfg)
     }
@@ -266,6 +263,7 @@ impl<const V: usize, const F: usize> super::ChannelMux<Aos, V, F> {
         let mut vc_ocf = [None; V];
         let mut src: &[Option<VcConfig<Aos>>] = vcs;
         let mut dst: &mut [Option<[u8; OCF_LEN]>] = &mut vc_ocf;
+        // bound: at most `V` iterations (`src` and `dst` shrink by one each step).
         while let (Some((v, s_tail)), Some((o, o_tail))) =
             (src.split_first(), dst.split_first_mut())
         {

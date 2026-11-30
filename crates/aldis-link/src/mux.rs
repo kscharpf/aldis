@@ -82,6 +82,7 @@ impl Fsh {
         let mut buf = [0_u8; MAX_FSH_DATA];
         let mut dst: &mut [u8] = &mut buf;
         let mut src = data;
+        // bound: at most `MAX_FSH_DATA` iterations (`dst` and `src` shrink by one each step).
         while let (Some((d, d_tail)), Some((&s, s_tail))) =
             (dst.split_first_mut(), src.split_first())
         {
@@ -636,9 +637,11 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
             return Ok(());
         }
         let mut rest: &[Option<VcConfig<P>>] = &self.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((first, tail)) = rest.split_first() {
             if let Some(v) = first {
                 let mut later = tail;
+                // bound: at most `V - 1` iterations (`later` shrinks by one each step).
                 while let Some((other, l_tail)) = later.split_first() {
                     if let Some(o) = other
                         && o.priority == v.priority
@@ -659,13 +662,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     fn checked(self) -> Result<Self> {
         let bad = |f| Error::new(ErrorKind::InvalidConfig).with_field(f);
         P::check_channel(&self.channel, &self.vcs)?;
-        if self.policy == MuxPolicy::FixedPriority {
-            for v in self.vcs() {
-                if self.vcs().filter(|o| o.priority == v.priority).count() > 1 {
-                    return Err(bad(field::VC_PRIORITY));
-                }
-            }
-        }
+        self.check_fixed_priority()?;
         let mc_ocf = P::mc_ocf(&self.channel).is_some();
         let mc_fsh = P::mc_fsh(&self.channel).is_some();
         if self.vcs().any(|v| mc_ocf && P::vc_ocf(&v.params).is_some()) {
@@ -952,6 +949,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     #[doc(hidden)]
     pub const BUFFERS_OFFSET: usize = core::mem::offset_of!(Self, bufs);
 
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
     const fn new_head_with_slots(
         config: ChannelMuxConfig<P, V>,
         frame_len: usize,
@@ -978,6 +976,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         })
     }
 
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
     const fn new_with_slots(
         config: ChannelMuxConfig<P, V>,
         frame_len: usize,
@@ -1016,7 +1015,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             mc_count: 0,
             selector: Selector::new(),
             oid: OidGenerator::new(),
-            status: MuxStatus::default(),
+            status: MuxStatus::ZERO,
         };
         head.init_slots();
         Ok(head)

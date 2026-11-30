@@ -699,6 +699,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         zone: usize,
     ) -> Result<()> {
         let mut rest: &[Option<MapEntry<P>>] = &config.maps;
+        // bound: at most `M` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(map) = slot {
                 let (longest, f) = match map.service {
@@ -1393,9 +1394,7 @@ mod tc_impl {
         if channel.segment_header {
             return None;
         }
-        let Some(id) = MapId::<6>::new(0) else {
-            return None;
-        };
+        let id = MapId::<6>::from_const::<0>();
         let entry = MapEntry::<Tc>::new(id, SegmenterService::Any, ());
         Some(if channel.blocking {
             entry.with_blocking()
@@ -1440,10 +1439,12 @@ mod tc_impl {
             }
             let mut dst: &mut [Option<MapEntry<Tc>>] = &mut table;
             let mut rest = given;
+            // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
             while let (Some((slot, d_tail)), Some((map, m_tail))) =
                 (dst.split_first_mut(), rest.split_first())
             {
                 let mut later = m_tail;
+                // bound: at most `M - 1` iterations (`later` shrinks by one each step).
                 while let Some((other, l_tail)) = later.split_first() {
                     if other.id.get() == map.id.get() {
                         return Err(bad_map);
@@ -1656,10 +1657,12 @@ mod uslp_impl {
             let mut table = [None; M];
             let mut dst: &mut [Option<MapEntry<Uslp>>] = &mut table;
             let mut rest = maps;
+            // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
             while let (Some((slot, d_tail)), Some((map, m_tail))) =
                 (dst.split_first_mut(), rest.split_first())
             {
                 let mut later = m_tail;
+                // bound: at most `M - 1` iterations (`later` shrinks by one each step).
                 while let Some((other, l_tail)) = later.split_first() {
                     if other.id.get() == map.id.get() {
                         return Err(bad_map);

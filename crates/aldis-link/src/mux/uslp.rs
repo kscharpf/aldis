@@ -213,6 +213,7 @@ pub struct UslpOffer {
 
 const fn uslp_check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Uslp>>]) -> Result<()> {
     let mut rest = vcs;
+    // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
     while let Some((slot, tail)) = rest.split_first() {
         if let Some(v) = slot {
             if v.params.config.vc_id().get() == aldis_uslp::OID_VCID {
@@ -273,10 +274,12 @@ impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
         }
         let mut sorted = [None; V];
         let mut outer = vcs;
+        // bound: at most `V` iterations (`outer` shrinks by one each step).
         while let Some((v, o_tail)) = outer.split_first() {
             let vid = v.params.config.vc_id().get();
             let mut rank = 0usize;
             let mut inner = vcs;
+            // bound: at most `V` iterations (`inner` shrinks by one each step).
             while let Some((o, i_tail)) = inner.split_first() {
                 if o.params.config.vc_id().get() < vid {
                     rank = rank.saturating_add(1);
@@ -285,21 +288,17 @@ impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
             }
             let mut dst: &mut [Option<VcConfig<Uslp>>] = &mut sorted;
             let mut rem = rank;
-            let mut placed = false;
+            // bound: at most `V` iterations (`dst` shrinks by one each step).
             while let Some((slot, d_tail)) = dst.split_first_mut() {
                 if rem == 0 {
                     if slot.is_some() {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
                     *slot = Some(*v);
-                    placed = true;
                     break;
                 }
                 rem = rem.saturating_sub(1);
                 dst = d_tail;
-            }
-            if !placed {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
             outer = o_tail;
         }
@@ -323,6 +322,7 @@ impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         let mut rest: &[Option<VcConfig<Uslp>>] = &cfg.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(v) = slot
                 && (frame_len <= uslp_overhead(&cfg.channel, Some(v), false)

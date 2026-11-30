@@ -1011,6 +1011,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         let mut slots = [None; V];
         let mut dst: &mut [Option<Slot<P>>] = &mut slots;
         let mut src: &[Option<VcEntry<P>>] = &config.vcs;
+        // bound: at most `V` iterations (`dst` and `src` shrink by one each step).
         while let (Some((slot, s_tail)), Some((entry, e_tail))) =
             (dst.split_first_mut(), src.split_first())
         {

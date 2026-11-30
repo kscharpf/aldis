@@ -531,3 +531,339 @@ fn const_frame_receiver_and_channel_mux() {
     assert_eq!(MUX_USLP.status().frames_out.get(), 0);
     assert!(MUX_USLP_CFG.with_insert_zone_fill_const(0).is_err());
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "runtime happy-path and error-path coverage for const constructors"
+)]
+fn runtime_const_constructors_cover_happy_and_error_paths() {
+    // req: RS-012
+    let pvns = ValidPvns::new(true, true).unwrap();
+    let uslp_p = UslpParams::new(
+        Upid::Packets,
+        MapId::<4>::from_const::<0>(),
+        Qos::SequenceControlled,
+    )
+    .unwrap();
+
+    // PacketGeneratorConfig::new_const & with_idle_const (TM, AOS, USLP)
+    let pg_tm = PacketGeneratorConfig::<Tm>::new_const(
+        VcId::<3>::from_const::<0>(),
+        TmParams,
+        16,
+        pvns,
+        32,
+    )
+    .unwrap()
+    .with_idle_const(IdlePolicy::Oid, IdlePacketKind::SpacePacket, 0xAA)
+    .unwrap();
+    assert_eq!(pg_tm.idle_pattern(), 0xAA);
+    assert!(
+        PacketGeneratorConfig::<Tm>::new_const(VcId::<3>::from_const::<0>(), TmParams, 16, pvns, 0)
+            .is_err()
+    );
+
+    let pg_aos = PacketGeneratorConfig::<Aos>::new_const(
+        VcId::<6>::from_const::<1>(),
+        AosParams {
+            edition: AosEdition::Issue5,
+        },
+        16,
+        pvns,
+        32,
+    )
+    .unwrap()
+    .with_idle_const(IdlePolicy::Oid, IdlePacketKind::SpacePacket, 0xBB)
+    .unwrap();
+    assert_eq!(pg_aos.idle_pattern(), 0xBB);
+
+    let pg_uslp = PacketGeneratorConfig::<Uslp>::new_const(
+        VcId::<6>::from_const::<1>(),
+        uslp_p,
+        16,
+        pvns,
+        32,
+    )
+    .unwrap()
+    .with_idle_const(IdlePolicy::Oid, IdlePacketKind::Encapsulation, 0xCC)
+    .unwrap();
+    assert_eq!(pg_uslp.idle_pattern(), 0xCC);
+
+    // MapSegmenter::new_const & new_head_const (TC & USLP)
+    let tc_phys = TcPhysicalChannelConfig::new(256, true).unwrap();
+    let tc_seg_cfg = MapSegmenterConfig::<Tc, 2>::new_const(
+        VcId::<6>::from_const::<1>(),
+        TcSegmenterParams::with_segment_header(tc_phys),
+        32,
+        &[MapEntry::new(
+            MapId::<6>::from_const::<0>(),
+            SegmenterService::Sdu,
+            (),
+        )],
+    )
+    .unwrap();
+    assert!(MapSegmenter::<Tc, 2, 64>::new_const(tc_seg_cfg).is_ok());
+    assert!(MapSegmenter::<Tc, 2, 64>::new_head_const(tc_seg_cfg).is_ok());
+    assert!(MapSegmenter::<Tc, 2, 8>::new_const(tc_seg_cfg).is_err());
+
+    let uslp_vc_var = UslpVcConfig::new(
+        SpacecraftId::<16>::from_const::<1>(),
+        VcId::<6>::from_const::<1>(),
+        VcParams {
+            frame_type: TransferFrameType::Variable,
+            vcf_count_len_sequence: VcfCountLen::new(1).unwrap(),
+            vcf_count_len_expedited: VcfCountLen::new(0).unwrap(),
+            ocf: OcfUse::Absent,
+            security: SecurityScope::Vc(SecurityLayout::NONE),
+            truncated_frame_len: None,
+        },
+    )
+    .unwrap();
+    let uslp_seg_params = UslpSegmenterParams::new(uslp_vc_var.params()).unwrap();
+    let uslp_seg_cfg = MapSegmenterConfig::<Uslp, 2>::new_const(
+        VcId::<6>::from_const::<1>(),
+        uslp_seg_params,
+        32,
+        &[MapEntry::new(
+            MapId::<4>::from_const::<0>(),
+            SegmenterService::Sdu,
+            Upid::Packets,
+        )],
+    )
+    .unwrap();
+    assert!(MapSegmenter::<Uslp, 2, 64>::new_const(uslp_seg_cfg).is_ok());
+    assert!(MapSegmenter::<Uslp, 2, 64>::new_head_const(uslp_seg_cfg).is_ok());
+    assert!(MapSegmenter::<Uslp, 2, 8>::new_const(uslp_seg_cfg).is_err());
+    assert!(
+        MapSegmenterConfig::<Uslp, 2>::new_const(
+            VcId::<6>::from_const::<1>(),
+            uslp_seg_params,
+            32,
+            &[MapEntry::new(
+                MapId::<4>::from_const::<0>(),
+                SegmenterService::Sdu,
+                Upid::OnlyIdleData,
+            )],
+        )
+        .is_err()
+    );
+
+    // FrameReceiverConfig::new_const & with_raw_frames_const (TM, AOS, TC, USLP)
+    let tm_channel_phys = TmPhysicalChannelConfig::new(32, true).unwrap();
+    let tm_vc0 = TmVirtualChannelConfig::new(VcId::<3>::from_const::<0>(), TmContent::Packets);
+    let tm_e0 = VcEntry::new(VcId::<3>::from_const::<0>(), RxTmVc::new(tm_vc0, true));
+    let rx_tm_ch = RxTmChannel::new(
+        tm_channel_phys,
+        DeliveryService::None,
+        DeliveryService::None,
+    );
+    let rx_tm = FrameReceiverConfig::<Tm, 2>::new_const(rx_tm_ch, &[tm_e0])
+        .unwrap()
+        .with_raw_frames_const(false)
+        .unwrap();
+    assert!(rx_tm.with_raw_frames_const(true).is_err());
+    assert!(FrameReceiverConfig::<Tm, 1>::new_const(rx_tm_ch, &[tm_e0, tm_e0]).is_err());
+    assert!(FrameReceiverConfig::<Tm, 2>::new_const(rx_tm_ch, &[tm_e0, tm_e0]).is_err());
+    assert!(
+        FrameReceiverConfig::<Tm, 2>::new_const(
+            rx_tm_ch,
+            &[VcEntry::new(
+                VcId::<3>::from_const::<1>(),
+                RxTmVc::new(tm_vc0, true),
+            )],
+        )
+        .is_err()
+    );
+
+    let aos_phys_iz =
+        AosPhysicalChannelConfig::new(32, false, 4, true, AosEdition::Issue5).unwrap();
+    let aos_e1 = VcEntry::new(
+        VcId::<6>::from_const::<1>(),
+        RxAosVc::new(RxAosContent::Packets, true),
+    );
+    let rx_aos_ch = RxAosChannel::new(aos_phys_iz);
+    assert!(
+        FrameReceiverConfig::<Aos, 2>::new_const(rx_aos_ch, &[aos_e1])
+            .unwrap()
+            .with_raw_frames_const(true)
+            .is_ok()
+    );
+    assert!(FrameReceiverConfig::<Aos, 1>::new_const(rx_aos_ch, &[aos_e1, aos_e1]).is_err());
+    assert!(FrameReceiverConfig::<Aos, 2>::new_const(rx_aos_ch, &[aos_e1, aos_e1]).is_err());
+
+    let tc_entry1 = VcEntry::new(VcId::<6>::from_const::<1>(), RxTcVc::SERVED);
+    let rx_tc_ch = RxTcChannel::new(tc_phys);
+    assert!(
+        FrameReceiverConfig::<Tc, 2>::new_const(rx_tc_ch, &[tc_entry1])
+            .unwrap()
+            .with_raw_frames_const(false)
+            .is_ok()
+    );
+    assert!(FrameReceiverConfig::<Tc, 1>::new_const(rx_tc_ch, &[tc_entry1, tc_entry1]).is_err());
+    assert!(FrameReceiverConfig::<Tc, 2>::new_const(rx_tc_ch, &[tc_entry1, tc_entry1]).is_err());
+
+    let uslp_phys_iz =
+        UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, 32, 4, true).unwrap();
+    let maps = MapSet::new(&[MapId::<4>::from_const::<0>()]);
+    let uslp_e1 = VcEntry::new(
+        VcId::<6>::from_const::<1>(),
+        RxUslpVc::new(maps, false, true),
+    );
+    let rx_uslp_ch = RxUslpChannel::new(uslp_phys_iz, DeliveryService::None).unwrap();
+    assert!(
+        FrameReceiverConfig::<Uslp, 2>::new_const(rx_uslp_ch, &[uslp_e1])
+            .unwrap()
+            .with_raw_frames_const(true)
+            .is_ok()
+    );
+    assert!(FrameReceiverConfig::<Uslp, 1>::new_const(rx_uslp_ch, &[uslp_e1, uslp_e1]).is_err());
+    assert!(FrameReceiverConfig::<Uslp, 2>::new_const(rx_uslp_ch, &[uslp_e1, uslp_e1]).is_err());
+
+    // ChannelMuxConfig::new_const & ChannelMux::new_const / new_head_const (TM, AOS, USLP)
+    let tm_vc1 = TmVirtualChannelConfig::new(VcId::<3>::from_const::<1>(), TmContent::VcaSdu);
+    let mux_tm_ch = MuxTmChannel::new(
+        tm_channel_phys,
+        SpacecraftId::<10>::from_const::<1>(),
+        VcId::<3>::from_const::<0>(),
+    );
+    let mux_tm_cfg = ChannelMuxConfig::<Tm, 2>::new_const(
+        mux_tm_ch,
+        MuxPolicy::RoundRobin,
+        &[
+            VcConfig::new(MuxTmVc::new(tm_vc1)),
+            VcConfig::new(MuxTmVc::new(tm_vc0)),
+        ],
+    )
+    .unwrap();
+    assert!(ChannelMux::<Tm, 2, 64>::new_const(mux_tm_cfg).is_ok());
+    assert!(ChannelMux::<Tm, 2, 64>::new_head_const(mux_tm_cfg).is_ok());
+    assert!(ChannelMux::<Tm, 2, 16>::new_const(mux_tm_cfg).is_err());
+    assert!(
+        ChannelMuxConfig::<Tm, 2>::new_const(
+            mux_tm_ch,
+            MuxPolicy::FixedPriority,
+            &[
+                VcConfig::new(MuxTmVc::new(tm_vc0)),
+                VcConfig::new(MuxTmVc::new(tm_vc1)),
+            ],
+        )
+        .is_err()
+    );
+    assert!(
+        ChannelMuxConfig::<Tm, 1>::new_const(
+            mux_tm_ch,
+            MuxPolicy::RoundRobin,
+            &[
+                VcConfig::new(MuxTmVc::new(tm_vc0)),
+                VcConfig::new(MuxTmVc::new(tm_vc1)),
+            ],
+        )
+        .is_err()
+    );
+    assert!(
+        ChannelMuxConfig::<Tm, 2>::new_const(
+            mux_tm_ch,
+            MuxPolicy::RoundRobin,
+            &[
+                VcConfig::new(MuxTmVc::new(tm_vc0)),
+                VcConfig::new(MuxTmVc::new(tm_vc0)),
+            ],
+        )
+        .is_err()
+    );
+
+    let aos_vc1 = AosVirtualChannelConfig::new(
+        SpacecraftId::<10>::from_const::<1>(),
+        VcId::<6>::from_const::<1>(),
+        AosContent::VcaSdu,
+    )
+    .unwrap();
+    let aos_vc2 = AosVirtualChannelConfig::new(
+        SpacecraftId::<10>::from_const::<1>(),
+        VcId::<6>::from_const::<2>(),
+        AosContent::VcaSdu,
+    )
+    .unwrap();
+    let mux_aos_ch =
+        MuxAosChannel::new(aos_phys_iz, SpacecraftId::<10>::from_const::<1>(), false).unwrap();
+    let mux_aos_cfg = ChannelMuxConfig::<Aos, 2>::new_const(
+        mux_aos_ch,
+        MuxPolicy::RoundRobin,
+        &[
+            VcConfig::new(MuxAosVc::new(aos_vc2)),
+            VcConfig::new(MuxAosVc::new(aos_vc1)),
+        ],
+    )
+    .unwrap()
+    .with_insert_zone_fill_const(0x55)
+    .unwrap();
+    assert!(ChannelMux::<Aos, 2, 64>::new_const(mux_aos_cfg).is_ok());
+    assert!(ChannelMux::<Aos, 2, 64>::new_head_const(mux_aos_cfg).is_ok());
+    assert!(ChannelMux::<Aos, 2, 16>::new_const(mux_aos_cfg).is_err());
+
+    let uslp_vc1 = UslpVcConfig::new(
+        SpacecraftId::<16>::from_const::<1>(),
+        VcId::<6>::from_const::<1>(),
+        VcParams {
+            frame_type: TransferFrameType::Fixed,
+            vcf_count_len_sequence: VcfCountLen::new(1).unwrap(),
+            vcf_count_len_expedited: VcfCountLen::new(0).unwrap(),
+            ocf: OcfUse::Absent,
+            security: SecurityScope::Vc(SecurityLayout::NONE),
+            truncated_frame_len: None,
+        },
+    )
+    .unwrap();
+    let uslp_vc2 = UslpVcConfig::new(
+        SpacecraftId::<16>::from_const::<1>(),
+        VcId::<6>::from_const::<2>(),
+        VcParams {
+            frame_type: TransferFrameType::Fixed,
+            vcf_count_len_sequence: VcfCountLen::new(1).unwrap(),
+            vcf_count_len_expedited: VcfCountLen::new(0).unwrap(),
+            ocf: OcfUse::Absent,
+            security: SecurityScope::Vc(SecurityLayout::NONE),
+            truncated_frame_len: None,
+        },
+    )
+    .unwrap();
+    let mux_uslp_ch = MuxUslpChannel::new(
+        uslp_phys_iz,
+        SpacecraftId::<16>::from_const::<1>(),
+        SourceOrDestination::Source,
+        VcfCountLen::new(0).unwrap(),
+        None,
+    )
+    .unwrap();
+    let mux_uslp_cfg = ChannelMuxConfig::<Uslp, 2>::new_const(
+        mux_uslp_ch,
+        MuxPolicy::RoundRobin,
+        &[
+            VcConfig::new(
+                MuxUslpVc::new(
+                    uslp_vc2,
+                    MapId::<4>::from_const::<0>(),
+                    Qos::SequenceControlled,
+                    false,
+                )
+                .unwrap(),
+            ),
+            VcConfig::new(
+                MuxUslpVc::new(
+                    uslp_vc1,
+                    MapId::<4>::from_const::<0>(),
+                    Qos::SequenceControlled,
+                    false,
+                )
+                .unwrap(),
+            ),
+        ],
+    )
+    .unwrap()
+    .with_insert_zone_fill_const(0xAA)
+    .unwrap();
+    assert!(ChannelMux::<Uslp, 2, 64>::new_const(mux_uslp_cfg).is_ok());
+    assert!(ChannelMux::<Uslp, 2, 64>::new_head_const(mux_uslp_cfg).is_ok());
+    assert!(ChannelMux::<Uslp, 2, 16>::new_const(mux_uslp_cfg).is_err());
+}

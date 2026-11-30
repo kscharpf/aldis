@@ -299,10 +299,12 @@ impl<const M: usize> MapReassemblerConfig<crate::protocol::Tc, M> {
         let mut table = [None; M];
         let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Tc>>] = &mut table;
         let mut rest = maps;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
         while let (Some((slot, d_tail)), Some((map, m_tail))) =
             (dst.split_first_mut(), rest.split_first())
         {
             let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
             while let Some((other, l_tail)) = later.split_first() {
                 if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
                     return Err(bad);
@@ -340,10 +342,12 @@ impl<const M: usize> MapReassemblerConfig<crate::protocol::Uslp, M> {
         let mut table = [None; M];
         let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Uslp>>] = &mut table;
         let mut rest = maps;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
         while let (Some((slot, d_tail)), Some((map, m_tail))) =
             (dst.split_first_mut(), rest.split_first())
         {
             let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
             while let Some((other, l_tail)) = later.split_first() {
                 if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
                     return Err(bad);
@@ -621,6 +625,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
 
     const fn check_capacity(config: &MapReassemblerConfig<P, M>) -> Result<()> {
         let mut rest: &[Option<ReassemblerMap<P>>] = &config.maps;
+        // bound: at most `M` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(m) = slot
                 && let Some(max) = m.max_sdu_len()

@@ -94,10 +94,12 @@ impl<const V: usize> super::FrameReceiverConfig<Tc, V> {
         let mut table = [None; V];
         let mut dst: &mut [Option<super::VcEntry<Tc>>] = &mut table;
         let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
         while let (Some((slot, d_tail)), Some((entry, e_tail))) =
             (dst.split_first_mut(), rest.split_first())
         {
             let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
             while let Some((other, l_tail)) = later.split_first() {
                 if other.vc.get() == entry.vc.get() {
                     return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
