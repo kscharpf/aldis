@@ -74,6 +74,10 @@ fn wait(clock: &mut dyn Clock, port: &mut dyn Port, target: Micros) -> Result<Wa
     }
 }
 
+/// Maximum number of received datagrams processed in one [`run_flight`] call so a UDP flood
+/// cannot starve downlink slots or grow run logs without bound (APP-157, APP-162).
+pub const MAX_RX_DATAGRAMS: u64 = 10_000;
+
 /// Runs the flight node until `end` (exclusive).
 ///
 /// `unit` outputs go to the port as datagrams, the datagrams that arrive are `delivered`, and
@@ -85,7 +89,8 @@ fn wait(clock: &mut dyn Clock, port: &mut dyn Port, target: Micros) -> Result<Wa
 /// `slot` µs and in no other step (APP-158).
 ///
 /// # Errors
-/// If the node breaks the step contract, or the port, the clock's wait, or the sink fails.
+/// If the node breaks the step contract, the received datagram count exceeds
+/// [`MAX_RX_DATAGRAMS`], or the port, the clock's wait, or the sink fails.
 pub fn run_flight(
     flight: &mut dyn Node,
     slot: NonZeroU64,
@@ -97,6 +102,7 @@ pub fn run_flight(
 ) -> Result<(), Error> {
     let mut side = Side::new(Role::Flight, flight, slot, Vec::new());
     let mut last = Micros::new(0);
+    let mut rx_datagrams: u64 = 0;
     while clock.now() < end {
         let target = side.next_wake().min(end);
         let (now, delivered) = match wait(clock, port, target)? {
@@ -106,6 +112,12 @@ pub fn run_flight(
             // happens in a `tx_slot` step (§4.4.2). `last` keeps the instants from going back.
             Wake::Due => (target.max(last), Vec::new()),
             Wake::Datagram(octets) => {
+                rx_datagrams = rx_datagrams.saturating_add(1);
+                if rx_datagrams > MAX_RX_DATAGRAMS {
+                    return Err(Error::Io(std::io::Error::other(format!(
+                        "received datagram count exceeded limit of {MAX_RX_DATAGRAMS}"
+                    ))));
+                }
                 let now = clock.now().max(last);
                 // An instant that passed before the datagram was seen is served first, at
                 // its own instant; the datagram's step then falls in no slot.
@@ -149,4 +161,61 @@ pub fn load_case(case_id: &str) -> Result<(Scenario, Case), Error> {
         )));
     }
     Ok((scenario, case))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::num::NonZeroU64;
+    use std::time::Duration;
+
+    use refapp_harness::micros::Micros;
+    use refapp_harness::scenario::Level;
+
+    use super::{MAX_RX_DATAGRAMS, flight_node, run_flight};
+    use crate::clock::Manual;
+    use crate::log::Event;
+    use crate::loss::LossScript;
+    use crate::port::Port;
+
+    struct FloodPort {
+        delivered: u64,
+    }
+
+    impl Port for FloodPort {
+        fn send(&mut self, _octets: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn recv(&mut self, _wait: Duration) -> io::Result<Option<Vec<u8>>> {
+            self.delivered += 1;
+            Ok(Some(vec![0_u8; 8]))
+        }
+    }
+
+    #[test]
+    fn run_flight_rejects_datagram_flood_above_cap() {
+        // req: APP-157, APP-162
+        let mut flight = flight_node(Level::Frames).unwrap();
+        let slot = NonZeroU64::new(125_000).unwrap();
+        let mut clock = Manual::default();
+        let mut port = FloodPort { delivered: 0 };
+        let mut sink: Vec<Event> = Vec::new();
+
+        let err = run_flight(
+            &mut flight,
+            slot,
+            Micros::new(1_000_000),
+            &LossScript::default(),
+            &mut clock,
+            &mut port,
+            &mut sink,
+        )
+        .unwrap_err();
+        assert_eq!(port.delivered, MAX_RX_DATAGRAMS + 1);
+        assert!(
+            err.to_string().contains("exceeded limit"),
+            "unexpected error: {err}"
+        );
+    }
 }

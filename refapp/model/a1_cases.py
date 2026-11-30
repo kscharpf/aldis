@@ -38,6 +38,7 @@ DELAY_US = SCENARIO["link"]["one_way_delay_us"]  # §6.1
 GEN_END_US = 30 * SEC_US  # §2.1 "while t < 30 s"
 DUMP_CHUNK = 128  # §3.3.4
 QUEUE_CAP = 8  # §2.3
+MAX_FUTURE_HORIZON_US = 86_400_000_000  # §2.3: 24 hours (86 400 s) upper future horizon
 ERR_INCOMPLETE = 2  # docs/03-api-model.md §9
 ERR_LENGTH_MISMATCH = 3
 ERR_UNSUPPORTED_VERSION = 4
@@ -258,6 +259,8 @@ class Run:
             ex = cuc_to_us(tag)
             if ex < t:
                 self.reject(t, func, seq, 2)  # time tag in the past (§2.3)
+            elif ex - t > MAX_FUTURE_HORIZON_US:
+                self.reject(t, func, seq, 3)  # time tag beyond 24 h future horizon (§2.3)
             elif len(self.queue) >= QUEUE_CAP:
                 self.reject(t, func, seq, 4)  # queue full
             else:

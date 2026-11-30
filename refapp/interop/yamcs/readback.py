@@ -4,13 +4,16 @@ with the driver's run log (AINT WP-3, docs/reference-application.md section 11.8
 Usage: python3 -I readback.py <run-log.jsonl> [http://127.0.0.1:8090]
 Run it against a fresh YAMCS data directory: the tables hold every run since it was created.
 """
-import base64, json, sys, urllib.request, collections
+import base64, json, sys, urllib.parse, urllib.request, collections
 
 API = (sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8090") + "/api/archive/aldis:executeSql"
 
 def sql(stmt):
+    if urllib.parse.urlparse(API).scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {API}")
     req = urllib.request.Request(API, json.dumps({"statement": stmt}).encode())
-    rs = json.load(urllib.request.urlopen(req))
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        rs = json.load(resp)
     cols = [c["name"] for c in rs["columns"]]
     out = []
     for r in rs.get("rows", []):
@@ -24,7 +27,8 @@ def sql(stmt):
         out.append(row)
     return out
 
-log = [json.loads(l) for l in open(sys.argv[1])]
+with open(sys.argv[1], encoding="utf-8") as log_file:
+    log = [json.loads(l) for l in log_file]
 sent = [r for r in log if r["kind"] == "datagram" and r["dir"] == "down" and r["event"] == "sent"]
 pout = [r for r in log if r["kind"] == "packet_out"]
 print("run log: header", {k: v for k, v in log[0].items() if k != "loss_script"})

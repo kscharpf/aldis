@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use refapp_harness::scenario::{Scenario, generate, refapp_dir};
 use refapp_harness::{
     Transport, demo, diagram, golden_path, launch, manifest, manifest_for, run_case, trace,
+    validate_case_id,
 };
 
 const HELP: &str = "\
@@ -38,6 +39,8 @@ commands:
 ";
 
 fn run_cmd(case: &str, out: Option<&str>) -> Result<usize, String> {
+    validate_case_id(case)?;
+    Scenario::load()?.case(case)?;
     let dir = out.map_or_else(|| refapp_dir().join("target/runs"), PathBuf::from);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let trace = run_case(case)?;
@@ -90,11 +93,13 @@ fn parse_node_run<'a>(case: &'a str, mut rest: &'a [&'a str]) -> Result<NodeRun<
 }
 
 fn run_node_cmd(run: &NodeRun<'_>) -> Result<usize, String> {
+    let case = run.case;
+    validate_case_id(case)?;
+    Scenario::load()?.case(case)?;
     let dir = run
         .out
         .map_or_else(|| refapp_dir().join("target/runs"), PathBuf::from);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let case = run.case;
     let log = dir.join(format!("{case}.node.log"));
     let (trace, implementation, transport) = match run.transport {
         ["stdio", program, args @ ..] => {
@@ -134,6 +139,9 @@ fn run_node_cmd(run: &NodeRun<'_>) -> Result<usize, String> {
 }
 
 fn compare_cmd(case: Option<&str>) -> Result<usize, String> {
+    if let Some(c) = case {
+        validate_case_id(c)?;
+    }
     let scenario = Scenario::load()?;
     let ids: Vec<String> = match case {
         Some(c) => vec![scenario.case(c)?.id.clone()],
@@ -156,6 +164,8 @@ fn compare_cmd(case: Option<&str>) -> Result<usize, String> {
 }
 
 fn bless_cmd(case: &str) -> Result<usize, String> {
+    validate_case_id(case)?;
+    Scenario::load()?.case(case)?;
     let trace = run_case(case)?;
     trace::check_canonical(&trace)?;
     let path = golden_path(case);
@@ -192,7 +202,9 @@ fn check_golden() -> Result<usize, String> {
 }
 
 fn sequence_diagram(case: &str) -> Result<usize, String> {
+    validate_case_id(case)?;
     let scenario = Scenario::load()?;
+    scenario.case(case)?;
     let path = golden_path(case);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     print!("{}", diagram::render(&scenario, &text)?);
@@ -247,6 +259,40 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("refapp-harness: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NodeRun, bless_cmd, compare_cmd, run_cmd, run_node_cmd, sequence_diagram};
+
+    #[test]
+    fn traversal_case_ids_are_rejected_before_touching_filesystem() {
+        // req: APP-087
+        let out_dir = std::env::temp_dir().join(format!(
+            "aldis-harness-traversal-test-{}",
+            std::process::id()
+        ));
+        assert!(!out_dir.exists());
+        let out_str = out_dir.to_str().unwrap();
+
+        for bad in ["../escape", "a/b", "..", ""] {
+            assert!(run_cmd(bad, Some(out_str)).is_err(), "run_cmd({bad:?})");
+            let node_run = NodeRun {
+                case: bad,
+                out: Some(out_str),
+                components: Vec::new(),
+                transport: &["stdio", "/bin/true"],
+            };
+            assert!(run_node_cmd(&node_run).is_err(), "run_node_cmd({bad:?})");
+            assert!(compare_cmd(Some(bad)).is_err(), "compare_cmd({bad:?})");
+            assert!(bless_cmd(bad).is_err(), "bless_cmd({bad:?})");
+            assert!(sequence_diagram(bad).is_err(), "sequence_diagram({bad:?})");
+            assert!(
+                !out_dir.exists(),
+                "output dir must not be created for invalid case `{bad:?}`"
+            );
         }
     }
 }

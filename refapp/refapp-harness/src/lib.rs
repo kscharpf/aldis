@@ -102,6 +102,26 @@ pub fn run_case_with_flight(case_id: &str, flight: &mut dyn Node) -> Result<Stri
     sim::run(&scenario, case, flight, &mut ground)
 }
 
+/// Validates that `case_id` is a safe single path segment (`[a-zA-Z0-9_-]+`).
+///
+/// Rejects empty strings, `/`, `\`, `..`, NUL bytes, and any character outside `[a-zA-Z0-9_-]`
+/// before `case_id` is used to build a filesystem path (APP-087).
+///
+/// # Errors
+/// If `case_id` is empty or contains any character outside `[a-zA-Z0-9_-]`.
+pub fn validate_case_id(case_id: &str) -> Result<(), String> {
+    if case_id.is_empty()
+        || !case_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(format!(
+            "invalid case id `{case_id}`: must be non-empty and contain only [a-zA-Z0-9_-]"
+        ));
+    }
+    Ok(())
+}
+
 /// Path of a case's golden trace, `refapp/golden/<case>.jsonl` (APP-087).
 #[must_use]
 pub fn golden_path(case_id: &str) -> PathBuf {
@@ -160,4 +180,20 @@ pub fn manifest_for(
 #[must_use]
 pub fn manifest(case_id: &str) -> String {
     manifest_for(case_id, "rust", Transport::InProcess, &[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_case_id;
+
+    #[test]
+    fn validate_case_id_accepts_safe_identifiers_and_rejects_traversal() {
+        // req: APP-087
+        for good in ["a3-nominal", "a1_packet", "A0", "case-123_Z"] {
+            assert!(validate_case_id(good).is_ok(), "should accept `{good}`");
+        }
+        for bad in ["", "..", "../escape", "a/b", "a\\b", "a\0b", "a.b", "a b"] {
+            assert!(validate_case_id(bad).is_err(), "should reject `{bad:?}`");
+        }
+    }
 }

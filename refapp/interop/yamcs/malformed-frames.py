@@ -2,7 +2,7 @@
 
 Usage: python3 -I malformed-frames.py <run-log.jsonl>   (the log of a run, for a sample frame)
 """
-import json, socket, sys, time, urllib.request
+import json, socket, sys, time, urllib.parse, urllib.request
 
 def crc(b):
     c = 0xFFFF
@@ -12,7 +12,8 @@ def crc(b):
             c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
     return c
 
-log = [json.loads(l) for l in open(sys.argv[1])]
+with open(sys.argv[1], encoding="utf-8") as log_file:
+    log = [json.loads(l) for l in log_file]
 f = bytes.fromhex([r["hex"] for r in log if r["kind"] == "datagram" and r["dir"] == "down"
                    and r["event"] == "sent"][2])
 assert crc(f[:-2]) == int.from_bytes(f[-2:], "big"), "FECF of the sample is CRC-16/CCITT-FALSE"
@@ -30,11 +31,14 @@ cases = {
 }
 api = "http://127.0.0.1:8090/api/links/aldis/aldis-tm"
 def counts():
-    j = json.load(urllib.request.urlopen(api))
+    if urllib.parse.urlparse(api).scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {api}")
+    with urllib.request.urlopen(api, timeout=10) as resp:
+        j = json.load(resp)
     return j["extra"]["Valid frames"], j["extra"]["Invalid frames"], j.get("dataInCount")
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-for name, frame in cases.items():
-    before = counts()
-    s.sendto(frame, ("127.0.0.1", 10015))
-    time.sleep(0.6)
-    print(f"{name}: length {len(frame)}, (valid, invalid, in) {before} -> {counts()}")
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    for name, frame in cases.items():
+        before = counts()
+        s.sendto(frame, ("127.0.0.1", 10015))
+        time.sleep(0.6)
+        print(f"{name}: length {len(frame)}, (valid, invalid, in) {before} -> {counts()}")

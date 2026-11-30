@@ -19,6 +19,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 INSTANCE = "aldis"
@@ -46,6 +47,8 @@ SHORT_TABLE = {"TABLE_UPLOAD": ("TABLE_UPLOAD_SHORT", {"table": table(100)}), "A
 
 
 def call(method, url, body=None):
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        raise ValueError(f"unsupported URL scheme: {url}")
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, method=method)
     try:
@@ -53,7 +56,8 @@ def call(method, url, body=None):
             text = response.read().decode()
             return response.status, (json.loads(text) if text else None)
     except urllib.error.HTTPError as error:
-        text = error.read().decode()
+        with error:
+            text = error.read().decode()
         try:
             return error.code, json.loads(text)
         except ValueError:
@@ -74,72 +78,74 @@ def main():
     opts = parser.parse_args()
     cop1 = f"{opts.api}/api/cop1/{INSTANCE}/{LINK}"
     commands = f"{opts.api}/api/processors/{INSTANCE}/realtime/commands"
-    out = open(opts.log, "w", encoding="utf-8")
-    while True:
-        status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}/aldis-tm")
-        if status == 200 and int(body.get("dataInCount", "0")) > 0:
-            break
-        time.sleep(0.005)
-    start = time.monotonic()
+    with open(opts.log, "w", encoding="utf-8") as out:
+        wait_deadline = time.monotonic() + 60.0
+        while True:
+            status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}/aldis-tm")
+            if status == 200 and int(body.get("dataInCount", "0")) > 0:
+                break
+            if time.monotonic() >= wait_deadline:
+                raise TimeoutError("timed out waiting for first TM frame from YAMCS")
+            time.sleep(0.005)
+        start = time.monotonic()
 
-    def emit(kind, **fields):
-        record = {"kind": kind, "t": round(time.monotonic() - start, 4), "wall": time.time(), **fields}
-        out.write(json.dumps(record) + "\n")
-        out.flush()
+        def emit(kind, **fields):
+            record = {"kind": kind, "t": round(time.monotonic() - start, 4), "wall": time.time(), **fields}
+            out.write(json.dumps(record) + "\n")
+            out.flush()
 
-    def wait_until(t):
+        def wait_until(t):
+            while True:
+                now = time.monotonic() - start
+                if now >= t:
+                    return
+                time.sleep(min(0.05, t - now))
+
+        def poll():
+            status, body = call("GET", cop1 + "/status")
+            emit("cop1_status", http=status, status=body)
+
+        emit("start", table=opts.table, shift=opts.shift)
+        status, body = call("GET", cop1 + "/config")
+        emit("cop1_config", http=status, config=body)
+        if opts.timeout_type:
+            status, body = call("PATCH", cop1 + "/config", {"timeoutType": opts.timeout_type})
+            emit("cop1_config_update", http=status, config=body)
+        status, body = call("POST", cop1 + ":initialize", {"type": "WITHOUT_CLCW_CHECK"})
+        emit("cop1_initialize", http=status, response=body)
+        poll()
+
+        pending = []
+        for t, name, args in SCRIPT:
+            if opts.table == "100" and name in SHORT_TABLE:
+                new_name, changes = SHORT_TABLE[name]
+                name, args = new_name or name, {**args, **changes}
+            for item in opts.shift:
+                shifted, seconds = item.split("=")
+                if shifted == name:
+                    t += float(seconds)
+            pending.append((t, name, args))
+        pending.sort(key=lambda entry: entry[0])
+        next_poll = 0.25
         while True:
             now = time.monotonic() - start
-            if now >= t:
-                return
-            time.sleep(min(0.05, t - now))
-
-    def poll():
-        status, body = call("GET", cop1 + "/status")
-        emit("cop1_status", http=status, status=body)
-
-    emit("start", table=opts.table, shift=opts.shift)
-    status, body = call("GET", cop1 + "/config")
-    emit("cop1_config", http=status, config=body)
-    if opts.timeout_type:
-        status, body = call("PATCH", cop1 + "/config", {"timeoutType": opts.timeout_type})
-        emit("cop1_config_update", http=status, config=body)
-    status, body = call("POST", cop1 + ":initialize", {"type": "WITHOUT_CLCW_CHECK"})
-    emit("cop1_initialize", http=status, response=body)
-    poll()
-
-    pending = []
-    for t, name, args in SCRIPT:
-        if opts.table == "100" and name in SHORT_TABLE:
-            new_name, changes = SHORT_TABLE[name]
-            name, args = new_name or name, {**args, **changes}
-        for item in opts.shift:
-            shifted, seconds = item.split("=")
-            if shifted == name:
-                t += float(seconds)
-        pending.append((t, name, args))
-    pending.sort(key=lambda entry: entry[0])
-    next_poll = 0.25
-    while True:
-        now = time.monotonic() - start
-        if now >= opts.end:
-            break
-        if pending and now >= pending[0][0]:
-            _, name, args = pending.pop(0)
-            status, body = call("POST", f"{commands}/Aldis/{name}", {"args": args})
-            emit("command", name=name, http=status, response=body)
-            continue
-        if now >= next_poll:
-            poll()
-            next_poll += 0.25
-            continue
-        time.sleep(0.01)
-    poll()
-    status, body = call("GET", f"{opts.api}/api/archive/{INSTANCE}/commands?order=asc&limit=100")
-    emit("command_history", http=status, response=body)
-    status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}")
-    emit("links", http=status, response=body)
-    out.close()
+            if now >= opts.end:
+                break
+            if pending and now >= pending[0][0]:
+                _, name, args = pending.pop(0)
+                status, body = call("POST", f"{commands}/Aldis/{name}", {"args": args})
+                emit("command", name=name, http=status, response=body)
+                continue
+            if now >= next_poll:
+                poll()
+                next_poll += 0.25
+                continue
+            time.sleep(0.01)
+        poll()
+        status, body = call("GET", f"{opts.api}/api/archive/{INSTANCE}/commands?order=asc&limit=100")
+        emit("command_history", http=status, response=body)
+        status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}")
+        emit("links", http=status, response=body)
     return 0
 
 

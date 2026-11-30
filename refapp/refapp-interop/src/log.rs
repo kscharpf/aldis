@@ -176,20 +176,55 @@ impl Datagram {
     }
 }
 
+/// Default maximum size of a [`RunLog`] in bytes (16 MiB) so a run cannot fill disk unboundedly
+/// (APP-162).
+pub const DEFAULT_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// The run log, written to `W` as the records arrive.
 #[derive(Debug)]
 pub struct RunLog<W: Write> {
     out: W,
+    written: usize,
+    max_bytes: usize,
 }
 
 impl<W: Write> RunLog<W> {
-    /// A log that starts with `header`.
+    /// A log that starts with `header` and caps output at [`DEFAULT_MAX_BYTES`].
     ///
     /// # Errors
-    /// If the header cannot be written.
-    pub fn new(mut out: W, header: &Header) -> Result<Self, Error> {
-        out.write_all(header.to_line().as_bytes())?;
-        Ok(Self { out })
+    /// If the header cannot be written or exceeds [`DEFAULT_MAX_BYTES`].
+    pub fn new(out: W, header: &Header) -> Result<Self, Error> {
+        Self::with_max_bytes(out, header, DEFAULT_MAX_BYTES)
+    }
+
+    /// A log that starts with `header` and caps total output at `max_bytes`.
+    ///
+    /// # Errors
+    /// If the header cannot be written or exceeds `max_bytes`.
+    pub fn with_max_bytes(out: W, header: &Header, max_bytes: usize) -> Result<Self, Error> {
+        let mut log = Self {
+            out,
+            written: 0,
+            max_bytes,
+        };
+        log.write_line(header.to_line().as_bytes())?;
+        Ok(log)
+    }
+
+    fn write_line(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let next = self
+            .written
+            .checked_add(bytes.len())
+            .filter(|&n| n <= self.max_bytes)
+            .ok_or_else(|| {
+                Error::Io(std::io::Error::other(format!(
+                    "run log exceeded limit of {} bytes",
+                    self.max_bytes
+                )))
+            })?;
+        self.out.write_all(bytes)?;
+        self.written = next;
+        Ok(())
     }
 
     /// The writer, flushed.
@@ -218,8 +253,7 @@ impl<W: Write> Sink for RunLog<W> {
                 )
             }
         };
-        self.out.write_all(line.as_bytes())?;
-        Ok(())
+        self.write_line(line.as_bytes())
     }
 }
 
@@ -292,5 +326,41 @@ mod tests {
         );
         assert!(lines[3].contains("\"kind\":\"app_event\""), "{}", lines[3]);
         assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
+    fn rejects_writes_beyond_max_bytes() {
+        // req: APP-162
+        let header = Header {
+            case: "a3-nominal".to_owned(),
+            ground_version: None,
+            image_digest: None,
+            node_commit: None,
+            loss_script: LossScript::default(),
+        };
+        let header_len = header.to_line().len();
+        assert!(RunLog::with_max_bytes(Vec::new(), &header, header_len - 1).is_err());
+
+        let event = Event::Datagram(Datagram {
+            t_us: Micros::new(0),
+            wall_us: Micros::new(0),
+            dir: Dir::Down,
+            index: 0,
+            kind: DatagramKind::Sent,
+            octets: vec![0xAB; 16],
+        });
+        let event_len = match &event {
+            Event::Datagram(d) => d.to_line().len(),
+            _ => unreachable!(),
+        };
+        let mut log = RunLog::with_max_bytes(Vec::new(), &header, header_len + event_len).unwrap();
+        log.record(event.clone()).unwrap();
+        let err = log.record(event).unwrap_err();
+        assert!(
+            err.to_string().contains("exceeded limit"),
+            "unexpected error: {err}"
+        );
+        let bytes = log.finish().unwrap();
+        assert_eq!(bytes.len(), header_len + event_len);
     }
 }

@@ -11,6 +11,7 @@ use crate::FlightNode;
 use crate::command::{Call, Command, Reject, Timing, parse};
 use crate::dump::Dump;
 use crate::event::{APP_CMD_RECEIVED, APP_PACKET_REJECTED, APP_TABLE_RECEIVED, Event};
+use crate::queue::MAX_FUTURE_HORIZON_US;
 use crate::table::Activation;
 
 impl FlightNode {
@@ -75,9 +76,14 @@ impl FlightNode {
         }
     }
 
-    /// A command packet is delivered: `cmd_received`, then an immediate command executes, a
-    /// time tag in the past or a full queue rejects it, and any other time-tagged command is
-    /// queued (§2.3, APP-012, APP-013, APP-129).
+    /// Delivers a command packet: `cmd_received`, immediate execution or queuing (§2.3, APP-012,
+    /// APP-013, APP-129).
+    ///
+    /// A time tag in the past is rejected with [`Reject::TimeTagPast`] (reason 2), a time tag
+    /// more than [`MAX_FUTURE_HORIZON_US`] (24 hours) ahead of `now` is rejected with
+    /// [`Reject::Malformed`] (reason 3) to prevent far-future slot pinning, and a full queue
+    /// rejects with [`Reject::QueueFull`] (reason 4). Per APP-012 and APP-013, function-code and
+    /// argument validation for queued commands is intentionally deferred until execution time.
     fn deliver_command(&mut self, now: Instant, command: Command, out: &mut dyn Output) {
         out.app_event(
             APP_CMD_RECEIVED,
@@ -88,6 +94,11 @@ impl FlightNode {
             Timing::BeforeRun => self.reject(now, &command, Reject::TimeTagPast, out),
             Timing::At(at) if at < now => {
                 self.reject(now, &command, Reject::TimeTagPast, out);
+            }
+            Timing::At(at)
+                if at.as_micros().saturating_sub(now.as_micros()) > MAX_FUTURE_HORIZON_US =>
+            {
+                self.reject(now, &command, Reject::Malformed, out);
             }
             Timing::At(at) => {
                 if let Err(reason) = self.queue.push(at, command) {
