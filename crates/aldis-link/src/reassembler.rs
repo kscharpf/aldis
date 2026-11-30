@@ -414,12 +414,12 @@ impl Assembly {
 }
 
 /// The output area and the actions of one input.
-struct Cx<'a, P: ReassemblerProtocol> {
-    out: &'a mut dyn aldis_core::OutputBuffer,
+struct Cx<'a, P: ReassemblerProtocol, B: aldis_core::OutputBuffer + ?Sized> {
+    out: &'a mut B,
     actions: ReassemblerActions<P>,
 }
 
-impl<P: ReassemblerProtocol> Cx<'_, P> {
+impl<P: ReassemblerProtocol, B: aldis_core::OutputBuffer + ?Sized> Cx<'_, P, B> {
     /// Copies `head` then `tail` to the start of the output area; returns their range.
     fn write(&mut self, head: &[u8], tail: &[u8]) -> Result<OutRange> {
         let total = head.len().saturating_add(tail.len());
@@ -560,15 +560,15 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     pub fn step(
         &mut self,
         input: ReassemblerInput<'_, P, M>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ReassemblerActions<P>> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: ReassemblerInput<'_, P, M>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ReassemblerActions<P>> {
         match input {
             ReassemblerInput::Fdu(fdu) => self.fdu(&fdu, out),
@@ -589,10 +589,10 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// `Fdu` (LNK-070…LNK-072).
-    fn fdu(
+    fn fdu<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: &FduIn<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ReassemblerActions<P>> {
         let parsed = match P::parse(&self.head.config.channel, &input.meta, input.data) {
             Ok(parsed) => parsed,
@@ -681,12 +681,12 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
 
     /// Discards the SDUs in progress of the VC `vc` after a gap, with one event that names the MAP
     /// of the field if an SDU of it was in progress, else the first MAP that had one (LNK-070).
-    fn gap_discard(
+    fn gap_discard<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         vc: P::Vc,
         map: P::Map,
         found: Option<usize>,
-        cx: &mut Cx<'_, P>,
+        cx: &mut Cx<'_, P, B>,
     ) -> Result<()> {
         let field_had = found.is_some_and(|i| self.held(i) > 0);
         let mut total = 0_usize;
@@ -708,12 +708,12 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// Counts and returns an event.
-    fn event(
+    fn event<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         event: ReassemblyEvent,
         vc: P::Vc,
         map: P::Map,
-        cx: &mut Cx<'_, P>,
+        cx: &mut Cx<'_, P, B>,
     ) -> Result<()> {
         match event {
             ReassemblyEvent::GapDiscard => self.head.status.gap_discards.incr(),
@@ -741,12 +741,12 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// Takes the unit of a configured MAP (LNK-070, LNK-071, LNK-072).
-    fn apply(
+    fn apply<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         index: usize,
         vc: P::Vc,
         parsed: &Parsed<'_, P>,
-        cx: &mut Cx<'_, P>,
+        cx: &mut Cx<'_, P, B>,
     ) -> Result<()> {
         let map = self
             .head
@@ -857,25 +857,25 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// Delivers `head` then `tail` as an SDU or as packets, by the service of the MAP.
-    fn deliver(
+    fn deliver<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         service: MapService,
         vc: P::Vc,
         map: P::Map,
         head: &[u8],
         tail: &[u8],
-        cx: &mut Cx<'_, P>,
+        cx: &mut Cx<'_, P, B>,
     ) -> Result<()> {
         Self::deliver_from(&mut self.head.status, service, (vc, map), head, tail, cx)
     }
 
-    fn deliver_from(
+    fn deliver_from<B: aldis_core::OutputBuffer + ?Sized>(
         status: &mut ReassemblerStatus,
         service: MapService,
         (vc, map): (P::Vc, P::Map),
         head: &[u8],
         tail: &[u8],
-        cx: &mut Cx<'_, P>,
+        cx: &mut Cx<'_, P, B>,
     ) -> Result<()> {
         let range = cx.write(head, tail)?;
         match service {

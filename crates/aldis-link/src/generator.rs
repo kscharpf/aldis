@@ -430,16 +430,16 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
         &mut self,
         input: GeneratorInput<'_, P>,
         now: Instant,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<GeneratorActions<P>> {
-        self.step_inner(input, now, &mut out)
+        self.step_inner(input, now, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: GeneratorInput<'_, P>,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<GeneratorActions<P>> {
         let mut actions = GeneratorActions::new();
         match input {
@@ -581,10 +581,10 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     }
 
     /// `Release` (LNK-011…LNK-014).
-    fn release(
+    fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Option<DataField<P>>> {
         let field_len = self.head.config.field_len;
         if out.capacity() < field_len {
@@ -630,9 +630,9 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     /// Writes the releasable field to `out`: header, packet zone, and the idle completion; the
     /// octets of an idle packet that did not fit go to `spill` (LNK-013). Changes no state but
     /// the idle counter.
-    fn write_field(
+    fn write_field<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
         spill: &mut [u8],
     ) -> Result<(DataField<P>, usize)> {
         let field_len = self.head.config.field_len;
@@ -735,7 +735,10 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
 
     /// Writes the field of only idle data of the `IdleField` policy to `out` (LNK-014). The
     /// started field and the queue stay as they are.
-    fn write_idle_field(&self, out: &mut dyn aldis_core::OutputBuffer) -> Result<DataField<P>> {
+    fn write_idle_field<B: aldis_core::OutputBuffer + ?Sized>(
+        &self,
+        out: &mut B,
+    ) -> Result<DataField<P>> {
         let field_len = self.head.config.field_len;
         let area = out
             .init_range(0, field_len)

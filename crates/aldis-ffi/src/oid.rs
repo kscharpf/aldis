@@ -56,7 +56,7 @@ pub(crate) enum GeneratorState {
 
 impl GeneratorState {
     /// Fills `buf` with the next `buf.capacity()` octets of the sequence (CMN-023).
-    fn fill(&mut self, buf: &mut dyn aldis::core::OutputBuffer) {
+    fn fill(&mut self, buf: &mut crate::abi::UninitBuf<'_>) {
         match self {
             Self::Fibonacci(g) => g.fill(buf),
             Self::Galois(g) => g.fill(buf),

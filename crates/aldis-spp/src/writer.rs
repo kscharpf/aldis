@@ -15,8 +15,8 @@ use crate::header::{
 /// # Errors
 /// `BufferTooSmall` (`needed` = total length) if `out` is too short; `out` is then unchanged
 /// (API-022).
-pub(crate) fn write_packet(
-    out: &mut dyn aldis_core::OutputBuffer,
+pub(crate) fn write_packet<B: aldis_core::OutputBuffer + ?Sized>(
+    out: &mut B,
     header: &SpacePacketHeader,
     parts: [&[u8]; 2],
 ) -> Result<usize> {
@@ -41,13 +41,13 @@ pub(crate) fn write_packet(
 /// unchanged (API-022).
 pub fn encode(
     packet: &PacketData<'_>,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
     let secondary = packet.secondary_header();
     let user = packet.user_data();
     let data_len = secondary.len().saturating_add(user.len());
     let header = SpacePacketHeader::new(packet.fields(), !secondary.is_empty(), data_len);
-    write_packet(&mut out, &header, [secondary, user])
+    write_packet(out.as_target(), &header, [secondary, user])
 }
 
 /// Two-phase writer: [`begin`](Self::begin) reserves the header, the secondary header, and up

@@ -393,6 +393,14 @@ pub(crate) unsafe fn bytes_mut<'a>(
 pub(crate) struct UninitBuf<'a>(&'a mut [MaybeUninit<u8>]);
 
 impl OutputBuffer for UninitBuf<'_> {
+    type Target = Self;
+
+    #[inline]
+    fn as_target(&mut self) -> &mut Self {
+        self
+    }
+
+    #[inline]
     fn capacity(&self) -> usize {
         self.0.len()
     }

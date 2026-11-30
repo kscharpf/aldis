@@ -424,7 +424,7 @@ fn sg_run<P: SgProtocol>(
     input: &aldis_map_segmenter_input_t,
     data: &[u8],
     now: Instant,
-    area: &mut dyn aldis::core::OutputBuffer,
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_map_segmenter_actions_t> {
     let input = match parse::<aldis_map_segmenter_input>(input.kind)? {
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_SUBMIT_PACKET => {
@@ -465,7 +465,7 @@ impl MapSegmenterState {
         input: &aldis_map_segmenter_input_t,
         data: &[u8],
         now: Instant,
-        area: &mut dyn aldis::core::OutputBuffer,
+        area: &mut crate::abi::UninitBuf<'_>,
     ) -> Result<aldis_map_segmenter_actions_t> {
         let reconfigure = parse::<aldis_map_segmenter_input>(input.kind)?
             == aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_RECONFIGURE;
@@ -617,7 +617,7 @@ impl handle::TimedStep for aldis_map_segmenter_t {
         input: &aldis_map_segmenter_input_t,
         now: Instant,
         data: &[u8],
-        area: &mut dyn aldis::core::OutputBuffer,
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_map_segmenter_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, now, area)?);

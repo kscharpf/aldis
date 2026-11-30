@@ -346,15 +346,15 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     pub fn step(
         &mut self,
         input: CltuInput<'_, P>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<CltuActions> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: CltuInput<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<CltuActions> {
         let mut actions = CltuActions::new();
         match input {
@@ -385,10 +385,10 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     }
 
     /// `AddFrame` (LNK-044).
-    fn add_frame(
+    fn add_frame<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: &FrameIn<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
         actions: &mut CltuActions,
     ) -> Result<()> {
         let max = self.head.config.max_unit_len;
@@ -469,9 +469,9 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     }
 
     /// Writes the unit in progress to `out` at `at`, and empties it (LNK-044).
-    fn emit(
+    fn emit<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
         at: usize,
     ) -> Result<Option<DataUnit>> {
         let (frames, repetitions, truncated) = match self.head.unit {

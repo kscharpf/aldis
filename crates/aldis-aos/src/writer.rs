@@ -422,7 +422,10 @@ fn start(out: &mut [u8], plan: Plan) -> Result<AosFrameWriter<'_>> {
     ))
 }
 
-fn start_buf(out: &mut dyn aldis_core::OutputBuffer, plan: Plan) -> Result<AosFrameWriter<'_>> {
+fn start_buf<B: aldis_core::OutputBuffer + ?Sized>(
+    out: &mut B,
+    plan: Plan,
+) -> Result<AosFrameWriter<'_>> {
     let fhec = plan.header.len() > PRIMARY_HEADER_LEN;
     let header_octets = plan.header.to_octets();
     Ok(finish_start(
@@ -468,19 +471,20 @@ pub fn encode<
     vcs: &L,
     fields: &AosFrameFields,
     content: &AosFrameContent<'_>,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_inner(pc, vcs, fields, content, &mut out)
+    encode_inner(pc, vcs, fields, content, out.as_target())
 }
 
 fn encode_inner<
     L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelConfig> + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     pc: &AosPhysicalChannelConfig,
     vcs: &L,
     fields: &AosFrameFields,
     content: &AosFrameContent<'_>,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let plan = Plan::new(pc, vcs, fields)?;
     let layout = &plan.layout;
@@ -555,9 +559,9 @@ pub fn encode_oid<
     fields: &AosFrameFields,
     insert_zone: &[u8],
     oid: &mut OidGenerator,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, &mut out, |zone| {
+    oid_frame(pc, vcs, fields, insert_zone, out.as_target(), |zone| {
         oid.fill(zone);
     })
 }
@@ -579,21 +583,24 @@ pub fn encode_oid_galois<
     fields: &AosFrameFields,
     insert_zone: &[u8],
     oid: &mut OidGeneratorGalois,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, &mut out, |zone| {
+    oid_frame(pc, vcs, fields, insert_zone, out.as_target(), |zone| {
         oid.fill(zone);
     })
 }
 
 /// The OID frame of [`encode_oid`], its data field filled by `fill` once every check has
 /// passed, so that a rejected frame leaves the generator unchanged (GEN-042).
-fn oid_frame<L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelConfig> + ?Sized>(
+fn oid_frame<
+    L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelConfig> + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
+>(
     pc: &AosPhysicalChannelConfig,
     vcs: &L,
     fields: &AosFrameFields,
     insert_zone: &[u8],
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
     fill: impl FnOnce(&mut [u8]),
 ) -> Result<usize> {
     let plan = Plan::oid(pc, vcs, fields)?;

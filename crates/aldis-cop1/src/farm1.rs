@@ -813,16 +813,16 @@ impl Farm1 {
         &self,
         input: Farm1Input<'_>,
         now: Instant,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<(Self, Farm1Actions)> {
-        self.step_inner(input, now, &mut out)
+        self.step_inner(input, now, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         input: Farm1Input<'_>,
         _now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<(Self, Farm1Actions)> {
         let idle = Context {
             kind: FduKind::Ad,
@@ -887,11 +887,11 @@ impl Farm1 {
     }
 
     /// The next state and the actions of `event` (API-057).
-    fn apply(
+    fn apply<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         event: Farm1Event,
         ctx: &Context<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<(Self, Farm1Actions)> {
         let mut actions = Actions::new();
         let next = self.run(event, ctx, out, &mut actions)?;
@@ -903,11 +903,11 @@ impl Farm1 {
     ///
     /// `actions` is the caller's list, so that a test can hand over a list without room and
     /// reach the failure of every push; `apply` hands over an empty one.
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         event: Farm1Event,
         ctx: &Context<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
         actions: &mut Farm1Actions,
     ) -> Result<Self> {
         let cell = cell(self.state, event);
@@ -1089,7 +1089,7 @@ mod tests {
             for event in EVENTS {
                 let mut f = farm();
                 f.state = state;
-                match f.apply(event, &ctx(), &mut out) {
+                match f.apply(event, &ctx(), out.as_mut_slice()) {
                     Ok((after, actions)) => {
                         assert!(actions.len() <= FARM1_MAX_ACTIONS);
                         assert_eq!(Some(after.state), cell(state, event).next_state);
@@ -1107,7 +1107,9 @@ mod tests {
     fn an_area_shorter_than_the_fdu_fails_before_anything_is_written() {
         // req: API-061, API-058
         let mut out = [0xEE; 1];
-        let e = farm().apply(Farm1Event::E1, &ctx(), &mut out).unwrap_err();
+        let e = farm()
+            .apply(Farm1Event::E1, &ctx(), out.as_mut_slice())
+            .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         assert_eq!(e.detail(), ErrorDetail::Needed(2));
         assert_eq!(out, [0xEE]);
@@ -1122,7 +1124,7 @@ mod tests {
                 let mut f = farm();
                 f.state = state;
                 let mut out = [0u8; 4];
-                let Ok((_, produced)) = f.apply(event, &ctx(), &mut out) else {
+                let Ok((_, produced)) = f.apply(event, &ctx(), out.as_mut_slice()) else {
                     continue;
                 };
                 for fill in 0..=FARM1_MAX_ACTIONS {
@@ -1130,7 +1132,7 @@ mod tests {
                     for _ in 0..fill {
                         list.push(unlocked).unwrap();
                     }
-                    let result = f.run(event, &ctx(), &mut out, &mut list);
+                    let result = f.run(event, &ctx(), out.as_mut_slice(), &mut list);
                     if fill + produced.len() <= FARM1_MAX_ACTIONS {
                         assert!(result.is_ok());
                         assert_eq!(list.len(), fill + produced.len());
@@ -1149,7 +1151,7 @@ mod tests {
         for state in STATES {
             let mut f = farm();
             f.state = state;
-            let (after, actions) = f.apply(Farm1Event::E11, &ctx(), &mut []).unwrap();
+            let (after, actions) = f.apply(Farm1Event::E11, &ctx(), &mut [][..]).unwrap();
             assert_eq!((after, actions.len()), (f, 0));
             assert_eq!(after.clcw(), f.clcw());
         }

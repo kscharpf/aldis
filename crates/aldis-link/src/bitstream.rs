@@ -307,15 +307,15 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     pub fn step(
         &mut self,
         input: BitstreamInput<'_, P>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<BitstreamActions<P>> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: BitstreamInput<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<BitstreamActions<P>> {
         let mut actions = BitstreamActions::new();
         match input {
@@ -363,7 +363,10 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     }
 
     /// `Release` (LNK-021).
-    fn release(&mut self, out: &mut dyn aldis_core::OutputBuffer) -> Result<BitstreamField<P>> {
+    fn release<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        out: &mut B,
+    ) -> Result<BitstreamField<P>> {
         let field_len = self.head.config.field_len;
         let area = out
             .init_range(0, field_len)

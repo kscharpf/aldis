@@ -400,8 +400,8 @@ pub trait ReceiveProtocol: Protocol {
     /// The frame is parsed before any state changes: `Malformed`, `ReservedValue`,
     /// `InvalidField`, `LengthMismatch`, `BufferTooSmall`. After that only `InternalError`.
     #[doc(hidden)]
-    fn receive<const V: usize>(
-        cx: &mut FrameContext<'_, Self, V>,
+    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+        cx: &mut FrameContext<'_, Self, V, B>,
         frame: &Self::Plain<'_>,
     ) -> Result<()>;
 }
@@ -570,7 +570,12 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
 
 /// The context of the procedure of one frame: the configuration, the counts, the output area,
 /// and the actions so far (LNK-050…LNK-054). Its operations are for the crate.
-pub struct FrameContext<'a, P: ReceiveProtocol, const V: usize> {
+pub struct FrameContext<
+    'a,
+    P: ReceiveProtocol,
+    const V: usize,
+    B: aldis_core::OutputBuffer + ?Sized = [u8],
+> {
     #[cfg_attr(
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
         expect(
@@ -589,12 +594,14 @@ pub struct FrameContext<'a, P: ReceiveProtocol, const V: usize> {
     )]
     mc: &'a mut Option<u64>,
     status: &'a mut ReceiverStatus,
-    out: &'a mut dyn aldis_core::OutputBuffer,
+    out: &'a mut B,
     used: usize,
     actions: ReceiverActions<P>,
 }
 
-impl<P: ReceiveProtocol, const V: usize> core::fmt::Debug for FrameContext<'_, P, V> {
+impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized> core::fmt::Debug
+    for FrameContext<'_, P, V, B>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FrameContext")
             .field("used", &self.used)
@@ -603,7 +610,9 @@ impl<P: ReceiveProtocol, const V: usize> core::fmt::Debug for FrameContext<'_, P
     }
 }
 
-impl<P: ReceiveProtocol, const V: usize> FrameContext<'_, P, V> {
+impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
+    FrameContext<'_, P, V, B>
+{
     /// The configuration.
     #[cfg_attr(
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
@@ -1038,19 +1047,19 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     pub fn step(
         &mut self,
         input: ReceiverInput<'_, P, V>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ReceiverActions<P>> {
-        let result = self.run(input, &mut out);
+        let result = self.run(input, out.as_target());
         if result.is_err() {
             self.status.refused.incr();
         }
         result
     }
 
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: ReceiverInput<'_, P, V>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ReceiverActions<P>> {
         match input {
             ReceiverInput::Frame(frame) => self.frame(&frame, out),
@@ -1097,10 +1106,10 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         Ok(())
     }
 
-    fn frame(
+    fn frame<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         frame: &P::Plain<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ReceiverActions<P>> {
         self.check_frame_len(P::plain_octets(frame))?;
         let needed = self.config.area_len();
@@ -1123,10 +1132,10 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     }
 
     /// LNK-079: the Insert Zone of a frame the caller rejected, at its fixed offset.
-    fn raw_frame(
+    fn raw_frame<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         octets: &[u8],
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ReceiverActions<P>> {
         if !self.config.raw_frames {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
@@ -1231,7 +1240,7 @@ mod tests {
             slots: &mut rx.slots,
             mc: &mut rx.mc,
             status: &mut rx.status,
-            out: &mut out,
+            out: out.as_mut_slice(),
             used: 0,
             actions: super::Actions::new(),
         };

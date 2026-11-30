@@ -18,15 +18,15 @@ use crate::header::{EncapsulationFields, EncapsulationHeader, HeaderSize, invali
 pub fn encode(
     unit: &DataUnit<'_>,
     size: HeaderSize,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_inner(unit, size, &mut out)
+    encode_inner(unit, size, out.as_target())
 }
 
-fn encode_inner(
+fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
     unit: &DataUnit<'_>,
     size: HeaderSize,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let data = unit.data();
     let header = EncapsulationHeader::for_data(unit.fields(), size, unit.data_len().get())?;
@@ -50,12 +50,16 @@ fn encode_inner(
 pub fn idle(
     total_len: usize,
     fill: u8,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    idle_inner(total_len, fill, &mut out)
+    idle_inner(total_len, fill, out.as_target())
 }
 
-fn idle_inner(total_len: usize, fill: u8, out: &mut dyn aldis_core::OutputBuffer) -> Result<usize> {
+fn idle_inner<B: aldis_core::OutputBuffer + ?Sized>(
+    total_len: usize,
+    fill: u8,
+    out: &mut B,
+) -> Result<usize> {
     let header = EncapsulationHeader::idle(total_len)?;
     let dst = out
         .init_range(0, total_len)

@@ -740,16 +740,16 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         &mut self,
         input: SegmenterInput<'_, P, M>,
         now: Instant,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<SegmenterActions<P>> {
-        self.step_inner(input, now, &mut out)
+        self.step_inner(input, now, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: SegmenterInput<'_, P, M>,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<SegmenterActions<P>> {
         let mut actions = SegmenterActions::new();
         match input {
@@ -979,17 +979,17 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     }
 
     /// `NextFdu` (LNK-040…LNK-043).
-    fn next_fdu(
+    fn next_fdu<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         handle: Handle,
         qos: Qos,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Option<SegmentedFdu<P>>> {
         let l = self.head.config.max_fdu_len;
         let Some(head) = self.eligible() else {
             return if self.head.queue_len == 0 || self.first_sdu().is_none() {
-                crate::common::check_empty_area(out, l).map(|()| None)
+                crate::common::check_empty_area(out.capacity(), l).map(|()| None)
             } else {
                 Err(Error::new(ErrorKind::InternalError))
             };

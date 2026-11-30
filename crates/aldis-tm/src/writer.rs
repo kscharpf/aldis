@@ -300,7 +300,10 @@ fn start(out: &mut [u8], plan: Plan) -> Result<TmFrameWriter<'_>> {
     ))
 }
 
-fn start_buf(out: &mut dyn aldis_core::OutputBuffer, plan: Plan) -> Result<TmFrameWriter<'_>> {
+fn start_buf<B: aldis_core::OutputBuffer + ?Sized>(
+    out: &mut B,
+    plan: Plan,
+) -> Result<TmFrameWriter<'_>> {
     Ok(finish_start(
         FrameWriter::reserve_fixed_buf(out, plan.layout, TmPlan)?,
         &plan.header.to_octets(),
@@ -338,16 +341,16 @@ pub fn encode(
     mc: &TmMasterChannelConfig,
     fields: &TmFrameFields,
     content: &TmFrameContent<'_>,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_inner(mc, fields, content, &mut out)
+    encode_inner(mc, fields, content, out.as_target())
 }
 
-fn encode_inner(
+fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
     mc: &TmMasterChannelConfig,
     fields: &TmFrameFields,
     content: &TmFrameContent<'_>,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let plan = Plan::new(mc, fields)?;
     let layout = &plan.layout;
@@ -429,11 +432,18 @@ pub fn encode_oid(
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGenerator,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(mc, fields, secondary_header_data, ocf, &mut out, |data| {
-        oid.fill(data);
-    })
+    oid_frame(
+        mc,
+        fields,
+        secondary_header_data,
+        ocf,
+        out.as_target(),
+        |data| {
+            oid.fill(data);
+        },
+    )
 }
 
 /// Encodes an Only Idle Data frame as [`encode_oid`] does, with the OID generator in its Galois
@@ -451,21 +461,28 @@ pub fn encode_oid_galois(
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGeneratorGalois,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(mc, fields, secondary_header_data, ocf, &mut out, |data| {
-        oid.fill(data);
-    })
+    oid_frame(
+        mc,
+        fields,
+        secondary_header_data,
+        ocf,
+        out.as_target(),
+        |data| {
+            oid.fill(data);
+        },
+    )
 }
 
 /// The OID frame of [`encode_oid`], its data field filled by `fill` once every check has
 /// passed, so that a rejected frame leaves the generator unchanged (GEN-042).
-fn oid_frame(
+fn oid_frame<B: aldis_core::OutputBuffer + ?Sized>(
     mc: &TmMasterChannelConfig,
     fields: &TmFrameFields,
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
     fill: impl FnOnce(&mut [u8]),
 ) -> Result<usize> {
     let plan = Plan::oid(mc, fields)?;

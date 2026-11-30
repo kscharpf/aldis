@@ -300,15 +300,15 @@ enum Look {
 }
 
 /// The output area and the actions of one input.
-struct Cx<'a> {
-    out: &'a mut dyn aldis_core::OutputBuffer,
+struct Cx<'a, B: aldis_core::OutputBuffer + ?Sized> {
+    out: &'a mut B,
     used: usize,
     actions: ExtractorActions,
     run_start: usize,
     run_count: usize,
 }
 
-impl Cx<'_> {
+impl<B: aldis_core::OutputBuffer + ?Sized> Cx<'_, B> {
     /// Copies `octets` to the next free place of the output area.
     fn write(&mut self, octets: &[u8]) -> Result<OutRange> {
         let start = self.used;
@@ -476,15 +476,15 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     pub fn step(
         &mut self,
         input: ExtractorInput<'_, P>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ExtractorActions> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: ExtractorInput<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ExtractorActions> {
         match input {
             ExtractorInput::DataField(f) => self.data_field(f, out),
@@ -511,10 +511,10 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     }
 
     /// `DataField` (LNK-060…LNK-064).
-    fn data_field(
+    fn data_field<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: FieldIn<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<ExtractorActions> {
         let ParsedField { pointer, zone } = P::parse(
             &self.head.config.protocol,
@@ -552,7 +552,12 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     }
 
     /// Takes the zone of a field by its pointer (LNK-060, LNK-061, LNK-064).
-    fn place(&mut self, pointer: Pointer, zone: &[u8], cx: &mut Cx<'_>) -> Result<()> {
+    fn place<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        pointer: Pointer,
+        zone: &[u8],
+        cx: &mut Cx<'_, B>,
+    ) -> Result<()> {
         match pointer {
             // LNK-064: the field is ignored and the packet in progress is kept.
             Pointer::OnlyIdle => Ok(()),
@@ -589,7 +594,11 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
 
     /// The octets before the First Header Pointer belong to the packet in progress; the pointer
     /// is correct where they disagree with the length fields (LNK-060, LNK-061).
-    fn continue_to_pointer(&mut self, before: &[u8], cx: &mut Cx<'_>) -> Result<()> {
+    fn continue_to_pointer<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        before: &[u8],
+        cx: &mut Cx<'_, B>,
+    ) -> Result<()> {
         if self.head.fill == 0 {
             if !before.is_empty() {
                 self.raise(ExtractionError::LengthInconsistent, cx)?;
@@ -608,7 +617,12 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
 
     /// Feeds `octets` to the packet in progress and, in [`Mode::Packets`], to the packets that
     /// follow it. [`Run::Stopped`] says an extraction error ended the run (LNK-062).
-    fn run(&mut self, octets: &[u8], mode: Mode, cx: &mut Cx<'_>) -> Result<Run> {
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        octets: &[u8],
+        mode: Mode,
+        cx: &mut Cx<'_, B>,
+    ) -> Result<Run> {
         let mut rest = octets;
         // bound: every pass takes at least one octet of `rest` or returns.
         while !rest.is_empty() {
@@ -687,7 +701,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
 
     /// Returns the complete packet in progress, unless it is an idle packet to drop
     /// (LNK-063).
-    fn emit(&mut self, cx: &mut Cx<'_>) -> Result<()> {
+    fn emit<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let Some(&first) = held.first() else {
             return Ok(());
@@ -706,7 +720,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
 
     /// The outcome for the packet in progress that cannot be completed: it is delivered flagged
     /// incomplete if so configured and its header says what it is, else discarded (LNK-061).
-    fn abandon(&mut self, cx: &mut Cx<'_>) -> Result<()> {
+    fn abandon<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
         if self.head.fill == 0 {
             return Ok(());
         }
@@ -732,7 +746,11 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     }
 
     /// Counts and returns an extraction error.
-    fn raise(&mut self, kind: ExtractionError, cx: &mut Cx<'_>) -> Result<()> {
+    fn raise<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        kind: ExtractionError,
+        cx: &mut Cx<'_, B>,
+    ) -> Result<()> {
         match kind {
             ExtractionError::PacketTooLong => self.head.status.packet_too_long.incr(),
             ExtractionError::InvalidPvn => self.head.status.invalid_pvn.incr(),

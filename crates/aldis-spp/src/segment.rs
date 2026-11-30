@@ -82,16 +82,16 @@ impl<'s> Segmenter<'s> {
         &mut self,
         counter: &mut SequenceCounter,
         secondary_header: &[u8],
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<Option<usize>> {
-        self.next_packet_inner(counter, secondary_header, &mut out)
+        self.next_packet_inner(counter, secondary_header, out.as_target())
     }
 
-    fn next_packet_inner(
+    fn next_packet_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         counter: &mut SequenceCounter,
         secondary_header: &[u8],
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Option<usize>> {
         let rest = self.sdu.get(self.offset..).unwrap_or_default();
         if rest.is_empty() {
@@ -382,16 +382,16 @@ impl ReassemblerState {
         &mut self,
         header: &SpacePacketHeader,
         user_data: &[u8],
-        mut buf: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        buf: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<Outcome> {
-        self.push_into_inner(header, user_data, &mut buf)
+        self.push_into_inner(header, user_data, buf.as_target())
     }
 
-    fn push_into_inner(
+    fn push_into_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         header: &SpacePacketHeader,
         user_data: &[u8],
-        buf: &mut dyn aldis_core::OutputBuffer,
+        buf: &mut B,
     ) -> Result<Outcome> {
         if buf.capacity() < self.filled {
             return Err(Error::buffer_too_small(self.filled));
@@ -399,11 +399,11 @@ impl ReassemblerState {
         self.push_unchecked(header, user_data, buf)
     }
 
-    fn push_unchecked(
+    fn push_unchecked<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         header: &SpacePacketHeader,
         user_data: &[u8],
-        buf: &mut dyn aldis_core::OutputBuffer,
+        buf: &mut B,
     ) -> Result<Outcome> {
         if header.apid() != self.apid {
             return Err(invalid(field::APID).with_detail(ErrorDetail::Expected {
@@ -481,7 +481,7 @@ impl ReassemblerState {
     }
 
     /// Appends `data` after the stored octets; `false`, storing nothing, if it does not fit.
-    fn append(&mut self, data: &[u8], buf: &mut dyn aldis_core::OutputBuffer) -> bool {
+    fn append<B: aldis_core::OutputBuffer + ?Sized>(&mut self, data: &[u8], buf: &mut B) -> bool {
         let end = self.filled.saturating_add(data.len());
         let Some(dst) = buf.init_range(self.filled, end) else {
             return false;

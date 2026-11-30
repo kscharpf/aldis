@@ -530,11 +530,11 @@ impl EncapsulationHeader {
     ///
     /// # Errors
     /// `BufferTooSmall` if `out` is shorter than the header; `out` is then unchanged.
-    pub fn encode(&self, mut out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
-        self.encode_inner(&mut out)
+    pub fn encode(&self, out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
+        self.encode_inner(out.as_target())
     }
 
-    fn encode_inner(&self, out: &mut dyn aldis_core::OutputBuffer) -> Result<usize> {
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(&self, out: &mut B) -> Result<usize> {
         let n = self.header_len.octets();
         let dst = out.init_range(0, n).ok_or(Error::buffer_too_small(n))?;
         self.write_to(dst);

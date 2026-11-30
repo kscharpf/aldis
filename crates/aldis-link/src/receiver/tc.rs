@@ -98,8 +98,8 @@ impl ReceiveProtocol for Tc {
         Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES))
     }
 
-    fn receive<const V: usize>(
-        cx: &mut FrameContext<'_, Self, V>,
+    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+        cx: &mut FrameContext<'_, Self, V, B>,
         plain: &Self::Plain<'_>,
     ) -> Result<()> {
         let frame = Self::plain_octets(plain);

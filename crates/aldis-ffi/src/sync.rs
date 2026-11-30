@@ -349,7 +349,7 @@ fn run(
     engine: &mut Engine,
     input: &aldis_sync_search_input_t,
     data: &[u8],
-    area: &mut dyn aldis::core::OutputBuffer,
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<Actions> {
     let input = match parse::<aldis_sync_search_input>(input.kind)? {
         aldis_sync_search_input::ALDIS_SYNC_SEARCH_INPUT_CHUNK => SearchInput::Chunk(data),
@@ -425,7 +425,7 @@ impl handle::Step for aldis_sync_search_t {
         state: &mut Engine,
         input: &aldis_sync_search_input_t,
         data: &[u8],
-        area: &mut dyn aldis::core::OutputBuffer,
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_sync_search_actions_t>,
     ) -> Result<()> {
         let list = run(state, input, data, area)?;

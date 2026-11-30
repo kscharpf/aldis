@@ -349,15 +349,15 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     pub fn step(
         &mut self,
         input: AccessInput<'_, P>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<AccessActions<P>> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: AccessInput<'_, P>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<AccessActions<P>> {
         let mut actions = AccessActions::new();
         match input {
@@ -450,13 +450,13 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     }
 
     /// `Release` (LNK-020).
-    fn release(
+    fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Option<AccessField<P>>> {
         let field_len = self.head.config.field_len;
         let Some(len) = self.head_len()? else {
-            return crate::common::check_empty_area(out, field_len).map(|()| None);
+            return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
         };
         let zone_len = self.head.config.zone_len();
         let remaining = len.saturating_sub(self.head.sent);

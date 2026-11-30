@@ -34,15 +34,15 @@ pub const ASM: [u8; ASM_LEN] = [0x1A, 0xCF, 0xFC, 0x1D];
 pub fn attach_asm(
     config: &SyncConfig,
     frame: &[u8],
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    attach_asm_inner(config, frame, &mut out)
+    attach_asm_inner(config, frame, out.as_target())
 }
 
-fn attach_asm_inner(
+fn attach_asm_inner<B: aldis_core::OutputBuffer + ?Sized>(
     config: &SyncConfig,
     frame: &[u8],
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     if frame.len() != config.frame_len() {
         return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN));

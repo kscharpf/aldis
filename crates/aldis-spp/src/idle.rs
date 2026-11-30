@@ -82,11 +82,11 @@ impl<'p> IdlePacket<'p> {
     /// # Errors
     /// `BufferTooSmall` (`needed` = total length) if `out` is too short; `out` is then unchanged
     /// (API-022).
-    pub fn encode(&self, mut out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
-        self.encode_inner(&mut out)
+    pub fn encode(&self, out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
+        self.encode_inner(out.as_target())
     }
 
-    fn encode_inner(&self, out: &mut dyn aldis_core::OutputBuffer) -> Result<usize> {
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(&self, out: &mut B) -> Result<usize> {
         let fields = PacketFields {
             packet_type: PacketType::Telemetry,
             apid: Apid::IDLE,

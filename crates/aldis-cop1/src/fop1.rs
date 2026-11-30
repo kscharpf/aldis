@@ -537,11 +537,11 @@ impl<P: Fop1Format> Fop1Target<P> {
     ///
     /// # Errors
     /// Those of [`encode`](Self::encode); `BufferTooSmall` counts the octets `out` holds in `Needed`.
-    fn encode_at(
+    fn encode_at<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         sequence_number: FrameSeqNum,
         payload: Payload<'_>,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<OutRange> {
         let command;
         let octets = match payload {
@@ -1370,16 +1370,16 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         &'e mut self,
         input: Fop1Input<'a>,
         now: Instant,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
-        self.decide_inner(input, now, &mut out)
+        self.decide_inner(input, now, out.as_target())
     }
 
-    fn decide_inner<'e, 'a>(
+    fn decide_inner<'e, 'a, B: aldis_core::OutputBuffer + ?Sized>(
         &'e mut self,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let classified = self.classify(input, now)?;
         let fdu = classified.as_ref().map_or(&[][..], |(_, ctx)| ctx.fdu);
@@ -1405,17 +1405,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         event: Fop1Event,
         input: Fop1Input<'a>,
         now: Instant,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
-        self.decide_event_inner(event, input, now, &mut out)
+        self.decide_event_inner(event, input, now, out.as_target())
     }
 
-    fn decide_event_inner<'e, 'a>(
+    fn decide_event_inner<'e, 'a, B: aldis_core::OutputBuffer + ?Sized>(
         &'e mut self,
         event: Fop1Event,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let mut ctx = Context {
             event,
@@ -1460,11 +1460,11 @@ impl<'e, 'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format>
     }
 
     /// Runs the cell of `event` on the draft, reading the engine's target and store.
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         event: Fop1Event,
         ctx: &Context<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<()> {
         let base = Base {
             target: &self.engine.head.target,
@@ -1488,12 +1488,12 @@ impl<'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'a
     /// Executes the cell of `event` on this draft, which starts as the state before it,
     /// appending its actions (232.1 §5.3.1: the actions, then the State variable; COP-001,
     /// COP-003, COP-004).
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         event: Fop1Event,
         ctx: &Context<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<()> {
         let prior = self.core.state;
         let cell = cell(prior, event);
@@ -1542,14 +1542,14 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
 
 /// The caller's output area and the octets of it that the actions of this input have taken, so
 /// that the ranges of one input do not overlap (API-061).
-struct OutArea<'o> {
-    area: &'o mut dyn aldis_core::OutputBuffer,
+struct OutArea<'o, B: aldis_core::OutputBuffer + ?Sized> {
+    area: &'o mut B,
     used: usize,
 }
 
-impl<'o> OutArea<'o> {
+impl<'o, B: aldis_core::OutputBuffer + ?Sized> OutArea<'o, B> {
     /// An output area with nothing written.
-    fn new(area: &'o mut dyn aldis_core::OutputBuffer) -> Self {
+    const fn new(area: &'o mut B) -> Self {
         OutArea { area, used: 0 }
     }
 
@@ -1879,7 +1879,7 @@ mod tests {
         let f = active();
         let d: Draft<'_, Q, F, N, TcFormat> = Draft::start(&f.head.core, &FDU);
         let mut area = [0u8; 2 * F];
-        let mut out = OutArea::new(&mut area);
+        let mut out = OutArea::new(area.as_mut_slice());
         let entry = |origin| Sent {
             origin,
             len: 0,
@@ -1895,7 +1895,7 @@ mod tests {
         assert_eq!(out.used, first.len() + second.len());
         // The area is too short for the next frame: the octets already used count in `Needed`.
         let mut short = [0u8; 10];
-        let mut short = OutArea::new(&mut short);
+        let mut short = OutArea::new(short.as_mut_slice());
         short.used = 4;
         let e = d.emit_sent(&view(&f), &ad, &mut short).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
@@ -2825,7 +2825,9 @@ mod tests {
                                 Draft::start(&start.head.core, &FDU);
                             a.actions = list;
                             // A push without room fails the cell; none is dropped (API-083).
-                            if a.run(&view(&start), event, &ctx, &mut big).is_ok() {
+                            if a.run(&view(&start), event, &ctx, big.as_mut_slice())
+                                .is_ok()
+                            {
                                 assert!(a.actions.len() <= N);
                                 assert_eq!(alerts(&a.actions), listed_alerts(state, event));
                             }
@@ -2833,7 +2835,7 @@ mod tests {
                         // No output area: every transmit fails.
                         let mut b: Draft<'_, Q, F, N, TcFormat> =
                             Draft::start(&start.head.core, &FDU);
-                        if b.run(&view(&start), event, &ctx, &mut []).is_ok() {
+                        if b.run(&view(&start), event, &ctx, &mut [][..]).is_ok() {
                             assert!(
                                 b.actions
                                     .iter()

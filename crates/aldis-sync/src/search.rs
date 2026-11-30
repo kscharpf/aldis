@@ -412,15 +412,15 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     pub fn step(
         &mut self,
         input: SearchInput<'_>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<SearchActions<ACTIONS>> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: SearchInput<'_>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<SearchActions<ACTIONS>> {
         match input {
             SearchInput::Chunk(data) => self.chunk(data, out),
@@ -435,10 +435,10 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
         }
     }
 
-    fn chunk(
+    fn chunk<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         data: &[u8],
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<SearchActions<ACTIONS>> {
         if data.len() > CHUNK {
             return Err(Error::out_of_range(

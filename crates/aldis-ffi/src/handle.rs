@@ -27,7 +27,7 @@
 use core::ptr::NonNull;
 
 use aldis::core::time::Instant;
-use aldis::core::{Error, ErrorKind, OutputBuffer, Result};
+use aldis::core::{Error, ErrorKind, Result};
 
 use crate::abi::{self, Out, invalid_argument};
 use crate::error::aldis_error_detail_t;
@@ -451,7 +451,7 @@ pub(crate) trait Step: StepIo {
         state: &mut Self::State,
         input: &Self::Input,
         data: &[u8],
-        area: &mut dyn OutputBuffer,
+        area: &mut abi::UninitBuf<'_>,
         actions: Out<'_, Self::Actions>,
     ) -> Result<()>;
 }
@@ -467,7 +467,7 @@ pub(crate) trait TimedStep: StepIo {
         input: &Self::Input,
         now: Instant,
         data: &[u8],
-        area: &mut dyn OutputBuffer,
+        area: &mut abi::UninitBuf<'_>,
         actions: Out<'_, Self::Actions>,
     ) -> Result<()>;
 }
@@ -493,7 +493,7 @@ unsafe fn dispatch<S: StepIo>(
         &mut S::State,
         &S::Input,
         &[u8],
-        &mut dyn OutputBuffer,
+        &mut abi::UninitBuf<'_>,
         Out<'_, S::Actions>,
     ) -> Result<()>,
 ) -> Result<()> {

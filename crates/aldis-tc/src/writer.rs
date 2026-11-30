@@ -156,9 +156,9 @@ pub fn encode<
     channels: &L,
     fields: FrameFields,
     data: FrameData<'_>,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_inner(channels, fields, data, &mut out)
+    encode_inner(channels, fields, data, out.as_target())
 }
 
 fn encode_inner<
@@ -166,11 +166,12 @@ fn encode_inner<
         + MapLookup<TcSpacecraftId, TcVcId, TcMapId, Map = MapConfig>
         + PhysicalLookup<Physical = PhysicalChannelConfig>
         + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     channels: &L,
     fields: FrameFields,
     data: FrameData<'_>,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let (segment_header, control, octets) = match data {
         FrameData::Fdu {
@@ -324,7 +325,10 @@ fn start(out: &mut [u8], plan: Plan) -> Result<TcFrameWriter<'_>> {
     ))
 }
 
-fn start_buf(out: &mut dyn aldis_core::OutputBuffer, plan: Plan) -> Result<TcFrameWriter<'_>> {
+fn start_buf<B: aldis_core::OutputBuffer + ?Sized>(
+    out: &mut B,
+    plan: Plan,
+) -> Result<TcFrameWriter<'_>> {
     Ok(finish_start(
         FrameWriter::reserve_variable_buf(
             out,

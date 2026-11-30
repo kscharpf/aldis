@@ -13,7 +13,7 @@
 //! [`aldis_time_convert`].
 
 use aldis::core::field;
-use aldis::core::{AnomalySet, Error, Result};
+use aldis::core::{AnomalySet, Error, OutputBuffer, Result};
 use aldis::time::{
     Agency, AgencyFormat, AsciiFormat, AsciiOptions, AsciiSubset, AsciiTime, CalendarDate, Ccs,
     CcsFormat, CcsValue, CcsVariation, Cds, CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CdsValue,
@@ -822,7 +822,7 @@ fn convert(
 
 fn write_octets(
     octets: &[u8],
-    out: &mut dyn aldis::core::OutputBuffer,
+    out: &mut crate::abi::UninitBuf<'_>,
     out_len: Out<'_, usize>,
 ) -> Result<()> {
     let dst = out

@@ -434,15 +434,15 @@ impl TimeCode {
     pub fn encode(
         &self,
         include_pfield: bool,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<usize> {
-        self.encode_inner(include_pfield, &mut out)
+        self.encode_inner(include_pfield, out.as_target())
     }
 
-    fn encode_inner(
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         include_pfield: bool,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<usize> {
         if !include_pfield && matches!(self, Self::Unknown(_)) {
             return Err(Error::new(ErrorKind::InvalidField).with_field(field::PFIELD));

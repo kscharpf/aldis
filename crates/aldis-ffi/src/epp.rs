@@ -144,7 +144,7 @@ pub(crate) fn view(
 
 fn write_header(
     h: &EncapsulationHeader,
-    out: &mut dyn aldis::core::OutputBuffer,
+    out: &mut crate::abi::UninitBuf<'_>,
     out_len: Out<'_, usize>,
 ) -> Result<()> {
     out_len.set(h.encode(out)?);

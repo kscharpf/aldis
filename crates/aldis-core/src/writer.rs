@@ -252,8 +252,8 @@ impl<'b, L: Length, P: FramePlan> FrameWriter<'b, L, P, Unprotected> {
 
     /// Takes the first frame-length octets of an [`OutputBuffer`](crate::output::OutputBuffer)
     /// for the frame of `layout`.
-    fn take_buf(
-        out: &'b mut dyn crate::output::OutputBuffer,
+    fn take_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
         layout: FrameLayout,
         plan: P,
     ) -> Result<Self> {
@@ -360,8 +360,16 @@ impl<'b, P: FramePlan> FrameWriter<'b, Fixed, P, Unprotected> {
     /// # Errors
     /// `BufferTooSmall` (`needed` = the frame length) if `out` is shorter than the frame; `out`
     /// is then unchanged.
-    pub fn reserve_fixed_buf(
-        out: &'b mut dyn crate::output::OutputBuffer,
+    pub fn reserve_fixed_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        Self::reserve_fixed_buf_inner(out.as_target(), layout, plan)
+    }
+
+    fn reserve_fixed_buf_inner<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
         layout: FrameLayout,
         plan: P,
     ) -> Result<Self> {
@@ -524,8 +532,16 @@ impl<'b, P: VariablePlan> FrameWriter<'b, Variable, P, Unprotected> {
     /// # Errors
     /// `BufferTooSmall` (`needed` = the frame length) if `out` cannot hold the longest frame;
     /// `out` is then unchanged.
-    pub fn reserve_variable_buf(
-        out: &'b mut dyn crate::output::OutputBuffer,
+    pub fn reserve_variable_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        Self::reserve_variable_buf_inner(out.as_target(), layout, plan)
+    }
+
+    fn reserve_variable_buf_inner<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
         layout: FrameLayout,
         plan: P,
     ) -> Result<Self> {

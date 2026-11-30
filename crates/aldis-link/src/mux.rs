@@ -994,15 +994,15 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     pub fn step(
         &mut self,
         input: MuxInput<'_, P, V>,
-        mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<MuxActions<P>> {
-        self.step_inner(input, &mut out)
+        self.step_inner(input, out.as_target())
     }
 
-    fn step_inner(
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: MuxInput<'_, P, V>,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
     ) -> Result<MuxActions<P>> {
         let mut actions = MuxActions::new();
         match input {
@@ -1162,9 +1162,9 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// `Opportunity` (LNK-030…LNK-036).
-    fn opportunity(
+    fn opportunity<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        out: &mut dyn aldis_core::OutputBuffer,
+        out: &mut B,
         actions: &mut MuxActions<P>,
     ) -> Result<()> {
         let frame_len = self.head.config.frame_len();

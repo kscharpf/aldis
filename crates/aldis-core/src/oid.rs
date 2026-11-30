@@ -39,16 +39,14 @@ impl OidGenerator {
 
     /// Fills `buf` with the next `buf.capacity()` octets and advances by exactly that many
     /// (CMN-023).
-    pub fn fill(&mut self, mut buf: &mut (impl OutputBuffer + ?Sized)) {
-        self.fill_inner(&mut buf);
+    pub fn fill(&mut self, buf: &mut (impl OutputBuffer + ?Sized)) {
+        self.fill_inner(buf.as_target());
     }
 
-    fn fill_inner(&mut self, buf: &mut dyn OutputBuffer) {
+    fn fill_inner<B: OutputBuffer + ?Sized>(&mut self, buf: &mut B) {
         let len = buf.capacity();
-        if let Some(slice) = buf.init_range(0, len) {
-            for octet in slice {
-                *octet = self.next_octet();
-            }
+        for octet in buf.init_range(0, len).into_iter().flatten() {
+            *octet = self.next_octet();
         }
     }
 }
@@ -98,16 +96,14 @@ impl OidGeneratorGalois {
     }
 
     /// Fills `buf` with the next `buf.capacity()` octets (CMN-023).
-    pub fn fill(&mut self, mut buf: &mut (impl OutputBuffer + ?Sized)) {
-        self.fill_inner(&mut buf);
+    pub fn fill(&mut self, buf: &mut (impl OutputBuffer + ?Sized)) {
+        self.fill_inner(buf.as_target());
     }
 
-    fn fill_inner(&mut self, buf: &mut dyn OutputBuffer) {
+    fn fill_inner<B: OutputBuffer + ?Sized>(&mut self, buf: &mut B) {
         let len = buf.capacity();
-        if let Some(slice) = buf.init_range(0, len) {
-            for octet in slice {
-                *octet = self.next_octet();
-            }
+        for octet in buf.init_range(0, len).into_iter().flatten() {
+            *octet = self.next_octet();
         }
     }
 }
@@ -157,6 +153,10 @@ mod tests {
         // req: CMN-023, API-061
         struct RefusingBuf;
         impl super::OutputBuffer for RefusingBuf {
+            type Target = Self;
+            fn as_target(&mut self) -> &mut Self {
+                self
+            }
             fn capacity(&self) -> usize {
                 4
             }

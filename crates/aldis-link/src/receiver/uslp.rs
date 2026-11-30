@@ -186,8 +186,8 @@ impl ReceiveProtocol for Uslp {
         }
     }
 
-    fn receive<const V: usize>(
-        cx: &mut FrameContext<'_, Self, V>,
+    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+        cx: &mut FrameContext<'_, Self, V, B>,
         plain: &Self::Plain<'_>,
     ) -> Result<()> {
         // The codec has checked that the Frame Length field (one less than the length of the
@@ -281,8 +281,8 @@ impl ReceiveProtocol for Uslp {
 }
 
 /// The Insert SDU and the OCF of a frame (LNK-053).
-fn deliver_tail<const V: usize>(
-    cx: &mut FrameContext<'_, Uslp, V>,
+fn deliver_tail<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+    cx: &mut FrameContext<'_, Uslp, V, B>,
     insert: &[u8],
     ocf_scope: Option<ChannelScope<VcId<6>>>,
     ocf: Option<aldis_core::ocf::Ocf>,
@@ -291,7 +291,9 @@ fn deliver_tail<const V: usize>(
     cx.deliver_ocf(ocf_scope, ocf, None)
 }
 
-impl<P: ReceiveProtocol, const V: usize> FrameContext<'_, P, V> {
+impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
+    FrameContext<'_, P, V, B>
+{
     /// Delivers an Insert Zone that is already in the output area (a range of the whole frame,
     /// LNK-075); nothing for a channel without one.
     fn deliver_insert_range(&mut self, sdu: OutRange, replay: Option<bool>) -> Result<()> {

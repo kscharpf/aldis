@@ -313,9 +313,9 @@ pub fn encode<
     fields: FrameFields,
     content: FrameContent<'_>,
     tfdz: &[u8],
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_inner(channels, fields, content, tfdz, &mut out)
+    encode_inner(channels, fields, content, tfdz, out.as_target())
 }
 
 fn encode_inner<
@@ -323,12 +323,13 @@ fn encode_inner<
         + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
         + PhysicalLookup<Physical = PhysicalChannelConfig>
         + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     channels: &L,
     fields: FrameFields,
     content: FrameContent<'_>,
     tfdz: &[u8],
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let purpose = Purpose::Data {
         check_pointer: true,
@@ -367,11 +368,18 @@ pub fn encode_oid<
     insert_zone: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGenerator,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(channels, fields, insert_zone, ocf, &mut out, |tfdz| {
-        oid.fill(tfdz);
-    })
+    oid_frame(
+        channels,
+        fields,
+        insert_zone,
+        ocf,
+        out.as_target(),
+        |tfdz| {
+            oid.fill(tfdz);
+        },
+    )
 }
 
 /// Encodes an OID frame as [`encode_oid`] does, with the OID generator in its Galois form
@@ -394,11 +402,18 @@ pub fn encode_oid_galois<
     insert_zone: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGeneratorGalois,
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(channels, fields, insert_zone, ocf, &mut out, |tfdz| {
-        oid.fill(tfdz);
-    })
+    oid_frame(
+        channels,
+        fields,
+        insert_zone,
+        ocf,
+        out.as_target(),
+        |tfdz| {
+            oid.fill(tfdz);
+        },
+    )
 }
 
 /// The OID frame of [`encode_oid`], its TFDZ filled by `fill` once every check has passed, so
@@ -408,12 +423,13 @@ fn oid_frame<
         + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
         + PhysicalLookup<Physical = PhysicalChannelConfig>
         + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     channels: &L,
     fields: FrameFields,
     insert_zone: &[u8],
     ocf: Option<Ocf>,
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
     fill: impl FnOnce(&mut [u8]),
 ) -> Result<usize> {
     let content = FrameContent {
@@ -453,9 +469,9 @@ pub fn encode_truncated<
     channel: ChannelFields,
     header: TfdfHeader,
     tfdz: &[u8],
-    mut out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    encode_truncated_inner(channels, channel, header, tfdz, &mut out)
+    encode_truncated_inner(channels, channel, header, tfdz, out.as_target())
 }
 
 fn encode_truncated_inner<
@@ -463,12 +479,13 @@ fn encode_truncated_inner<
         + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
         + PhysicalLookup<Physical = PhysicalChannelConfig>
         + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     channels: &L,
     channel: ChannelFields,
     header: TfdfHeader,
     tfdz: &[u8],
-    out: &mut dyn aldis_core::OutputBuffer,
+    out: &mut B,
 ) -> Result<usize> {
     let vc = find_vc(channels, channel, false)?;
     let map = channels
@@ -639,8 +656,8 @@ fn start<'b>(out: &'b mut [u8], plan: Plan, insert_zone: &[u8]) -> Result<UslpFr
     ))
 }
 
-fn start_buf<'b>(
-    out: &'b mut dyn aldis_core::OutputBuffer,
+fn start_buf<'b, B: aldis_core::OutputBuffer + ?Sized>(
+    out: &'b mut B,
     plan: Plan,
     insert_zone: &[u8],
 ) -> Result<UslpFrameWriter<'b>> {

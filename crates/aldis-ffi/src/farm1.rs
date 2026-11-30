@@ -366,7 +366,7 @@ fn step_engine(
     input: &aldis_farm1_input_t,
     now: Instant,
     data: &[u8],
-    area: &mut dyn aldis::core::OutputBuffer,
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<(Farm1, Farm1Actions)> {
     match parse::<aldis_farm1_input>(input.kind)? {
         aldis_farm1_input::ALDIS_FARM1_INPUT_FRAME => {
@@ -445,7 +445,7 @@ impl handle::TimedStep for aldis_farm1_t {
         input: &aldis_farm1_input_t,
         now: Instant,
         data: &[u8],
-        area: &mut dyn aldis::core::OutputBuffer,
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_farm1_actions_t>,
     ) -> Result<()> {
         let (next, list) = step_engine(state, input, now, data, area)?;
