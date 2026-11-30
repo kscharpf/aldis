@@ -353,11 +353,10 @@ impl VcConfig {
     }
 
     /// The longer of the two VCF Count Lengths, for the room check.
-    fn longest_vcf_count(&self) -> usize {
-        self.params
-            .vcf_count_len_sequence
-            .max(self.params.vcf_count_len_expedited)
-            .octets()
+    const fn longest_vcf_count(&self) -> usize {
+        let seq = self.params.vcf_count_len_sequence.octets();
+        let exp = self.params.vcf_count_len_expedited.octets();
+        if seq > exp { seq } else { exp }
     }
 
     /// Whether the VC's frames carry an OCF (§4.1.5).
@@ -445,7 +444,7 @@ pub(crate) fn frame_layout(spec: &LayoutSpec, fixed_tfdz: bool) -> Option<FrameL
 
 /// `InvalidConfig` (`frame_data_field`) unless the longest non-truncated frame of `vc` with
 /// the SDLS lengths `security` leaves a TFDZ octet (CMN-041; OI-44 item 2).
-fn check_room(
+const fn check_room(
     physical: &PhysicalChannelConfig,
     vc: &VcConfig,
     security: SecurityLayout,
@@ -502,7 +501,7 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
     ///
     /// Then `InvalidConfig` (`truncated_frame_len`) for a VC with a truncated frame length below
     /// 28 that uses SDLS, by its own lengths or a MAP's (Annex D1.2.4; USLP-012, API-075).
-    pub fn new(
+    pub const fn new(
         physical: PhysicalChannelConfig,
         vcs: &[VcConfig],
         maps: &[MapConfig],
@@ -515,8 +514,11 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
             vcs: [None; V],
             maps: [None; M],
         };
-        for (i, vc) in vcs.iter().enumerate() {
-            if table.given_vc(vc.spacecraft_id, vc.vc_id).is_some() {
+        let mut index = 0_usize;
+        let mut rest = vcs;
+        // bound: each pass drops the first entry of `rest`, so at most `vcs.len()`.
+        while let [vc, tail @ ..] = rest {
+            if has_vc_before(vcs, index, vc.spacecraft_id, vc.vc_id) {
                 return Err(bad(field::VC_ID));
             }
             if physical.is_fixed() && !vc.fixed_tfdz() {
@@ -525,24 +527,36 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
             if vc.vc_id.get() == OID_VCID && !physical.is_fixed() {
                 return Err(bad(field::VC_ID));
             }
-            if let SecurityScope::Vc(layout) = vc.params.security {
-                check_room(&physical, vc, layout)?;
-            }
-            let slot = table
-                .vcs
-                .get_mut(i)
-                .ok_or(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
-            *slot = Some(*vc);
-        }
-        for (i, map) in maps.iter().enumerate() {
-            let vc = table
-                .given_vc(map.spacecraft_id, map.vc_id)
-                .filter(|vc| vc.vc_id.get() != OID_VCID)
-                .ok_or(bad(field::MAP_ID))?;
-            if table
-                .map(map.spacecraft_id, map.vc_id, map.map_id)
-                .is_some()
+            if let SecurityScope::Vc(layout) = vc.params.security
+                && let Err(e) = check_room(&physical, vc, layout)
             {
+                return Err(e);
+            }
+            if index >= V {
+                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+            }
+            rest = tail;
+            index = index.saturating_add(1);
+        }
+        let mut dst = table.vcs.as_mut_slice();
+        let mut src = vcs;
+        // bound: each pass drops the first entry of `src`, so at most `vcs.len()`.
+        while let ([vc, tail @ ..], [slot, others @ ..]) = (src, dst) {
+            *slot = Some(*vc);
+            src = tail;
+            dst = others;
+        }
+        let mut index = 0_usize;
+        let mut rest = maps;
+        // bound: each pass drops the first entry of `rest`, so at most `maps.len()`.
+        while let [map, tail @ ..] = rest {
+            let Some(vc) = find_vc(&table.vcs, map.spacecraft_id, map.vc_id) else {
+                return Err(bad(field::MAP_ID));
+            };
+            if vc.vc_id.get() == OID_VCID {
+                return Err(bad(field::MAP_ID));
+            }
+            if has_map_before(maps, index, map.spacecraft_id, map.vc_id, map.map_id) {
                 return Err(bad(field::MAP_ID));
             }
             match vc.params.security {
@@ -550,41 +564,71 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
                     return Err(bad(field::MAP_ID));
                 }
                 SecurityScope::Vc(_) => {}
-                SecurityScope::PerMap => check_room(&physical, &vc, map.security)?,
+                SecurityScope::PerMap => {
+                    if let Err(e) = check_room(&physical, &vc, map.security) {
+                        return Err(e);
+                    }
+                }
             }
-            let slot = table
-                .maps
-                .get_mut(i)
-                .ok_or(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID))?;
-            *slot = Some(*map);
+            if index >= M {
+                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
+            }
+            rest = tail;
+            index = index.saturating_add(1);
         }
-        for vc in table.vcs() {
-            let short = vc
-                .params
-                .truncated_frame_len
-                .is_some_and(|t| t.get() < TruncatedFrameLen::MIN_WITH_SDLS);
-            if short && table.uses_sdls(vc) {
-                return Err(bad(field::TRUNCATED_FRAME_LEN));
-            }
+        let mut dst = table.maps.as_mut_slice();
+        let mut src = maps;
+        // bound: each pass drops the first entry of `src`, so at most `maps.len()`.
+        while let ([map, tail @ ..], [slot, others @ ..]) = (src, dst) {
+            *slot = Some(*map);
+            src = tail;
+            dst = others;
+        }
+        if let Err(e) = check_truncated_sdls(&table.vcs, &table.maps) {
+            return Err(e);
         }
         Ok(table)
     }
 
+    /// Builds a table directly from fallible iterators of Virtual Channels and MAPs without
+    /// intermediate staging arrays (732.1 §5; GEN-060, API-040, VER-011).
+    ///
+    /// # Errors
+    /// First iterator error, or the same configuration errors and order as [`Self::new`].
+    pub fn try_from_iter(
+        physical: PhysicalChannelConfig,
+        vcs: impl IntoIterator<Item = Result<VcConfig>>,
+        maps: impl IntoIterator<Item = Result<MapConfig>>,
+    ) -> Result<Self> {
+        let mut table = Self {
+            physical,
+            vcs: [None; V],
+            maps: [None; M],
+        };
+        let mut vc_len = 0_usize;
+        for item in vcs {
+            push_vc_slot(&mut table.vcs, &mut vc_len, &physical, item?)?;
+        }
+        if vc_len == 0 {
+            return Err(bad(field::VC_ID));
+        }
+        let mut map_len = 0_usize;
+        for item in maps {
+            push_map_slot(&table.vcs, &mut table.maps, &mut map_len, &physical, item?)?;
+        }
+        check_truncated_sdls(&table.vcs, &table.maps)?;
+        Ok(table)
+    }
+
     /// The VC (`spacecraft_id`, `vc_id`) as it was given, without the implied VCID 63.
-    fn given_vc(&self, spacecraft_id: UslpSpacecraftId, vc_id: UslpVcId) -> Option<VcConfig> {
-        self.vcs()
-            .find(|vc| vc.spacecraft_id == spacecraft_id && vc.vc_id == vc_id)
-            .copied()
+    const fn given_vc(&self, spacecraft_id: UslpSpacecraftId, vc_id: UslpVcId) -> Option<VcConfig> {
+        find_vc(&self.vcs, spacecraft_id, vc_id)
     }
 
     /// Whether `vc` uses SDLS, by its own lengths or those of one of its MAPs (§6.6.1 note 1).
-    fn uses_sdls(&self, vc: &VcConfig) -> bool {
-        match vc.params.security {
-            SecurityScope::Vc(layout) => !layout.is_none(),
-            SecurityScope::PerMap => self.maps().any(|m| {
-                m.spacecraft_id == vc.spacecraft_id && m.vc_id == vc.vc_id && !m.security.is_none()
-            }),
-        }
+    #[cfg(test)]
+    const fn uses_sdls(&self, vc: &VcConfig) -> bool {
+        vc_uses_sdls(vc, &self.maps)
     }
 
     /// The Physical Channel (Table 5-1).
@@ -650,6 +694,192 @@ impl<const V: usize, const M: usize> MapLookup<UslpSpacecraftId, UslpVcId, UslpM
             .find(|m| m.spacecraft_id == spacecraft_id && m.vc_id == vc_id && m.map_id == map_id)
             .copied()
     }
+}
+
+/// Whether (`scid`, `vcid`) appears in the first `before` entries of `vcs`.
+const fn has_vc_before(
+    vcs: &[VcConfig],
+    mut before: usize,
+    scid: UslpSpacecraftId,
+    vcid: UslpVcId,
+) -> bool {
+    let mut rest = vcs;
+    // bound: `before` decreases by 1 each pass, so at most `before`.
+    while let [vc, tail @ ..] = rest {
+        if before == 0 {
+            return false;
+        }
+        if vc.spacecraft_id.get() == scid.get() && vc.vc_id.get() == vcid.get() {
+            return true;
+        }
+        rest = tail;
+        before = before.saturating_sub(1);
+    }
+    false
+}
+
+/// Whether (`scid`, `vcid`, `map_id`) appears in the first `before` entries of `maps`.
+const fn has_map_before(
+    maps: &[MapConfig],
+    mut before: usize,
+    scid: UslpSpacecraftId,
+    vcid: UslpVcId,
+    map_id: UslpMapId,
+) -> bool {
+    let mut rest = maps;
+    // bound: `before` decreases by 1 each pass, so at most `before`.
+    while let [m, tail @ ..] = rest {
+        if before == 0 {
+            return false;
+        }
+        if m.spacecraft_id.get() == scid.get()
+            && m.vc_id.get() == vcid.get()
+            && m.map_id.get() == map_id.get()
+        {
+            return true;
+        }
+        rest = tail;
+        before = before.saturating_sub(1);
+    }
+    false
+}
+
+/// Finds (`scid`, `vcid`) in `slots`.
+const fn find_vc(
+    slots: &[Option<VcConfig>],
+    scid: UslpSpacecraftId,
+    vcid: UslpVcId,
+) -> Option<VcConfig> {
+    let mut rest = slots;
+    // bound: each pass drops the first entry of `rest`, so at most `slots.len()`.
+    while let [slot, tail @ ..] = rest {
+        if let Some(vc) = slot
+            && vc.spacecraft_id.get() == scid.get()
+            && vc.vc_id.get() == vcid.get()
+        {
+            return Some(*vc);
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// Finds (`scid`, `vcid`, `map_id`) in `slots`.
+const fn find_map(
+    slots: &[Option<MapConfig>],
+    scid: UslpSpacecraftId,
+    vcid: UslpVcId,
+    map_id: UslpMapId,
+) -> Option<MapConfig> {
+    let mut rest = slots;
+    // bound: each pass drops the first entry of `rest`, so at most `slots.len()`.
+    while let [slot, tail @ ..] = rest {
+        if let Some(m) = slot
+            && m.spacecraft_id.get() == scid.get()
+            && m.vc_id.get() == vcid.get()
+            && m.map_id.get() == map_id.get()
+        {
+            return Some(*m);
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// Whether `vc` uses SDLS, by its own lengths or those of one of its MAPs (§6.6.1 note 1).
+const fn vc_uses_sdls(vc: &VcConfig, maps: &[Option<MapConfig>]) -> bool {
+    match vc.params.security {
+        SecurityScope::Vc(layout) => !layout.is_none(),
+        SecurityScope::PerMap => {
+            let mut rest = maps;
+            // bound: each pass drops the first entry of `rest`, so at most `maps.len()`.
+            while let [slot, tail @ ..] = rest {
+                if let Some(m) = slot
+                    && m.spacecraft_id.get() == vc.spacecraft_id.get()
+                    && m.vc_id.get() == vc.vc_id.get()
+                    && !m.security.is_none()
+                {
+                    return true;
+                }
+                rest = tail;
+            }
+            false
+        }
+    }
+}
+
+/// Checks Annex D1.2.4: no VC with truncated frame length below 28 uses SDLS.
+const fn check_truncated_sdls(vcs: &[Option<VcConfig>], maps: &[Option<MapConfig>]) -> Result<()> {
+    let mut rest = vcs;
+    // bound: each pass drops the first entry of `rest`, so at most `vcs.len()`.
+    while let [slot, tail @ ..] = rest {
+        if let Some(vc) = slot
+            && let Some(t) = vc.params.truncated_frame_len
+            && t.get() < TruncatedFrameLen::MIN_WITH_SDLS
+            && vc_uses_sdls(vc, maps)
+        {
+            return Err(bad(field::TRUNCATED_FRAME_LEN));
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+/// Validates and stores one Virtual Channel in `slots[*len]` (VER-024: non-generic so one copy is
+/// compiled and measured whatever the capacity).
+fn push_vc_slot(
+    slots: &mut [Option<VcConfig>],
+    len: &mut usize,
+    physical: &PhysicalChannelConfig,
+    vc: VcConfig,
+) -> Result<()> {
+    if find_vc(slots, vc.spacecraft_id, vc.vc_id).is_some() {
+        return Err(bad(field::VC_ID));
+    }
+    if physical.is_fixed() && !vc.fixed_tfdz() {
+        return Err(bad(field::TRANSFER_FRAME_TYPE));
+    }
+    if vc.vc_id.get() == OID_VCID && !physical.is_fixed() {
+        return Err(bad(field::VC_ID));
+    }
+    if let SecurityScope::Vc(layout) = vc.params.security {
+        check_room(physical, &vc, layout)?;
+    }
+    let slot = slots
+        .get_mut(*len)
+        .ok_or_else(|| Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
+    *slot = Some(vc);
+    *len = len.saturating_add(1);
+    Ok(())
+}
+
+/// Validates and stores one MAP in `map_slots[*len]` (VER-024: non-generic).
+fn push_map_slot(
+    vc_slots: &[Option<VcConfig>],
+    map_slots: &mut [Option<MapConfig>],
+    len: &mut usize,
+    physical: &PhysicalChannelConfig,
+    map: MapConfig,
+) -> Result<()> {
+    let vc = find_vc(vc_slots, map.spacecraft_id, map.vc_id)
+        .filter(|vc| vc.vc_id.get() != OID_VCID)
+        .ok_or(bad(field::MAP_ID))?;
+    if find_map(map_slots, map.spacecraft_id, map.vc_id, map.map_id).is_some() {
+        return Err(bad(field::MAP_ID));
+    }
+    match vc.params.security {
+        SecurityScope::Vc(_) if !map.security.is_none() => {
+            return Err(bad(field::MAP_ID));
+        }
+        SecurityScope::Vc(_) => {}
+        SecurityScope::PerMap => check_room(physical, &vc, map.security)?,
+    }
+    let slot = map_slots
+        .get_mut(*len)
+        .ok_or_else(|| Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID))?;
+    *slot = Some(map);
+    *len = len.saturating_add(1);
+    Ok(())
 }
 
 /// The Security Header and Trailer lengths of a non-truncated user-data frame on `vc`, MAP
@@ -1121,6 +1351,170 @@ pub(crate) mod tests {
         );
         let room = PhysicalChannelConfig::new(Variable, 15, 0, true).unwrap();
         assert!(VcTable::<4, 4>::new(room, &[ocf], &[]).is_ok());
+    }
+
+    fn from_slices(
+        pc: PhysicalChannelConfig,
+        vcs: &[aldis_core::Result<VcConfig>],
+        maps: &[aldis_core::Result<MapConfig>],
+    ) -> aldis_core::Result<VcTable<2, 2>> {
+        VcTable::try_from_iter(pc, vcs.iter().copied(), maps.iter().copied())
+    }
+
+    #[test]
+    fn try_from_iter_covers_every_branch() {
+        // req: GEN-060, API-040, VER-011
+        use TransferFrameType::{Fixed, Variable};
+        let fpc = PhysicalChannelConfig::new(Fixed, 64, 0, true).unwrap();
+        let vpc = PhysicalChannelConfig::new(Variable, 64, 0, true).unwrap();
+        let v_fixed = vc(1, params(Fixed, 0, 0));
+        let v_var = vc(2, params(Variable, 0, 0));
+        let v_per_map = vc(
+            3,
+            VcParams {
+                security: SecurityScope::PerMap,
+                ..params(Variable, 0, 0)
+            },
+        );
+        let v_oid = vc(63, params(Fixed, 0, 0));
+        let t = from_slices(
+            vpc,
+            &[Ok(v_var), Ok(v_per_map)],
+            &[Ok(map(2, 0, 0, 0)), Ok(map(3, 0, 4, 8))],
+        )
+        .unwrap();
+        assert_eq!((t.vcs().count(), t.maps().count()), (2, 2));
+        let iter_err = Error::new(ErrorKind::InvalidField);
+        assert_eq!(
+            from_slices(vpc, &[], &[]).unwrap_err().kind(),
+            ErrorKind::InvalidConfig
+        );
+        assert_eq!(
+            from_slices(vpc, &[Err(iter_err)], &[]).unwrap_err().kind(),
+            ErrorKind::InvalidField
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_var)], &[Err(iter_err)])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidField
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_var), Ok(v_var)], &[])
+                .unwrap_err()
+                .field(),
+            Some(field::VC_ID)
+        );
+        assert_eq!(
+            from_slices(fpc, &[Ok(v_var)], &[]).unwrap_err().field(),
+            Some(field::TRANSFER_FRAME_TYPE)
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_oid)], &[]).unwrap_err().field(),
+            Some(field::VC_ID)
+        );
+        let tight = PhysicalChannelConfig::new(Fixed, 10, 0, false).unwrap();
+        assert_eq!(
+            from_slices(tight, &[Ok(v_fixed)], &[]).unwrap_err().field(),
+            Some(field::FRAME_DATA_FIELD)
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_fixed), Ok(v_var), Ok(v_per_map)], &[])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::CapacityExceeded
+        );
+        let t_oid = from_slices(fpc, &[Ok(v_fixed), Ok(v_oid)], &[]).unwrap();
+        assert_eq!(t_oid.vcs().count(), 2);
+        assert!(!super::has_vc_before(&[], 1, scid(0x155), vcid(1)));
+        assert!(!super::has_map_before(
+            &[],
+            1,
+            scid(0x155),
+            vcid(1),
+            mapid(0)
+        ));
+    }
+
+    #[test]
+    fn try_from_iter_map_and_truncated_branches() {
+        // req: GEN-060, API-040, VER-011
+        use TransferFrameType::Variable;
+        let vpc = PhysicalChannelConfig::new(Variable, 64, 0, true).unwrap();
+        let v_var = vc(2, params(Variable, 0, 0));
+        let v_per_map = vc(
+            3,
+            VcParams {
+                security: SecurityScope::PerMap,
+                ..params(Variable, 0, 0)
+            },
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_var)], &[Ok(map(1, 0, 0, 0))])
+                .unwrap_err()
+                .field(),
+            Some(field::MAP_ID)
+        );
+        assert_eq!(
+            from_slices(
+                vpc,
+                &[Ok(v_var)],
+                &[Ok(map(2, 0, 0, 0)), Ok(map(2, 0, 0, 0))]
+            )
+            .unwrap_err()
+            .field(),
+            Some(field::MAP_ID)
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_var)], &[Ok(map(2, 0, 4, 0))])
+                .unwrap_err()
+                .field(),
+            Some(field::MAP_ID)
+        );
+        let tight_var = PhysicalChannelConfig::new(Variable, 12, 0, false).unwrap();
+        assert_eq!(
+            from_slices(tight_var, &[Ok(v_per_map)], &[Ok(map(3, 0, 4, 8))])
+                .unwrap_err()
+                .field(),
+            Some(field::FRAME_DATA_FIELD)
+        );
+        assert_eq!(
+            from_slices(
+                vpc,
+                &[Ok(v_var)],
+                &[
+                    Ok(map(2, 0, 0, 0)),
+                    Ok(map(2, 1, 0, 0)),
+                    Ok(map(2, 2, 0, 0))
+                ]
+            )
+            .unwrap_err()
+            .kind(),
+            ErrorKind::CapacityExceeded
+        );
+        let v_other = VcConfig::new(scid(0x156), vcid(2), params(Variable, 0, 0)).unwrap();
+        let m_other = MapConfig::new(scid(0x156), vcid(2), mapid(0), SecurityLayout::NONE);
+        let t_multi = from_slices(
+            vpc,
+            &[Ok(v_var), Ok(v_other)],
+            &[Ok(map(2, 0, 0, 0)), Ok(m_other)],
+        )
+        .unwrap();
+        assert_eq!(t_multi.maps().count(), 2);
+        let v_short_sdls = vc(
+            4,
+            VcParams {
+                truncated_frame_len: Some(TruncatedFrameLen::new(12).unwrap()),
+                security: SecurityScope::Vc(SecurityLayout::new(4, 0).unwrap()),
+                ..params(Variable, 0, 0)
+            },
+        );
+        assert_eq!(
+            from_slices(vpc, &[Ok(v_short_sdls)], &[])
+                .unwrap_err()
+                .field(),
+            Some(field::TRUNCATED_FRAME_LEN)
+        );
     }
 }
 

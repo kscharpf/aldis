@@ -25,6 +25,7 @@ mod loops;
 mod md;
 mod metrics;
 mod models;
+mod purity;
 mod readme_diagram;
 mod records;
 mod refapp;
@@ -92,6 +93,7 @@ commands:
                                run `cargo fmt --all` at the root and in exerciser/, fuzz/,
                                crosscheck/, and refapp/, then consistency
   layers                       crate dependency rules (GEN-001..004)
+  purity                       no global mutable state, interior mutability, std/alloc, or extern blocks in Layers 0-2 (GEN-031, GEN-032)
   consistency                  the registrations agree: crates with code in coverage, features,
                                mutants, the exerciser, layers, READMEs, and the facade; fuzz
                                targets in fuzz/Cargo.toml and the nightly matrix; every vector
@@ -202,6 +204,7 @@ pub(crate) const CI: &[Step] = &[
     ("assurance --strict", || assurance::run(true)),
     ("refapp-deps", refapp::check),
     ("unsafe-forbid", unsafe_forbid::check),
+    ("purity", purity::run),
     ("vectors validate", vectors::validate),
     ("vectors generated", || vectors::generated(false)),
     ("vectors schema --check", || vectors::schema(true)),
@@ -323,6 +326,7 @@ fn run(args: &[&str]) -> Result<usize, String> {
         ["layers"] => layers::check(),
         ["refapp-deps"] => refapp::check(),
         ["unsafe-forbid"] => unsafe_forbid::check(),
+        ["purity"] => purity::run(),
         ["readme-diagram"] => readme_diagram::run(false),
         ["readme-diagram", "--write"] => readme_diagram::run(true),
         ["symbols"] => binaries::symbols(),

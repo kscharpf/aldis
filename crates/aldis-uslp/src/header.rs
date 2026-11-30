@@ -151,8 +151,12 @@ impl VcfCountLen {
 
     /// The length in octets, as a `usize`.
     #[must_use]
-    pub fn octets(self) -> usize {
-        usize::from(self.0)
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 to usize in const fn"
+    )]
+    pub const fn octets(self) -> usize {
+        self.0 as usize
     }
 
     /// The largest count the field holds, `2^(8·len) − 1`; 0 without a field (732.1
@@ -332,7 +336,7 @@ impl UslpPrimaryHeader {
 
     /// Length of the header with its VCF Count, 7–14 octets (732.1 §4.1.2.1.2).
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         PRIMARY_HEADER_LEN.saturating_add(self.vcf_count.len.octets())
     }
 

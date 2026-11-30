@@ -365,7 +365,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
                     return Err(Error::buffer_too_small(area));
                 }
                 if let Some(unit) = self.emit(out, 0)? {
-                    actions.push(CltuOutput::DataUnit(unit))?;
+                    actions = CltuActions::one(CltuOutput::DataUnit(unit));
                 }
             }
             CltuInput::Reconfigure(config) => {
@@ -377,7 +377,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.pending.set(0);
                 if octets > 0 {
-                    actions.push(CltuOutput::Discarded { octets })?;
+                    actions = CltuActions::one(CltuOutput::Discarded { octets });
                 }
             }
         }

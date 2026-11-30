@@ -581,7 +581,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
                 self.head.status.discarded_octets.add(octets);
                 self.head.status.assembly.set(0);
                 if octets > 0 {
-                    actions.push(ReassemblerOutput::Discarded { octets })?;
+                    actions = ReassemblerActions::one(ReassemblerOutput::Discarded { octets });
                 }
                 Ok(actions)
             }

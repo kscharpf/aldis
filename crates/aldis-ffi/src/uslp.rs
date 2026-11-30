@@ -47,7 +47,7 @@ use aldis::uslp::{
     VcfCountLen, encode, encode_oid, encode_oid_galois, encode_truncated,
 };
 
-use crate::abi::{self, Configs, invalid_argument};
+use crate::abi::{self, invalid_argument};
 use crate::capacities::{ALDIS_USLP_MAX_MAPS, ALDIS_USLP_MAX_VCS};
 use crate::mirror::{mirror, parse};
 use crate::oid::{GeneratorState, aldis_oid_generator_t, generator};
@@ -687,52 +687,22 @@ const fn capacity(field: aldis::core::FieldId) -> Error {
 
 /// The channel table of C structs: the physical channel, then each virtual channel and each MAP
 /// in array order, then `VcTable::new` (Tables 5-1 to 5-4; API-040, GEN-060).
-fn table(
-    pc: &aldis_uslp_config_t,
-    vcs: &Configs<'_, aldis_uslp_vc_config_t>,
-    maps: &Configs<'_, aldis_uslp_map_config_t>,
-) -> Result<Table> {
-    let physical = physical(pc)?;
-    if vcs.len() > ALDIS_USLP_MAX_VCS {
-        return Err(capacity(field::VC_ID));
-    }
-    if maps.len() > ALDIS_USLP_MAX_MAPS {
-        return Err(capacity(field::MAP_ID));
-    }
-    let (scid, vcid, map_id) = (
-        UslpSpacecraftId::try_from(0)?,
-        UslpVcId::try_from(0)?,
-        UslpMapId::try_from(0)?,
-    );
-    let mut v =
-        [VcConfig::new(scid, vcid, VcParams::new(TransferFrameType::Fixed))?; ALDIS_USLP_MAX_VCS];
-    for (i, slot) in v.iter_mut().enumerate().take(vcs.len()) {
-        *slot = virtual_channel(&vcs.get(i)?)?;
-    }
-    let mut m = [MapConfig::new(scid, vcid, map_id, SecurityLayout::NONE); ALDIS_USLP_MAX_MAPS];
-    for (i, slot) in m.iter_mut().enumerate().take(maps.len()) {
-        *slot = map_channel(&maps.get(i)?)?;
-    }
-    Table::new(
-        physical,
-        v.get(..vcs.len()).unwrap_or_default(),
-        m.get(..maps.len()).unwrap_or_default(),
-    )
-}
-
-/// The channel table of the physical channel at `pc`, the `vc_count` virtual channels at
-/// `vcs`, and the `map_count` MAPs at `maps` (CABI-022).
+/// Builds a USLP channel table in place on its own stack frame and passes `&Table` to `f`,
+/// avoiding intermediate staging arrays and by-value `Table` returns (732.1 §5; GEN-060,
+/// API-040, CABI-022, VER-011).
 ///
 /// # Safety
 /// As for `abi::read` and `abi::configs`.
 #[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
-unsafe fn table_at(
+#[inline(never)]
+unsafe fn with_table<R>(
     pc: *const aldis_uslp_config_t,
     vcs: *const aldis_uslp_vc_config_t,
     vc_count: usize,
     maps: *const aldis_uslp_map_config_t,
     map_count: usize,
-) -> Result<Table> {
+    f: impl FnOnce(&Table) -> Result<R>,
+) -> Result<R> {
     // SAFETY: forwarded from the caller.
     let (pc, vcs, maps) = unsafe {
         (
@@ -741,7 +711,27 @@ unsafe fn table_at(
             abi::configs(maps, map_count)?,
         )
     };
-    table(&pc, &vcs, &maps)
+    let physical = physical(&pc)?;
+    if vcs.len() > ALDIS_USLP_MAX_VCS {
+        return Err(capacity(field::VC_ID));
+    }
+    if maps.len() > ALDIS_USLP_MAX_MAPS {
+        return Err(capacity(field::MAP_ID));
+    }
+    // Check every VC and MAP's own fields before table-level checks (uslp-frame.md §2.1,
+    // uslp-cfg-053), without materializing staging arrays on the stack.
+    for i in 0..vcs.len() {
+        virtual_channel(&vcs.get(i)?)?;
+    }
+    for i in 0..maps.len() {
+        map_channel(&maps.get(i)?)?;
+    }
+    let table = Table::try_from_iter(
+        physical,
+        (0..vcs.len()).map(|i| virtual_channel(&vcs.get(i)?)),
+        (0..maps.len()).map(|i| map_channel(&maps.get(i)?)),
+    )?;
+    f(&table)
 }
 
 /// The fields of the first four octets of a C struct (732.1 §4.1.2.2–5; RS-020).
@@ -965,7 +955,7 @@ pub unsafe extern "C" fn aldis_uslp_vc_table_check(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            table_at(pc, vcs, vc_count, maps, map_count).map(drop)
+            with_table(pc, vcs, vc_count, maps, map_count, |_| Ok(()))
         })
     }
 }
@@ -1006,11 +996,12 @@ pub unsafe extern "C" fn aldis_uslp_peek_length(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, core::ptr::null(), 0)?;
-            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
-            out_len.set(UslpFrame::peek_length(prefix_bytes, &t)?);
-            Ok(())
+            with_table(pc, vcs, vc_count, core::ptr::null(), 0, |t| {
+                let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+                let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+                out_len.set(UslpFrame::peek_length(prefix_bytes, t)?);
+                Ok(())
+            })
         })
     }
 }
@@ -1061,16 +1052,17 @@ pub unsafe extern "C" fn aldis_uslp_decode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || UslpFrame::decode(bytes_slice, &t),
-                || UslpFrame::decode_lenient(bytes_slice, &t),
-            )?;
-            out.set(view(&frame, anomalies));
-            Ok(())
+            with_table(pc, vcs, vc_count, maps, map_count, |t| {
+                let bytes_slice = abi::bytes(bytes, len)?;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+                let (frame, anomalies) = mode.dispatch(
+                    || UslpFrame::decode(bytes_slice, t),
+                    || UslpFrame::decode_lenient(bytes_slice, t),
+                )?;
+                out.set(view(&frame, anomalies));
+                Ok(())
+            })
         })
     }
 }
@@ -1125,53 +1117,23 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let unit = abi::bytes(unit, unit_len)?;
-            let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
-            let current_offset = *offset_ref;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(
-                out,
-                &[
-                    (unit.as_ptr(), unit.len()),
-                    (offset.cast::<u8>(), core::mem::size_of::<usize>()),
-                ],
-            )?;
+            with_table(pc, vcs, vc_count, maps, map_count, |t| {
+                let unit = abi::bytes(unit, unit_len)?;
+                let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
+                let current_offset = *offset_ref;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(
+                    out,
+                    &[
+                        (unit.as_ptr(), unit.len()),
+                        (offset.cast::<u8>(), core::mem::size_of::<usize>()),
+                    ],
+                )?;
 
-            if current_offset > unit_len {
-                return Err(invalid_argument());
-            }
-            if current_offset == unit_len {
-                out.set(aldis_uslp_stream_item_t {
-                    kind: ALDIS_USLP_STREAM_END,
-                    reserved: [0; 3],
-                    range: aldis_range_t {
-                        offset: current_offset,
-                        len: 0,
-                    },
-                    declared_len: 0,
-                    frame: aldis_uslp_frame_t::default(),
-                    discard_reason: 0,
-                    error_code: 0,
-                    error_field: 0,
-                    reserved2: [0; 2],
-                });
-                return Ok(());
-            }
-
-            let Some(rest) = unit.get(current_offset..) else {
-                return Err(invalid_argument());
-            };
-            let item = match mode {
-                DecodeMode::Strict => FrameStream::new(rest, &t, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
-                DecodeMode::Lenient => LenientFrameStream::new(rest, &t, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(Lenient::into_parts)),
-            };
-            match item {
-                None => {
+                if current_offset > unit_len {
+                    return Err(invalid_argument());
+                }
+                if current_offset == unit_len {
                     out.set(aldis_uslp_stream_item_t {
                         kind: ALDIS_USLP_STREAM_END,
                         reserved: [0; 3],
@@ -1186,66 +1148,97 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
                         error_field: 0,
                         reserved2: [0; 2],
                     });
+                    return Ok(());
                 }
-                Some(IntakeItem::Accepted {
-                    frame: (frame, anomalies),
-                    ..
-                }) => {
-                    let len = frame.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    out.set(aldis_uslp_stream_item_t {
-                        kind: ALDIS_USLP_STREAM_ACCEPTED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len: len,
-                        frame: view(&frame, anomalies),
-                        discard_reason: 0,
-                        error_code: 0,
-                        error_field: 0,
-                        reserved2: [0; 2],
-                    });
+
+                let Some(rest) = unit.get(current_offset..) else {
+                    return Err(invalid_argument());
+                };
+                let item = match mode {
+                    DecodeMode::Strict => FrameStream::new(rest, t, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
+                    DecodeMode::Lenient => LenientFrameStream::new(rest, t, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(Lenient::into_parts)),
+                };
+                match item {
+                    None => {
+                        out.set(aldis_uslp_stream_item_t {
+                            kind: ALDIS_USLP_STREAM_END,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len: 0,
+                            },
+                            declared_len: 0,
+                            frame: aldis_uslp_frame_t::default(),
+                            discard_reason: 0,
+                            error_code: 0,
+                            error_field: 0,
+                            reserved2: [0; 2],
+                        });
+                    }
+                    Some(IntakeItem::Accepted {
+                        frame: (frame, anomalies),
+                        ..
+                    }) => {
+                        let len = frame.len();
+                        *offset_ref = current_offset
+                            .checked_add(len)
+                            .ok_or_else(invalid_argument)?;
+                        out.set(aldis_uslp_stream_item_t {
+                            kind: ALDIS_USLP_STREAM_ACCEPTED,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len,
+                            },
+                            declared_len: len,
+                            frame: view(&frame, anomalies),
+                            discard_reason: 0,
+                            error_code: 0,
+                            error_field: 0,
+                            reserved2: [0; 2],
+                        });
+                    }
+                    Some(IntakeItem::Discarded {
+                        reason,
+                        octets,
+                        error,
+                    }) => {
+                        let len = octets.len();
+                        *offset_ref = current_offset
+                            .checked_add(len)
+                            .ok_or_else(invalid_argument)?;
+                        #[expect(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
+                        )]
+                        let declared_len = match reason {
+                            aldis::uslp::DiscardReason::IncompleteFrame { declared_len } => {
+                                declared_len
+                            }
+                            _ => 0,
+                        };
+                        out.set(aldis_uslp_stream_item_t {
+                            kind: ALDIS_USLP_STREAM_DISCARDED,
+                            reserved: [0; 3],
+                            range: aldis_range_t {
+                                offset: current_offset,
+                                len,
+                            },
+                            declared_len,
+                            frame: aldis_uslp_frame_t::default(),
+                            discard_reason: u32::from(reason.code()),
+                            error_code: crate::error::status(error),
+                            error_field: error.field().map_or(0, |f| f.code().get()),
+                            reserved2: [0; 2],
+                        });
+                    }
                 }
-                Some(IntakeItem::Discarded {
-                    reason,
-                    octets,
-                    error,
-                }) => {
-                    let len = octets.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    #[expect(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
-                    )]
-                    let declared_len = match reason {
-                        aldis::uslp::DiscardReason::IncompleteFrame { declared_len } => {
-                            declared_len
-                        }
-                        _ => 0,
-                    };
-                    out.set(aldis_uslp_stream_item_t {
-                        kind: ALDIS_USLP_STREAM_DISCARDED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len,
-                        frame: aldis_uslp_frame_t::default(),
-                        discard_reason: u32::from(reason.code()),
-                        error_code: crate::error::status(error),
-                        error_field: error.field().map_or(0, |f| f.code().get()),
-                        reserved2: [0; 2],
-                    });
-                }
-            }
-            Ok(())
+                Ok(())
+            })
         })
     }
 }
@@ -1298,16 +1291,17 @@ pub unsafe extern "C" fn aldis_uslp_encode(
     // overlap.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let fields = self::fields(abi::read(fields)?)?;
-            let c = abi::read(content)?;
-            let content = frame_content(&c)?;
-            let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-            let [iz, tz, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
-            let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
-            out_len.set(encode(&t, fields, content, tfdz, &mut out_buf)?);
-            Ok(())
+            with_table(pc, vcs, vc_count, maps, map_count, |t| {
+                let fields = self::fields(abi::read(fields)?)?;
+                let c = abi::read(content)?;
+                let content = frame_content(&c)?;
+                let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
+                let [iz, tz, oc] = c.buffers();
+                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
+                let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+                out_len.set(encode(t, fields, content, tfdz, &mut out_buf)?);
+                Ok(())
+            })
         })
     }
 }
@@ -1354,18 +1348,19 @@ pub unsafe extern "C" fn aldis_uslp_encode_truncated(
     // overlap.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let channel = self::channel(abi::read(channel)?)?;
-            let c = abi::read(content)?;
-            empty(c.insert_zone_len)?;
-            empty(c.ocf_len)?;
-            let header = tfdf(c.tfdf)?;
-            let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-            let [iz, tz, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
-            let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
-            out_len.set(encode_truncated(&t, channel, header, tfdz, &mut out_buf)?);
-            Ok(())
+            with_table(pc, vcs, vc_count, maps, map_count, |t| {
+                let channel = self::channel(abi::read(channel)?)?;
+                let c = abi::read(content)?;
+                empty(c.insert_zone_len)?;
+                empty(c.ocf_len)?;
+                let header = tfdf(c.tfdf)?;
+                let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
+                let [iz, tz, oc] = c.buffers();
+                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
+                let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+                out_len.set(encode_truncated(t, channel, header, tfdz, &mut out_buf)?);
+                Ok(())
+            })
         })
     }
 }
@@ -1415,29 +1410,30 @@ pub unsafe extern "C" fn aldis_uslp_encode_oid(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            let t = table_at(pc, vcs, vc_count, maps, map_count)?;
-            let fields = self::fields(abi::read(fields)?)?;
-            let c = abi::read(content)?;
-            empty(c.tfdz_len)?;
-            let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
-            let ocf = ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-            let mut h = generator(oid)?;
-            let [iz, tz, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range()])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
-            let mut state = h.load();
-            let n = match &mut state {
-                GeneratorState::Fibonacci(g) => {
-                    encode_oid(&t, fields, insert_zone, ocf, g, &mut out_buf)?
-                }
-                GeneratorState::Galois(g) => {
-                    encode_oid_galois(&t, fields, insert_zone, ocf, g, &mut out_buf)?
-                }
-            };
-            h.store(state);
-            out_len.set(n);
-            Ok(())
+            with_table(pc, vcs, vc_count, maps, map_count, |t| {
+                let fields = self::fields(abi::read(fields)?)?;
+                let c = abi::read(content)?;
+                empty(c.tfdz_len)?;
+                let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
+                let ocf = ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
+                let mut h = generator(oid)?;
+                let [iz, tz, oc] = c.buffers();
+                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range()])?;
+                let out_len =
+                    abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
+                let mut state = h.load();
+                let n = match &mut state {
+                    GeneratorState::Fibonacci(g) => {
+                        encode_oid(t, fields, insert_zone, ocf, g, &mut out_buf)?
+                    }
+                    GeneratorState::Galois(g) => {
+                        encode_oid_galois(t, fields, insert_zone, ocf, g, &mut out_buf)?
+                    }
+                };
+                h.store(state);
+                out_len.set(n);
+                Ok(())
+            })
         })
     }
 }

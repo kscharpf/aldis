@@ -393,19 +393,23 @@ fn master_channel(
     Ok(config)
 }
 
-/// The master channel at `mc` with the `vc_count` virtual channels at `vcs` (CABI-022).
+/// Builds a master channel in place on its own stack frame and passes `&TmMasterChannelConfig`
+/// to `f`, avoiding by-value `TmMasterChannelConfig` returns (CABI-022, VER-011).
 ///
 /// # Safety
 /// As for `abi::read` and `abi::configs`.
 #[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
-unsafe fn master_channel_at(
+#[inline(never)]
+unsafe fn with_master_channel<R>(
     mc: *const aldis_tm_mc_config_t,
     vcs: *const aldis_tm_vc_config_t,
     vc_count: usize,
-) -> Result<TmMasterChannelConfig> {
+    f: impl FnOnce(&TmMasterChannelConfig) -> Result<R>,
+) -> Result<R> {
     // SAFETY: forwarded from the caller.
     let (mc, vcs) = unsafe { (abi::read(mc)?, abi::configs(vcs, vc_count)?) };
-    master_channel(&mc, &vcs)
+    let config = master_channel(&mc, &vcs)?;
+    f(&config)
 }
 
 /// The sender's fields of a C struct, and a packet offset that no [`PacketOffset`] holds.
@@ -643,7 +647,7 @@ pub unsafe extern "C" fn aldis_tm_mc_config_check(
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe { abi::call(err, || master_channel_at(mc, vcs, vc_count).map(drop)) }
+    unsafe { abi::call(err, || with_master_channel(mc, vcs, vc_count, |_| Ok(()))) }
 }
 
 /// The length of the frame that `prefix` begins: the configured frame length (132.0 §4.1.1.2;
@@ -804,16 +808,17 @@ pub unsafe extern "C" fn aldis_tm_decode_with(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_with(bytes_slice, mc.pc(), &mc),
-                || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), &mc),
-            )?;
-            out.set(view(frame, anomalies)?);
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, |mc| {
+                let bytes_slice = abi::bytes(bytes, len)?;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+                let (frame, anomalies) = mode.dispatch(
+                    || TmFrame::decode_with(bytes_slice, mc.pc(), mc),
+                    || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc),
+                )?;
+                out.set(view(frame, anomalies)?);
+                Ok(())
+            })
         })
     }
 }
@@ -883,16 +888,17 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked_with(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_unchecked(bytes_slice, mc.pc(), &mc),
-                || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), &mc),
-            )?;
-            out.set(view(frame, anomalies)?);
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, |mc| {
+                let bytes_slice = abi::bytes(bytes, len)?;
+                let mode = abi::mode(mode)?;
+                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+                let (frame, anomalies) = mode.dispatch(
+                    || TmFrame::decode_unchecked(bytes_slice, mc.pc(), mc),
+                    || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), mc),
+                )?;
+                out.set(view(frame, anomalies)?);
+                Ok(())
+            })
         })
     }
 }
@@ -932,21 +938,22 @@ pub unsafe extern "C" fn aldis_tm_validate(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let mc = master_channel_at(mc, vcs, vc_count)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let anomalies = abi::out_disjoint(anomalies, &[(bytes, len)])?;
-            let (_, found) = abi::mode(mode)?.dispatch(
-                || {
-                    TmFrame::decode_with(bytes_slice, mc.pc(), &mc)
-                        .and_then(|f| f.check(&mc).map_err(Error::from))
-                },
-                || {
-                    TmFrame::decode_with_lenient(bytes_slice, mc.pc(), &mc)
-                        .and_then(|l| l.try_map(|f| f.check(&mc).map_err(Error::from)))
-                },
-            )?;
-            anomalies.set(found.bits());
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, |mc| {
+                let bytes_slice = abi::bytes(bytes, len)?;
+                let anomalies = abi::out_disjoint(anomalies, &[(bytes, len)])?;
+                let (_, found) = abi::mode(mode)?.dispatch(
+                    || {
+                        TmFrame::decode_with(bytes_slice, mc.pc(), mc)
+                            .and_then(|f| f.check(mc).map_err(Error::from))
+                    },
+                    || {
+                        TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc)
+                            .and_then(|l| l.try_map(|f| f.check(mc).map_err(Error::from)))
+                    },
+                )?;
+                anomalies.set(found.bits());
+                Ok(())
+            })
         })
     }
 }
@@ -995,22 +1002,23 @@ pub unsafe extern "C" fn aldis_tm_encode(
     // overlap.
     unsafe {
         abi::call(err, || {
-            let mc = master_channel_at(mc, vcs, vc_count)?;
-            let fields = self::fields(abi::read(fields)?)?;
-            let c = abi::read(content)?;
-            let content = TmFrameContent {
-                secondary_header_data: abi::bytes(c.fsh_data, c.fsh_data_len)?,
-                security_header: abi::bytes(c.security_header, c.security_header_len)?,
-                data: abi::bytes(c.data, c.data_len)?,
-                security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
-                ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
-            };
-            let [fsh, sh, data, st, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[fsh, sh, data, st, oc, (out.cast_const(), cap)])?;
-            out_len.set(encode(&mc, fields.checked(&mc)?, &content, &mut out_buf)?);
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, |mc| {
+                let fields = self::fields(abi::read(fields)?)?;
+                let c = abi::read(content)?;
+                let content = TmFrameContent {
+                    secondary_header_data: abi::bytes(c.fsh_data, c.fsh_data_len)?,
+                    security_header: abi::bytes(c.security_header, c.security_header_len)?,
+                    data: abi::bytes(c.data, c.data_len)?,
+                    security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
+                    ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
+                };
+                let [fsh, sh, data, st, oc] = c.buffers();
+                let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc])?;
+                let out_len =
+                    abi::out_disjoint(out_len, &[fsh, sh, data, st, oc, (out.cast_const(), cap)])?;
+                out_len.set(encode(mc, fields.checked(mc)?, &content, &mut out_buf)?);
+                Ok(())
+            })
         })
     }
 }
@@ -1064,35 +1072,36 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            let mc = master_channel_at(mc, vcs, vc_count)?;
-            let fields = TmFrameFields::oid(
-                VcId::try_from(vcid)?,
-                McFrameCount::new(mc_frame_count),
-                VcFrameCount::new(vc_frame_count),
-            );
-            let c = abi::read(content)?;
-            empty(c.data_len)?;
-            empty(c.security_header_len)?;
-            empty(c.security_trailer_len)?;
-            let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
-            let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-            let mut h = generator(oid)?;
-            let [fsh, _, _, _, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range()])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[fsh, oc, h.range(), (out.cast_const(), cap)])?;
-            let mut state = h.load();
-            let n = match &mut state {
-                GeneratorState::Fibonacci(g) => {
-                    encode_oid(&mc, &fields, fsh_data, ocf, g, &mut out_buf)?
-                }
-                GeneratorState::Galois(g) => {
-                    encode_oid_galois(&mc, &fields, fsh_data, ocf, g, &mut out_buf)?
-                }
-            };
-            h.store(state);
-            out_len.set(n);
-            Ok(())
+            with_master_channel(mc, vcs, vc_count, |mc| {
+                let fields = TmFrameFields::oid(
+                    VcId::try_from(vcid)?,
+                    McFrameCount::new(mc_frame_count),
+                    VcFrameCount::new(vc_frame_count),
+                );
+                let c = abi::read(content)?;
+                empty(c.data_len)?;
+                empty(c.security_header_len)?;
+                empty(c.security_trailer_len)?;
+                let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
+                let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
+                let mut h = generator(oid)?;
+                let [fsh, _, _, _, oc] = c.buffers();
+                let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range()])?;
+                let out_len =
+                    abi::out_disjoint(out_len, &[fsh, oc, h.range(), (out.cast_const(), cap)])?;
+                let mut state = h.load();
+                let n = match &mut state {
+                    GeneratorState::Fibonacci(g) => {
+                        encode_oid(mc, &fields, fsh_data, ocf, g, &mut out_buf)?
+                    }
+                    GeneratorState::Galois(g) => {
+                        encode_oid_galois(mc, &fields, fsh_data, ocf, g, &mut out_buf)?
+                    }
+                };
+                h.store(state);
+                out_len.set(n);
+                Ok(())
+            })
         })
     }
 }

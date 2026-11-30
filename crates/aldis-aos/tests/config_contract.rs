@@ -21,6 +21,29 @@ const fn assert_plain_clone<T: Clone + PartialEq + Debug + Send + Sync + 'static
 /// The same for a `Copy` configuration type.
 const fn assert_plain_copy<T: Copy + Clone + PartialEq + Debug + Send + Sync + 'static>() {}
 
+const SCID: SpacecraftId<10> = match SpacecraftId::<10>::new(0x2A5) {
+    Some(id) => id,
+    None => panic!("valid"),
+};
+const VCID: VcId<6> = match VcId::<6>::new(9) {
+    Some(id) => id,
+    None => panic!("valid"),
+};
+const PC: AosPhysicalChannelConfig =
+    match AosPhysicalChannelConfig::new(64, false, 0, true, AosEdition::Issue5) {
+        Ok(pc) => pc,
+        Err(_) => panic!("valid"),
+    };
+const VC: AosVirtualChannelConfig =
+    match AosVirtualChannelConfig::new(SCID, VCID, DataFieldContent::VcaSdu) {
+        Ok(vc) => vc,
+        Err(_) => panic!("valid"),
+    };
+static TABLE: VcTable<2> = match VcTable::new(PC, &[VC]) {
+    Ok(t) => t,
+    Err(_) => panic!("valid"),
+};
+
 #[test]
 fn configurations_are_plain_data() {
     // req: API-041, RS-012
@@ -29,6 +52,8 @@ fn configurations_are_plain_data() {
     assert_plain_copy::<AosEdition>();
     assert_plain_copy::<DataFieldContent>();
     assert_plain_clone::<VcTable<2>>();
+    assert_eq!(TABLE.physical_channel(), PC);
+    assert_eq!(TABLE.vcs().copied().collect::<Vec<_>>(), [VC]);
 }
 
 #[test]
