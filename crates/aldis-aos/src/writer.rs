@@ -561,9 +561,14 @@ pub fn encode_oid<
     oid: &mut OidGenerator,
     out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, out.as_target(), |zone| {
-        oid.fill(zone);
-    })
+    oid_frame(
+        pc,
+        vcs,
+        fields,
+        insert_zone,
+        out.as_target(),
+        OidSource::Fibonacci(oid),
+    )
 }
 
 /// Encodes an OID frame as [`encode_oid`] does, with the OID generator in its Galois form
@@ -585,12 +590,31 @@ pub fn encode_oid_galois<
     oid: &mut OidGeneratorGalois,
     out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(pc, vcs, fields, insert_zone, out.as_target(), |zone| {
-        oid.fill(zone);
-    })
+    oid_frame(
+        pc,
+        vcs,
+        fields,
+        insert_zone,
+        out.as_target(),
+        OidSource::Galois(oid),
+    )
 }
 
-/// The OID frame of [`encode_oid`], its data field filled by `fill` once every check has
+enum OidSource<'a> {
+    Fibonacci(&'a mut OidGenerator),
+    Galois(&'a mut OidGeneratorGalois),
+}
+
+impl OidSource<'_> {
+    fn fill(self, dst: &mut [u8]) {
+        match self {
+            Self::Fibonacci(oid) => oid.fill(dst),
+            Self::Galois(oid) => oid.fill(dst),
+        }
+    }
+}
+
+/// The OID frame of [`encode_oid`], its data field filled by `oid` once every check has
 /// passed, so that a rejected frame leaves the generator unchanged (GEN-042).
 fn oid_frame<
     L: ChannelLookup<SpacecraftId<10>, VcId<6>, Vc = AosVirtualChannelConfig> + ?Sized,
@@ -601,7 +625,7 @@ fn oid_frame<
     fields: &AosFrameFields,
     insert_zone: &[u8],
     out: &mut B,
-    fill: impl FnOnce(&mut [u8]),
+    oid: OidSource<'_>,
 ) -> Result<usize> {
     let plan = Plan::oid(pc, vcs, fields)?;
     let expected = plan.layout.secondary().len();
@@ -615,7 +639,7 @@ fn oid_frame<
     }
     let mut writer = start_buf(out, plan)?;
     write_at(writer.secondary_mut(), 0, insert_zone);
-    fill(writer.data_mut());
+    oid.fill(writer.data_mut());
     // The one-shot encoders take the Security Header and Trailer as given (API-072).
     Ok(writer.taken_as_given(AosOneShot(())).finalize().len())
 }

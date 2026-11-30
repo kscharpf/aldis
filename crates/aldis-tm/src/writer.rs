@@ -440,9 +440,7 @@ pub fn encode_oid(
         secondary_header_data,
         ocf,
         out.as_target(),
-        |data| {
-            oid.fill(data);
-        },
+        OidSource::Fibonacci(oid),
     )
 }
 
@@ -469,13 +467,25 @@ pub fn encode_oid_galois(
         secondary_header_data,
         ocf,
         out.as_target(),
-        |data| {
-            oid.fill(data);
-        },
+        OidSource::Galois(oid),
     )
 }
 
-/// The OID frame of [`encode_oid`], its data field filled by `fill` once every check has
+enum OidSource<'a> {
+    Fibonacci(&'a mut OidGenerator),
+    Galois(&'a mut OidGeneratorGalois),
+}
+
+impl OidSource<'_> {
+    fn fill(self, dst: &mut [u8]) {
+        match self {
+            Self::Fibonacci(oid) => oid.fill(dst),
+            Self::Galois(oid) => oid.fill(dst),
+        }
+    }
+}
+
+/// The OID frame of [`encode_oid`], its data field filled by `oid` once every check has
 /// passed, so that a rejected frame leaves the generator unchanged (GEN-042).
 fn oid_frame<B: aldis_core::OutputBuffer + ?Sized>(
     mc: &TmMasterChannelConfig,
@@ -483,7 +493,7 @@ fn oid_frame<B: aldis_core::OutputBuffer + ?Sized>(
     secondary_header_data: &[u8],
     ocf: Option<Ocf>,
     out: &mut B,
-    fill: impl FnOnce(&mut [u8]),
+    oid: OidSource<'_>,
 ) -> Result<usize> {
     let plan = Plan::oid(mc, fields)?;
     let expected = plan.layout.secondary().len().saturating_sub(1);
@@ -509,7 +519,7 @@ fn oid_frame<B: aldis_core::OutputBuffer + ?Sized>(
     if let Some(ocf) = ocf {
         write_at(writer.ocf_mut(), 0, &ocf.to_octets());
     }
-    fill(writer.data_field_mut());
+    oid.fill(writer.data_field_mut());
     // The one-shot encoders take the Security Header and Trailer as given (API-072).
     Ok(writer.taken_as_given(TmOneShot(())).finalize().len())
 }

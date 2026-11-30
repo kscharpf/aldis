@@ -87,12 +87,11 @@ impl<'s> Segmenter<'s> {
         self.next_packet_inner(counter, secondary_header, out.as_target())
     }
 
-    fn next_packet_inner<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        counter: &mut SequenceCounter,
-        secondary_header: &[u8],
-        out: &mut B,
-    ) -> Result<Option<usize>> {
+    fn plan_next_packet<'p>(
+        &'p self,
+        counter: SequenceCounter,
+        secondary_header: &'p [u8],
+    ) -> Result<Option<(crate::PacketData<'p>, usize)>> {
         let rest = self.sdu.get(self.offset..).unwrap_or_default();
         if rest.is_empty() {
             return Ok(None);
@@ -114,6 +113,18 @@ impl<'s> Segmenter<'s> {
             sequence_count: counter.peek(),
         };
         let packet = self.config.packet(fields, secondary_header, chunk)?;
+        Ok(Some((packet, take)))
+    }
+
+    fn next_packet_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        counter: &mut SequenceCounter,
+        secondary_header: &[u8],
+        out: &mut B,
+    ) -> Result<Option<usize>> {
+        let Some((packet, take)) = self.plan_next_packet(*counter, secondary_header)? else {
+            return Ok(None);
+        };
         let len = encode(&packet, out)?;
         counter.advance();
         self.offset = self.offset.saturating_add(take);
@@ -287,7 +298,7 @@ impl<'b> Reassembler<'b> {
     /// # Errors
     /// `InvalidField` (`apid`) for a packet of another APID; nothing changes.
     pub fn push(&mut self, header: &SpacePacketHeader, user_data: &[u8]) -> Result<Outcome> {
-        self.state.push_unchecked(header, user_data, &mut self.buf)
+        self.state.push_unchecked(header, user_data, self.buf)
     }
 
     /// The SDU completed by the last push; empty after any other outcome (133.0 §4.1.3.4.2,

@@ -376,9 +376,7 @@ pub fn encode_oid<
         insert_zone,
         ocf,
         out.as_target(),
-        |tfdz| {
-            oid.fill(tfdz);
-        },
+        OidSource::Fibonacci(oid),
     )
 }
 
@@ -410,13 +408,25 @@ pub fn encode_oid_galois<
         insert_zone,
         ocf,
         out.as_target(),
-        |tfdz| {
-            oid.fill(tfdz);
-        },
+        OidSource::Galois(oid),
     )
 }
 
-/// The OID frame of [`encode_oid`], its TFDZ filled by `fill` once every check has passed, so
+enum OidSource<'a> {
+    Fibonacci(&'a mut OidGenerator),
+    Galois(&'a mut OidGeneratorGalois),
+}
+
+impl OidSource<'_> {
+    fn fill(self, dst: &mut [u8]) {
+        match self {
+            Self::Fibonacci(oid) => oid.fill(dst),
+            Self::Galois(oid) => oid.fill(dst),
+        }
+    }
+}
+
+/// The OID frame of [`encode_oid`], its TFDZ filled by `oid` once every check has passed, so
 /// that a rejected frame leaves the generator unchanged (USLP-009, GEN-042).
 fn oid_frame<
     L: ChannelLookup<UslpSpacecraftId, UslpVcId, Vc = VcConfig>
@@ -430,7 +440,7 @@ fn oid_frame<
     insert_zone: &[u8],
     ocf: Option<Ocf>,
     out: &mut B,
-    fill: impl FnOnce(&mut [u8]),
+    oid: OidSource<'_>,
 ) -> Result<usize> {
     let content = FrameContent {
         tfdf: oid_tfdf(1)?,
@@ -440,7 +450,7 @@ fn oid_frame<
     let plan = Plan::new(channels, fields, content, None, Purpose::Oid)?;
     let tfdz_len = plan.tfdz_len;
     let mut w = start_buf(out, plan, insert_zone)?;
-    fill(w.data_mut());
+    oid.fill(w.data_mut());
     // The one-shot encoders take the Security Header and Trailer as given (API-072).
     w.taken_as_given(tfdz_len, UslpOneShot(()))
         .map(|w| w.finalize().len())
