@@ -27,6 +27,13 @@ mod sealed {
 
 /// A state of a frame being finished (RS-023). Sealed: only [`Unprotected`], [`Protected`], and
 /// [`Finalized`] implement it.
+///
+/// An external type cannot implement `FrameState`:
+/// ```compile_fail
+/// use aldis_core::finishing::FrameState;
+/// struct CustomState;
+/// impl FrameState for CustomState {}
+/// ```
 pub trait FrameState: sealed::Sealed {}
 
 /// Checks that a channel's Security Header and Trailer lengths are those a hook is for ([`HookLayout::Any`]: any), for a writer's `protect` (API-070, API-073, RS-023).

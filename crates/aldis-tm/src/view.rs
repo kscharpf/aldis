@@ -415,6 +415,15 @@ impl<'a> TmFrame<'a> {
 /// offers the read accessors of a [`TmFrame`] and nothing that takes a checked frame: it
 /// becomes a `TmFrame` only through [`check_fecf`](Self::check_fecf). The other way, a `TmFrame`
 /// converts into an `UncheckedTmFrame` with `From`.
+///
+/// An `UncheckedTmFrame` cannot be passed where a checked `TmFrame` is required:
+/// ```compile_fail
+/// use aldis_tm::{TmFrame, UncheckedTmFrame};
+/// fn needs_checked(_: TmFrame<'_>) {}
+/// fn bad(f: UncheckedTmFrame<'_>) {
+///     needs_checked(f);
+/// }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UncheckedTmFrame<'a> {
     frame: TmFrame<'a>,

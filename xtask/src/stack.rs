@@ -807,18 +807,38 @@ struct Analysis {
     reached: BTreeSet<usize>,
     /// The exemptions (by index) that applied.
     used: BTreeSet<usize>,
-    /// The functions of the panic machinery reached, where the walk stopped.
-    panicking: BTreeSet<usize>,
+    /// The functions of the panic machinery reached, mapped to the first entry point that reached
+    /// each one, where the walk stopped.
+    panicking: BTreeMap<usize, usize>,
 }
 
 /// Whether a function is an entry of the panic machinery: a function of `core` that never
 /// returns (`core::panicking::panic_fmt`, `panic_bounds_check`, the `slice_*_fail`
-/// functions, `unwrap_failed`, …; with `panic = "abort"` nothing else in `core` diverges).
+/// functions, `unwrap_failed`, …; with `panic = "abort"` nothing else in `core` diverges),
+/// `rust_begin_unwind`, or the diverging panic handler of `aldis-ffi`.
 /// GEN-020 forbids panics and VER-010 proves that no panic path survives the release link, but a
 /// build without LTO keeps some of them; the walk counts the frame of that function and stops
 /// there, since its callees (the message formatting and the panic handler) never run.
 fn panic_entry(node: &Node) -> bool {
-    node.krate == "core" && node.ir.is_some_and(|f| f.noreturn)
+    (node.krate == "core" && node.ir.is_some_and(|f| f.noreturn))
+        || node.display == "rust_begin_unwind"
+        || (node.krate == "aldis_ffi"
+            && node.display.contains("panic")
+            && node.ir.is_some_and(|f| f.noreturn))
+}
+
+/// Problems for panic paths reached in the shipped `ffi` build (GEN-020, VER-010, P-X-01).
+fn ffi_panic_problems(nodes: &[Node], analysis: &Analysis) -> Vec<String> {
+    analysis
+        .panicking
+        .iter()
+        .map(|(&p, &entry)| {
+            format!(
+                "panic path `{}` is reachable from `{}` in shipped `ffi` build (GEN-020, VER-010)",
+                nodes[p].display, nodes[entry].display
+            )
+        })
+        .collect()
 }
 
 /// The depth-first walk of [`analyse`].
@@ -909,7 +929,7 @@ impl Walk<'_> {
         if panic_entry(&self.nodes[node]) {
             // The walk stops at the panic machinery: its own frame counts, its callees (the
             // message formatting and the panic handler) never run (GEN-020, VER-010).
-            self.out.panicking.insert(node);
+            self.out.panicking.entry(node).or_insert(self.entry);
             let frame = self.nodes[node].frame.unwrap_or(0);
             self.memo.insert(node, (frame, None));
             return frame;
@@ -1605,7 +1625,12 @@ fn measure(
         let (points, fallback) = entry_points(&nodes, index, built.name == "ffi");
         unindexed = unindexed.max(fallback);
         let (analysis, found) = analyse(&nodes, &points, target, &config.exemptions);
-        for p in found {
+        let ffi_panics = if built.name == "ffi" {
+            ffi_panic_problems(&nodes, &analysis)
+        } else {
+            Vec::new()
+        };
+        for p in found.into_iter().chain(ffi_panics) {
             let p = format!("{p} [build {}]", built.name);
             if !problems.contains(&p) {
                 problems.push(p);
@@ -1616,7 +1641,7 @@ fn measure(
             built.name,
             analysis
                 .panicking
-                .iter()
+                .keys()
                 .map(|&i| nodes[i].display.clone())
                 .collect(),
         ));
@@ -1703,28 +1728,14 @@ pub fn run(args: &[&str]) -> Result<usize, String> {
     for p in &problems {
         println!("error: {p}");
     }
-    let index = api::index(LIBRARY_CRATES)?;
+    let crates = crate::layers::library_crates();
+    let index = api::index(&crates)?;
     let mut count = problems.len();
     for t in targets {
         count += measure(&nightly, t, &config, &index)?;
     }
     Ok(count)
 }
-
-/// The library crates whose public functions are entry points.
-const LIBRARY_CRATES: &[&str] = &[
-    "aldis-core",
-    "aldis-time",
-    "aldis-spp",
-    "aldis-epp",
-    "aldis-tm",
-    "aldis-tc",
-    "aldis-aos",
-    "aldis-uslp",
-    "aldis-link",
-    "aldis-cop1",
-    "aldis",
-];
 
 #[cfg(test)]
 mod tests {
@@ -2268,5 +2279,28 @@ start:
                 assert!(TARGETS.contains(&t.as_str()), "{t}");
             }
         }
+    }
+
+    // req: VER-010, GEN-020
+    #[test]
+    fn ffi_panic_audit_catches_reachable_panic_paths() {
+        let mut panic_fn = node("core::panicking::panic_fmt", "core", Some(16), &[]);
+        panic_fn.ir = Some(IrFacts {
+            noreturn: true,
+            ..IrFacts::default()
+        });
+        let entry = node("aldis_foo", "aldis_ffi", Some(32), &[1]);
+        let nodes = vec![entry, panic_fn];
+        let (analysis, gaps) = analyse(&nodes, &[(Kind::CAbi, 0)], "thumbv7em-none-eabihf", &[]);
+        assert!(gaps.is_empty(), "{gaps:?}");
+        let problems = ffi_panic_problems(&nodes, &analysis);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("core::panicking::panic_fmt"));
+        assert!(problems[0].contains("aldis_foo"));
+
+        let clean = vec![node("aldis_bar", "aldis_ffi", Some(32), &[])];
+        let (analysis, gaps) = analyse(&clean, &[(Kind::CAbi, 0)], "thumbv7em-none-eabihf", &[]);
+        assert!(gaps.is_empty(), "{gaps:?}");
+        assert_eq!(ffi_panic_problems(&clean, &analysis), Vec::<String>::new());
     }
 }

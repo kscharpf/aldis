@@ -414,23 +414,26 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
         input: SearchInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<SearchActions<ACTIONS>> {
-        self.step_inner(input, out.as_target())
+        let mut actions = SearchActions::new();
+        self.step_inner(input, out.as_target(), &mut actions)?;
+        Ok(actions)
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: SearchInput<'_>,
         out: &mut B,
-    ) -> Result<SearchActions<ACTIONS>> {
+        actions: &mut SearchActions<ACTIONS>,
+    ) -> Result<()> {
         match input {
-            SearchInput::Chunk(data) => self.chunk(data, out),
+            SearchInput::Chunk(data) => self.chunk(data, out, actions),
             SearchInput::Reset { config } => {
                 if let Some(config) = config {
                     Self::check_capacity(&config)?;
                     self.head.config = config;
                 }
                 self.head.phase = Phase::START;
-                Ok(SearchActions::new())
+                Ok(())
             }
         }
     }
@@ -439,7 +442,8 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
         &mut self,
         data: &[u8],
         out: &mut B,
-    ) -> Result<SearchActions<ACTIONS>> {
+        actions: &mut SearchActions<ACTIONS>,
+    ) -> Result<()> {
         if data.len() > CHUNK {
             return Err(Error::out_of_range(
                 field::CHUNK_LEN,
@@ -467,7 +471,6 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
         if out.capacity() < needed {
             return Err(Error::buffer_too_small(needed));
         }
-        let mut actions = SearchActions::new();
         let mut written = 0_usize;
         for &octet in data {
             for mask in BIT_MASKS {
@@ -502,7 +505,7 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
                 }
             }
         }
-        Ok(actions)
+        Ok(())
     }
 
     /// Writes bit `index` of the unit in progress. The first bit of an octet clears the octet,

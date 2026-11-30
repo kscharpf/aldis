@@ -401,6 +401,76 @@ impl<const V: usize, const M: usize> VcTable<V, M> {
     pub fn maps(&self) -> impl Iterator<Item = &MapConfig> {
         self.maps.iter().flatten()
     }
+
+    /// Builds a table directly from fallible iterators of Virtual Channels and MAPs without an
+    /// intermediate staging array (232.0 §5; GEN-060, API-040, VER-011).
+    ///
+    /// # Errors
+    /// First iterator error, or the same configuration errors and order as [`Self::new`].
+    pub fn try_from_iter(
+        physical: PhysicalChannelConfig,
+        vcs: impl IntoIterator<Item = Result<VcConfig>>,
+        maps: impl IntoIterator<Item = Result<MapConfig>>,
+    ) -> Result<Self> {
+        let mut table = Self {
+            physical,
+            vcs: [None; V],
+            maps: [None; M],
+        };
+        let mut vc_len = 0_usize;
+        for item in vcs {
+            let vc = item?;
+            if find_vc(&table.vcs, vc.spacecraft_id, vc.vc_id).is_some() {
+                return Err(table_error(ErrorKind::InvalidConfig, field::VC_ID));
+            }
+            let secondary = if vc.has_segment_header() {
+                SEGMENT_HEADER_LEN
+            } else {
+                0
+            };
+            longest_frame(&physical, vc.max_frame_len, secondary, vc.security()).check_room(0)?;
+            let slot = table
+                .vcs
+                .get_mut(vc_len)
+                .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::VC_ID))?;
+            *slot = Some(vc);
+            vc_len = vc_len.saturating_add(1);
+        }
+        if vc_len == 0 {
+            return Err(table_error(ErrorKind::InvalidConfig, field::VC_ID));
+        }
+        let mut map_len = 0_usize;
+        for item in maps {
+            let map = item?;
+            let Some(vc) = find_vc(&table.vcs, map.spacecraft_id, map.vc_id) else {
+                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+            };
+            if !vc.has_segment_header() {
+                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+            }
+            if table.maps.iter().flatten().any(|m| {
+                m.spacecraft_id == map.spacecraft_id
+                    && m.vc_id == map.vc_id
+                    && m.map_id == map.map_id
+            }) {
+                return Err(table_error(ErrorKind::InvalidConfig, field::MAP_ID));
+            }
+            longest_frame(
+                &physical,
+                vc.max_frame_len,
+                SEGMENT_HEADER_LEN,
+                map.security,
+            )
+            .check_room(0)?;
+            let slot = table
+                .maps
+                .get_mut(map_len)
+                .ok_or_else(|| table_error(ErrorKind::CapacityExceeded, field::MAP_ID))?;
+            *slot = Some(map);
+            map_len = map_len.saturating_add(1);
+        }
+        Ok(table)
+    }
 }
 
 /// Whether one of the first `before` entries of `vcs` is the Virtual Channel (`spacecraft_id`,

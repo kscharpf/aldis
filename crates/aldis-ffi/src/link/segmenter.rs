@@ -541,6 +541,25 @@ fn sg_action<P: SegmenterProtocol>(output: &SegmenterOutput<P>) -> aldis_map_seg
     }
 }
 
+/// Initializes a `MapSegmenter` for one protocol in its own stack frame so TC and USLP init
+/// frames do not overlap on the stack (VER-011).
+///
+/// # Safety
+/// As for `handle::init_variant`.
+#[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
+#[inline(never)]
+unsafe fn sg_init<P: SgProtocol>(
+    storage: *mut aldis_map_segmenter_t,
+    cfg: &aldis_map_segmenter_config_t,
+) -> Result<()>
+where
+    MapSegmenterState: handle::Variant<Sg<P>>,
+{
+    let head = Sg::<P>::new_head(sg_config::<P>(cfg)?)?;
+    // SAFETY: forwarded from the caller.
+    unsafe { handle::init_variant::<_, Sg<P>>(storage, head) }
+}
+
 /// Places a `MapSegmenter` with an empty queue in `storage` (LNK-040, LNK-042; CABI-031,
 /// CABI-032).
 ///
@@ -573,19 +592,11 @@ pub unsafe extern "C" fn aldis_map_segmenter_init(
             let cfg = abi::read(cfg)?;
             match protocol(&cfg.channel)? {
                 #[cfg(feature = "tc")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => handle::init_variant::<_, Sg<Tc>>(
-                    storage,
-                    Sg::new_head(sg_config::<Tc>(&cfg)?)?,
-                ),
+                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => sg_init::<Tc>(storage, &cfg),
                 #[cfg(not(feature = "tc"))]
                 aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
                 #[cfg(feature = "uslp")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                    handle::init_variant::<_, Sg<Uslp>>(
-                        storage,
-                        Sg::new_head(sg_config::<Uslp>(&cfg)?)?,
-                    )
-                }
+                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => sg_init::<Uslp>(storage, &cfg),
                 #[cfg(not(feature = "uslp"))]
                 aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
                 aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM

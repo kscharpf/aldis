@@ -399,6 +399,35 @@ impl<const N: usize> VcTable<N> {
     pub fn frame_layout(&self, scid: SpacecraftId<10>, vcid: VcId<6>) -> Option<FrameLayout> {
         slots_layout(&self.pc, &self.vcs, scid, vcid)
     }
+
+    /// Builds a table directly from a fallible iterator of Virtual Channels without an
+    /// intermediate staging array (732.0 §5; GEN-060, API-040, VER-011).
+    ///
+    /// # Errors
+    /// First iterator error, or the same configuration errors and order as [`Self::new`].
+    pub fn try_from_iter(
+        pc: AosPhysicalChannelConfig,
+        vcs: impl IntoIterator<Item = Result<AosVirtualChannelConfig>>,
+    ) -> Result<Self> {
+        let mut slots = [None; N];
+        let mut len = 0_usize;
+        for item in vcs {
+            let vc = item?;
+            if find(&slots, vc.scid, vc.vcid).is_some() {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+            }
+            check_vc(&pc, &vc)?;
+            let slot = slots
+                .get_mut(len)
+                .ok_or_else(|| Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
+            *slot = Some(vc);
+            len = len.saturating_add(1);
+        }
+        if len == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+        }
+        Ok(Self { pc, vcs: slots })
+    }
 }
 
 // The work of `VcTable` is done over its slots as a slice, so that one copy of each function is

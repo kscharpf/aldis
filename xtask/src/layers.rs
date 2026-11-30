@@ -28,6 +28,24 @@ pub const LAYERS: &[(&str, u8)] = &[
     ("aldis-link", 2),
     ("aldis-cop1", 2),
 ];
+
+/// Every library crate in Layers 0–2 plus the `aldis` facade.
+pub fn library_crates() -> Vec<&'static str> {
+    LAYERS
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(core::iter::once("aldis"))
+        .collect()
+}
+
+/// Every library crate in Layers 0–2, the `aldis` facade, and `aldis-ffi`.
+pub fn all_library_and_ffi_crates() -> Vec<&'static str> {
+    LAYERS
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(["aldis", "aldis-ffi"])
+        .collect()
+}
 /// Whether a source file declares a function outside comments.
 pub(crate) fn has_code(text: &str) -> bool {
     text.lines().map(str::trim_start).any(|l| {
@@ -292,5 +310,27 @@ mod tests {
         assert_eq!(deps.len(), 2);
         assert!(deps[0].default_feature);
         assert!(!deps[1].default_feature);
+    }
+
+    #[test]
+    fn workspace_crates_match_registry() {
+        // req: GEN-001, GEN-002
+        let manifest_path = crate::repo::root().join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest_path).unwrap();
+        let doc = text.parse::<toml_edit::DocumentMut>().unwrap();
+        let members = doc["workspace"]["members"].as_array().unwrap();
+        let registered = super::all_library_and_ffi_crates();
+        for item in members {
+            let member = item.as_str().unwrap();
+            if let Some(name) = member.strip_prefix("crates/") {
+                if name == "aldis-testkit" {
+                    continue;
+                }
+                assert!(
+                    registered.contains(&name),
+                    "workspace crate `{name}` is missing from layers::LAYERS"
+                );
+            }
+        }
     }
 }
