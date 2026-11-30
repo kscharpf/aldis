@@ -6,6 +6,8 @@
 //! restarted: the sequence continues across OID frames (CMN-021). The first output octets are
 //! `FF FF FF FF 6D B6 D8 61 45 1F …` (132.0 Annex D).
 
+use crate::output::OutputBuffer;
+
 /// Fibonacci form (CMN-020): output xₙ, with x₀ … x₃₁ = 1 and
 /// xₙ = xₙ₋₁ ⊕ xₙ₋₂ ⊕ xₙ₋₂₂ ⊕ xₙ₋₃₂ for n ≥ 32. This is the reference implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,9 +37,15 @@ impl OidGenerator {
         (0..8).fold(0, |octet, _| (octet << 1) | self.next_bit())
     }
 
-    /// Fills `buf` with the next `buf.len()` octets and advances by exactly that many (CMN-023).
-    pub fn fill(&mut self, buf: &mut [u8]) {
-        for octet in buf {
+    /// Fills `buf` with the next `buf.capacity()` octets and advances by exactly that many
+    /// (CMN-023).
+    pub fn fill(&mut self, buf: &mut (impl OutputBuffer + ?Sized)) {
+        self.fill_inner(buf.as_target());
+    }
+
+    fn fill_inner<B: OutputBuffer + ?Sized>(&mut self, buf: &mut B) {
+        let len = buf.capacity();
+        for octet in buf.init_range(0, len).into_iter().flatten() {
             *octet = self.next_octet();
         }
     }
@@ -87,9 +95,14 @@ impl OidGeneratorGalois {
         (0..8).fold(0, |octet, _| (octet << 1) | self.next_bit())
     }
 
-    /// Fills `buf` with the next `buf.len()` octets (CMN-023).
-    pub fn fill(&mut self, buf: &mut [u8]) {
-        for octet in buf {
+    /// Fills `buf` with the next `buf.capacity()` octets (CMN-023).
+    pub fn fill(&mut self, buf: &mut (impl OutputBuffer + ?Sized)) {
+        self.fill_inner(buf.as_target());
+    }
+
+    fn fill_inner<B: OutputBuffer + ?Sized>(&mut self, buf: &mut B) {
+        let len = buf.capacity();
+        for octet in buf.init_range(0, len).into_iter().flatten() {
             *octet = self.next_octet();
         }
     }
@@ -133,6 +146,30 @@ mod tests {
         assert_eq!(b, ANNEX_D[7..]);
         g.fill(&mut []);
         assert_ne!(g, OidGenerator::new());
+    }
+
+    #[test]
+    fn fill_leaves_generator_unchanged_when_buffer_refuses_range() {
+        // req: CMN-023, API-061
+        struct RefusingBuf;
+        impl super::OutputBuffer for RefusingBuf {
+            type Target = Self;
+            fn as_target(&mut self) -> &mut Self {
+                self
+            }
+            fn capacity(&self) -> usize {
+                4
+            }
+            fn init_range(&mut self, _start: usize, _end: usize) -> Option<&mut [u8]> {
+                None
+            }
+        }
+        let mut fib = OidGenerator::new();
+        fib.fill(&mut RefusingBuf);
+        assert_eq!(fib, OidGenerator::new());
+        let mut gal = OidGeneratorGalois::new();
+        gal.fill(&mut RefusingBuf);
+        assert_eq!(gal, OidGeneratorGalois::new());
     }
 
     #[test]

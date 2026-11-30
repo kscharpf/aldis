@@ -247,14 +247,31 @@ impl<'b, L: Length, P: FramePlan> FrameWriter<'b, L, P, Unprotected> {
     fn take(out: &'b mut [u8], layout: FrameLayout, plan: P) -> Result<Self> {
         let len = layout.frame_len();
         let frame = out.get_mut(..len).ok_or(Error::buffer_too_small(len))?;
-        Ok(FrameWriter {
+        Ok(Self::from_frame(frame, layout, plan))
+    }
+
+    /// Takes the first frame-length octets of an [`OutputBuffer`](crate::output::OutputBuffer)
+    /// for the frame of `layout`.
+    fn take_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        let len = layout.frame_len();
+        let frame = out.init_range(0, len).ok_or(Error::buffer_too_small(len))?;
+        Ok(Self::from_frame(frame, layout, plan))
+    }
+
+    fn from_frame(frame: &'b mut [u8], layout: FrameLayout, plan: P) -> Self {
+        let len = layout.frame_len();
+        FrameWriter {
             frame,
             data_len: layout.data_zone().len(),
             layout,
             total: len,
             plan,
             state: PhantomData,
-        })
+        }
     }
 
     /// The octets of `range`, a range of the layout, which lies inside the frame by construction
@@ -332,6 +349,31 @@ impl<'b, P: FramePlan> FrameWriter<'b, Fixed, P, Unprotected> {
     /// is then unchanged.
     pub fn reserve_fixed(out: &'b mut [u8], layout: FrameLayout, plan: P) -> Result<Self> {
         let writer = FrameWriter::take(out, layout, plan)?;
+        writer.frame.fill(0);
+        Ok(writer)
+    }
+
+    /// As [`reserve_fixed`](Self::reserve_fixed), writing into an
+    /// [`OutputBuffer`](crate::output::OutputBuffer) without touching its uninitialized tail
+    /// (API-023, CABI-022).
+    ///
+    /// # Errors
+    /// `BufferTooSmall` (`needed` = the frame length) if `out` is shorter than the frame; `out`
+    /// is then unchanged.
+    pub fn reserve_fixed_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        Self::reserve_fixed_buf_inner(out.as_target(), layout, plan)
+    }
+
+    fn reserve_fixed_buf_inner<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        let writer = FrameWriter::take_buf(out, layout, plan)?;
         writer.frame.fill(0);
         Ok(writer)
     }
@@ -478,12 +520,42 @@ impl<'b, P: VariablePlan> FrameWriter<'b, Variable, P, Unprotected> {
     /// `BufferTooSmall` (`needed` = the frame length) if `out` cannot hold the longest frame;
     /// `out` is then unchanged.
     pub fn reserve_variable(out: &'b mut [u8], layout: FrameLayout, plan: P) -> Result<Self> {
-        let mut writer = FrameWriter::take(out, layout, plan)?;
+        Ok(Self::finish_reserve_variable(FrameWriter::take(
+            out, layout, plan,
+        )?))
+    }
+
+    /// As [`reserve_variable`](Self::reserve_variable), writing into an
+    /// [`OutputBuffer`](crate::output::OutputBuffer) without touching its uninitialized tail
+    /// (API-023, CABI-022).
+    ///
+    /// # Errors
+    /// `BufferTooSmall` (`needed` = the frame length) if `out` cannot hold the longest frame;
+    /// `out` is then unchanged.
+    pub fn reserve_variable_buf<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        Self::reserve_variable_buf_inner(out.as_target(), layout, plan)
+    }
+
+    fn reserve_variable_buf_inner<B: crate::output::OutputBuffer + ?Sized>(
+        out: &'b mut B,
+        layout: FrameLayout,
+        plan: P,
+    ) -> Result<Self> {
+        Ok(Self::finish_reserve_variable(FrameWriter::take_buf(
+            out, layout, plan,
+        )?))
+    }
+
+    fn finish_reserve_variable(mut writer: Self) -> Self {
         let total = writer.total;
         writer.plan.write_header(writer.frame, total, false);
         writer.security_header_mut().fill(0);
         writer.security_trailer_mut().fill(0);
-        Ok(writer)
+        writer
     }
 
     /// Fixes the data field at `data_len` octets and applies `hook` to the Security Header, the
@@ -1040,5 +1112,29 @@ mod tests {
         assert_eq!(out[0], 3);
         assert_eq!(usize::from(out[1]), l.frame_len());
         assert_eq!(FECF_LEN, 2);
+    }
+
+    #[test]
+    fn reserve_buf_matches_slice_variants() {
+        // req: API-023, CABI-022
+        let l = layout(spec(SecurityLayout::NONE, false, false, 0), 4);
+        let mut out = [0xAA_u8; 16];
+        let w = FrameWriter::reserve_fixed_buf(&mut out, l.clone(), Fix).unwrap();
+        assert_eq!(w.unsecured().unwrap().finalize().len(), 7);
+        let mut small = [0_u8; 2];
+        assert_eq!(
+            FrameWriter::reserve_fixed_buf(&mut small, l.clone(), Fix)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::BufferTooSmall
+        );
+        let w = FrameWriter::reserve_variable_buf(&mut out, l.clone(), Var).unwrap();
+        assert_eq!(w.unsecured(4).unwrap().finalize().len(), 7);
+        assert_eq!(
+            FrameWriter::reserve_variable_buf(&mut small, l, Var)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::BufferTooSmall
+        );
     }
 }

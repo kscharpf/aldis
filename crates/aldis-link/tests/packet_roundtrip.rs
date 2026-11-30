@@ -143,7 +143,7 @@ fn extract<P: PacketProtocol, const EM: usize, const ED: usize>(
         header_pointer: pointer,
         gap: false,
     });
-    match extractor.step(input, &mut area) {
+    match extractor.step(input, area.as_mut_slice()) {
         Ok(actions) => {
             for a in actions.iter() {
                 #[expect(
@@ -174,10 +174,10 @@ fn flush<P: common::Proto>(
     *now += 100;
     let at = Instant::from_micros(*now);
     let _ = generator
-        .step(GeneratorInput::Timeout, at, &mut area)
+        .step(GeneratorInput::Timeout, at, area.as_mut_slice())
         .unwrap();
     let actions = generator
-        .step(GeneratorInput::Release, at, &mut area)
+        .step(GeneratorInput::Release, at, area.as_mut_slice())
         .unwrap();
     let mut any = false;
     for a in actions.iter() {
@@ -227,7 +227,11 @@ fn round_trip<P: common::Proto>(
                 // WouldBlock: release until the packet fits (a framework would wait).
                 loop {
                     let at = Instant::from_micros(now);
-                    match generator.step(GeneratorInput::SubmitPacket(packet), at, &mut area) {
+                    match generator.step(
+                        GeneratorInput::SubmitPacket(packet),
+                        at,
+                        area.as_mut_slice(),
+                    ) {
                         Ok(_) => {
                             trip.sent.push(packet.clone());
                             break;
@@ -361,7 +365,7 @@ proptest! {
                 header_pointer: Some(FirstHeaderPointer::new(*pointer).unwrap()),
                 gap: *gap,
             });
-            match extractor.step(input, &mut area) {
+            match extractor.step(input, area.as_mut_slice()) {
                 Ok(_) => {}
                 Err(e) => prop_assert_ne!(e.kind(), aldis_core::ErrorKind::InternalError),
             }

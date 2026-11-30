@@ -122,7 +122,7 @@ fn frame(t: &Channels, frame_type: FrameType, vc_id: u8, data: FrameData<'_>) ->
         sequence_number: FrameSeqNum::new(7),
     };
     let mut out = vec![0_u8; MAX_FRAME_LEN];
-    let n = encode(t, fields, data, &mut out).unwrap();
+    let n = encode(t, fields, data, out.as_mut_slice()).unwrap();
     out.truncate(n);
     for mode in [DecodeMode::Strict, DecodeMode::Lenient] {
         assert!(validated(&out, t, mode).is_ok());

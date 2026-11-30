@@ -110,7 +110,7 @@ impl Rig {
             &[],
             Some(Ocf::decode(ocf.to_be_bytes())),
             &mut OidGenerator::new(),
-            &mut out,
+            out.as_mut_slice(),
         )
         .unwrap();
         self.mc = self.mc.wrapping_add(1);

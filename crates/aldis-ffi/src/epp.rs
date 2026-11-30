@@ -142,7 +142,11 @@ pub(crate) fn view(
     }
 }
 
-fn write_header(h: &EncapsulationHeader, out: &mut [u8], out_len: Out<'_, usize>) -> Result<()> {
+fn write_header(
+    h: &EncapsulationHeader,
+    out: &mut crate::abi::UninitBuf<'_>,
+    out_len: Out<'_, usize>,
+) -> Result<()> {
     out_len.set(h.encode(out)?);
     Ok(())
 }
@@ -277,7 +281,7 @@ pub unsafe extern "C" fn aldis_epp_validate(
 pub unsafe extern "C" fn aldis_epp_check(
     cfg: *const aldis_epp_config_t,
     epi: u8,
-    has_extension: bool,
+    has_extension: u8,
     epi_extension: u8,
     data_len: usize,
     err: *mut crate::aldis_error_detail_t,
@@ -287,7 +291,7 @@ pub unsafe extern "C" fn aldis_epp_check(
         abi::call(err, || {
             let config = config(&abi::read(cfg)?)?;
             let epi = Epi::try_from(epi)?;
-            let extension = if has_extension {
+            let extension = if abi::flag(has_extension)? {
                 Some(EpiExtension::try_from(epi_extension)?)
             } else {
                 None
@@ -335,10 +339,10 @@ pub unsafe extern "C" fn aldis_epp_encode(
             let fields = self::fields(abi::read(fields)?)?;
             let size = self::header_size(header_size)?;
             let data_bytes = abi::bytes(data, data_len)?;
-            let out_buf = abi::bytes_mut(out, cap, &[(data, data_len)])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[(data, data_len)])?;
             let out_len = abi::out_disjoint(out_len, &[(data, data_len), (out.cast_const(), cap)])?;
             let unit = config.data_unit(fields, data_bytes)?;
-            out_len.set(encode(&unit, size, out_buf)?);
+            out_len.set(encode(&unit, size, &mut out_buf)?);
             Ok(())
         })
     }
@@ -376,14 +380,14 @@ pub unsafe extern "C" fn aldis_epp_header_encode(
             let config = config(&abi::read(cfg)?)?;
             let fields = self::fields(abi::read(fields)?)?;
             let size = self::header_size(header_size)?;
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let packet_len = abi::out_disjoint(
                 packet_len,
                 &[(out.cast_const(), cap), abi::ptr_range(out_len.as_ptr())],
             )?;
             let h = config.header(fields, size, data_len)?;
-            write_header(&h, out_buf, out_len)?;
+            write_header(&h, &mut out_buf, out_len)?;
             packet_len.set(h.packet_len());
             Ok(())
         })
@@ -416,9 +420,9 @@ pub unsafe extern "C" fn aldis_epp_idle(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
-            out_len.set(idle(total_len, fill, out_buf)?);
+            out_len.set(idle(total_len, fill, &mut out_buf)?);
             Ok(())
         })
     }
@@ -449,14 +453,14 @@ pub unsafe extern "C" fn aldis_epp_idle_header(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let packet_len = abi::out_disjoint(
                 packet_len,
                 &[(out.cast_const(), cap), abi::ptr_range(out_len.as_ptr())],
             )?;
             let h = EncapsulationHeader::idle(total_len)?;
-            write_header(&h, out_buf, out_len)?;
+            write_header(&h, &mut out_buf, out_len)?;
             packet_len.set(h.packet_len());
             Ok(())
         })

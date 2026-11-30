@@ -65,6 +65,10 @@ pub trait Fop1Format: FrameFormat + Hash + sealed::Sealed {
     /// The codec's plan of a variable-length frame (RS-023).
     type Plan: VariablePlan;
 
+    /// The encoded length in octets of a frame carrying `data_len` octets of user data or
+    /// Control Command on `channel`.
+    fn frame_len(channel: &Self::Channel, frame_type: FrameType, data_len: usize) -> usize;
+
     /// Starts a frame of `frame_type` with N(S) = `sequence_number` on `channel`, with room for
     /// `data_len` octets of data field: the Frame Data Field of a TC frame, the TFDZ of a USLP
     /// frame. The data field of a [`FrameType::Bc`] frame is a Control Command (232.0 §4.1.3.3;
@@ -131,6 +135,13 @@ impl Fop1Format for TcFormat {
     type Channel = TcChannel;
     type Plan = TcPlan;
 
+    fn frame_len(channel: &TcChannel, _frame_type: FrameType, data_len: usize) -> usize {
+        let trailer = usize::from(channel.table.physical().fecf()).saturating_mul(FECF_LEN);
+        aldis_tc::PRIMARY_HEADER_LEN
+            .saturating_add(data_len)
+            .saturating_add(trailer)
+    }
+
     fn begin<'b>(
         channel: &TcChannel,
         frame_type: FrameType,
@@ -192,6 +203,20 @@ impl sealed::Sealed for UslpFormat {}
 impl Fop1Format for UslpFormat {
     type Channel = UslpChannel;
     type Plan = UslpPlan;
+
+    fn frame_len(channel: &UslpChannel, frame_type: FrameType, data_len: usize) -> usize {
+        let vcf = usize::from(frame_type == FrameType::Ad);
+        let trailer = usize::from(
+            aldis_core::lookup::PhysicalLookup::physical_channel(&channel.table).fecf(),
+        )
+        .saturating_mul(FECF_LEN);
+        // 7-octet base Primary Header + 0/1-octet VCF Count + 1-octet TFDF Header + TFDZ + FECF.
+        7_usize
+            .saturating_add(vcf)
+            .saturating_add(1)
+            .saturating_add(data_len)
+            .saturating_add(trailer)
+    }
 
     fn begin<'b>(
         channel: &UslpChannel,

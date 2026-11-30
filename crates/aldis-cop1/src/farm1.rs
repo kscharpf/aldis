@@ -21,8 +21,9 @@
 //!
 //! [`Farm1Input::SetPhysicalFlags`] sets the No RF Available and No Bit Lock Flags of the CLCW,
 //! which are not part of COP-1 (232.0 §4.2.1.8) and take no cell.
-//! A frame comes from the codec as a `Checked` frame: [`Farm1Input::from_tc`] for TC and, with the
-//! feature `uslp`, `Farm1Input::from_uslp` for USLP (COP-031, COP-037, USLP-014, API-016).
+//! A frame comes from the codec as a `Plain<Checked<_>>` frame: [`Farm1Input::from_tc`] for TC
+//! and, with the feature `uslp`, `Farm1Input::from_uslp` for USLP (COP-031, COP-037, USLP-014,
+//! API-016, RS-023).
 //!
 //! # Delivery and the output area
 //!
@@ -42,7 +43,7 @@
 
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::time::Instant;
-use aldis_core::{Checked, Error, ErrorKind, Result, field};
+use aldis_core::{Checked, Error, ErrorKind, Plain, Result, field};
 use aldis_tc::{
     Clcw, ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, FrameType, TcFrame, TcVcId,
 };
@@ -228,14 +229,14 @@ pub enum FduKind {
 /// A frame the Lower Procedures passed with the Frame Validation Checks (232.1 §6.3.2.1;
 /// TC-021, USLP-014, COP-031), reduced to what FARM-1 reads (COP-002).
 ///
-/// This type is opaque: it can only be built from a [`Checked`] frame via
+/// This type is opaque: it can only be built from a [`Plain`]`<`[`Checked`]`<_>>` frame via
 /// [`Farm1Frame::from_tc`] or (with feature `uslp`) `Farm1Frame::from_uslp`, so an unchecked
-/// frame cannot reach FARM-1 (RS-020, TC-023, USLP-014).
+/// or SDLS-unverified frame cannot reach FARM-1 (RS-020, RS-023, TC-023, USLP-014).
 ///
 /// ```compile_fail
 /// use aldis_cop1::Farm1Frame;
 /// use aldis_core::ids::FrameSeqNum;
-/// // Direct construction without a checked frame is forbidden:
+/// // Direct construction without a checked plain frame is forbidden:
 /// let _ = Farm1Frame::Ad { sequence_number: FrameSeqNum::new(0), data: &[1, 2] };
 /// ```
 ///
@@ -244,6 +245,16 @@ pub enum FduKind {
 /// use aldis_tc::TcFrame;
 /// // Passing an unchecked `TcFrame` does not compile:
 /// fn bad(frame: &TcFrame<'_>) {
+///     let _ = Farm1Frame::from_tc(frame);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use aldis_cop1::Farm1Frame;
+/// use aldis_core::Checked;
+/// use aldis_tc::TcFrame;
+/// // Passing a `Checked<TcFrame>` without `Plain` does not compile:
+/// fn bad(frame: &Checked<TcFrame<'_>>) {
 ///     let _ = Farm1Frame::from_tc(frame);
 /// }
 /// ```
@@ -316,16 +327,18 @@ impl<'a> Farm1Frame<'a> {
         }
     }
 
-    /// The frame FARM-1 reads from a checked TC frame (232.0 §4.1.2.3; COP-031, API-016).
+    /// The frame FARM-1 reads from a checked, SDLS-verified TC frame (232.0 §4.1.2.3; COP-031,
+    /// API-016, RS-023).
     ///
-    /// It takes a [`Checked`] frame, so that TC-023 (every frame is checked before any
-    /// FARM-1 processing) cannot be skipped by passing a frame from `TcFrame::decode`.
+    /// It takes a [`Plain`]`<`[`Checked`]`<TcFrame>>`, so that TC-023 (every frame is checked
+    /// before any FARM-1 processing) and SDLS verification (API-074) cannot be skipped by passing
+    /// an unchecked or unverified frame.
     ///
     /// A Type-BC frame whose Control Command the decoder did not recognise, which only lenient
     /// decoding passes, has `control_command() == None`.
     #[must_use]
-    pub const fn from_tc(checked: &Checked<TcFrame<'a>>) -> Self {
-        let frame = checked.as_frame();
+    pub const fn from_tc(plain: &Plain<Checked<TcFrame<'a>>>) -> Self {
+        let frame = plain.as_frame().as_frame();
         Self(match frame.frame_type() {
             FrameType::Ad => FrameBody::Ad {
                 sequence_number: frame.sequence_number(),
@@ -340,11 +353,13 @@ impl<'a> Farm1Frame<'a> {
         })
     }
 
-    /// The frame FARM-1 reads from a checked USLP frame (732.1 §4.1.2.8 Table 4-1, §4.2.7.4 notes
-    /// 2 and 3; 232.0 §4.1.2.8, §4.1.3.3; COP-031, USLP-013, USLP-014, API-016).
+    /// The frame FARM-1 reads from a checked, SDLS-verified USLP frame (732.1 §4.1.2.8 Table 4-1,
+    /// §4.2.7.4 notes 2 and 3; 232.0 §4.1.2.8, §4.1.3.3; COP-031, USLP-013, USLP-014, API-016,
+    /// RS-023).
     ///
-    /// It takes a [`Checked`] frame, so that the USLP Frame Validation Checks (USLP-014) cannot
-    /// be skipped by passing a frame from the decoder. The frame kind decides the variant:
+    /// It takes a [`Plain`]`<`[`Checked`]`<UslpFrame>>`, so that the USLP Frame Validation Checks
+    /// (USLP-014) and SDLS verification (API-074) cannot be skipped by passing an unchecked or
+    /// unverified frame. The frame kind decides the variant:
     ///
     /// - Sequence-Controlled (Bypass/Sequence Control Flag 0) is Type-AD: N(S) is the VCF Count,
     ///   which must be one octet long (OI-101), and the data is the TFDF (the TFDF Header and
@@ -366,6 +381,16 @@ impl<'a> Farm1Frame<'a> {
     /// }
     /// ```
     ///
+    /// ```compile_fail
+    /// use aldis_cop1::Farm1Frame;
+    /// use aldis_core::Checked;
+    /// use aldis_uslp::UslpFrame;
+    /// // Passing a `Checked<UslpFrame>` without `Plain` does not compile:
+    /// fn bad(frame: &Checked<UslpFrame<'_>>) {
+    ///     let _ = Farm1Frame::from_uslp(frame);
+    /// }
+    /// ```
+    ///
     /// # Errors
     /// - [`InvalidField`](ErrorKind::InvalidField), naming `end_of_frame_primary_header_flag`,
     ///   for a truncated frame, which has no VCF Count and no Frame Sequence Number (USLP-002).
@@ -378,8 +403,8 @@ impl<'a> Farm1Frame<'a> {
     /// - [`InternalError`](ErrorKind::InternalError) if the frame's layout does not lie in its
     ///   octets, which the codec rules out.
     #[cfg(feature = "uslp")]
-    pub fn from_uslp(checked: &Checked<UslpFrame<'a>>) -> Result<Self> {
-        let frame = checked.as_frame();
+    pub fn from_uslp(plain: &Plain<Checked<UslpFrame<'a>>>) -> Result<Self> {
+        let frame = plain.as_frame().as_frame();
         let full = frame.full().ok_or_else(|| {
             Error::new(ErrorKind::InvalidField).with_field(field::END_OF_FRAME_PRIMARY_HEADER_FLAG)
         })?;
@@ -428,11 +453,11 @@ fn uslp_control_command(header: TfdfHeader, tfdz: &[u8]) -> Option<ControlComman
     }
 }
 
-/// A checked frame paired with its Virtual Channel Identifier and delivery buffer status, carried
-/// inside [`Farm1Input::Frame`] (COP-031, COP-033, COP-037).
+/// A checked, SDLS-verified frame paired with its Virtual Channel Identifier and delivery buffer
+/// status, carried inside [`Farm1Input::Frame`] (COP-031, COP-033, COP-037, RS-023).
 ///
-/// Its fields are private so a frame input can only be built from a [`Checked`] frame via
-/// [`Farm1Input::from_tc`] or (with feature `uslp`) `Farm1Input::from_uslp` (RS-020).
+/// Its fields are private so a frame input can only be built from a [`Plain`]`<`[`Checked`]`<_>>`
+/// frame via [`Farm1Input::from_tc`] or (with feature `uslp`) `Farm1Input::from_uslp` (RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckedFarm1Frame<'a> {
     pub(crate) vc_id: TcVcId,
@@ -462,9 +487,10 @@ impl<'a> CheckedFarm1Frame<'a> {
 
 /// One input of FARM-1 (API-057; COP-033, COP-035).
 ///
-/// A frame input can only be built from a [`Checked`] frame via [`Farm1Input::from_tc`] or
-/// (with feature `uslp`) `Farm1Input::from_uslp`, so unchecked frames and hand-supplied VCIDs
-/// cannot reach FARM-1 (RS-020, TC-023, USLP-014, COP-037).
+/// A frame input can only be built from a [`Plain`]`<`[`Checked`]`<_>>` frame via
+/// [`Farm1Input::from_tc`] or (with feature `uslp`) `Farm1Input::from_uslp`, so unchecked frames,
+/// SDLS-unverified frames, and hand-supplied VCIDs cannot reach FARM-1 (RS-020, RS-023, TC-023,
+/// USLP-014, COP-037).
 ///
 /// ```compile_fail
 /// use aldis_cop1::{Farm1Frame, Farm1Input};
@@ -500,6 +526,16 @@ impl<'a> CheckedFarm1Frame<'a> {
 ///     let _ = Farm1Input::from_tc(frame, true);
 /// }
 /// ```
+///
+/// ```compile_fail
+/// use aldis_cop1::Farm1Input;
+/// use aldis_core::Checked;
+/// use aldis_tc::TcFrame;
+/// // Passing a `Checked<TcFrame>` without `Plain` does not compile:
+/// fn bad(frame: &Checked<TcFrame<'_>>) {
+///     let _ = Farm1Input::from_tc(frame, true);
+/// }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Farm1Input<'a> {
     /// A valid checked frame arrives: E1 to E8, or E9 for a Type-BC frame with an unknown command.
@@ -521,23 +557,24 @@ pub enum Farm1Input<'a> {
 }
 
 impl<'a> Farm1Input<'a> {
-    /// The frame input of a checked TC frame: its Virtual Channel Identifier, the frame
-    /// FARM-1 reads from it ([`Farm1Frame::from_tc`]), and `buffer_available` (232.0 §4.1.2.6;
-    /// COP-037, COP-033, API-016).
+    /// The frame input of a checked, SDLS-verified TC frame: its Virtual Channel Identifier, the
+    /// frame FARM-1 reads from it ([`Farm1Frame::from_tc`]), and `buffer_available` (232.0
+    /// §4.1.2.6; COP-037, COP-033, API-016, RS-023).
     ///
     /// Taking the VCID from the checked frame keeps it from being supplied by hand.
     #[must_use]
-    pub const fn from_tc(checked: &Checked<TcFrame<'a>>, buffer_available: bool) -> Self {
+    pub const fn from_tc(plain: &Plain<Checked<TcFrame<'a>>>, buffer_available: bool) -> Self {
         Farm1Input::Frame(CheckedFarm1Frame {
-            vc_id: checked.as_frame().vc_id(),
-            frame: Farm1Frame::from_tc(checked),
+            vc_id: plain.as_frame().as_frame().vc_id(),
+            frame: Farm1Frame::from_tc(plain),
             buffer_available,
         })
     }
 
-    /// The frame input of a checked USLP frame: its Virtual Channel Identifier as a TC one, the
-    /// frame FARM-1 reads from it ([`Farm1Frame::from_uslp`]), and `buffer_available` (732.1
-    /// §4.1.2.4; 232.0 §4.1.2.6; COP-037, COP-033, USLP-014, API-016).
+    /// The frame input of a checked, SDLS-verified USLP frame: its Virtual Channel Identifier as
+    /// a TC one, the frame FARM-1 reads from it ([`Farm1Frame::from_uslp`]), and
+    /// `buffer_available` (732.1 §4.1.2.4; 232.0 §4.1.2.6; COP-037, COP-033, USLP-014, API-016,
+    /// RS-023).
     ///
     /// Taking the VCID from the checked frame keeps it from being supplied by hand; FARM-1
     /// refuses a frame whose VCID is not that of its [`Farm1Config::vc_id`] (COP-037).
@@ -551,13 +588,26 @@ impl<'a> Farm1Input<'a> {
     /// }
     /// ```
     ///
+    /// ```compile_fail
+    /// use aldis_cop1::Farm1Input;
+    /// use aldis_core::Checked;
+    /// use aldis_uslp::UslpFrame;
+    /// // Passing a `Checked<UslpFrame>` without `Plain` does not compile:
+    /// fn bad(frame: &Checked<UslpFrame<'_>>) {
+    ///     let _ = Farm1Input::from_uslp(frame, true);
+    /// }
+    /// ```
+    ///
     /// # Errors
     /// Those of [`Farm1Frame::from_uslp`]. The VCID cannot fail: a USLP and a TC VCID are both 6
     /// bits (732.1 §4.1.2.4; 232.0 §4.1.2.6).
     #[cfg(feature = "uslp")]
-    pub fn from_uslp(checked: &Checked<UslpFrame<'a>>, buffer_available: bool) -> Result<Self> {
-        let frame = Farm1Frame::from_uslp(checked)?;
-        let vc_id: TcVcId = checked.as_frame().vc_id();
+    pub fn from_uslp(
+        plain: &Plain<Checked<UslpFrame<'a>>>,
+        buffer_available: bool,
+    ) -> Result<Self> {
+        let frame = Farm1Frame::from_uslp(plain)?;
+        let vc_id: TcVcId = plain.as_frame().as_frame().vc_id();
         Ok(Farm1Input::Frame(CheckedFarm1Frame {
             vc_id,
             frame,
@@ -762,8 +812,17 @@ impl Farm1 {
     pub fn step(
         &self,
         input: Farm1Input<'_>,
+        now: Instant,
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<(Self, Farm1Actions)> {
+        self.step_inner(input, now, out.as_target())
+    }
+
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &self,
+        input: Farm1Input<'_>,
         _now: Instant,
-        out: &mut [u8],
+        out: &mut B,
     ) -> Result<(Self, Farm1Actions)> {
         let idle = Context {
             kind: FduKind::Ad,
@@ -828,11 +887,11 @@ impl Farm1 {
     }
 
     /// The next state and the actions of `event` (API-057).
-    fn apply(
+    fn apply<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         event: Farm1Event,
         ctx: &Context<'_>,
-        out: &mut [u8],
+        out: &mut B,
     ) -> Result<(Self, Farm1Actions)> {
         let mut actions = Actions::new();
         let next = self.run(event, ctx, out, &mut actions)?;
@@ -844,19 +903,24 @@ impl Farm1 {
     ///
     /// `actions` is the caller's list, so that a test can hand over a list without room and
     /// reach the failure of every push; `apply` hands over an empty one.
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         event: Farm1Event,
         ctx: &Context<'_>,
-        out: &mut [u8],
+        out: &mut B,
         actions: &mut Farm1Actions,
     ) -> Result<Self> {
         let cell = cell(self.state, event);
         let Some(next) = cell.next_state else {
             return Err(Error::new(ErrorKind::InvalidState));
         };
-        if cell.actions.contains(&Farm1Action::DeliverFdu) && out.len() < ctx.fdu.len() {
-            return Err(Error::buffer_too_small(ctx.fdu.len()));
+        if cell.actions.contains(&Farm1Action::DeliverFdu) {
+            let dst = out
+                .init_range(0, ctx.fdu.len())
+                .ok_or(Error::buffer_too_small(ctx.fdu.len()))?;
+            for (octet, fdu) in dst.iter_mut().zip(ctx.fdu) {
+                *octet = *fdu;
+            }
         }
         let mut now = *self;
         for action in cell.actions {
@@ -868,9 +932,6 @@ impl Farm1 {
                     }))?;
                 }
                 Farm1Action::DeliverFdu => {
-                    for (octet, fdu) in out.iter_mut().zip(ctx.fdu) {
-                        *octet = *fdu;
-                    }
                     actions.push(Farm1Output::Deliver {
                         kind: ctx.kind,
                         sequence_number: ctx.sequence_number,
@@ -1028,7 +1089,7 @@ mod tests {
             for event in EVENTS {
                 let mut f = farm();
                 f.state = state;
-                match f.apply(event, &ctx(), &mut out) {
+                match f.apply(event, &ctx(), out.as_mut_slice()) {
                     Ok((after, actions)) => {
                         assert!(actions.len() <= FARM1_MAX_ACTIONS);
                         assert_eq!(Some(after.state), cell(state, event).next_state);
@@ -1046,7 +1107,9 @@ mod tests {
     fn an_area_shorter_than_the_fdu_fails_before_anything_is_written() {
         // req: API-061, API-058
         let mut out = [0xEE; 1];
-        let e = farm().apply(Farm1Event::E1, &ctx(), &mut out).unwrap_err();
+        let e = farm()
+            .apply(Farm1Event::E1, &ctx(), out.as_mut_slice())
+            .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         assert_eq!(e.detail(), ErrorDetail::Needed(2));
         assert_eq!(out, [0xEE]);
@@ -1061,7 +1124,7 @@ mod tests {
                 let mut f = farm();
                 f.state = state;
                 let mut out = [0u8; 4];
-                let Ok((_, produced)) = f.apply(event, &ctx(), &mut out) else {
+                let Ok((_, produced)) = f.apply(event, &ctx(), out.as_mut_slice()) else {
                     continue;
                 };
                 for fill in 0..=FARM1_MAX_ACTIONS {
@@ -1069,7 +1132,7 @@ mod tests {
                     for _ in 0..fill {
                         list.push(unlocked).unwrap();
                     }
-                    let result = f.run(event, &ctx(), &mut out, &mut list);
+                    let result = f.run(event, &ctx(), out.as_mut_slice(), &mut list);
                     if fill + produced.len() <= FARM1_MAX_ACTIONS {
                         assert!(result.is_ok());
                         assert_eq!(list.len(), fill + produced.len());
@@ -1088,7 +1151,7 @@ mod tests {
         for state in STATES {
             let mut f = farm();
             f.state = state;
-            let (after, actions) = f.apply(Farm1Event::E11, &ctx(), &mut []).unwrap();
+            let (after, actions) = f.apply(Farm1Event::E11, &ctx(), &mut [][..]).unwrap();
             assert_eq!((after, actions.len()), (f, 0));
             assert_eq!(after.clcw(), f.clcw());
         }

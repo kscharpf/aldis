@@ -300,7 +300,7 @@ fn pg_run<P: PacketProtocol>(
     data: &[u8],
     params: Result<P::Params>,
     now: Instant,
-    area: &mut [u8],
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_packet_generator_actions_t> {
     let input = match parse::<aldis_packet_generator_input>(input.kind)? {
         aldis_packet_generator_input::ALDIS_PACKET_GENERATOR_INPUT_SUBMIT_PACKET => {
@@ -327,7 +327,7 @@ impl PacketGeneratorState {
         input: &aldis_packet_generator_input_t,
         data: &[u8],
         now: Instant,
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
     ) -> Result<aldis_packet_generator_actions_t> {
         let reconfigure = parse::<aldis_packet_generator_input>(input.kind)?
             == aldis_packet_generator_input::ALDIS_PACKET_GENERATOR_INPUT_RECONFIGURE;
@@ -498,7 +498,7 @@ impl handle::TimedStep for aldis_packet_generator_t {
         input: &aldis_packet_generator_input_t,
         now: Instant,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_packet_generator_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, now, area)?);

@@ -115,7 +115,10 @@ fuzz_target!(|data: &[u8]| {
         .map(|_| u.arbitrary::<u8>().unwrap_or(0))
         .collect();
     let mut want = vec![0_u8; 4 + frame_len];
-    assert_eq!(attach_asm(&config, &frame, &mut want), Ok(4 + frame_len));
+    assert_eq!(
+        attach_asm(&config, &frame, want.as_mut_slice()),
+        Ok(4 + frame_len)
+    );
     let mut got = vec![0_u8; 4 + frame_len];
     let mut got_len = 0_usize;
     // SAFETY: every pointer is to a live local or vector of the stated length.
@@ -170,7 +173,7 @@ fuzz_target!(|data: &[u8]| {
     let mut stream = stream;
     if u.ratio(1, 2).unwrap_or(false) {
         let mut cadu = vec![0_u8; 4 + frame_len];
-        let _ = attach_asm(&config, &frame, &mut cadu);
+        let _ = attach_asm(&config, &frame, cadu.as_mut_slice());
         let shift = u.int_in_range(0..=7).unwrap_or(0_u32);
         let mut shifted = vec![0_u8; cadu.len() + 1];
         for (i, &b) in cadu.iter().enumerate() {
@@ -242,7 +245,7 @@ fuzz_target!(|data: &[u8]| {
         let before_c = snapshot(&mut storage);
         let mut rust_area = vec![0xEE_u8; area_len];
         let mut c_area = vec![0xEE_u8; area_len];
-        let rust_step = rust.step(SearchInput::Chunk(chunk), &mut rust_area);
+        let rust_step = rust.step(SearchInput::Chunk(chunk), rust_area.as_mut_slice());
 
         let input = aldis_sync_search_input_t {
             kind: ALDIS_SYNC_SEARCH_INPUT_CHUNK,

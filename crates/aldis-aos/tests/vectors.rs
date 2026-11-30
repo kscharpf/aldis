@@ -246,7 +246,7 @@ fn encode_case(case: &CodecCase, pc: &AosPhysicalChannelConfig, t: &Table) -> Re
     };
     let out_len = p.get("out_len").map_or(pc.frame_len(), uint::<usize>);
     let mut out = vec![0xEE_u8; out_len];
-    let n = encode(pc, t, &fields, &content, &mut out);
+    let n = encode(pc, t, &fields, &content, out.as_mut_slice());
     if n.is_err() {
         assert!(out.iter().all(|&b| b == 0xEE), "{}: out changed", case.id);
     }

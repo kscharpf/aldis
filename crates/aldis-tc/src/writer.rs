@@ -156,7 +156,22 @@ pub fn encode<
     channels: &L,
     fields: FrameFields,
     data: FrameData<'_>,
-    out: &mut [u8],
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_inner(channels, fields, data, out.as_target())
+}
+
+fn encode_inner<
+    L: ChannelLookup<TcSpacecraftId, TcVcId, Vc = VcConfig>
+        + MapLookup<TcSpacecraftId, TcVcId, TcMapId, Map = MapConfig>
+        + PhysicalLookup<Physical = PhysicalChannelConfig>
+        + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
+>(
+    channels: &L,
+    fields: FrameFields,
+    data: FrameData<'_>,
+    out: &mut B,
 ) -> Result<usize> {
     let (segment_header, control, octets) = match data {
         FrameData::Fdu {
@@ -173,7 +188,7 @@ pub fn encode<
         control.is_some(),
         payload.len(),
     )?;
-    let mut w = start(out, plan)?;
+    let mut w = start_buf(out, plan)?;
     for (d, s) in w.data_mut().iter_mut().zip(payload) {
         *d = *s;
     }
@@ -298,18 +313,43 @@ impl TcPlan {
 /// The writer of a checked plan (API-023): writes the unfinished header, the Segment Header, and
 /// zeros in the Security Header and Trailer.
 fn start(out: &mut [u8], plan: Plan) -> Result<TcFrameWriter<'_>> {
-    let segment = plan.segment_header.map(SegmentHeader::octet);
-    let mut writer = FrameWriter::reserve_variable(
-        out,
-        plan.layout,
-        TcPlan {
-            fields: plan.fields,
-        },
-    )?;
+    Ok(finish_start(
+        FrameWriter::reserve_variable(
+            out,
+            plan.layout,
+            TcPlan {
+                fields: plan.fields,
+            },
+        )?,
+        plan.segment_header,
+    ))
+}
+
+fn start_buf<B: aldis_core::OutputBuffer + ?Sized>(
+    out: &mut B,
+    plan: Plan,
+) -> Result<TcFrameWriter<'_>> {
+    Ok(finish_start(
+        FrameWriter::reserve_variable_buf(
+            out,
+            plan.layout,
+            TcPlan {
+                fields: plan.fields,
+            },
+        )?,
+        plan.segment_header,
+    ))
+}
+
+fn finish_start(
+    mut writer: TcFrameWriter<'_>,
+    segment_header: Option<SegmentHeader>,
+) -> TcFrameWriter<'_> {
+    let segment = segment_header.map(SegmentHeader::octet);
     for (d, s) in writer.secondary_mut().iter_mut().zip(segment) {
         *d = s;
     }
-    Ok(writer)
+    writer
 }
 
 #[cfg(test)]

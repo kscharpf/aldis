@@ -536,6 +536,29 @@ fn next_fdu_needs_the_whole_area_and_changes_nothing_without_it() {
         (7, 1, Some(1), SC)
     );
     assert_eq!(octets[0], 0x41);
+    let mut u = UslpSeg::new(uslp_config()).unwrap();
+    let mut uslp_short = [0_u8; 7];
+    let r = u.step(
+        SegmenterInput::NextFdu { handle: 1, qos: SC },
+        T0,
+        &mut uslp_short,
+    );
+    assert_eq!(kind_of(&r).0, ErrorKind::BufferTooSmall);
+    u.step(
+        SegmenterInput::SubmitSdu {
+            map: aldis_uslp::UslpMapId::new(2).unwrap(),
+            sdu: &[9; 10],
+        },
+        T0,
+        &mut [0_u8; 32],
+    )
+    .unwrap();
+    let r = u.step(
+        SegmenterInput::NextFdu { handle: 1, qos: SC },
+        T0,
+        &mut uslp_short,
+    );
+    assert_eq!(kind_of(&r).0, ErrorKind::BufferTooSmall);
 }
 
 #[test]

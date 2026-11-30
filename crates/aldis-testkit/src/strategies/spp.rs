@@ -152,7 +152,7 @@ fn build(
 ) -> Option<EncodedSpacePacket> {
     let data = config.packet(fields, &secondary_header, &user_data).ok()?;
     let mut out = vec![0_u8; data.packet_len()];
-    let n = encode(&data, &mut out).ok()?;
+    let n = encode(&data, out.as_mut_slice()).ok()?;
     out.truncate(n);
     Some(EncodedSpacePacket {
         config,
@@ -174,7 +174,7 @@ pub fn idle_packet() -> impl Strategy<Value = Vec<u8>> {
                 .with_sequence_count(count)
                 .with_pattern(&pattern);
             let mut out = vec![0_u8; len];
-            p.encode(&mut out).ok()?;
+            p.encode(out.as_mut_slice()).ok()?;
             Some(out)
         },
     )

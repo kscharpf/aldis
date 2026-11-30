@@ -79,7 +79,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
     };
     let cap = usize::from(u.int_in_range(0_u16..=1100)?);
     let mut out = vec![0xA5_u8; cap];
-    match encode(&table, fields, data, &mut out) {
+    match encode(&table, fields, data, out.as_mut_slice()) {
         Err(_) => assert!(
             out.iter().all(|&b| b == 0xA5),
             "rejected encode wrote output"
@@ -113,7 +113,14 @@ fn two_phase(
     frame: &[u8],
 ) {
     let mut two = vec![0x5A_u8; frame.len()];
-    let mut w = TcPlan::begin(&mut two, table, fields, segment_header, user.len()).unwrap();
+    let mut w = TcPlan::begin(
+        two.as_mut_slice(),
+        table,
+        fields,
+        segment_header,
+        user.len(),
+    )
+    .unwrap();
     w.data_mut().copy_from_slice(user);
     let ctx = FrameCtx::Tc {
         scid: fields.spacecraft_id,

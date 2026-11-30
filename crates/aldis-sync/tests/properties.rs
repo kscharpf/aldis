@@ -123,7 +123,7 @@ proptest! {
         let mut sent = frame.clone();
         randomize(sequence, &mut sent);
         let mut cadu = vec![0_u8; frame.len() + 4];
-        prop_assert_eq!(attach_asm(&cfg, &sent, &mut cadu), Ok(frame.len() + 4));
+        prop_assert_eq!(attach_asm(&cfg, &sent, cadu.as_mut_slice()), Ok(frame.len() + 4));
         // The prefix of whole octets and extra bits shifts the CADU to every bit offset.
         let mut junk = bits_of(&junk_octets);
         junk.truncate(junk.len().saturating_sub(8 - junk_bits));

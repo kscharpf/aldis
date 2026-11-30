@@ -170,7 +170,7 @@ fn tc_trip(u: &mut Unstructured<'_>) -> Result<()> {
                 packet: p,
             },
         };
-        let _ = seg.step(input, T0, &mut area).unwrap();
+        let _ = seg.step(input, T0, area.as_mut_slice()).unwrap();
     }
     let rmaps = [
         ReassemblerMap::<Tc>::sdu(vc(), MapId::<6>::new(1).unwrap(), MAX_SDU).unwrap(),
@@ -191,7 +191,11 @@ fn tc_trip(u: &mut Unstructured<'_>) -> Result<()> {
             qos = qos_of(bits.next().unwrap());
         }
         let a = seg
-            .step(SegmenterInput::NextFdu { handle: 1, qos }, T0, &mut area)
+            .step(
+                SegmenterInput::NextFdu { handle: 1, qos },
+                T0,
+                area.as_mut_slice(),
+            )
             .unwrap();
         let Some(SegmenterOutput::Fdu(f)) = a.get(0).copied() else {
             break;
@@ -204,7 +208,7 @@ fn tc_trip(u: &mut Unstructured<'_>) -> Result<()> {
             meta: (),
             data: &data,
         });
-        let r = reas.step(input, &mut out).unwrap();
+        let r = reas.step(input, out.as_mut_slice()).unwrap();
         collect(&r, &out, &mut delivered);
     }
     let want = expected(&items);
@@ -282,7 +286,7 @@ fn uslp_trip(u: &mut Unstructured<'_>) -> Result<()> {
                 octets: stream,
             },
         };
-        let _ = seg.step(input, T0, &mut area).unwrap();
+        let _ = seg.step(input, T0, area.as_mut_slice()).unwrap();
     }
     let rmaps = [
         ReassemblerMap::<Uslp>::packets(vc(), MapId::<4>::new(1).unwrap(), MAX_SDU).unwrap(),
@@ -304,7 +308,11 @@ fn uslp_trip(u: &mut Unstructured<'_>) -> Result<()> {
         }
         let at = Instant::from_micros(now);
         let a = seg
-            .step(SegmenterInput::NextFdu { handle: 1, qos }, at, &mut area)
+            .step(
+                SegmenterInput::NextFdu { handle: 1, qos },
+                at,
+                area.as_mut_slice(),
+            )
             .unwrap();
         let Some(SegmenterOutput::Fdu(f)) = a.get(0).copied() else {
             if let Some(due) = seg.next_deadline() {
@@ -313,7 +321,7 @@ fn uslp_trip(u: &mut Unstructured<'_>) -> Result<()> {
                     .step(
                         SegmenterInput::Timeout,
                         Instant::from_micros(now),
-                        &mut area,
+                        area.as_mut_slice(),
                     )
                     .unwrap();
                 continue;
@@ -332,7 +340,7 @@ fn uslp_trip(u: &mut Unstructured<'_>) -> Result<()> {
             meta,
             data: &data,
         });
-        let r = reas.step(input, &mut out).unwrap();
+        let r = reas.step(input, out.as_mut_slice()).unwrap();
         collect(&r, &out, &mut delivered);
     }
     let mut want = expected(&sent);

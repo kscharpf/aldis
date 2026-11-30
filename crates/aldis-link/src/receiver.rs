@@ -400,8 +400,8 @@ pub trait ReceiveProtocol: Protocol {
     /// The frame is parsed before any state changes: `Malformed`, `ReservedValue`,
     /// `InvalidField`, `LengthMismatch`, `BufferTooSmall`. After that only `InternalError`.
     #[doc(hidden)]
-    fn receive<const V: usize>(
-        cx: &mut FrameContext<'_, Self, V>,
+    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+        cx: &mut FrameContext<'_, Self, V, B>,
         frame: &Self::Plain<'_>,
     ) -> Result<()>;
 }
@@ -570,8 +570,12 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
 
 /// The context of the procedure of one frame: the configuration, the counts, the output area,
 /// and the actions so far (LNK-050…LNK-054). Its operations are for the crate.
-#[derive(Debug)]
-pub struct FrameContext<'a, P: ReceiveProtocol, const V: usize> {
+pub struct FrameContext<
+    'a,
+    P: ReceiveProtocol,
+    const V: usize,
+    B: aldis_core::OutputBuffer + ?Sized = [u8],
+> {
     #[cfg_attr(
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
         expect(
@@ -590,12 +594,25 @@ pub struct FrameContext<'a, P: ReceiveProtocol, const V: usize> {
     )]
     mc: &'a mut Option<u64>,
     status: &'a mut ReceiverStatus,
-    out: &'a mut [u8],
+    out: &'a mut B,
     used: usize,
     actions: ReceiverActions<P>,
 }
 
-impl<P: ReceiveProtocol, const V: usize> FrameContext<'_, P, V> {
+impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized> core::fmt::Debug
+    for FrameContext<'_, P, V, B>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FrameContext")
+            .field("used", &self.used)
+            .field("capacity", &self.out.capacity())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
+    FrameContext<'_, P, V, B>
+{
     /// The configuration.
     #[cfg_attr(
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
@@ -661,7 +678,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameContext<'_, P, V> {
         let end = start.saturating_add(len);
         let dst = self
             .out
-            .get_mut(start..end)
+            .init_range(start, end)
             .ok_or(Error::buffer_too_small(end))?;
         for (i, (d, s)) in dst.iter_mut().zip(octets).enumerate() {
             *d = map(i, *s);
@@ -1030,19 +1047,19 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     pub fn step(
         &mut self,
         input: ReceiverInput<'_, P, V>,
-        out: &mut [u8],
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ReceiverActions<P>> {
-        let result = self.run(input, out);
+        let result = self.run(input, out.as_target());
         if result.is_err() {
             self.status.refused.incr();
         }
         result
     }
 
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         input: ReceiverInput<'_, P, V>,
-        out: &mut [u8],
+        out: &mut B,
     ) -> Result<ReceiverActions<P>> {
         match input {
             ReceiverInput::Frame(frame) => self.frame(&frame, out),
@@ -1073,8 +1090,8 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         }
     }
 
-    /// The frame length and the output area are checked before the frame is read (API-058).
-    fn check_frame(&self, octets: &[u8], out: &[u8]) -> Result<()> {
+    /// The frame length is checked before the frame is read (API-058).
+    fn check_frame_len(&self, octets: &[u8]) -> Result<()> {
         let config = &self.config;
         P::refuse_unserved(&config.channel, octets)?;
         let len = octets.len();
@@ -1086,15 +1103,19 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         if !ok {
             return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN));
         }
-        let needed = self.config.area_len();
-        if out.len() < needed {
-            return Err(Error::buffer_too_small(needed));
-        }
         Ok(())
     }
 
-    fn frame(&mut self, frame: &P::Plain<'_>, out: &mut [u8]) -> Result<ReceiverActions<P>> {
-        self.check_frame(P::plain_octets(frame), out)?;
+    fn frame<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        frame: &P::Plain<'_>,
+        out: &mut B,
+    ) -> Result<ReceiverActions<P>> {
+        self.check_frame_len(P::plain_octets(frame))?;
+        let needed = self.config.area_len();
+        if out.capacity() < needed {
+            return Err(Error::buffer_too_small(needed));
+        }
         let mut cx = FrameContext {
             cfg: &self.config,
             slots: &mut self.slots,
@@ -1111,18 +1132,27 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     }
 
     /// LNK-079: the Insert Zone of a frame the caller rejected, at its fixed offset.
-    fn raw_frame(&mut self, octets: &[u8], out: &mut [u8]) -> Result<ReceiverActions<P>> {
+    fn raw_frame<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        octets: &[u8],
+        out: &mut B,
+    ) -> Result<ReceiverActions<P>> {
         if !self.config.raw_frames {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
         }
-        self.check_frame(octets, out)?;
+        self.check_frame_len(octets)?;
         let len = P::physical(&self.config.channel).insert_zone_len();
         let start = P::raw_insert_zone_offset(&self.config.channel, octets)?;
         let sdu = octets
             .get(start..start.saturating_add(len))
             .ok_or(Error::new(ErrorKind::LengthMismatch).with_field(field::INSERT_ZONE_LEN))?;
+        let needed = self.config.area_len();
+        let dst = (out.capacity() >= needed)
+            .then(|| out.init_range(0, len))
+            .flatten()
+            .ok_or(Error::buffer_too_small(needed))?;
         let range = OutRange::new(0, len);
-        for (d, s) in out.iter_mut().zip(sdu) {
+        for (d, s) in dst.iter_mut().zip(sdu) {
             *d = *s;
         }
         self.status.raw_frames_in.incr();
@@ -1191,6 +1221,13 @@ mod tests {
     #[test]
     fn a_vc_that_is_not_configured_has_no_count_and_no_flag() {
         // req: LNK-051
+        struct Sink(usize);
+        impl core::fmt::Write for Sink {
+            fn write_str(&mut self, s: &str) -> core::fmt::Result {
+                self.0 = self.0.saturating_add(s.len());
+                Ok(())
+            }
+        }
         let config = FrameReceiverConfig::<Tc, 2>::new(
             TcChannel::new(aldis_tc::PhysicalChannelConfig::new(16, false).unwrap()),
             &[VcEntry::new(vc_of::<Tc>(1).unwrap(), TcVc::SERVED)],
@@ -1203,11 +1240,14 @@ mod tests {
             slots: &mut rx.slots,
             mc: &mut rx.mc,
             status: &mut rx.status,
-            out: &mut out,
+            out: out.as_mut_slice(),
             used: 0,
             actions: super::Actions::new(),
         };
         let other = vc_of::<Tc>(2).unwrap();
+        let mut sink = Sink(0);
+        assert!(core::fmt::Write::write_fmt(&mut sink, format_args!("{cx:?}")).is_ok());
+        assert!(sink.0 > 0);
         assert_eq!(cx.count_vc(other, false, 5, 8), Ok(false));
         #[cfg(feature = "aos")]
         assert!(!cx.change_cycle_use(other, true));

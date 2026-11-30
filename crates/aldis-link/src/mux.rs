@@ -991,7 +991,19 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     ///   (`insert_zone_len`).
     /// - `Opportunity`: `BufferTooSmall` if `out` is shorter than the frame (LNK-075).
     /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
-    pub fn step(&mut self, input: MuxInput<'_, P, V>, out: &mut [u8]) -> Result<MuxActions<P>> {
+    pub fn step(
+        &mut self,
+        input: MuxInput<'_, P, V>,
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<MuxActions<P>> {
+        self.step_inner(input, out.as_target())
+    }
+
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        input: MuxInput<'_, P, V>,
+        out: &mut B,
+    ) -> Result<MuxActions<P>> {
         let mut actions = MuxActions::new();
         match input {
             MuxInput::Offer(offer) => self.offer(&offer)?,
@@ -1150,9 +1162,13 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// `Opportunity` (LNK-030…LNK-036).
-    fn opportunity(&mut self, out: &mut [u8], actions: &mut MuxActions<P>) -> Result<()> {
+    fn opportunity<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        out: &mut B,
+        actions: &mut MuxActions<P>,
+    ) -> Result<()> {
         let frame_len = self.head.config.frame_len();
-        if out.len() < frame_len {
+        if out.capacity() < frame_len {
             return Err(Error::buffer_too_small(frame_len));
         }
         let (selector, pick) = self.pick()?;
@@ -1165,7 +1181,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         )?;
         // The frame is zero but for the fields the mux writes: the Security Header and Trailer, the
         // FHEC, and the FECF stay zero for the caller (LNK-035).
-        let mut writer = FrameWriter::reserve_fixed(out, layout.clone(), Unsealed)?;
+        let mut writer = FrameWriter::reserve_fixed_buf(out, layout.clone(), Unsealed)?;
         self.write_frame(&mut writer, &pick, &fields)?;
         let written = writer.leave_unsealed().len();
         // The frame is built: commit the state (API-058).

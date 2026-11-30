@@ -36,7 +36,7 @@ fn check_packet(config: SppConfig, fields: PacketFields, sec: &[u8], user: &[u8]
         );
         return;
     };
-    let Ok(len) = encode(&packet, &mut out) else {
+    let Ok(len) = encode(&packet, out.as_mut_slice()) else {
         assert!(
             out.iter().all(|&b| b == 0xA5),
             "rejected encode wrote output"
@@ -72,7 +72,7 @@ fn check_octet(
         return;
     };
     let mut buf = vec![0xA5_u8; cap];
-    match enc.encode(indicator, octets, &mut buf) {
+    match enc.encode(indicator, octets, buf.as_mut_slice()) {
         Err(_) => {
             assert_eq!(enc.counter(), counter);
             assert!(buf.iter().all(|&b| b == 0xA5));
@@ -101,7 +101,7 @@ fn check_idle(config: SppConfig, count: SeqCount, pattern: &[u8], total: usize, 
     };
     let idle = idle.with_pattern(pattern).with_sequence_count(count);
     let mut buf = vec![0_u8; cap];
-    if let Ok(len) = idle.encode(&mut buf) {
+    if let Ok(len) = idle.encode(buf.as_mut_slice()) {
         let decoded = SpacePacket::decode(&buf[..len]).unwrap();
         assert!(decoded.is_idle() && !decoded.has_secondary_header() && decoded.len() == total);
         let fill: &[u8] = if pattern.is_empty() { &[0] } else { pattern };

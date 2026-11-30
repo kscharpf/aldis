@@ -173,6 +173,11 @@ fn an_sdu_the_generator_cannot_take_is_refused_and_changes_nothing() {
     let a = g.step(AccessInput::Reconfigure(config), &mut out).unwrap();
     assert_eq!(a.get(0), Some(&AccessOutput::Discarded { octets: 12 + 16 }));
     assert_eq!(g.status().discarded_octets.get(), 28);
+    // Even with an empty queue, a short output area is rejected (LNK-075).
+    assert_eq!(
+        kind(g.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
     assert!(g.step(AccessInput::Release, &mut out).unwrap().is_empty());
     assert!(
         g.step(AccessInput::Reconfigure(config), &mut out)
@@ -195,6 +200,17 @@ fn the_queue_frees_what_a_release_takes() {
     // req: LNK-020, API-052
     let config = AccessGeneratorConfig::<Tm>::new(VcId::<3>::new(1).unwrap(), (), 4).unwrap();
     let mut g = AccessGenerator::<Tm, 12>::new(config).unwrap();
+    let mut short = [0; 3];
+    assert_eq!(
+        kind(g.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
+    let aos_cfg = AccessGeneratorConfig::<Aos>::new(VcId::<6>::new(1).unwrap(), (), 4).unwrap();
+    let mut ga = AccessGenerator::<Aos, 12>::new(aos_cfg).unwrap();
+    assert_eq!(
+        kind(ga.step(AccessInput::Release, &mut short)),
+        ErrorKind::BufferTooSmall
+    );
     let mut out = [0; 4];
     let sdu = |n: u8| [n; 4];
     g.step(AccessInput::SubmitSdu(&sdu(1)), &mut out).unwrap();
@@ -241,11 +257,11 @@ proptest! {
         let mut g = AccessGenerator::<Uslp, 256>::new(config).unwrap();
         let mut out = vec![0_u8; field_len];
         for sdu in &sdus {
-            g.step(AccessInput::SubmitSdu(sdu), &mut out).unwrap();
+            g.step(AccessInput::SubmitSdu(sdu), out.as_mut_slice()).unwrap();
         }
         let mut fields = Vec::new();
         loop {
-            let a = g.step(AccessInput::Release, &mut out).unwrap();
+            let a = g.step(AccessInput::Release, out.as_mut_slice()).unwrap();
             prop_assert!(a.len() <= ACCESS_GENERATOR_MAX_ACTIONS);
             match field_of(&a, &out) {
                 Some(f) => fields.push(f),
@@ -380,12 +396,12 @@ proptest! {
         let mut sent = Vec::new();
         for (bytes, n) in &chunks {
             let n = (*n).min(bytes.len() * 8);
-            g.step(BitstreamInput::SubmitBits { bits: bytes, bit_len: n }, &mut out).unwrap();
+            g.step(BitstreamInput::SubmitBits { bits: bytes, bit_len: n }, out.as_mut_slice()).unwrap();
             sent.extend((0..n).map(|i| bytes[i / 8] & (0x80 >> (i % 8)) != 0));
         }
         let mut got = Vec::new();
         while got.len() < sent.len() {
-            let a = g.step(BitstreamInput::Release, &mut out).unwrap();
+            let a = g.step(BitstreamInput::Release, out.as_mut_slice()).unwrap();
             prop_assert!(a.len() <= BITSTREAM_GENERATOR_MAX_ACTIONS);
             let Some(BitstreamOutput::DataField(f)) = a.get(0) else {
                 panic!("no field")

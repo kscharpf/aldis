@@ -333,10 +333,10 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
                 let e = event(num(&t["event"]));
                 let inner = t.get("input").and_then(Value::as_object);
                 let given = inner.map_or(Fop1Input::Timeout, |m| input(m, vcid, &mut data));
-                engine.decide_event(e, given, now, &mut area)
+                engine.decide_event(e, given, now, area.as_mut_slice())
             } else {
                 let given = input(&step.input, vcid, &mut data);
-                engine.decide(given, now, &mut area)
+                engine.decide(given, now, area.as_mut_slice())
             };
             let got: Vec<Value> = match result {
                 Ok(decision) => {

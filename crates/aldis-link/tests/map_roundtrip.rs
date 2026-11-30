@@ -187,7 +187,7 @@ fn tc_trip(fdu_len: usize, items: &[Item], qos_bits: &[bool]) -> Result<Delivere
                 packet: p,
             },
         };
-        seg.step(input, T0, &mut area)
+        seg.step(input, T0, area.as_mut_slice())
             .map_err(|e| format!("submit {e}"))?;
     }
     let rmaps = [
@@ -210,7 +210,11 @@ fn tc_trip(fdu_len: usize, items: &[Item], qos_bits: &[bool]) -> Result<Delivere
             qos = qos_of(bits.next().unwrap());
         }
         let a = seg
-            .step(SegmenterInput::NextFdu { handle: 1, qos }, T0, &mut area)
+            .step(
+                SegmenterInput::NextFdu { handle: 1, qos },
+                T0,
+                area.as_mut_slice(),
+            )
             .map_err(|e| format!("next {e}"))?;
         let Some(SegmenterOutput::Fdu(f)) = a.get(0).copied() else {
             break;
@@ -223,7 +227,9 @@ fn tc_trip(fdu_len: usize, items: &[Item], qos_bits: &[bool]) -> Result<Delivere
             meta: (),
             data: &data,
         });
-        let r = reas.step(input, &mut out).map_err(|e| format!("fdu {e}"))?;
+        let r = reas
+            .step(input, out.as_mut_slice())
+            .map_err(|e| format!("fdu {e}"))?;
         collect(&r, &out, &mut delivered);
         count += 1;
         if count > 10_000 {
@@ -292,7 +298,7 @@ fn uslp_trip(
                 octets: stream,
             },
         };
-        seg.step(input, T0, &mut area)
+        seg.step(input, T0, area.as_mut_slice())
             .map_err(|e| format!("submit {e}"))?;
     }
     let rmaps = [
@@ -320,7 +326,11 @@ fn uslp_trip(
         }
         let at = Instant::from_micros(now);
         let a = seg
-            .step(SegmenterInput::NextFdu { handle: 1, qos }, at, &mut area)
+            .step(
+                SegmenterInput::NextFdu { handle: 1, qos },
+                at,
+                area.as_mut_slice(),
+            )
             .map_err(|e| format!("next {e}"))?;
         let Some(SegmenterOutput::Fdu(f)) = a.get(0).copied() else {
             // A stream TFDZ that is not full waits for its deadline.
@@ -329,7 +339,7 @@ fn uslp_trip(
                 seg.step(
                     SegmenterInput::Timeout,
                     Instant::from_micros(now),
-                    &mut area,
+                    area.as_mut_slice(),
                 )
                 .map_err(|e| format!("timeout {e}"))?;
                 continue;
@@ -348,7 +358,9 @@ fn uslp_trip(
             meta,
             data: &data,
         });
-        let r = reas.step(input, &mut out).map_err(|e| format!("fdu {e}"))?;
+        let r = reas
+            .step(input, out.as_mut_slice())
+            .map_err(|e| format!("fdu {e}"))?;
         collect(&r, &out, &mut delivered);
     }
     Ok((delivered, sent))

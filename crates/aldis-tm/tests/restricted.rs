@@ -105,7 +105,7 @@ fn round_trip(
         mc,
         &TmFrameFields::new(vcid, McFrameCount::new(1), VcFrameCount::new(2), status),
         &content,
-        &mut out,
+        out.as_mut_slice(),
     )?;
     let f = TmFrame::decode_with(&out[..n], mc.pc(), mc)?;
     Ok((f.data_field_status(), f.fsh_len()))
@@ -371,7 +371,7 @@ proptest! {
         };
         let data = vec![0_u8; mc.frame_layout(vcid).unwrap().data().len()];
         let mut out = vec![0_u8; pc.frame_len()];
-        let n = encode(&mc, &TmFrameFields::new(vcid, McFrameCount::new(counts.0), VcFrameCount::new(counts.1), status), &TmFrameContent::new(&data), &mut out).unwrap();
+        let n = encode(&mc, &TmFrameFields::new(vcid, McFrameCount::new(counts.0), VcFrameCount::new(counts.1), status), &TmFrameContent::new(&data), out.as_mut_slice()).unwrap();
         let f = TmFrame::decode_with(&out[..n], mc.pc(), &mc).unwrap();
         prop_assert_eq!(f.data_field_status(), status);
     }
@@ -394,7 +394,7 @@ proptest! {
         let content = TmFrameContent { secondary_header_data: fsh_data, ..TmFrameContent::new(&zone) };
         let status = DataFieldStatus::Packets(PacketPointer::NoPacketStart);
         let mut out = vec![0_u8; pc.frame_len()];
-        let n = encode(&mc, &TmFrameFields::new(vcid, McFrameCount::default(), VcFrameCount::default(), status), &content, &mut out).unwrap();
+        let n = encode(&mc, &TmFrameFields::new(vcid, McFrameCount::default(), VcFrameCount::default(), status), &content, out.as_mut_slice()).unwrap();
         let f = TmFrame::decode_with(&out[..n], mc.pc(), &mc).unwrap();
         prop_assert_eq!(f.fsh_len(), Some(len));
         prop_assert_eq!(f.secondary_header_data(), Some(fsh_data));
@@ -420,7 +420,7 @@ proptest! {
         let fields = TmFrameFields::new(VcId::new(0).unwrap(), McFrameCount::default(), VcFrameCount::default(), DataFieldStatus::Packets(PacketPointer::NoPacketStart));
         let data = vec![0_u8; data_len];
         let mut out = vec![0_u8; pc.frame_len()];
-        let n = encode(&mc, &fields, &TmFrameContent::new(&data), &mut out).unwrap();
+        let n = encode(&mc, &fields, &TmFrameContent::new(&data), out.as_mut_slice()).unwrap();
         prop_assert_eq!(n, pc.frame_len());
         with_pointer(&mut out, raw, pc.fecf());
         let expected = PacketPointer::classify(FirstHeaderPointer::new(raw).unwrap(), data_len);

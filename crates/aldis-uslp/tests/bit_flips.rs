@@ -180,7 +180,14 @@ fn frame(table: Channels, tfdz: usize, ocf: bool, seed: u32) -> Frame {
         ocf: ocf.then(|| Ocf::decode([0x01, 0x14, 0x0C, 0x2A])),
     };
     let mut octets = vec![0_u8; MAX_FRAME_LEN];
-    let n = encode(&table, fields, content, &filler(tfdz, seed), &mut octets).unwrap();
+    let n = encode(
+        &table,
+        fields,
+        content,
+        &filler(tfdz, seed),
+        octets.as_mut_slice(),
+    )
+    .unwrap();
     octets.truncate(n);
     for mode in [DecodeMode::Strict, DecodeMode::Lenient] {
         assert!(validate_in(&octets, &table, mode).is_ok());
@@ -449,7 +456,7 @@ fn truncated(table: &Channels, len: usize, sdls: bool, fill: u8) -> Vec<u8> {
         truncated_channel(),
         header,
         &vec![fill; room],
-        &mut out,
+        out.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, len);
@@ -663,7 +670,7 @@ fn no_fecf_frame(table: &Channels, kind: FrameKind, ocf: bool) -> Vec<u8> {
         ocf: ocf.then(|| Ocf::decode([0x01, 0x14, 0x0C, 0x2A])),
     };
     let mut out = vec![0_u8; 64];
-    let n = encode(table, fields, content, &filler(20, 7), &mut out).unwrap();
+    let n = encode(table, fields, content, &filler(20, 7), out.as_mut_slice()).unwrap();
     out.truncate(n);
     out
 }
@@ -776,7 +783,7 @@ fn without_the_fecf_a_vcid_error_between_a_data_frame_and_an_oid_frame_is_pinned
         no_fecf_fields(31),
         content,
         &filler(54, 3),
-        &mut data,
+        data.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, 64);
@@ -787,7 +794,7 @@ fn without_the_fecf_a_vcid_error_between_a_data_frame_and_an_oid_frame_is_pinned
         &[],
         None,
         &mut OidGenerator::new(),
-        &mut oid,
+        oid.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, 64);

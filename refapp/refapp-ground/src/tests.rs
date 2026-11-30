@@ -81,7 +81,7 @@ fn packet(
     };
     let data = SppConfig::DEFAULT.packet(fields, secondary, user).unwrap();
     let mut out = vec![0; data.packet_len()];
-    let n = encode(&data, &mut out).unwrap();
+    let n = encode(&data, out.as_mut_slice()).unwrap();
     out.truncate(n);
     out
 }

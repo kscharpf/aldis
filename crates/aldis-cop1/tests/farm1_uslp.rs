@@ -88,10 +88,13 @@ fn encoded(
     out.get(..n).unwrap().to_vec()
 }
 
-fn check<'a>(table: &VcTable<1, 1>, octets: &'a [u8]) -> Checked<UslpFrame<'a>> {
+fn check<'a>(table: &VcTable<1, 1>, octets: &'a [u8]) -> aldis_core::Plain<Checked<UslpFrame<'a>>> {
+    use aldis_core::{SecuritySlices, security::NoSecurity};
     check_frame(octets, table, DecodeMode::Strict)
         .unwrap()
         .into_view()
+        .into_plain(NoSecurity)
+        .unwrap()
 }
 
 /// What the flight node of the reference application built by hand before `from_uslp`
@@ -441,7 +444,7 @@ fn the_constructor_equals_the_input_built_by_hand() {
     ];
     for octets in &frames {
         let checked = check(&table, octets);
-        let hand = by_hand(&checked);
+        let hand = by_hand(checked.as_frame());
         assert_eq!(Farm1Frame::from_uslp(&checked).ok().map(as_hand), hand);
         assert_eq!(
             Farm1Input::from_uslp(&checked, false)
@@ -453,7 +456,7 @@ fn the_constructor_equals_the_input_built_by_hand() {
                     | Farm1Input::SetPhysicalFlags { .. } => panic!("expected Frame input"),
                 }),
             hand.map(|frame| (
-                TcVcId::new(checked.as_frame().vc_id().get()).unwrap(),
+                TcVcId::new(checked.as_frame().as_frame().vc_id().get()).unwrap(),
                 frame,
                 false,
             ))

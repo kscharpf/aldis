@@ -55,8 +55,8 @@ pub(crate) enum GeneratorState {
 }
 
 impl GeneratorState {
-    /// Fills `buf` with the next `buf.len()` octets of the sequence (CMN-023).
-    fn fill(&mut self, buf: &mut [u8]) {
+    /// Fills `buf` with the next `buf.capacity()` octets of the sequence (CMN-023).
+    fn fill(&mut self, buf: &mut crate::abi::UninitBuf<'_>) {
         match self {
             Self::Fibonacci(g) => g.fill(buf),
             Self::Galois(g) => g.fill(buf),
@@ -158,8 +158,8 @@ pub unsafe extern "C" fn aldis_oid_generator_fill(
     unsafe {
         abi::call(err, || {
             let mut h = generator(h)?;
-            let out = abi::bytes_mut(out, len, &[h.range()])?;
-            h.update(|state| state.fill(out));
+            let mut out = abi::bytes_uninit(out, len, &[h.range()])?;
+            h.update(|state| state.fill(&mut out));
             Ok(())
         })
     }

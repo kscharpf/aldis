@@ -256,7 +256,7 @@ fn ag_run<P: AccessProtocol>(
     data: &[u8],
     params: Result<P::Params>,
     lvo: fn(P::Pointer) -> u16,
-    area: &mut [u8],
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_access_generator_actions_t> {
     let input = match parse::<aldis_access_generator_input>(input.kind)? {
         aldis_access_generator_input::ALDIS_ACCESS_GENERATOR_INPUT_SUBMIT_SDU => {
@@ -287,7 +287,7 @@ impl AccessGeneratorState {
         &mut self,
         input: &aldis_access_generator_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
     ) -> Result<aldis_access_generator_actions_t> {
         match self {
             #[cfg(feature = "tm")]
@@ -448,7 +448,7 @@ impl handle::Step for aldis_access_generator_t {
         state: &mut AccessGeneratorState,
         input: &aldis_access_generator_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_access_generator_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, area)?);

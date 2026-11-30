@@ -131,7 +131,7 @@ fn check<P: Plained, const V: usize>(rx: &mut FrameReceiver<P, V>, frame: &[u8])
     };
     let before = rx.clone();
     let mut area = vec![0u8; rx.config().area_len()];
-    match rx.step(ReceiverInput::Frame(plain), &mut area) {
+    match rx.step(ReceiverInput::Frame(plain), area.as_mut_slice()) {
         Ok(actions) => {
             assert!(actions.len() <= FRAME_RECEIVER_MAX_ACTIONS);
             for o in actions.iter() {

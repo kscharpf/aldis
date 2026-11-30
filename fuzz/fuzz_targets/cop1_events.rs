@@ -211,7 +211,8 @@ fn check_tc_frame<'a>(
     flags: u8,
     seq: u8,
     payload: &[u8],
-) -> aldis_core::Checked<aldis_tc::TcFrame<'a>> {
+) -> aldis_core::Plain<aldis_core::Checked<aldis_tc::TcFrame<'a>>> {
+    use aldis_core::SecuritySlices;
     let total = 5 + payload.len();
     let len_minus_1 = u16::try_from(total - 1).unwrap();
     let vc_len = (u16::from(vc.get()) << 10) | len_minus_1;
@@ -231,6 +232,8 @@ fn check_tc_frame<'a>(
     aldis_tc::check_frame(&wire[..total], &table, aldis_core::DecodeMode::Lenient)
         .unwrap()
         .into_view()
+        .into_plain(aldis_core::security::NoSecurity)
+        .unwrap()
 }
 
 fn farm1(u: &mut Unstructured<'_>) -> Result<()> {

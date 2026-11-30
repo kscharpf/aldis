@@ -559,7 +559,7 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
             let mut h = segmenter(h)?;
             let sdu_bytes = abi::bytes(sdu, sdu_len)?;
             let sec = abi::bytes(secondary, secondary_len)?;
-            let out_buf = abi::bytes_mut(
+            let mut out_buf = abi::bytes_uninit(
                 out,
                 cap,
                 &[(sdu, sdu_len), (secondary, secondary_len), h.range()],
@@ -585,7 +585,7 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
             )?;
             let mut counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
             let mut seg = h.load().resume(sdu_bytes)?;
-            let written = seg.next_packet(&mut counter, sec, out_buf)?;
+            let written = seg.next_packet(&mut counter, sec, &mut out_buf)?;
             h.store(seg.suspend());
             out_len.set(written.unwrap_or(0));
             next_count.set(counter.peek().get());
@@ -712,7 +712,8 @@ pub unsafe extern "C" fn aldis_spp_reassembler_push(
             let mut h = reassembler(h)?;
             let bytes = abi::bytes(packet, packet_len)?;
             let layout = secondary_layout(&abi::read(layout)?)?;
-            let buf_slice = abi::bytes_mut(buf, buf_len, &[(packet, packet_len), h.range()])?;
+            let mut buf_uninit =
+                abi::bytes_uninit(buf, buf_len, &[(packet, packet_len), h.range()])?;
             let out = abi::out_disjoint(
                 out,
                 &[h.range(), (packet, packet_len), (buf.cast_const(), buf_len)],
@@ -720,9 +721,9 @@ pub unsafe extern "C" fn aldis_spp_reassembler_push(
             let mode = abi::mode(mode)?;
             let (p, _) = crate::spp::packet(bytes, mode)?;
             let user_data = crate::spp::split_by(&p, mode, layout)?.0.user_data();
-            let mut r = h.load().resume(buf_slice)?;
-            let outcome = r.push(&p.header(), user_data)?;
-            h.store(r.suspend());
+            let mut state = h.load();
+            let outcome = state.push_into(&p.header(), user_data, &mut buf_uninit)?;
+            h.store(state);
             let (status, reason, sdu_len) = match outcome.status {
                 Status::InProgress => (ALDIS_SPP_REASSEMBLY_IN_PROGRESS, ALDIS_SPP_DISCARD_NONE, 0),
                 Status::Complete(n) => (ALDIS_SPP_REASSEMBLY_COMPLETE, ALDIS_SPP_DISCARD_NONE, n),

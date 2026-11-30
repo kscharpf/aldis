@@ -15,7 +15,7 @@
 /**
  * ABI minor version (CABI-060).
  */
-#define ALDIS_ABI_VERSION_MINOR 14
+#define ALDIS_ABI_VERSION_MINOR 15
 
 /**
  * ABI patch version (CABI-060).
@@ -9798,7 +9798,7 @@ uint32_t aldis_epp_validate(const uint8_t *bytes,
  */
 uint32_t aldis_epp_check(const aldis_epp_config_t *cfg,
                          uint8_t epi,
-                         bool has_extension,
+                         uint8_t has_extension,
                          uint8_t epi_extension,
                          size_t data_len,
                          aldis_error_detail_t *err);
@@ -10945,7 +10945,7 @@ uint32_t aldis_spp_octet_string_encode(const aldis_spp_config_t *cfg,
                                        uint8_t packet_type,
                                        uint16_t apid,
                                        uint16_t sequence_count,
-                                       bool secondary_header_indicator,
+                                       uint8_t secondary_header_indicator,
                                        const uint8_t *octets,
                                        size_t octets_len,
                                        uint8_t *out,
@@ -11680,7 +11680,7 @@ uint32_t aldis_time_decode_implicit(const uint8_t *bytes,
  */
 uint32_t aldis_time_encode(const aldis_time_format_t *format,
                            const aldis_time_value_t *value,
-                           bool include_pfield,
+                           uint8_t include_pfield,
                            uint8_t *out,
                            size_t cap,
                            size_t *out_len,

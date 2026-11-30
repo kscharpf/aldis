@@ -451,7 +451,7 @@ pub(crate) trait Step: StepIo {
         state: &mut Self::State,
         input: &Self::Input,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut abi::UninitBuf<'_>,
         actions: Out<'_, Self::Actions>,
     ) -> Result<()>;
 }
@@ -467,7 +467,7 @@ pub(crate) trait TimedStep: StepIo {
         input: &Self::Input,
         now: Instant,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut abi::UninitBuf<'_>,
         actions: Out<'_, Self::Actions>,
     ) -> Result<()>;
 }
@@ -489,7 +489,13 @@ unsafe fn dispatch<S: StepIo>(
     out: *mut u8,
     out_cap: usize,
     actions: *mut S::Actions,
-    run: impl FnOnce(&mut S::State, &S::Input, &[u8], &mut [u8], Out<'_, S::Actions>) -> Result<()>,
+    run: impl FnOnce(
+        &mut S::State,
+        &S::Input,
+        &[u8],
+        &mut abi::UninitBuf<'_>,
+        Out<'_, S::Actions>,
+    ) -> Result<()>,
 ) -> Result<()> {
     // SAFETY: forwarded from the caller; each check below is of a caller pointer, valid as the
     // `# Safety` of the entry point states.
@@ -498,12 +504,12 @@ unsafe fn dispatch<S: StepIo>(
         let value = abi::read(input)?;
         let (data_ptr, data_len) = S::data(&value);
         let data = abi::bytes_disjoint(data_ptr, data_len, &[h.range()])?;
-        let area = abi::bytes_mut(out, out_cap, &[(data_ptr, data_len), h.range()])?;
+        let mut area = abi::bytes_uninit(out, out_cap, &[(data_ptr, data_len), h.range()])?;
         let actions = abi::out_disjoint(
             actions,
             &[h.range(), (data_ptr, data_len), (out.cast_const(), out_cap)],
         )?;
-        h.update(|state| run(state, &value, data, area, actions))
+        h.update(|state| run(state, &value, data, &mut area, actions))
     }
 }
 

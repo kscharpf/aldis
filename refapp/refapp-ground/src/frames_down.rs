@@ -199,7 +199,7 @@ impl<P: DownlinkProtocol> FrameDownlink<P> {
         };
         let actions = match self
             .receiver
-            .step(ReceiverInput::Frame(frame), &mut self.area)
+            .step(ReceiverInput::Frame(frame), self.area.as_mut_slice())
         {
             Ok(actions) => actions,
             Err(e) => return reject(out, e.kind()),
@@ -263,7 +263,10 @@ impl<P: DownlinkProtocol> FrameDownlink<P> {
     /// The receiver's refusal of the input.
     fn discard_by_caller(&mut self, reason: CallerDiscardReason) -> Result<(), Error> {
         self.receiver
-            .step(ReceiverInput::CallerDiscard(reason), &mut self.area)
+            .step(
+                ReceiverInput::CallerDiscard(reason),
+                self.area.as_mut_slice(),
+            )
             .map(|_| ())
     }
 
@@ -326,7 +329,7 @@ impl<P: DownlinkProtocol> Extraction<P> {
             out.app_event(FRAME_DISCARDED, &[LAYER_RECEIVER, REASON_NOT_SERVED]);
             return Ok(());
         };
-        let actions = extractor.step(ExtractorInput::DataField(field), &mut self.area)?;
+        let actions = extractor.step(ExtractorInput::DataField(field), self.area.as_mut_slice())?;
         for action in actions.iter() {
             match *action {
                 ExtractorOutput::Packets { run, .. } => {

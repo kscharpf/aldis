@@ -313,13 +313,29 @@ pub fn encode<
     fields: FrameFields,
     content: FrameContent<'_>,
     tfdz: &[u8],
-    out: &mut [u8],
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_inner(channels, fields, content, tfdz, out.as_target())
+}
+
+fn encode_inner<
+    L: ChannelLookup<UslpSpacecraftId, UslpVcId, Vc = VcConfig>
+        + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
+        + PhysicalLookup<Physical = PhysicalChannelConfig>
+        + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
+>(
+    channels: &L,
+    fields: FrameFields,
+    content: FrameContent<'_>,
+    tfdz: &[u8],
+    out: &mut B,
 ) -> Result<usize> {
     let purpose = Purpose::Data {
         check_pointer: true,
     };
     let plan = Plan::new(channels, fields, content, Some(tfdz.len()), purpose)?;
-    let mut w = start(out, plan, content.insert_zone)?;
+    let mut w = start_buf(out, plan, content.insert_zone)?;
     for (d, s) in w.data_mut().iter_mut().zip(tfdz) {
         *d = *s;
     }
@@ -352,11 +368,16 @@ pub fn encode_oid<
     insert_zone: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGenerator,
-    out: &mut [u8],
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(channels, fields, insert_zone, ocf, out, |tfdz| {
-        oid.fill(tfdz);
-    })
+    oid_frame(
+        channels,
+        fields,
+        insert_zone,
+        ocf,
+        out.as_target(),
+        OidSource::Fibonacci(oid),
+    )
 }
 
 /// Encodes an OID frame as [`encode_oid`] does, with the OID generator in its Galois form
@@ -379,27 +400,47 @@ pub fn encode_oid_galois<
     insert_zone: &[u8],
     ocf: Option<Ocf>,
     oid: &mut OidGeneratorGalois,
-    out: &mut [u8],
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
 ) -> Result<usize> {
-    oid_frame(channels, fields, insert_zone, ocf, out, |tfdz| {
-        oid.fill(tfdz);
-    })
+    oid_frame(
+        channels,
+        fields,
+        insert_zone,
+        ocf,
+        out.as_target(),
+        OidSource::Galois(oid),
+    )
 }
 
-/// The OID frame of [`encode_oid`], its TFDZ filled by `fill` once every check has passed, so
+enum OidSource<'a> {
+    Fibonacci(&'a mut OidGenerator),
+    Galois(&'a mut OidGeneratorGalois),
+}
+
+impl OidSource<'_> {
+    fn fill(self, dst: &mut [u8]) {
+        match self {
+            Self::Fibonacci(oid) => oid.fill(dst),
+            Self::Galois(oid) => oid.fill(dst),
+        }
+    }
+}
+
+/// The OID frame of [`encode_oid`], its TFDZ filled by `oid` once every check has passed, so
 /// that a rejected frame leaves the generator unchanged (USLP-009, GEN-042).
 fn oid_frame<
     L: ChannelLookup<UslpSpacecraftId, UslpVcId, Vc = VcConfig>
         + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
         + PhysicalLookup<Physical = PhysicalChannelConfig>
         + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
 >(
     channels: &L,
     fields: FrameFields,
     insert_zone: &[u8],
     ocf: Option<Ocf>,
-    out: &mut [u8],
-    fill: impl FnOnce(&mut [u8]),
+    out: &mut B,
+    oid: OidSource<'_>,
 ) -> Result<usize> {
     let content = FrameContent {
         tfdf: oid_tfdf(1)?,
@@ -408,8 +449,8 @@ fn oid_frame<
     };
     let plan = Plan::new(channels, fields, content, None, Purpose::Oid)?;
     let tfdz_len = plan.tfdz_len;
-    let mut w = start(out, plan, insert_zone)?;
-    fill(w.data_mut());
+    let mut w = start_buf(out, plan, insert_zone)?;
+    oid.fill(w.data_mut());
     // The one-shot encoders take the Security Header and Trailer as given (API-072).
     w.taken_as_given(tfdz_len, UslpOneShot(()))
         .map(|w| w.finalize().len())
@@ -438,7 +479,23 @@ pub fn encode_truncated<
     channel: ChannelFields,
     header: TfdfHeader,
     tfdz: &[u8],
-    out: &mut [u8],
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_truncated_inner(channels, channel, header, tfdz, out.as_target())
+}
+
+fn encode_truncated_inner<
+    L: ChannelLookup<UslpSpacecraftId, UslpVcId, Vc = VcConfig>
+        + MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId, Map = MapConfig>
+        + PhysicalLookup<Physical = PhysicalChannelConfig>
+        + ?Sized,
+    B: aldis_core::OutputBuffer + ?Sized,
+>(
+    channels: &L,
+    channel: ChannelFields,
+    header: TfdfHeader,
+    tfdz: &[u8],
+    out: &mut B,
 ) -> Result<usize> {
     let vc = find_vc(channels, channel, false)?;
     let map = channels
@@ -463,7 +520,7 @@ pub fn encode_truncated<
     if tfdz.len() != room {
         return Err(wrong_tfdz_len());
     }
-    let frame = out.get_mut(..len).ok_or(Error::buffer_too_small(len))?;
+    let frame = out.init_range(0, len).ok_or(Error::buffer_too_small(len))?;
     let start = start_octets(VERSION, channel, true);
     let [first, ..] = header.octets();
     let zeros_h = core::iter::repeat_n(0, security.header_len());
@@ -600,7 +657,31 @@ impl UslpPlan {
 /// Takes up the frame of a checked plan in `out`: writes the unfinished header, the Insert Zone,
 /// and the TFDF Header, and zeros in the Security Header and Trailer (API-023).
 fn start<'b>(out: &'b mut [u8], plan: Plan, insert_zone: &[u8]) -> Result<UslpFrameWriter<'b>> {
-    let uslp = UslpPlan {
+    let tfdf = plan.tfdf.octets();
+    let uslp = uslp_plan(&plan);
+    Ok(finish_start(
+        FrameWriter::reserve_variable(out, plan.layout, uslp)?,
+        insert_zone,
+        tfdf,
+    ))
+}
+
+fn start_buf<'b, B: aldis_core::OutputBuffer + ?Sized>(
+    out: &'b mut B,
+    plan: Plan,
+    insert_zone: &[u8],
+) -> Result<UslpFrameWriter<'b>> {
+    let tfdf = plan.tfdf.octets();
+    let uslp = uslp_plan(&plan);
+    Ok(finish_start(
+        FrameWriter::reserve_variable_buf(out, plan.layout, uslp)?,
+        insert_zone,
+        tfdf,
+    ))
+}
+
+fn uslp_plan(plan: &Plan) -> UslpPlan {
+    UslpPlan {
         channel: plan.channel,
         kind: plan.kind,
         count: plan.count,
@@ -610,16 +691,21 @@ fn start<'b>(out: &'b mut [u8], plan: Plan, insert_zone: &[u8]) -> Result<UslpFr
         tfdz_len: plan.tfdz_len,
         header_len: plan.layout.primary_header().len(),
         fecf_len: plan.layout.fecf().len(),
-    };
-    let tfdf = plan.tfdf.octets();
-    let mut w = FrameWriter::reserve_variable(out, plan.layout, uslp)?;
+    }
+}
+
+fn finish_start<'b>(
+    mut w: UslpFrameWriter<'b>,
+    insert_zone: &[u8],
+    tfdf: impl IntoIterator<Item = u8>,
+) -> UslpFrameWriter<'b> {
     for (d, s) in w.secondary_mut().iter_mut().zip(insert_zone) {
         *d = *s;
     }
     for (d, s) in w.data_header_mut().iter_mut().zip(tfdf) {
         *d = s;
     }
-    Ok(w)
+    w
 }
 
 #[cfg(test)]

@@ -259,6 +259,16 @@ impl IdlePacketKind {
     }
 }
 
+/// Checks that an output buffer of `capacity` octets fits `needed` octets without initializing it
+/// (LNK-075).
+pub(crate) const fn check_empty_area(capacity: usize, needed: usize) -> aldis_core::Result<()> {
+    if capacity < needed {
+        Err(aldis_core::Error::buffer_too_small(needed))
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {

@@ -117,7 +117,8 @@ fn re_encode(table: &VcTable<4, 4>, f: &UslpFrame<'_>) {
                 ocf: full.ocf(),
             };
             let zone = full.tfdz();
-            let mut w = UslpPlan::begin(&mut out, table, fields, content, zone.len()).unwrap();
+            let mut w =
+                UslpPlan::begin(out.as_mut_slice(), table, fields, content, zone.len()).unwrap();
             w.data_mut().copy_from_slice(zone);
             w.security_header_mut()
                 .copy_from_slice(full.security_header());
@@ -136,7 +137,13 @@ fn re_encode(table: &VcTable<4, 4>, f: &UslpFrame<'_>) {
             assert_eq!(out, f.octets());
         }
         (_, Some(t)) => {
-            let n = encode_truncated(table, t.channel(), t.tfdf_header(), t.tfdz(), &mut out);
+            let n = encode_truncated(
+                table,
+                t.channel(),
+                t.tfdf_header(),
+                t.tfdz(),
+                out.as_mut_slice(),
+            );
             assert_eq!(n, Ok(f.len()));
             // The writer leaves the security fields zero for the SDLS layer (API-072).
             let mut expect = f.octets().to_vec();

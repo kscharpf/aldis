@@ -15,6 +15,7 @@
 //! | [`crc`] | FECF CRC-16 | CMN-001…CMN-004 |
 //! | [`ocf`] | Operational Control Field classification | CMN-010, CMN-011 |
 //! | [`oid`] | OID pseudo-noise generators | CMN-020…CMN-023 |
+//! | [`output`] | `OutputBuffer`: write-only caller buffer abstraction | API-061, CABI-022, GEN-071 |
 //! | [`counter`] | Modular counters, gap classification | CMN-030, CMN-031 |
 //! | [`container`] | Fixed-capacity vector (codec-facing) | GEN-010…GEN-012, GEN-082 |
 //! | [`cop`] | `CopFrameKind`: Type-AD, Type-BD, Type-BC | TC-002, USLP-001, COP-001 |
@@ -67,6 +68,7 @@ pub mod lookup;
 pub mod mode;
 pub mod ocf;
 pub mod oid;
+pub mod output;
 pub mod plain;
 pub mod security;
 pub mod stream;
@@ -83,6 +85,7 @@ pub use cop::CopFrameKind;
 pub use error::{Error, ErrorDetail, ErrorKind, FieldId, Result};
 pub use format::{FrameFormat, PhysicalChannel};
 pub use mode::{DecodeMode, Lenient};
+pub use output::OutputBuffer;
 pub use plain::{Plain, SecuritySlices};
 
 /// Compiles and runs the examples in `README.md` as doctests; not part of the API.

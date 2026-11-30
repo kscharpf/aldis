@@ -215,7 +215,7 @@ fn idle_header_accepts_exactly_the_packet_lengths() {
                 }
                 if total <= 300 {
                     let mut packet = vec![0_u8; total];
-                    assert_eq!(idle(total, 0x55, &mut packet), Ok(total));
+                    assert_eq!(idle(total, 0x55, packet.as_mut_slice()), Ok(total));
                     let p = EncapsulationPacket::decode(&packet).unwrap();
                     assert!(p.is_idle());
                     assert_eq!((p.len(), p.header_len()), (total, len));
@@ -294,7 +294,7 @@ proptest! {
             Ok(unit) => {
                 prop_assert!((min..=max).contains(&len));
                 let mut out = vec![0_u8; data.len() + 8];
-                let n = encode(&unit, HeaderSize::Auto, &mut out).unwrap();
+                let n = encode(&unit, HeaderSize::Auto, out.as_mut_slice()).unwrap();
                 let p = EncapsulationPacket::decode(out.get(..n).unwrap())
                     .unwrap();
                 prop_assert_eq!(p.data(), data.as_slice());

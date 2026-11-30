@@ -333,7 +333,7 @@ fn try_feed<P: Plained, const V: usize>(
 ) -> Result<Out<P>, aldis_core::Error> {
     let mut area = vec![0u8; rx.config().area_len()];
     let plain = P::plain(rx.config(), frame)?;
-    rx.step(ReceiverInput::Frame(plain), &mut area)
+    rx.step(ReceiverInput::Frame(plain), area.as_mut_slice())
         .map(|a| a.iter().copied().collect())
 }
 
@@ -441,7 +441,9 @@ fn the_other_inputs_return_at_most_one_action() {
     // req: LNK-074, LNK-053, LNK-080, LNK-003
     let mut rx = tm();
     let mut area = vec![0u8; rx.config().area_len()];
-    let loss = rx.step(ReceiverInput::FrameLoss, &mut area).unwrap();
+    let loss = rx
+        .step(ReceiverInput::FrameLoss, area.as_mut_slice())
+        .unwrap();
     assert_eq!(
         (loss.len(), loss.get(0)),
         (1, Some(&ReceiverOutput::LossFlag))
@@ -449,7 +451,7 @@ fn the_other_inputs_return_at_most_one_action() {
     let discard = rx
         .step(
             ReceiverInput::CallerDiscard(CallerDiscardReason::Security),
-            &mut area,
+            area.as_mut_slice(),
         )
         .unwrap();
     assert_eq!(
@@ -462,7 +464,7 @@ fn the_other_inputs_return_at_most_one_action() {
     );
     let config = *rx.config();
     let reconf = rx
-        .step(ReceiverInput::Reconfigure(config), &mut area)
+        .step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
         .unwrap();
     assert!(reconf.is_empty());
 }
@@ -478,7 +480,7 @@ fn an_area_shorter_than_the_bound_fails_before_any_change() {
     let frame = uslp_frame(1, 0, false, false, Some((1, 4)), None);
     let e = {
         let input = plain_of(&rx, &frame);
-        rx.step(input, &mut area)
+        rx.step(input, area.as_mut_slice())
     }
     .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
@@ -489,8 +491,8 @@ fn an_area_shorter_than_the_bound_fails_before_any_change() {
     let input = || plain_of(&rx, &frame);
     let (a, b) = (input(), input());
     assert_eq!(
-        rx.step(a, &mut area).unwrap(),
-        twin.step(b, &mut area).unwrap()
+        rx.step(a, area.as_mut_slice()).unwrap(),
+        twin.step(b, area.as_mut_slice()).unwrap()
     );
 }
 
@@ -502,7 +504,7 @@ fn a_protocol_control_frame_is_copied_once_with_its_insert_zone_inside() {
     let frame = uslp_frame(1, 0, true, true, Some((1, 4)), None);
     let out = {
         let input = plain_of(&rx, &frame);
-        rx.step(input, &mut area)
+        rx.step(input, area.as_mut_slice())
     }
     .unwrap();
     assert_eq!(out.len(), 2);
@@ -616,7 +618,7 @@ fn the_valid_bits_of_a_bpdu_are_delivered_and_the_idle_bits_dropped() {
         let frame = aos_frame(3, 0, None, false, None, &pointer);
         let out = {
             let input = plain_of(&rx, &frame);
-            rx.step(input, &mut area)
+            rx.step(input, area.as_mut_slice())
         }
         .unwrap();
         let Some(ReceiverOutput::DataField {
@@ -637,7 +639,7 @@ fn the_valid_bits_of_a_bpdu_are_delivered_and_the_idle_bits_dropped() {
         assert_eq!(octets.last().unwrap() & !mask, 0);
         // Count 0 repeats from here on: restart the expectation by reconfiguring.
         let config = *rx.config();
-        rx.step(ReceiverInput::Reconfigure(config), &mut area)
+        rx.step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
             .unwrap();
     }
     // Every count of valid bits from 1 to 17 keeps the bits it names and zeroes the rest.
@@ -645,11 +647,11 @@ fn the_valid_bits_of_a_bpdu_are_delivered_and_the_idle_bits_dropped() {
         let pointer = u16::try_from(n - 1).unwrap().to_be_bytes();
         let frame = aos_frame(3, 0, None, false, None, &pointer);
         let config = *rx.config();
-        rx.step(ReceiverInput::Reconfigure(config), &mut area)
+        rx.step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
             .unwrap();
         let out = {
             let input = plain_of(&rx, &frame);
-            rx.step(input, &mut area)
+            rx.step(input, area.as_mut_slice())
         }
         .unwrap();
         let Some(ReceiverOutput::DataField {
@@ -671,7 +673,7 @@ fn the_valid_bits_of_a_bpdu_are_delivered_and_the_idle_bits_dropped() {
         assert_eq!(octets.len(), n.div_ceil(8));
     }
     let config = *rx.config();
-    rx.step(ReceiverInput::Reconfigure(config), &mut area)
+    rx.step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
         .unwrap();
     // Only idle data: the Insert Zone is delivered, the B_PDU is dropped.
     let out = feed(&mut rx, &aos_frame(3, 0, None, false, None, &[0x3F, 0xFE]));
@@ -706,7 +708,8 @@ fn frame_loss_changes_no_count() {
     let mut rx = aos();
     feed(&mut rx, &aos_frame(2, 7, None, false, None, &[]));
     let mut area = vec![0u8; rx.config().area_len()];
-    rx.step(ReceiverInput::FrameLoss, &mut area).unwrap();
+    rx.step(ReceiverInput::FrameLoss, area.as_mut_slice())
+        .unwrap();
     let out = feed(&mut rx, &aos_frame(2, 8, None, false, None, &[]));
     assert!(matches!(
         out.last(),
@@ -722,7 +725,7 @@ fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     // req: LNK-079; OI-78
     let raw = |rx: &mut AosRx, f: &[u8]| {
         let mut area = vec![0u8; rx.config().area_len()];
-        let out = rx.step(ReceiverInput::RawFrame(f), &mut area)?;
+        let out = rx.step(ReceiverInput::RawFrame(f), area.as_mut_slice())?;
         Ok::<_, aldis_core::Error>((out, area))
     };
     // AOS: the replay flag of a header the caller rejected is not passed on.
@@ -751,7 +754,9 @@ fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     let mut rx = UslpRx::new(uslp_config().with_raw_frames(true).unwrap());
     let frame = uslp_frame(1, 0, false, false, None, None);
     let mut area = vec![0u8; rx.config().area_len()];
-    let out = rx.step(ReceiverInput::RawFrame(&frame), &mut area).unwrap();
+    let out = rx
+        .step(ReceiverInput::RawFrame(&frame), area.as_mut_slice())
+        .unwrap();
     let Some(ReceiverOutput::InsertSdu { sdu, replay }) = out.get(0) else {
         panic!()
     };
@@ -761,7 +766,7 @@ fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     );
     let counted = uslp_frame(1, 0, false, false, Some((3, 5)), None);
     let e = rx
-        .step(ReceiverInput::RawFrame(&counted), &mut area)
+        .step(ReceiverInput::RawFrame(&counted), area.as_mut_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
@@ -777,7 +782,7 @@ fn a_raw_frame_is_refused_when_the_option_is_off_or_the_length_is_wrong() {
     let mut rx = aos();
     let frame = aos_frame(1, 0, None, false, None, &[]);
     let e = rx
-        .step(ReceiverInput::RawFrame(&frame), &mut area)
+        .step(ReceiverInput::RawFrame(&frame), area.as_mut_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
@@ -785,7 +790,7 @@ fn a_raw_frame_is_refused_when_the_option_is_off_or_the_length_is_wrong() {
     );
     let mut rx = AosRx::new(aos_config(false).with_raw_frames(true).unwrap());
     let e = rx
-        .step(ReceiverInput::RawFrame(&frame[1..]), &mut area)
+        .step(ReceiverInput::RawFrame(&frame[1..]), area.as_mut_slice())
         .unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
@@ -794,7 +799,7 @@ fn a_raw_frame_is_refused_when_the_option_is_off_or_the_length_is_wrong() {
     // TM and TC have no Insert Zone: the option stays off.
     let mut rx = tm();
     let e = rx
-        .step(ReceiverInput::RawFrame(&frame), &mut area)
+        .step(ReceiverInput::RawFrame(&frame), area.as_mut_slice())
         .unwrap_err();
     assert_eq!(e.field(), Some(field::RAW_FRAMES));
     assert_eq!(rx.status().refused.get(), 1);
@@ -840,7 +845,7 @@ fn tc_frames_vary_in_length_up_to_the_maximum() {
         let frame = tc_frame_of(1, len, bypass, control);
         let out = {
             let input = plain_of(&rx, &frame);
-            rx.step(input, &mut area)
+            rx.step(input, area.as_mut_slice())
         }
         .unwrap();
         let Some(ReceiverOutput::TcFrame { frame: r, .. }) = out.get(0) else {
@@ -913,7 +918,9 @@ fn a_truncated_uslp_frame_is_not_served() {
         // The codec decodes it on a VC with a truncated frame length of its own.
         let plain = truncated_uslp(&frame).unwrap();
         let mut area = vec![0u8; rx.config().area_len()];
-        let e = rx.step(ReceiverInput::Frame(plain), &mut area).unwrap_err();
+        let e = rx
+            .step(ReceiverInput::Frame(plain), area.as_mut_slice())
+            .unwrap_err();
         assert_eq!(
             (e.kind(), e.field()),
             (
@@ -1094,7 +1101,7 @@ fn a_tc_frame_is_delivered_whole() {
     let mut area = vec![0u8; LEN];
     let out = {
         let input = plain_of(&rx, &frame);
-        rx.step(input, &mut area)
+        rx.step(input, area.as_mut_slice())
     }
     .unwrap();
     let Some(ReceiverOutput::TcFrame { vc: v, frame: r }) = out.get(0) else {
@@ -1157,7 +1164,7 @@ fn counters_count_and_persist_across_a_reconfiguration() {
         CallerDiscardReason::HeaderUncorrectable,
         CallerDiscardReason::Security,
     ] {
-        rx.step(ReceiverInput::CallerDiscard(reason), &mut area)
+        rx.step(ReceiverInput::CallerDiscard(reason), area.as_mut_slice())
             .unwrap();
     }
     let s = *rx.status();
@@ -1179,7 +1186,7 @@ fn counters_count_and_persist_across_a_reconfiguration() {
     );
     // The expected counts restart; the counters stay.
     let config = *rx.config();
-    rx.step(ReceiverInput::Reconfigure(config), &mut area)
+    rx.step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
         .unwrap();
     let out = feed(&mut rx, &tm_frame(0, 200, 77, 0, false, &[], None));
     assert_eq!(out.len(), 1);
@@ -1191,7 +1198,7 @@ fn counters_count_and_persist_across_a_reconfiguration() {
         &[tm_entry(4, TmContent::Vca, false, None)],
     )
     .unwrap();
-    rx.step(ReceiverInput::Reconfigure(other), &mut area)
+    rx.step(ReceiverInput::Reconfigure(other), area.as_mut_slice())
         .unwrap();
     assert_eq!(rx.vcs().map(u8::from).collect::<Vec<_>>(), [4]);
     assert!(matches!(
@@ -1367,7 +1374,7 @@ fn check_out<P: Plained, const V: usize>(
     };
     let before = rx.clone();
     let mut area = vec![0u8; rx.config().area_len()];
-    match rx.step(ReceiverInput::Frame(plain), &mut area) {
+    match rx.step(ReceiverInput::Frame(plain), area.as_mut_slice()) {
         Ok(actions) => {
             prop_assert!(actions.len() <= FRAME_RECEIVER_MAX_ACTIONS);
             for o in actions.iter() {
@@ -1582,7 +1589,9 @@ fn sdls_verified_tm_frame_recovers_data_field() {
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
-    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let actions = rx
+        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .unwrap();
     let delivered = actions
         .iter()
         .find_map(|a| {
@@ -1657,7 +1666,9 @@ fn sdls_verified_aos_frame_recovers_data_field() {
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
-    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let actions = rx
+        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .unwrap();
     let insert = actions
         .iter()
         .find_map(|a| {
@@ -1765,7 +1776,9 @@ fn sdls_verified_uslp_frame_recovers_data_field() {
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
-    let actions = rx.step(ReceiverInput::Frame(plain), &mut out).unwrap();
+    let actions = rx
+        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .unwrap();
     let delivered = actions
         .iter()
         .find_map(|a| {

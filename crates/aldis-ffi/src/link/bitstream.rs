@@ -222,7 +222,7 @@ fn bg_run(
     engine: &mut BitstreamGeneratorState,
     input: &aldis_bitstream_generator_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<BitstreamActions<Aos>> {
     let input = match parse::<aldis_bitstream_generator_input>(input.kind)? {
         aldis_bitstream_generator_input::ALDIS_BITSTREAM_GENERATOR_INPUT_SUBMIT_BITS => {
@@ -321,7 +321,7 @@ impl handle::Step for aldis_bitstream_generator_t {
         engine: &mut BitstreamGeneratorState,
         input: &aldis_bitstream_generator_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_bitstream_generator_actions_t>,
     ) -> Result<()> {
         let list = bg_run(engine, input, data, area)?;

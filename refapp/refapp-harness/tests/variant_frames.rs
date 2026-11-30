@@ -86,7 +86,7 @@ fn aos_frame(s: &Scenario, vcid: u8, count: u32, pointer: aos::PacketPointer, oc
         ..aos::AosFrameContent::new(&zone)
     };
     let mut out = vec![0_u8; 223];
-    let n = aos::encode(&c.pc, &c.table, &fields, &content, &mut out).unwrap();
+    let n = aos::encode(&c.pc, &c.table, &fields, &content, out.as_mut_slice()).unwrap();
     assert_eq!(n, 223);
     out
 }
@@ -195,7 +195,7 @@ fn an_aos_oid_frame_is_rejected() {
         &aos::AosFrameFields::oid(c.scid, aos::VcFrameCount::new(0).unwrap()),
         &[],
         &mut OidGenerator::new(),
-        &mut out,
+        out.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, 223);
@@ -324,7 +324,7 @@ fn uslp_down_frame(s: &Scenario, vcid: u8, count: u64, ocf: Ocf) -> Vec<u8> {
     };
     let mut out = vec![0_u8; 223];
     // The TFDZ: 223 − header 7 − VCF Count 1 − TFDF Header 3 − OCF 4 − FECF 2 (APP-176).
-    let n = uslp::encode(&table, fields, content, &zone(206), &mut out).unwrap();
+    let n = uslp::encode(&table, fields, content, &zone(206), out.as_mut_slice()).unwrap();
     assert_eq!(n, 223);
     out
 }
@@ -345,7 +345,7 @@ fn uslp_oid_frame(s: &Scenario, ocf: Ocf) -> Vec<u8> {
         &[],
         Some(ocf),
         &mut OidGenerator::new(),
-        &mut out,
+        out.as_mut_slice(),
     )
     .unwrap();
     assert_eq!(n, 223);
@@ -432,7 +432,7 @@ fn a_uslp_downlink_frame_fails_on_the_fecf_the_spacecraft_and_the_ocf() {
         0,
     );
     let mut out = vec![0_u8; 223];
-    uslp::encode(&table, fields, content, &zone(206), &mut out).unwrap();
+    uslp::encode(&table, fields, content, &zone(206), out.as_mut_slice()).unwrap();
     let e = decode_frame(&s, Level::Cop1, Variant::Uslp, Dir::Down, &out).unwrap_err();
     assert!(e.contains("Source-or-Destination"), "{e}");
     // The OCF of every frame is a CLCW.
@@ -454,7 +454,7 @@ fn a_uslp_downlink_frame_is_expedited_and_a_data_frame_has_the_rule_000() {
             ocf: Some(clcw_ocf()),
         };
         let mut out = vec![0_u8; 223];
-        uslp::encode(&table, fields, content, body, &mut out).unwrap();
+        uslp::encode(&table, fields, content, body, out.as_mut_slice()).unwrap();
         out
     };
     // A sequence-controlled frame (flags `00`) has no VCF Count here and is no expedited frame.
@@ -529,7 +529,14 @@ fn uslp_up_frame(
     };
     let fields = uslp_fields(s, uslp::SourceOrDestination::Destination, 0, kind, count);
     let mut out = vec![0_u8; 512];
-    let n = uslp::encode(&uslp_up_channels(s), fields, content, body, &mut out).unwrap();
+    let n = uslp::encode(
+        &uslp_up_channels(s),
+        fields,
+        content,
+        body,
+        out.as_mut_slice(),
+    )
+    .unwrap();
     out.truncate(n);
     out
 }
@@ -684,7 +691,7 @@ fn a_uslp_uplink_frame_breaks_no_rule_of_app_183_unnoticed() {
         ocf: None,
     };
     let mut out = vec![0_u8; 512];
-    let n = uslp::encode(&table, fields, content, &PACKET, &mut out).unwrap();
+    let n = uslp::encode(&table, fields, content, &PACKET, out.as_mut_slice()).unwrap();
     let e = decode_frame(&s, Level::Cop1, Variant::Uslp, Dir::Up, &out[..n]).unwrap_err();
     assert!(e.contains("Source-or-Destination"), "{e}");
     // The FECF, a frame longer than its Frame Length field says, and a frame cut short.

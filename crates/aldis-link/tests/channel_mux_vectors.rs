@@ -437,7 +437,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
             other => panic!("unknown input {other}"),
         };
         area.fill(0xEE);
-        let stepped = early.map_or_else(|| engine.step(input, &mut area), Err);
+        let stepped = early.map_or_else(|| engine.step(input, area.as_mut_slice()), Err);
         let got: Vec<Value> = match stepped {
             Ok(actions) => actions.iter().map(|o| output(o, &area)).collect(),
             Err(e) => {

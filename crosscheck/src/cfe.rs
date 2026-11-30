@@ -433,7 +433,7 @@ fn encode_case(case: &CodecCase) -> Verdict {
         .packet(aldis_fields(case, fields), &secondary, &user)
         .and_then(|packet| {
             let mut out = vec![0; packet.packet_len()];
-            encode(&packet, &mut out).map(|_| out)
+            encode(&packet, out.as_mut_slice()).map(|_| out)
         });
     match (aldis, cfe_msg::build(fields, &data)) {
         (Ok(aldis), Ok(cfe)) if aldis == cfe => Verdict::Agree,

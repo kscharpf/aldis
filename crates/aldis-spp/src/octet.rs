@@ -58,7 +58,16 @@ impl OctetStringEncoder {
         &mut self,
         secondary_header_indicator: bool,
         octets: &[u8],
-        out: &mut [u8],
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<usize> {
+        self.encode_inner(secondary_header_indicator, octets, out.as_target())
+    }
+
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        secondary_header_indicator: bool,
+        octets: &[u8],
+        out: &mut B,
     ) -> Result<usize> {
         let fields = PacketFields {
             packet_type: self.packet_type,

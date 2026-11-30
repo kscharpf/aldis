@@ -449,8 +449,8 @@ pub unsafe extern "C" fn aldis_spp_encode(
             let fields = self::fields(abi::read(fields)?)?;
             let sec = abi::bytes(secondary, secondary_len)?;
             let user_data = abi::bytes(user, user_len)?;
-            let out_buf =
-                abi::bytes_mut(out, cap, &[(secondary, secondary_len), (user, user_len)])?;
+            let mut out_buf =
+                abi::bytes_uninit(out, cap, &[(secondary, secondary_len), (user, user_len)])?;
             let out_len = abi::out_disjoint(
                 out_len,
                 &[
@@ -460,7 +460,7 @@ pub unsafe extern "C" fn aldis_spp_encode(
                 ],
             )?;
             let packet = config.packet(fields, sec, user_data)?;
-            out_len.set(encode(&packet, out_buf)?);
+            out_len.set(encode(&packet, &mut out_buf)?);
             Ok(())
         })
     }
@@ -500,13 +500,13 @@ pub unsafe extern "C" fn aldis_spp_idle(
         abi::call(err, || {
             let config = config(abi::read(cfg)?)?;
             let pattern_bytes = abi::bytes(pattern, pattern_len)?;
-            let out_buf = abi::bytes_mut(out, cap, &[(pattern, pattern_len)])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[(pattern, pattern_len)])?;
             let out_len =
                 abi::out_disjoint(out_len, &[(pattern, pattern_len), (out.cast_const(), cap)])?;
             let idle = IdlePacket::new(&config, total_len)?
                 .with_sequence_count(SeqCount::try_from(sequence_count)?)
                 .with_pattern(pattern_bytes);
-            out_len.set(idle.encode(out_buf)?);
+            out_len.set(idle.encode(&mut out_buf)?);
             Ok(())
         })
     }
@@ -537,7 +537,7 @@ pub unsafe extern "C" fn aldis_spp_octet_string_encode(
     packet_type: u8,
     apid: u16,
     sequence_count: u16,
-    secondary_header_indicator: bool,
+    secondary_header_indicator: u8,
     octets: *const u8,
     octets_len: usize,
     out: *mut u8,
@@ -554,8 +554,9 @@ pub unsafe extern "C" fn aldis_spp_octet_string_encode(
             let packet_type = self::packet_type(packet_type)?;
             let apid = Apid::try_from(apid)?;
             let counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
+            let secondary_header_indicator = abi::flag(secondary_header_indicator)?;
             let data = abi::bytes(octets, octets_len)?;
-            let out_buf = abi::bytes_mut(out, cap, &[(octets, octets_len)])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[(octets, octets_len)])?;
             let out_len =
                 abi::out_disjoint(out_len, &[(octets, octets_len), (out.cast_const(), cap)])?;
             let next_count = abi::out_disjoint(
@@ -567,7 +568,7 @@ pub unsafe extern "C" fn aldis_spp_octet_string_encode(
                 ],
             )?;
             let mut enc = OctetStringEncoder::new(&config, packet_type, apid, counter)?;
-            out_len.set(enc.encode(secondary_header_indicator, data, out_buf)?);
+            out_len.set(enc.encode(secondary_header_indicator, data, &mut out_buf)?);
             next_count.set(enc.counter().peek().get());
             Ok(())
         })

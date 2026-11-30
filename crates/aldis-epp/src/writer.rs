@@ -15,11 +15,25 @@ use crate::header::{EncapsulationFields, EncapsulationHeader, HeaderSize, invali
 /// # Errors
 /// The header size policy errors of [`EppConfig::header`], and `BufferTooSmall` (`needed` = total
 /// length) if `out` is too short. On any error `out` is unchanged (API-022).
-pub fn encode(unit: &DataUnit<'_>, size: HeaderSize, out: &mut [u8]) -> Result<usize> {
+pub fn encode(
+    unit: &DataUnit<'_>,
+    size: HeaderSize,
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    encode_inner(unit, size, out.as_target())
+}
+
+fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
+    unit: &DataUnit<'_>,
+    size: HeaderSize,
+    out: &mut B,
+) -> Result<usize> {
     let data = unit.data();
     let header = EncapsulationHeader::for_data(unit.fields(), size, unit.data_len().get())?;
     let total = header.header_len().octets().saturating_add(data.len());
-    let dst = out.get_mut(..total).ok_or(Error::buffer_too_small(total))?;
+    let dst = out
+        .init_range(0, total)
+        .ok_or(Error::buffer_too_small(total))?;
     header.write_to(dst);
     for (d, s) in dst.iter_mut().skip(header.header_len().octets()).zip(data) {
         *d = *s;
@@ -33,10 +47,22 @@ pub fn encode(unit: &DataUnit<'_>, size: HeaderSize, out: &mut [u8]) -> Result<u
 /// # Errors
 /// `OutOfRange` as for [`EncapsulationHeader::idle`]; `BufferTooSmall` (`needed` =
 /// `total_len`) if `out` is too short. On any error `out` is unchanged.
-pub fn idle(total_len: usize, fill: u8, out: &mut [u8]) -> Result<usize> {
+pub fn idle(
+    total_len: usize,
+    fill: u8,
+    out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+) -> Result<usize> {
+    idle_inner(total_len, fill, out.as_target())
+}
+
+fn idle_inner<B: aldis_core::OutputBuffer + ?Sized>(
+    total_len: usize,
+    fill: u8,
+    out: &mut B,
+) -> Result<usize> {
     let header = EncapsulationHeader::idle(total_len)?;
     let dst = out
-        .get_mut(..total_len)
+        .init_range(0, total_len)
         .ok_or(Error::buffer_too_small(total_len))?;
     header.write_to(dst);
     for d in dst.iter_mut().skip(header.header_len().octets()) {

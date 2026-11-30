@@ -431,7 +431,19 @@ impl TimeCode {
     /// # Errors
     /// `BufferTooSmall` if `out` is too short (`out` is then unchanged); `InvalidField`
     /// (`pfield`) for [`TimeCode::Unknown`] without its P-field, which would write nothing.
-    pub fn encode(&self, include_pfield: bool, out: &mut [u8]) -> Result<usize> {
+    pub fn encode(
+        &self,
+        include_pfield: bool,
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<usize> {
+        self.encode_inner(include_pfield, out.as_target())
+    }
+
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &self,
+        include_pfield: bool,
+        out: &mut B,
+    ) -> Result<usize> {
         if !include_pfield && matches!(self, Self::Unknown(_)) {
             return Err(Error::new(ErrorKind::InvalidField).with_field(field::PFIELD));
         }
@@ -443,7 +455,9 @@ impl TimeCode {
         };
         let (t_octets, t_len) = self.t_octets();
         let total = p_len.saturating_add(t_len);
-        let dst = out.get_mut(..total).ok_or(Error::buffer_too_small(total))?;
+        let dst = out
+            .init_range(0, total)
+            .ok_or(Error::buffer_too_small(total))?;
         let octets = p_octets
             .iter()
             .take(p_len)

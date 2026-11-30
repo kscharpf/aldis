@@ -154,7 +154,7 @@ fn time_agrees(fields: PacketFields, coarse: u32, fine: u16, user: &[u8]) -> Res
         .packet(fields, &tfield, user)
         .map_err(|e| e.to_string())?;
     let mut octets = vec![0_u8; data.packet_len()];
-    encode(&data, &mut octets).map_err(|e| e.to_string())?;
+    encode(&data, octets.as_mut_slice()).map_err(|e| e.to_string())?;
     let subseconds = u32::from(fine) << 16;
     let read = cfe_msg::read_time(&octets).map_err(|e| format!("cFE returns {e}"))?;
     if read != (coarse, subseconds) {

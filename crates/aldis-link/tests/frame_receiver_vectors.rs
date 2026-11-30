@@ -353,9 +353,9 @@ where
                     } else {
                         P::plain(&config, &data)
                     }
-                    .and_then(|plain| engine.step(ReceiverInput::Frame(plain), &mut area))
+                    .and_then(|plain| engine.step(ReceiverInput::Frame(plain), area.as_mut_slice()))
                 } else {
-                    engine.step(ReceiverInput::RawFrame(&data), &mut area)
+                    engine.step(ReceiverInput::RawFrame(&data), area.as_mut_slice())
                 };
                 match result {
                     Ok(actions) => actions.iter().flat_map(|o| output(o, &area)).collect(),
@@ -373,17 +373,19 @@ where
                     other => panic!("unknown reason {other}"),
                 };
                 let actions = engine
-                    .step(ReceiverInput::CallerDiscard(reason), &mut area)
+                    .step(ReceiverInput::CallerDiscard(reason), area.as_mut_slice())
                     .unwrap();
                 actions.iter().flat_map(|o| output(o, &area)).collect()
             }
             "frame_loss" => {
-                let actions = engine.step(ReceiverInput::FrameLoss, &mut area).unwrap();
+                let actions = engine
+                    .step(ReceiverInput::FrameLoss, area.as_mut_slice())
+                    .unwrap();
                 actions.iter().flat_map(|o| output(o, &area)).collect()
             }
             "reconfigure" => {
                 let actions = engine
-                    .step(ReceiverInput::Reconfigure(config), &mut area)
+                    .step(ReceiverInput::Reconfigure(config), area.as_mut_slice())
                     .unwrap();
                 actions.iter().flat_map(|o| output(o, &area)).collect()
             }

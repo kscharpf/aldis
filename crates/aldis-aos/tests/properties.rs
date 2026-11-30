@@ -72,7 +72,7 @@ fn strict_re_encode_property(table: &AosTable, bytes: &[u8]) -> Result<(), TestC
         ocf: f.ocf(),
     };
     let mut out = vec![0_u8; bytes.len()];
-    let n = encode(&pc, table, &fields, &content, &mut out).unwrap();
+    let n = encode(&pc, table, &fields, &content, out.as_mut_slice()).unwrap();
     prop_assert_eq!(&out[..n], bytes);
     Ok(())
 }
@@ -181,7 +181,7 @@ proptest! {
         // req: API-022, GEN-042, VER-023
         let len = f.octets.len().saturating_sub(short);
         let mut out = vec![0xEE_u8; len];
-        let e = encode(&f.pc(), &f.table, &f.fields, &f.content(), &mut out).unwrap_err();
+        let e = encode(&f.pc(), &f.table, &f.fields, &f.content(), out.as_mut_slice()).unwrap_err();
         prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
         prop_assert!(out.iter().all(|&b| b == 0xEE));
     }
@@ -216,8 +216,8 @@ proptest! {
         let mut oid = OidGenerator::new();
         let mut reference = OidGenerator::new();
         let mut skipped = vec![0_u8; skip];
-        oid.fill(&mut skipped);
-        reference.fill(&mut skipped);
+        oid.fill(skipped.as_mut_slice());
+        reference.fill(skipped.as_mut_slice());
         let mut out = vec![0_u8; pc.frame_len()];
         let w = AosPlan::begin_oid(&mut out, &pc, &t, &AosFrameFields::oid(scid, count), &mut oid).unwrap();
         prop_assert_eq!(w.unsecured().unwrap().finalize().len(), pc.frame_len());
@@ -225,7 +225,7 @@ proptest! {
         prop_assert!(d.is_oid());
         prop_assert_eq!(d.vc_frame_count(), count);
         let mut expected = vec![0_u8; d.data_field().len()];
-        reference.fill(&mut expected);
+        reference.fill(expected.as_mut_slice());
         prop_assert_eq!(d.data_unit(), DataUnit::IdleData(&expected));
         prop_assert_eq!(oid, reference);
         prop_assert_eq!((d.ocf(), d.security_header().len()), (None, 0));

@@ -68,7 +68,7 @@ proptest! {
                 prop_assert_eq!(d.vc_id(), fields.vc_id);
                 let mut g = OidGenerator::new();
                 let mut expect = vec![0_u8; skip + f.tfdz.len()];
-                g.fill(&mut expect);
+                g.fill(expect.as_mut_slice());
                 prop_assert_eq!(&expect[*skip..], f.tfdz.as_slice());
             }
         }
@@ -84,7 +84,7 @@ proptest! {
             FrameParts::Full { fields, tfdf, insert_zone, ocf } => {
                 let content = FrameContent { tfdf: *tfdf, insert_zone, ocf: *ocf };
                 let mut two = vec![fill; f.octets.len()];
-                let mut w = UslpPlan::begin(&mut two, t, *fields, content, f.tfdz.len()).unwrap();
+                let mut w = UslpPlan::begin(two.as_mut_slice(), t, *fields, content, f.tfdz.len()).unwrap();
                 w.data_mut().copy_from_slice(&f.tfdz);
                 let ctx = FrameCtx::Uslp { scid: fields.spacecraft_id, vcid: fields.vc_id, map_id: Some(fields.map_id) };
                 let done = w.protect(f.tfdz.len(), &mut PreFilledSecurity, &ctx).unwrap().finalize();
@@ -92,7 +92,7 @@ proptest! {
                 prop_assert_eq!(&two, &f.octets);
                 // One octet short: nothing is written (API-022).
                 let mut short = vec![fill; f.octets.len() - 1];
-                let e = encode(t, *fields, content, &f.tfdz, &mut short).unwrap_err();
+                let e = encode(t, *fields, content, &f.tfdz, short.as_mut_slice()).unwrap_err();
                 prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
                 prop_assert!(short.iter().all(|&b| b == fill));
             }
@@ -100,7 +100,7 @@ proptest! {
                 // A rejected OID frame leaves the generator and the buffer unchanged (GEN-042).
                 let mut g = OidGenerator::new();
                 let mut short = vec![fill; f.octets.len() - 1];
-                let e = encode_oid(t, *fields, insert_zone, *ocf, &mut g, &mut short).unwrap_err();
+                let e = encode_oid(t, *fields, insert_zone, *ocf, &mut g, short.as_mut_slice()).unwrap_err();
                 prop_assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
                 prop_assert_eq!(g, OidGenerator::new());
                 prop_assert!(short.iter().all(|&b| b == fill));

@@ -79,7 +79,7 @@ proptest! {
         let user = vec![0x5A_u8; max - 6];
         let data = config.packet(fields, &[], &user).unwrap();
         let mut out = vec![0_u8; max];
-        prop_assert_eq!(encode(&data, &mut out), Ok(max));
+        prop_assert_eq!(encode(&data, out.as_mut_slice()), Ok(max));
         let p = SpacePacket::decode(&out).unwrap();
         prop_assert_eq!(p.len(), max);
         prop_assert_eq!(p.data_field(), user.as_slice());
@@ -214,7 +214,7 @@ mod time {
             .packet(fields, &secondary, &[0xC3])
             .unwrap();
         let mut out = vec![0_u8; data.packet_len()];
-        encode(&data, &mut out).unwrap();
+        encode(&data, out.as_mut_slice()).unwrap();
         (out, code)
     }
 

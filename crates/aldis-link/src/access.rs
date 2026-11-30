@@ -346,7 +346,19 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     ///   `WouldBlock` if the queue cannot take the SDU whole (API-052).
     /// - `Release`: `BufferTooSmall` if `out` is shorter than the data field (LNK-075).
     /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
-    pub fn step(&mut self, input: AccessInput<'_, P>, out: &mut [u8]) -> Result<AccessActions<P>> {
+    pub fn step(
+        &mut self,
+        input: AccessInput<'_, P>,
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<AccessActions<P>> {
+        self.step_inner(input, out.as_target())
+    }
+
+    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        input: AccessInput<'_, P>,
+        out: &mut B,
+    ) -> Result<AccessActions<P>> {
         let mut actions = AccessActions::new();
         match input {
             AccessInput::SubmitSdu(sdu) => self.submit(sdu)?,
@@ -438,13 +450,13 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     }
 
     /// `Release` (LNK-020).
-    fn release(&mut self, out: &mut [u8]) -> Result<Option<AccessField<P>>> {
+    fn release<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        out: &mut B,
+    ) -> Result<Option<AccessField<P>>> {
         let field_len = self.head.config.field_len;
-        let area = out
-            .get_mut(..field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
         let Some(len) = self.head_len()? else {
-            return Ok(None);
+            return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
         };
         let zone_len = self.head.config.zone_len();
         let remaining = len.saturating_sub(self.head.sent);
@@ -453,6 +465,9 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         // The offset of the last octet of the SDU in the zone; it fits where a pointer is
         // written (USLP, `max_zone_len`), and the other protocols have none.
         let pointer = P::pointer(done.then(|| remaining.saturating_sub(1)))?;
+        let area = out
+            .init_range(0, field_len)
+            .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
             .split_at_mut_checked(P::SDU_HEADER_LEN)
             .ok_or(Error::new(ErrorKind::InternalError))?;

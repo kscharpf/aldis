@@ -69,9 +69,9 @@ fn handle(case: &CodecCase) -> Outcome {
         "oid_fill" => {
             let len = param_usize(case, "octets");
             let mut out = vec![0; len];
-            OidGenerator::new().fill(&mut out);
+            OidGenerator::new().fill(out.as_mut_slice());
             let mut gal = vec![0; len];
-            OidGeneratorGalois::new().fill(&mut gal);
+            OidGeneratorGalois::new().fill(gal.as_mut_slice());
             assert_eq!(out, gal);
             ok(&json!({ "output_hex": hex::encode(&out) }))
         }
@@ -86,8 +86,8 @@ fn handle(case: &CodecCase) -> Outcome {
                     let len = usize::try_from(n.as_u64().unwrap()).unwrap();
                     let mut out = vec![0; len];
                     let mut out_gal = vec![0; len];
-                    g.fill(&mut out);
-                    gal.fill(&mut out_gal);
+                    g.fill(out.as_mut_slice());
+                    gal.fill(out_gal.as_mut_slice());
                     assert_eq!(out, out_gal);
                     hex::encode(&out)
                 })

@@ -112,25 +112,38 @@ fn build_tc(frame_type: FrameType, vc_id: TcVcId, n_s: u8, payload: &[u8]) -> Ve
 }
 
 fn with_input<R>(op: &Op, f: impl FnOnce(Farm1Input<'_>) -> R) -> R {
+    use aldis_core::{SecuritySlices, security::NoSecurity};
     let vc = TcVcId::new(2).unwrap();
     let table = tc_table(vc);
     match op {
         Op::Ad(n, buffer_available, data) => {
             let wire = build_tc(FrameType::Ad, vc, n.get(), data);
-            let checked = check_frame(&wire, &table, DecodeMode::Lenient).unwrap();
-            f(Farm1Input::from_tc(&checked, *buffer_available))
+            let plain = check_frame(&wire, &table, DecodeMode::Lenient)
+                .unwrap()
+                .into_view()
+                .into_plain(NoSecurity)
+                .unwrap();
+            f(Farm1Input::from_tc(&plain, *buffer_available))
         }
         Op::Bd(data) => {
             let wire = build_tc(FrameType::Bd, vc, 0, data);
-            let checked = check_frame(&wire, &table, DecodeMode::Lenient).unwrap();
-            f(Farm1Input::from_tc(&checked, true))
+            let plain = check_frame(&wire, &table, DecodeMode::Lenient)
+                .unwrap()
+                .into_view()
+                .into_plain(NoSecurity)
+                .unwrap();
+            f(Farm1Input::from_tc(&plain, true))
         }
         Op::Bc(command) => {
             let cmd = command.map(ControlCommand::to_octets);
             let payload = cmd.as_ref().map_or(&[0xFF][..], |c| c.as_slice());
             let wire = build_tc(FrameType::Bc, vc, 0, payload);
-            let checked = check_frame(&wire, &table, DecodeMode::Lenient).unwrap();
-            f(Farm1Input::from_tc(&checked, true))
+            let plain = check_frame(&wire, &table, DecodeMode::Lenient)
+                .unwrap()
+                .into_view()
+                .into_plain(NoSecurity)
+                .unwrap();
+            f(Farm1Input::from_tc(&plain, true))
         }
         Op::Invalid => f(Farm1Input::InvalidFrame),
         Op::Release => f(Farm1Input::BufferReleased),
@@ -139,6 +152,78 @@ fn with_input<R>(op: &Op, f: impl FnOnce(Farm1Input<'_>) -> R) -> R {
             no_bit_lock: *no_bit_lock,
         }),
     }
+}
+
+struct PassThroughHook;
+
+impl aldis_core::security::SecurityHook for PassThroughHook {
+    fn layout(&self) -> aldis_core::security::HookLayout {
+        aldis_core::security::HookLayout::Any
+    }
+
+    fn protect(
+        &mut self,
+        _ctx: &aldis_core::security::FrameCtx,
+        _frame: &mut [u8],
+        _fields: &aldis_core::security::SecuredFields,
+    ) -> aldis_core::Result<()> {
+        Ok(())
+    }
+
+    fn verify(
+        &mut self,
+        _ctx: &aldis_core::security::FrameCtx,
+        _frame: &mut [u8],
+        fields: &aldis_core::security::SecuredFields,
+    ) -> aldis_core::Result<core::ops::Range<usize>> {
+        Ok(fields.data())
+    }
+}
+
+fn plain_checked_tc<'a>(
+    f: &'a aldis_testkit::strategies::tc::EncodedTcFrame,
+    buf: &'a mut [u8],
+) -> aldis_core::Plain<aldis_core::Checked<aldis_tc::TcFrame<'a>>> {
+    use aldis_core::security::{FrameCtx, NoSecurity, SecuredFields};
+    use aldis_core::{Plain, SecuritySlices};
+    let checked = check_frame(&f.octets, &f.channels.table, DecodeMode::Strict)
+        .unwrap()
+        .into_view();
+    let has_sdls = !checked.security_header().is_empty() || !checked.security_trailer().is_empty();
+    let base = f.octets.as_ptr().addr();
+    let range_of = |s: &[u8]| {
+        let start = s.as_ptr().addr() - base;
+        start..start + s.len()
+    };
+    let h_len = checked.security_header().len();
+    let d_range = range_of(checked.data_field());
+    let t_len = checked.security_trailer().len();
+    let fields = SecuredFields::new(
+        (d_range.start - h_len)..d_range.start,
+        d_range.clone(),
+        d_range.end..(d_range.end + t_len),
+    )
+    .unwrap();
+    let fecf = f.channels.table.physical().fecf();
+    let ctx = FrameCtx::Tc {
+        scid: f.fields.spacecraft_id,
+        vcid: f.fields.vc_id,
+        map_id: f.segment_header.map(|h| h.map_id),
+    };
+    buf.copy_from_slice(&f.octets);
+    if !has_sdls {
+        return check_frame(buf, &f.channels.table, DecodeMode::Strict)
+            .unwrap()
+            .into_view()
+            .into_plain(NoSecurity)
+            .unwrap();
+    }
+    Plain::verify_with(&mut PassThroughHook, &ctx, buf, &fields, fecf, |b| {
+        check_frame(b, &f.channels.table, DecodeMode::Strict)
+            .map(aldis_core::Lenient::into_view)
+            .map_err(|r| r.error())
+    })
+    .unwrap()
 }
 
 proptest! {
@@ -234,8 +319,14 @@ proptest! {
         let vc = TcVcId::new(2).unwrap();
         let table = tc_table(vc);
         let wire = build_tc(FrameType::Ad, vc, n_s.get(), &data);
-        let checked = check_frame(&wire, &table, DecodeMode::Strict).unwrap();
-        let ad = |buffer_available| Farm1Input::from_tc(&checked, buffer_available);
+        let plain = aldis_core::SecuritySlices::into_plain(
+            check_frame(&wire, &table, DecodeMode::Strict)
+                .unwrap()
+                .into_view(),
+            aldis_core::security::NoSecurity,
+        )
+        .unwrap();
+        let ad = |buffer_available| Farm1Input::from_tc(&plain, buffer_available);
         // 232.1 §6.1.8.3 on N(S) read in the circular sequence space around V(R).
         let ahead = (i32::from(n_s.get()) - i32::from(v_r.get())).rem_euclid(256);
         let (pw, nw) = (i32::from(w.positive()), i32::from(w.negative()));
@@ -258,9 +349,10 @@ proptest! {
     #[test]
     fn a_tc_frame_is_refused_by_the_farm1_of_another_vc(f in tc_frame(), w in window()) {
         // req: COP-037, COP-002, API-058, VER-023
-        let frame = check_frame(&f.octets, &f.channels.table, DecodeMode::Strict).unwrap();
+        let mut buf = f.octets.clone();
+        let frame = plain_checked_tc(&f, &mut buf);
         let input = Farm1Input::from_tc(&frame, true);
-        let vc = frame.as_frame().vc_id();
+        let vc = frame.as_frame().as_frame().vc_id();
         let mut out = [0u8; 4096];
         let other = TcVcId::new((vc.get() + 1) % 64).unwrap();
         let farm = |vc_id| Farm1::new(Farm1Config { vc_id, ..config(w) }, FrameSeqNum::new(0));
@@ -275,7 +367,8 @@ proptest! {
     #[test]
     fn tc_frames_map_to_farm1_frames(f in tc_frame()) {
         // req: COP-031, COP-002, VER-023
-        let frame = check_frame(&f.octets, &f.channels.table, DecodeMode::Strict).unwrap();
+        let mut buf = f.octets.clone();
+        let frame = plain_checked_tc(&f, &mut buf);
         let mapped = Farm1Frame::from_tc(&frame);
         prop_assert_eq!(mapped.kind(), frame.frame_type());
         match frame.frame_type() {

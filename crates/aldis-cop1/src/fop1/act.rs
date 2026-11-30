@@ -24,13 +24,13 @@ use crate::notify::{
 impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q, F, N, P> {
     /// Executes one action token of a cell (232.1 §5.2).
     #[expect(clippy::too_many_lines, reason = "one arm per action token of §5.2")]
-    pub(super) fn act(
+    pub(super) fn act<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         action: Fop1Action,
         prior: Fop1State,
         ctx: &Context<'_>,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         match action {
             Fop1Action::CancelTimer => self.core.deadline = None,
@@ -256,11 +256,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
 
     /// Look for FDU (232.1 §5.2.10): with `AD_Out_Flag` Ready, the first Type-AD frame marked
     /// `To_Be_Retransmitted`, else the FDU of the `Wait_Queue` if V(S) < NN(R) + K.
-    fn look_for_fdu(
+    fn look_for_fdu<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         now: Instant,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         if self.core.ad_out.is_some() {
             return Ok(());
@@ -302,12 +302,12 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// `Sent_Queue`, `Transmission_Count` := 1 if the queue was empty, the timer, `AD_Out_Flag`,
     /// and the request. The frame is encoded into the output area; [`Fop1Decision::commit`] encodes it
     /// again into the master copy.
-    fn transmit_ad(
+    fn transmit_ad<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         waiting: Waiting,
         now: Instant,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         let sequence_number = self.core.v_s;
         let source = if waiting.fresh {
@@ -343,12 +343,12 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// `Transmission_Count` := 1, the timer, `BC_Out_Flag`, and the request. The frame carries
     /// Unlock, or Set V(R) with the V*(R) of the directive, which E27 has just put in V(S)
     /// (232.0 §4.1.3.3).
-    fn transmit_bc(
+    fn transmit_bc<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         command: BcCommand,
         ctx: &Context<'_>,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         let command = match command {
             BcCommand::Unlock => ControlCommand::Unlock,
@@ -380,10 +380,10 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
 
     /// Look for Directive (232.1 §5.2.9): with `BC_Out_Flag` Ready, the Type-BC frame if it is
     /// marked `To_Be_Retransmitted`.
-    fn look_for_directive(
+    fn look_for_directive<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         if !self.core.bc_out_ready {
             return Ok(());
@@ -442,11 +442,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// Writes the frame of `sent` into the output area after the octets it holds and returns its
     /// range (API-061): the master copy of the engine, or, for an entry this decision added,
     /// the frame encoded again.
-    pub(super) fn emit_sent(
+    pub(super) fn emit_sent<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         base: &Base<'_, Q, F, P>,
         sent: &Sent,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<OutRange> {
         let payload = match sent.origin {
             Origin::Base(i) => {

@@ -162,7 +162,7 @@ pub fn encapsulation_packet_with(
             let config = accept_all();
             let unit = config.data_unit(fields, &data).ok()?;
             let mut out = vec![0_u8; data.len() + 8];
-            let n = encode(&unit, size, &mut out).ok()?;
+            let n = encode(&unit, size, out.as_mut_slice()).ok()?;
             out.truncate(n);
             Some(EncodedEncapsulationPacket {
                 config,
@@ -186,7 +186,7 @@ pub fn encapsulation_packet() -> impl Strategy<Value = EncodedEncapsulationPacke
 pub fn idle_packet() -> impl Strategy<Value = Vec<u8>> {
     (1_usize..300, any::<u8>()).prop_filter_map("an encodable Idle Packet", |(len, fill)| {
         let mut out = vec![0_u8; len];
-        let n = idle(len, fill, &mut out).ok()?;
+        let n = idle(len, fill, out.as_mut_slice()).ok()?;
         out.truncate(n);
         Some(out)
     })

@@ -53,6 +53,10 @@ pub use aldis_cop1 as cop1;
 /// `core`.
 #[cfg(feature = "core")]
 pub use aldis_core as core;
+/// Output buffer abstraction for write-only caller memory (API-061, CABI-022, GEN-071). Feature
+/// `core`.
+#[cfg(feature = "core")]
+pub use aldis_core::OutputBuffer;
 /// Encapsulation Packet Protocol (133.1 §4.1–4.3, §5; EPP-001…EPP-012). Feature `epp`.
 #[cfg(feature = "epp")]
 pub use aldis_epp as epp;

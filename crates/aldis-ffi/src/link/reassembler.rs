@@ -401,7 +401,7 @@ fn ra_run<P: RaProtocol>(
     engine: &mut Ra<P>,
     input: &aldis_map_reassembler_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_map_reassembler_actions_t> {
     let input = match parse::<aldis_map_reassembler_input>(input.kind)? {
         aldis_map_reassembler_input::ALDIS_MAP_REASSEMBLER_INPUT_FDU => {
@@ -425,7 +425,7 @@ impl MapReassemblerState {
         &mut self,
         input: &aldis_map_reassembler_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
     ) -> Result<aldis_map_reassembler_actions_t> {
         let reconfigure = parse::<aldis_map_reassembler_input>(input.kind)?
             == aldis_map_reassembler_input::ALDIS_MAP_REASSEMBLER_INPUT_RECONFIGURE;
@@ -606,7 +606,7 @@ impl handle::Step for aldis_map_reassembler_t {
         state: &mut MapReassemblerState,
         input: &aldis_map_reassembler_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_map_reassembler_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, area)?);

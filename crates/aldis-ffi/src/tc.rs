@@ -1180,12 +1180,12 @@ pub unsafe extern "C" fn aldis_tc_encode(
                 }
                 Some(command) => FrameData::Control(command),
             };
-            let out_buf = abi::bytes_mut(out, cap, &[(c.user_data, c.user_data_len)])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[(c.user_data, c.user_data_len)])?;
             let out_len = abi::out_disjoint(
                 out_len,
                 &[(c.user_data, c.user_data_len), (out.cast_const(), cap)],
             )?;
-            out_len.set(encode(&table, fields, data, out_buf)?);
+            out_len.set(encode(&table, fields, data, &mut out_buf)?);
             Ok(())
         })
     }
@@ -1250,13 +1250,14 @@ pub unsafe extern "C" fn aldis_tc_control_encode(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
     unsafe {
         abi::call(err, || {
+            use aldis::core::OutputBuffer;
             let command = self::command(abi::read(command)?)?.ok_or_else(invalid_argument)?;
-            let out_buf = abi::bytes_mut(out, cap, &[])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
             let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
             let octets = command.to_octets();
             let octets = octets.as_slice();
             out_buf
-                .get_mut(..octets.len())
+                .init_range(0, octets.len())
                 .ok_or(Error::buffer_too_small(octets.len()))?
                 .copy_from_slice(octets);
             out_len.set(octets.len());

@@ -1053,7 +1053,7 @@ fn mx_run<P: MxProtocol>(
     engine: &mut Mx<P>,
     input: &aldis_channel_mux_input_t,
     data: &[u8],
-    area: &mut [u8],
+    area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_channel_mux_actions_t> {
     let list: MuxActions<P> = match parse::<aldis_channel_mux_input>(input.kind)? {
         aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_OFFER => {
@@ -1099,7 +1099,7 @@ impl ChannelMuxState {
         &mut self,
         input: &aldis_channel_mux_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
     ) -> Result<aldis_channel_mux_actions_t> {
         let reconfigure = parse::<aldis_channel_mux_input>(input.kind)?
             == aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_RECONFIGURE;
@@ -1242,7 +1242,7 @@ impl handle::Step for aldis_channel_mux_t {
         state: &mut ChannelMuxState,
         input: &aldis_channel_mux_input_t,
         data: &[u8],
-        area: &mut [u8],
+        area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_channel_mux_actions_t>,
     ) -> Result<()> {
         actions.set(state.step(input, data, area)?);

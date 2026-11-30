@@ -349,7 +349,15 @@ fn time_encode(f: &aldis_time_format_t, v: &aldis_time_value_t, pfield: bool) ->
     let mut n = 0;
     // SAFETY: every pointer is to a live local.
     call(|e| unsafe {
-        aldis_time_encode(f, v, pfield, out.as_mut_ptr(), out.len(), &raw mut n, e)
+        aldis_time_encode(
+            f,
+            v,
+            u8::from(pfield),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
     })?;
     Ok(out[..n].to_vec())
 }
@@ -999,7 +1007,7 @@ fn spp_run(case: &CodecCase) -> R<Value> {
                     u8_of(&p, "packet_type"),
                     u16_of(&p, "apid"),
                     u16_of(&p, "sequence_count"),
-                    get(&p, "secondary_header_indicator").as_bool().unwrap(),
+                    u8::from(get(&p, "secondary_header_indicator").as_bool().unwrap()),
                     octets.as_ptr(),
                     octets.len(),
                     out.as_mut_ptr(),

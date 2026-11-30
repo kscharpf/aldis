@@ -68,7 +68,7 @@ use aldis_core::format::FrameFormat;
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::security::SecurityLayout;
 use aldis_core::time::{Duration, Instant};
-use aldis_core::{Error, ErrorDetail, ErrorKind, Result, field};
+use aldis_core::{Error, ErrorKind, Result, field};
 use aldis_tc::{
     Clcw, ControlCommand, FrameType, PhysicalChannelConfig, SegmentHeaderUse, TcFormat,
     TcSpacecraftId, TcVcId, VcConfig, VcTable,
@@ -537,25 +537,28 @@ impl<P: Fop1Format> Fop1Target<P> {
     ///
     /// # Errors
     /// Those of [`encode`](Self::encode); `BufferTooSmall` counts the octets `out` holds in `Needed`.
-    fn encode_at(
+    fn encode_at<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         sequence_number: FrameSeqNum,
         payload: Payload<'_>,
-        out: &mut OutArea<'_>,
+        out: &mut OutArea<'_, B>,
     ) -> Result<OutRange> {
-        let start = out.used;
-        let area = out
-            .area
-            .get_mut(start..)
-            .ok_or(Error::buffer_too_small(start))?;
-        let len = self.encode(sequence_number, payload, area).map_err(|e| {
-            match (e.kind(), e.detail()) {
-                (ErrorKind::BufferTooSmall, ErrorDetail::Needed(n)) => {
-                    Error::buffer_too_small(start.saturating_add(n))
-                }
-                _ => e,
+        let command;
+        let octets = match payload {
+            Payload::Ad(user_data) | Payload::Bd(user_data) => user_data,
+            Payload::Bc(c) => {
+                command = c.to_octets();
+                command.as_slice()
             }
-        })?;
+        };
+        let start = out.used;
+        let needed = P::frame_len(&self.channel, payload.frame_type(), octets.len());
+        let end = start.saturating_add(needed);
+        let dst = out
+            .area
+            .init_range(start, end)
+            .ok_or(Error::buffer_too_small(end))?;
+        let len = self.encode(sequence_number, payload, dst)?;
         out.used = start.saturating_add(len);
         Ok(OutRange::new(start, len))
     }
@@ -1367,7 +1370,16 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         &'e mut self,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut [u8],
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
+        self.decide_inner(input, now, out.as_target())
+    }
+
+    fn decide_inner<'e, 'a, B: aldis_core::OutputBuffer + ?Sized>(
+        &'e mut self,
+        input: Fop1Input<'a>,
+        now: Instant,
+        out: &mut B,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let classified = self.classify(input, now)?;
         let fdu = classified.as_ref().map_or(&[][..], |(_, ctx)| ctx.fdu);
@@ -1393,7 +1405,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         event: Fop1Event,
         input: Fop1Input<'a>,
         now: Instant,
-        out: &mut [u8],
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+    ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
+        self.decide_event_inner(event, input, now, out.as_target())
+    }
+
+    fn decide_event_inner<'e, 'a, B: aldis_core::OutputBuffer + ?Sized>(
+        &'e mut self,
+        event: Fop1Event,
+        input: Fop1Input<'a>,
+        now: Instant,
+        out: &mut B,
     ) -> Result<Fop1Decision<'e, 'a, Q, F, N, P>> {
         let mut ctx = Context {
             event,
@@ -1438,7 +1460,12 @@ impl<'e, 'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format>
     }
 
     /// Runs the cell of `event` on the draft, reading the engine's target and store.
-    fn run(&mut self, event: Fop1Event, ctx: &Context<'_>, out: &mut [u8]) -> Result<()> {
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        event: Fop1Event,
+        ctx: &Context<'_>,
+        out: &mut B,
+    ) -> Result<()> {
         let base = Base {
             target: &self.engine.head.target,
             store: &self.engine.store,
@@ -1461,12 +1488,12 @@ impl<'a, const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'a
     /// Executes the cell of `event` on this draft, which starts as the state before it,
     /// appending its actions (232.1 §5.3.1: the actions, then the State variable; COP-001,
     /// COP-003, COP-004).
-    fn run(
+    fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
         event: Fop1Event,
         ctx: &Context<'_>,
-        out: &mut [u8],
+        out: &mut B,
     ) -> Result<()> {
         let prior = self.core.state;
         let cell = cell(prior, event);
@@ -1515,14 +1542,14 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
 
 /// The caller's output area and the octets of it that the actions of this input have taken, so
 /// that the ranges of one input do not overlap (API-061).
-struct OutArea<'o> {
-    area: &'o mut [u8],
+struct OutArea<'o, B: aldis_core::OutputBuffer + ?Sized> {
+    area: &'o mut B,
     used: usize,
 }
 
-impl<'o> OutArea<'o> {
+impl<'o, B: aldis_core::OutputBuffer + ?Sized> OutArea<'o, B> {
     /// An output area with nothing written.
-    const fn new(area: &'o mut [u8]) -> Self {
+    const fn new(area: &'o mut B) -> Self {
         OutArea { area, used: 0 }
     }
 
@@ -1536,7 +1563,7 @@ impl<'o> OutArea<'o> {
         let end = start.saturating_add(len);
         let area = self
             .area
-            .get_mut(start..end)
+            .init_range(start, end)
             .ok_or(Error::buffer_too_small(end))?;
         for (d, s) in area.iter_mut().zip(frame) {
             *d = *s;
@@ -1852,7 +1879,7 @@ mod tests {
         let f = active();
         let d: Draft<'_, Q, F, N, TcFormat> = Draft::start(&f.head.core, &FDU);
         let mut area = [0u8; 2 * F];
-        let mut out = OutArea::new(&mut area);
+        let mut out = OutArea::new(area.as_mut_slice());
         let entry = |origin| Sent {
             origin,
             len: 0,
@@ -1868,7 +1895,7 @@ mod tests {
         assert_eq!(out.used, first.len() + second.len());
         // The area is too short for the next frame: the octets already used count in `Needed`.
         let mut short = [0u8; 10];
-        let mut short = OutArea::new(&mut short);
+        let mut short = OutArea::new(short.as_mut_slice());
         short.used = 4;
         let e = d.emit_sent(&view(&f), &ad, &mut short).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::BufferTooSmall);
@@ -2798,7 +2825,9 @@ mod tests {
                                 Draft::start(&start.head.core, &FDU);
                             a.actions = list;
                             // A push without room fails the cell; none is dropped (API-083).
-                            if a.run(&view(&start), event, &ctx, &mut big).is_ok() {
+                            if a.run(&view(&start), event, &ctx, big.as_mut_slice())
+                                .is_ok()
+                            {
                                 assert!(a.actions.len() <= N);
                                 assert_eq!(alerts(&a.actions), listed_alerts(state, event));
                             }
@@ -2806,7 +2835,7 @@ mod tests {
                         // No output area: every transmit fails.
                         let mut b: Draft<'_, Q, F, N, TcFormat> =
                             Draft::start(&start.head.core, &FDU);
-                        if b.run(&view(&start), event, &ctx, &mut []).is_ok() {
+                        if b.run(&view(&start), event, &ctx, &mut [][..]).is_ok() {
                             assert!(
                                 b.actions
                                     .iter()

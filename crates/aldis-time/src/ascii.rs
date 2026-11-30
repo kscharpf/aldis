@@ -429,9 +429,13 @@ impl AsciiTime {
     /// # Errors
     /// `BufferTooSmall` (`needed` = [`encoded_len`](Self::encoded_len)) if `out` is too short;
     /// `out` is then unchanged.
-    pub fn encode(&self, out: &mut [u8]) -> Result<usize> {
+    pub fn encode(&self, out: &mut (impl aldis_core::OutputBuffer + ?Sized)) -> Result<usize> {
+        self.encode_inner(out.as_target())
+    }
+
+    fn encode_inner<B: aldis_core::OutputBuffer + ?Sized>(&self, out: &mut B) -> Result<usize> {
         let n = self.encoded_len();
-        let dst = out.get_mut(..n).ok_or(Error::buffer_too_small(n))?;
+        let dst = out.init_range(0, n).ok_or(Error::buffer_too_small(n))?;
         let [y0, y1, y2, y3] = dec4(self.date.year().get());
         let date = match self.date.day() {
             Day::MonthDay(month, day) => {

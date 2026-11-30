@@ -1006,10 +1006,10 @@ pub unsafe extern "C" fn aldis_tm_encode(
                 ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
             };
             let [fsh, sh, data, st, oc] = c.buffers();
-            let out_buf = abi::bytes_mut(out, cap, &[fsh, sh, data, st, oc])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc])?;
             let out_len =
                 abi::out_disjoint(out_len, &[fsh, sh, data, st, oc, (out.cast_const(), cap)])?;
-            out_len.set(encode(&mc, fields.checked(&mc)?, &content, out_buf)?);
+            out_len.set(encode(&mc, fields.checked(&mc)?, &content, &mut out_buf)?);
             Ok(())
         })
     }
@@ -1078,16 +1078,16 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
             let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
             let mut h = generator(oid)?;
             let [fsh, _, _, _, oc] = c.buffers();
-            let out_buf = abi::bytes_mut(out, cap, &[fsh, oc, h.range()])?;
+            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range()])?;
             let out_len =
                 abi::out_disjoint(out_len, &[fsh, oc, h.range(), (out.cast_const(), cap)])?;
             let mut state = h.load();
             let n = match &mut state {
                 GeneratorState::Fibonacci(g) => {
-                    encode_oid(&mc, &fields, fsh_data, ocf, g, out_buf)?
+                    encode_oid(&mc, &fields, fsh_data, ocf, g, &mut out_buf)?
                 }
                 GeneratorState::Galois(g) => {
-                    encode_oid_galois(&mc, &fields, fsh_data, ocf, g, out_buf)?
+                    encode_oid_galois(&mc, &fields, fsh_data, ocf, g, &mut out_buf)?
                 }
             };
             h.store(state);

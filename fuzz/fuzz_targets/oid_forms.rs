@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(by_bit.next_bit(), b);
         } else {
             let mut octets = vec![0_u8; usize::from(op >> 1)];
-            fill.fill(&mut octets);
+            fill.fill(octets.as_mut_slice());
             for &octet in &octets {
                 assert_eq!(fib.next_octet(), octet);
                 assert_eq!(gal.next_octet(), octet);

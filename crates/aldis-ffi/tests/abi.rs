@@ -813,20 +813,20 @@ fn counts_and_epi_checks() {
         );
         assert_eq!(d.field, aldis_ffi::field::ALDIS_FIELD_SEQUENCE_COUNT);
         assert_eq!(
-            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, false, 0, 4, null_mut()),
+            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, 0, 0, 4, null_mut()),
             ALDIS_OK
         );
         assert_eq!(
-            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 3, false, 0, 4, &raw mut d),
+            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 3, 0, 0, 4, &raw mut d),
             ALDIS_ERR_UNKNOWN_CHANNEL
         );
         assert_eq!(d.field, aldis_ffi::field::ALDIS_FIELD_EPI);
         assert_eq!(
-            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, true, 16, 4, &raw mut d),
+            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, 1, 16, 4, &raw mut d),
             ALDIS_ERR_OUT_OF_RANGE
         );
         assert_eq!(
-            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, false, 0, 9, &raw mut d),
+            aldis_ffi::epp::aldis_epp_check(&raw const cfg, 2, 0, 0, 9, &raw mut d),
             ALDIS_ERR_OUT_OF_RANGE
         );
         assert_eq!(d.field, aldis_ffi::field::ALDIS_FIELD_DATA_LEN);
@@ -1202,5 +1202,362 @@ fn wrapping_storage_pointers_are_rejected() {
                 ALDIS_ERR_INVALID_FIELD
             );
         }
+    }
+}
+
+#[test]
+fn non_binary_flag_arguments_are_rejected() {
+    // req: CABI-022
+    let mut d = aldis_error_detail_t::default();
+    let mut out = [0_u8; 32];
+    let mut out_len = 0_usize;
+
+    // `aldis_spp_octet_string_encode`: `secondary_header_indicator = 2`
+    let spp_cfg = aldis_spp_config_t {
+        max_packet_len: 128,
+    };
+    let octets = [1_u8, 2, 3];
+    let mut next_count = 0_u16;
+    // SAFETY: all pointers are to live locals.
+    unsafe {
+        assert_eq!(
+            aldis_ffi::spp::aldis_spp_octet_string_encode(
+                &raw const spp_cfg,
+                aldis_ffi::spp::ALDIS_SPP_TELEMETRY,
+                5,
+                0,
+                2,
+                octets.as_ptr(),
+                octets.len(),
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut out_len,
+                &raw mut next_count,
+                &raw mut d,
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+
+    // `aldis_epp_check`: `has_extension = 2`
+    let epp_cfg = aldis_ffi::epp::aldis_epp_config_t {
+        valid_epis: 1_u8 << 2,
+        valid_extended_epis: 0,
+        min_data_len: 1,
+        max_data_len: 8,
+    };
+    // SAFETY: all pointers are to live locals.
+    unsafe {
+        assert_eq!(
+            aldis_ffi::epp::aldis_epp_check(&raw const epp_cfg, 2, 2, 0, 4, &raw mut d),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+
+    // `aldis_time_encode`: `include_pfield = 2`
+    let fmt = aldis_ffi::time::aldis_time_format_t {
+        code: aldis_ffi::time::ALDIS_TIME_CUC,
+        coarse_octets: 2,
+        ..aldis_ffi::time::aldis_time_format_t::default()
+    };
+    let val = aldis_ffi::time::aldis_time_value_t::default();
+    // SAFETY: all pointers are to live locals.
+    unsafe {
+        assert_eq!(
+            aldis_ffi::time::aldis_time_encode(
+                &raw const fmt,
+                &raw const val,
+                2,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut out_len,
+                &raw mut d,
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+    }
+}
+
+#[test]
+fn uninitialized_output_buffers_have_no_ub() {
+    // req: CABI-022, GEN-071
+    use core::mem::MaybeUninit;
+
+    // 1. `aldis_spp_encode` with genuinely uninitialized output buffer.
+    let spp_cfg = aldis_spp_config_t {
+        max_packet_len: 128,
+    };
+    let fields = aldis_spp_fields_t {
+        packet_type: aldis_ffi::spp::ALDIS_SPP_TELEMETRY,
+        apid: 10,
+        sequence_flags: aldis_ffi::spp::ALDIS_SPP_SEQ_UNSEGMENTED,
+        sequence_count: 1,
+    };
+    let user = [0xDE_u8, 0xAD, 0xBE, 0xEF];
+    let mut spp_out = [MaybeUninit::<u8>::uninit(); 32];
+    let mut spp_len = 0_usize;
+    // SAFETY: `spp_out` is valid for writes of 32 octets (uninitialized).
+    unsafe {
+        assert_eq!(
+            aldis_spp_encode(
+                &raw const spp_cfg,
+                &raw const fields,
+                null(),
+                0,
+                user.as_ptr(),
+                user.len(),
+                spp_out.as_mut_ptr().cast::<u8>(),
+                spp_out.len(),
+                &raw mut spp_len,
+                null_mut(),
+            ),
+            ALDIS_OK
+        );
+        assert_eq!(spp_len, 10);
+        let written = core::slice::from_raw_parts(spp_out.as_ptr().cast::<u8>(), spp_len);
+        assert_eq!(&written[6..10], &user);
+    }
+
+    // 2. `aldis_time_encode` with genuinely uninitialized output buffer.
+    let fmt = aldis_ffi::time::aldis_time_format_t {
+        code: aldis_ffi::time::ALDIS_TIME_CUC,
+        coarse_octets: 2,
+        ..aldis_ffi::time::aldis_time_format_t::default()
+    };
+    let val = aldis_ffi::time::aldis_time_value_t {
+        coarse: 0x0102,
+        ..aldis_ffi::time::aldis_time_value_t::default()
+    };
+    let mut time_out = [MaybeUninit::<u8>::uninit(); 16];
+    let mut time_len = 0_usize;
+    // SAFETY: `time_out` is valid for writes of 16 octets (uninitialized).
+    unsafe {
+        assert_eq!(
+            aldis_ffi::time::aldis_time_encode(
+                &raw const fmt,
+                &raw const val,
+                1,
+                time_out.as_mut_ptr().cast::<u8>(),
+                time_out.len(),
+                &raw mut time_len,
+                null_mut(),
+            ),
+            ALDIS_OK
+        );
+        assert_eq!(time_len, 3);
+        let written = core::slice::from_raw_parts(time_out.as_ptr().cast::<u8>(), time_len);
+        assert_eq!(&written[1..3], &[0x01, 0x02]);
+    }
+}
+
+#[cfg(feature = "tm")]
+#[test]
+fn uninitialized_tm_encode_buffer_has_no_ub() {
+    // req: CABI-022, GEN-071
+    use core::mem::MaybeUninit;
+    {
+        let mc = aldis_ffi::tm::aldis_tm_mc_config_t {
+            scid: 0x155,
+            fsh_len: 0,
+            ocf: 0,
+            pc: aldis_ffi::tm::aldis_tm_config_t {
+                frame_len: 16,
+                fecf: 1,
+            },
+        };
+        let vc = aldis_ffi::tm::aldis_tm_vc_config_t {
+            vcid: 1,
+            content: aldis_ffi::tm::ALDIS_TM_CONTENT_PACKETS,
+            ..aldis_ffi::tm::aldis_tm_vc_config_t::default()
+        };
+        let tm_fields = aldis_ffi::tm::aldis_tm_fields_t {
+            vcid: 1,
+            pointer: aldis_ffi::tm::ALDIS_TM_POINTER_STARTS_AT,
+            ..aldis_ffi::tm::aldis_tm_fields_t::default()
+        };
+        let data = [0x42_u8; 8];
+        let content = aldis_ffi::tm::aldis_tm_content_t {
+            fsh_data: null(),
+            fsh_data_len: 0,
+            security_header: null(),
+            security_header_len: 0,
+            data: data.as_ptr(),
+            data_len: data.len(),
+            security_trailer: null(),
+            security_trailer_len: 0,
+            ocf: null(),
+            ocf_len: 0,
+        };
+        let mut tm_out = [MaybeUninit::<u8>::uninit(); 32];
+        let mut tm_len = 0_usize;
+        // SAFETY: `tm_out` is valid for writes of 32 octets (uninitialized).
+        unsafe {
+            assert_eq!(
+                aldis_ffi::tm::aldis_tm_encode(
+                    &raw const mc,
+                    &raw const vc,
+                    1,
+                    &raw const tm_fields,
+                    &raw const content,
+                    tm_out.as_mut_ptr().cast::<u8>(),
+                    tm_out.len(),
+                    &raw mut tm_len,
+                    null_mut(),
+                ),
+                ALDIS_OK
+            );
+            assert_eq!(tm_len, 16);
+            let written = core::slice::from_raw_parts(tm_out.as_ptr().cast::<u8>(), tm_len);
+            assert_eq!(&written[6..14], &data);
+        }
+    }
+}
+
+#[cfg(all(feature = "cop1", feature = "tc"))]
+#[test]
+fn uninitialized_farm1_step_buffer_has_no_ub() {
+    // req: CABI-022, GEN-071
+    use core::mem::MaybeUninit;
+    {
+        let mut storage = MaybeUninit::<aldis_ffi::farm1::aldis_farm1_t>::uninit();
+        let cfg = aldis_ffi::farm1::aldis_farm1_config_t {
+            scid: 0x155,
+            vc_id: 1,
+            fecf: 0,
+            max_frame_len: 64,
+            status: 0,
+            retransmission_allowed: 1,
+            window: 16,
+            positive_window: 0,
+            v_r: 0,
+        };
+        // Minimal valid TC Type-AD frame: SCID 0x155, VCID 1, len = 8 (len_minus_1 = 7), N(S) = 0, payload [0xAA, 0xBB, 0xCC].
+        let frame = [0x01_u8, 0x55, 0x04, 0x07, 0x00, 0xAA, 0xBB, 0xCC];
+        let input = aldis_ffi::farm1::aldis_farm1_input_t {
+            kind: aldis_ffi::farm1::ALDIS_FARM1_INPUT_FRAME,
+            data: frame.as_ptr(),
+            data_len: frame.len(),
+            buffer_available: 1,
+            no_rf_available: 0,
+            no_bit_lock: 0,
+        };
+        let mut area = [MaybeUninit::<u8>::uninit(); 32];
+        let mut actions = MaybeUninit::<aldis_ffi::farm1::aldis_farm1_actions_t>::uninit();
+        // SAFETY: `storage`, `area`, and `actions` are valid for writes.
+        unsafe {
+            assert_eq!(
+                aldis_ffi::farm1::aldis_farm1_init(
+                    storage.as_mut_ptr(),
+                    &raw const cfg,
+                    null_mut()
+                ),
+                ALDIS_OK
+            );
+            assert_eq!(
+                aldis_ffi::farm1::aldis_farm1_step(
+                    storage.as_mut_ptr(),
+                    &raw const input,
+                    0,
+                    area.as_mut_ptr().cast::<u8>(),
+                    area.len(),
+                    actions.as_mut_ptr(),
+                    null_mut(),
+                ),
+                ALDIS_OK
+            );
+            let acts = actions.assume_init();
+            assert_eq!(acts.count, 1);
+            let range = acts.items[0].data;
+            assert_eq!((range.offset, range.len), (0, 3));
+            let delivered = core::slice::from_raw_parts(
+                area.as_ptr().cast::<u8>().add(range.offset),
+                range.len,
+            );
+            assert_eq!(delivered, &[0xAA, 0xBB, 0xCC]);
+            aldis_ffi::farm1::aldis_farm1_deinit(storage.as_mut_ptr());
+        }
+    }
+}
+
+#[test]
+fn uninitialized_spp_reassembler_buffer_preserves_prefix() {
+    // req: CABI-022, GEN-071
+    use core::mem::MaybeUninit;
+    let spp_cfg = aldis_spp_config_t {
+        max_packet_len: 128,
+    };
+    let encode_seg = |flags: u8, seq: u16, data: &[u8]| -> ([u8; 16], usize) {
+        let mut pkt = [0_u8; 16];
+        let mut len = 0_usize;
+        let fields = aldis_spp_fields_t {
+            packet_type: aldis_ffi::spp::ALDIS_SPP_TELEMETRY,
+            apid: 5,
+            sequence_flags: flags,
+            sequence_count: seq,
+        };
+        // SAFETY: all pointers are to live locals.
+        unsafe {
+            assert_eq!(
+                aldis_spp_encode(
+                    &raw const spp_cfg,
+                    &raw const fields,
+                    null(),
+                    0,
+                    data.as_ptr(),
+                    data.len(),
+                    pkt.as_mut_ptr(),
+                    pkt.len(),
+                    &raw mut len,
+                    null_mut(),
+                ),
+                ALDIS_OK
+            );
+        }
+        (pkt, len)
+    };
+    let (pkt1, pkt1_len) = encode_seg(aldis_ffi::spp::ALDIS_SPP_SEQ_FIRST, 1, &[1, 2, 3]);
+    let (pkt2, pkt2_len) = encode_seg(aldis_ffi::spp::ALDIS_SPP_SEQ_LAST, 2, &[4, 5]);
+    let mut storage = MaybeUninit::<aldis_ffi::spp_state::aldis_spp_reassembler_t>::uninit();
+    let layout = aldis_ffi::spp::aldis_spp_secondary_layout_t::default();
+    let mut sdu_buf = [MaybeUninit::<u8>::uninit(); 32];
+    let mut res = aldis_ffi::spp_state::aldis_spp_reassembly_t::default();
+    // SAFETY: all pointers are to live locals; `sdu_buf` is uninitialized.
+    unsafe {
+        assert_eq!(
+            aldis_ffi::spp_state::aldis_spp_reassembler_init(storage.as_mut_ptr(), 5, null_mut()),
+            ALDIS_OK
+        );
+        for (pkt, pkt_len, want_status) in [
+            (
+                &pkt1,
+                pkt1_len,
+                aldis_ffi::spp_state::ALDIS_SPP_REASSEMBLY_IN_PROGRESS,
+            ),
+            (
+                &pkt2,
+                pkt2_len,
+                aldis_ffi::spp_state::ALDIS_SPP_REASSEMBLY_COMPLETE,
+            ),
+        ] {
+            assert_eq!(
+                aldis_ffi::spp_state::aldis_spp_reassembler_push(
+                    storage.as_mut_ptr(),
+                    pkt.as_ptr(),
+                    pkt_len,
+                    aldis_ffi::ALDIS_MODE_STRICT,
+                    &raw const layout,
+                    sdu_buf.as_mut_ptr().cast::<u8>(),
+                    sdu_buf.len(),
+                    &raw mut res,
+                    null_mut(),
+                ),
+                ALDIS_OK
+            );
+            assert_eq!(res.status, want_status);
+        }
+        assert_eq!(res.sdu_len, 5);
+        let sdu = core::slice::from_raw_parts(sdu_buf.as_ptr().cast::<u8>(), res.sdu_len);
+        assert_eq!(sdu, &[1, 2, 3, 4, 5]);
+        aldis_ffi::spp_state::aldis_spp_reassembler_deinit(storage.as_mut_ptr());
     }
 }

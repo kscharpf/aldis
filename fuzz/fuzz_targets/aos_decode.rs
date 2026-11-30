@@ -146,7 +146,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
         };
         let mut out = vec![0_u8; bytes.len()];
         assert_eq!(
-            encode(&pc, &vcs_table, &fields, &content, &mut out),
+            encode(&pc, &vcs_table, &fields, &content, out.as_mut_slice()),
             Ok(bytes.len())
         );
         assert_eq!(out, bytes);
