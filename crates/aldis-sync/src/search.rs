@@ -320,11 +320,14 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     ///
     /// # Errors
     /// `CapacityExceeded` when the frame length of `config` is above `FRAME` (SYNC-002).
-    pub fn new(config: SyncConfig) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: AsmSearchBuffers::ZERO,
-        })
+    pub const fn new(config: SyncConfig) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: AsmSearchBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -343,9 +346,11 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction), SYNC-002, SYNC-012, SYNC-013.
-    pub fn new_head(config: SyncConfig) -> Result<AsmSearchHead> {
+    pub const fn new_head(config: SyncConfig) -> Result<AsmSearchHead> {
         let () = Self::BOUND_HOLDS;
-        Self::check_capacity(&config)?;
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(AsmSearchHead {
             config,
             phase: Phase::START,
@@ -588,5 +593,20 @@ mod tests {
                 assert!(max_out_len(frame, chunk) <= max_actions(chunk) * frame);
             }
         }
+    }
+
+    #[test]
+    fn asm_search_is_const_constructible() {
+        // req: RS-012, SYNC-002
+        const CFG: SyncConfig = match SyncConfig::new(SyncProtocol::Tm, 2, AsmErrors::NONE) {
+            Ok(c) => c,
+            Err(_) => panic!(),
+        };
+        const SEARCH: Engine = match Engine::new(CFG) {
+            Ok(s) => s,
+            Err(_) => panic!(),
+        };
+        assert_eq!(SEARCH.state(), super::SearchState::Searching);
+        assert_eq!(SEARCH.config().frame_len(), 2);
     }
 }

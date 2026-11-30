@@ -3,9 +3,7 @@
 //! Implements the stable error catalogue of `docs/03-api-model.md` §9 (GEN-040), errors with
 //! field and value detail without allocation (GEN-041), and extensible enums (GEN-081, RS-011).
 
-use core::cmp::Ordering;
 use core::fmt;
-use core::hash::{Hash, Hasher};
 use core::num::NonZeroU16;
 
 /// Error kind with a stable numeric code shared by all profiles (03-api-model.md §9).
@@ -142,16 +140,15 @@ impl ErrorKind {
 /// assert_eq!(field::APID.code().get(), 5); // what the C ABI carries
 /// assert_eq!(e.to_string(), "OutOfRange (apid): expected 2047, found 4096");
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FieldId {
     code: NonZeroU16,
-    name: &'static str,
 }
 
 impl FieldId {
-    /// The catalogued field `CODE` with its display name. Only the generated module
-    /// [`crate::field`] calls it; `CODE` 0 ("no field" in the C ABI) fails to compile.
-    pub(crate) const fn catalogued<const CODE: u16>(name: &'static str) -> Self {
+    /// The catalogued field `CODE`. Only the generated module [`crate::field`] calls it;
+    /// `CODE` 0 ("no field" in the C ABI) fails to compile.
+    pub(crate) const fn catalogued<const CODE: u16>() -> Self {
         // Evaluated at compile time, after the assertion: with `CODE` ≥ 1, `1 + (CODE - 1)` is
         // `CODE`, so the expression adds no run-time branch and no panic path, which
         // `NonZeroU16::new(CODE).unwrap()` would (GEN-020).
@@ -159,7 +156,7 @@ impl FieldId {
             assert!(CODE != 0, "field code 0 means no field (API-082)");
             NonZeroU16::MIN.saturating_add(CODE.wrapping_sub(1))
         };
-        Self { code, name }
+        Self { code }
     }
 
     /// The field code, shared by all profiles and carried by the C ABI (API-082, CABI-021).
@@ -171,7 +168,7 @@ impl FieldId {
     /// The field name, for display only (API-082).
     #[must_use]
     pub const fn name(self) -> &'static str {
-        self.name
+        crate::field::name_of(self.code.get())
     }
 
     /// The catalogued field with code `code`, or `None` for 0 and codes the catalogue does not
@@ -184,33 +181,6 @@ impl FieldId {
             .binary_search_by_key(&code, |f| f.code())
             .ok()
             .and_then(|index| crate::field::ALL.get(index).copied())
-    }
-}
-
-impl PartialEq for FieldId {
-    fn eq(&self, other: &Self) -> bool {
-        self.code == other.code
-    }
-}
-
-impl Eq for FieldId {}
-
-impl Hash for FieldId {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.code.hash(state);
-    }
-}
-
-// Written by hand rather than derived, so that the name never enters the comparison (API-082).
-impl PartialOrd for FieldId {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for FieldId {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.code.cmp(&other.code)
     }
 }
 
@@ -494,6 +464,15 @@ mod tests {
         assert_eq!(field::APID.code().get(), 5);
         assert_eq!(field::MAX_DATA_LEN.code().get(), 64);
         assert_eq!(field::APID.name(), "apid");
+        assert_eq!(
+            core::mem::size_of::<FieldId>(),
+            core::mem::size_of::<core::num::NonZeroU16>()
+        );
+        assert!(core::mem::size_of::<Error>() <= 32);
+        assert_eq!(field::name_of(0), "");
+        for f in field::ALL {
+            assert_ne!(f.name(), "");
+        }
         // Equality is by code: each constant equals only itself.
         for (i, a) in field::ALL.into_iter().enumerate() {
             for (j, b) in field::ALL.into_iter().enumerate() {
@@ -525,10 +504,9 @@ mod tests {
             field::EPI.partial_cmp(&field::APID),
             Some(Ordering::Greater)
         );
-        // A name that sorts first does not move a field: the order is the codes' order.
-        let renamed = FieldId::catalogued::<64>("aaa");
-        assert_eq!(renamed.cmp(&field::MAX_DATA_LEN), Ordering::Equal);
-        assert!(renamed > field::SPACECRAFT_ID);
+        let same = FieldId::catalogued::<64>();
+        assert_eq!(same.cmp(&field::MAX_DATA_LEN), Ordering::Equal);
+        assert!(same > field::SPACECRAFT_ID);
         let mut all = field::ALL;
         all.reverse();
         all.sort();
@@ -546,10 +524,9 @@ mod tests {
             f.hash(&mut h);
             h.finish()
         }
-        // The same code under another display name is the same field.
-        let renamed = FieldId::catalogued::<5>("application_process_id");
-        assert_eq!(renamed, field::APID);
-        assert_eq!(hash(renamed), hash(field::APID));
+        let same = FieldId::catalogued::<5>();
+        assert_eq!(same, field::APID);
+        assert_eq!(hash(same), hash(field::APID));
         assert_ne!(field::APID, field::EPI);
         assert_ne!(hash(field::APID), hash(field::EPI));
         let mut h = DefaultHasher::new();

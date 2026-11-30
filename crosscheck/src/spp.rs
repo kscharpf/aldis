@@ -1,4 +1,4 @@
-//! Space Packet vectors (133.0-B-2, `test-vectors/spp/`) against `spacepackets` 0.18.0.
+//! Space Packet vectors (133.0-B-2, `test-vectors/spp/`) against `spacepackets` 0.19.0.
 //!
 //! Decoding goes through `CcsdsPacketReader` (without a checksum), header-only decoding
 //! through `SpHeader::from_be_bytes`, and encoding through `CcsdsPacketCreator`. Which

@@ -45,6 +45,9 @@ pub trait AccessProtocol: Protocol {
     type Pointer: Copy + Debug + Eq;
 
     /// The longest zone whose every offset has a Last Valid Octet Pointer value.
+    const MAX_ZONE_LEN: usize;
+
+    /// The longest zone whose every offset has a Last Valid Octet Pointer value.
     fn max_zone_len(params: &Self::Params) -> usize;
     /// The MAP and `QoS` the fields are sent on (USLP).
     fn route(params: &Self::Params) -> Option<Route>;
@@ -89,11 +92,16 @@ impl<P: AccessProtocol> AccessGeneratorConfig<P> {
     /// the pointer of the protocol can address the last octet of the zone.
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub fn new(vc: P::Vc, params: P::Params, field_len: usize) -> Result<Self> {
+    pub const fn new(vc: P::Vc, params: P::Params, field_len: usize) -> Result<Self> {
         let zone = field_len.saturating_sub(P::SDU_HEADER_LEN);
+        let limit = if P::MAX_ZONE_LEN < MAX_SDU {
+            P::MAX_ZONE_LEN
+        } else {
+            MAX_SDU
+        };
         // The queue holds the length of an SDU in 16 bits, so a zone above 65 535 octets could
         // take an SDU it cannot count (LNK-020: unchanged).
-        if zone == 0 || zone > P::max_zone_len(&params).min(MAX_SDU) {
+        if zone == 0 || zone > limit {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FIELD_LEN));
         }
         Ok(Self {
@@ -227,6 +235,17 @@ pub struct AccessStatus {
     pub queue: Occupancy,
 }
 
+impl AccessStatus {
+    const ZERO: Self = Self {
+        sdus_in: Counter::new(),
+        fields_out: Counter::new(),
+        refused: Counter::new(),
+        would_block: Counter::new(),
+        discarded_octets: Counter::new(),
+        queue: Occupancy::new(),
+    };
+}
+
 /// The `AccessGenerator` of one VC (LNK-020).
 ///
 /// `Q` is the capacity of the SDU queue in octets, two octets of length for each SDU included
@@ -279,11 +298,14 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     /// `CapacityExceeded` (`max_sdu_len`) if the longest SDU and its length do not fit the queue.
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub fn new(config: AccessGeneratorConfig<P>) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: AccessGeneratorBuffers::ZERO,
-        })
+    pub const fn new(config: AccessGeneratorConfig<P>) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: AccessGeneratorBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -302,14 +324,16 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub fn new_head(config: AccessGeneratorConfig<P>) -> Result<AccessGeneratorHead<P>> {
-        Self::check_capacity(&config)?;
+    pub const fn new_head(config: AccessGeneratorConfig<P>) -> Result<AccessGeneratorHead<P>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(AccessGeneratorHead {
             config,
             queue_len: 0,
             sent: 0,
             octets: 0,
-            status: AccessStatus::default(),
+            status: AccessStatus::ZERO,
         })
     }
 
@@ -538,8 +562,10 @@ mod tm_impl {
         type Pointer = Infallible;
         const SPANNING: bool = false;
 
+        const MAX_ZONE_LEN: usize = usize::MAX;
+
         fn max_zone_len(&(): &()) -> usize {
-            usize::MAX
+            Self::MAX_ZONE_LEN
         }
 
         fn route(&(): &()) -> Option<Route> {
@@ -570,8 +596,10 @@ mod aos_impl {
         type Pointer = Infallible;
         const SPANNING: bool = false;
 
+        const MAX_ZONE_LEN: usize = usize::MAX;
+
         fn max_zone_len(&(): &()) -> usize {
-            usize::MAX
+            Self::MAX_ZONE_LEN
         }
 
         fn route(&(): &()) -> Option<Route> {
@@ -601,8 +629,14 @@ mod uslp_impl {
         type Pointer = LastValidOctet;
         const SPANNING: bool = true;
 
+        #[expect(
+            clippy::as_conversions,
+            reason = "lossless widening u16 -> usize on 16-bit+ targets"
+        )]
+        const MAX_ZONE_LEN: usize = (TfdzOffset::MAX as usize).saturating_add(1);
+
         fn max_zone_len(_: &UslpParams) -> usize {
-            usize::from(TfdzOffset::MAX).saturating_add(1)
+            Self::MAX_ZONE_LEN
         }
 
         fn route(params: &UslpParams) -> Option<Route> {

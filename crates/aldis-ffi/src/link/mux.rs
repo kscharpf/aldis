@@ -98,7 +98,7 @@ const _: () = assert!(ALDIS_CHANNEL_MUX_MAX_ACTIONS == CHANNEL_MUX_MAX_ACTIONS);
 
 /// 64-bit words of one `aldis_channel_mux_t` (CABI-031): the tag and the largest of the engines
 /// of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
-pub const ALDIS_CHANNEL_MUX_WORDS: usize = 2658;
+pub const ALDIS_CHANNEL_MUX_WORDS: usize = 2548;
 
 const _: () =
     assert!(size_of::<crate::handle::Slot<ChannelMuxState>>() <= ALDIS_CHANNEL_MUX_WORDS * 8);

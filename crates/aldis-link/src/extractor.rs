@@ -270,6 +270,21 @@ pub struct ExtractorStatus {
     pub assembly: Occupancy,
 }
 
+impl ExtractorStatus {
+    const ZERO: Self = Self {
+        fields_in: Counter::new(),
+        packets_out: Counter::new(),
+        incomplete_out: Counter::new(),
+        idle_packets: Counter::new(),
+        discarded_octets: Counter::new(),
+        gaps: Counter::new(),
+        packet_too_long: Counter::new(),
+        invalid_pvn: Counter::new(),
+        length_inconsistent: Counter::new(),
+        assembly: Occupancy::new(),
+    };
+}
+
 /// Where a run of octets ended (see [`PacketExtractor::run`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Run {
@@ -405,11 +420,14 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// # Errors
     /// `CapacityExceeded` (`max_packet_len`) if `M` is below [`MIN_ASSEMBLY`] or below the
     /// Maximum Packet Length (GEN-011).
-    pub fn new(config: PacketExtractorConfig<P>) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: PacketExtractorBuffers::ZERO,
-        })
+    pub const fn new(config: PacketExtractorConfig<P>) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: PacketExtractorBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -428,14 +446,16 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
-    pub fn new_head(config: PacketExtractorConfig<P>) -> Result<PacketExtractorHead<P>> {
-        Self::check_capacity(&config)?;
+    pub const fn new_head(config: PacketExtractorConfig<P>) -> Result<PacketExtractorHead<P>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(PacketExtractorHead {
             config,
             fill: 0,
             total: 0,
             sync: false,
-            status: ExtractorStatus::default(),
+            status: ExtractorStatus::ZERO,
         })
     }
 

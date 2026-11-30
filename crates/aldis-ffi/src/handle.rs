@@ -18,7 +18,7 @@
 //! (CABI-040; c-abi.md §12 item 6): `Handle::read` and `Handle::update` lend the state in
 //! the caller's storage to a closure as `&T` or `&mut T` for the duration of the call, so no
 //! copy of the state is made on the stack (FOP-1's state is at least 16 KiB, the stack budget
-//! 10 240 octets; OI-45). No Rust reference outlives the closure. That the reference aliases
+//! 9 216 octets on 32-bit targets and 11 264 on `riscv64gc`; OI-45). No Rust reference outlives the closure. That the reference aliases
 //! nothing rests on the caller serializing calls on a handle (CABI-050) and on the call's
 //! buffers not overlapping the storage (`Handle::range`); the handle does not enforce either
 //! (c-abi.md §12 item 3 lists the input-buffer check the first engine must add) (GEN-071).

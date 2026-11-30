@@ -6,7 +6,7 @@ What Aldis assumes of the platform it runs on, why, and what happens when an ass
 
 **Assumption (GEN-015).** Memory that holds Aldis state *between* calls is protected against single-event upsets (SEUs) by the platform, or holds data that does not change at run time. The state that lives across calls is:
 - **configurations**: physical, master, and virtual channel tables, and MAP tables;
-- **engine state**, from Milestone 3: FOP-1 and FARM-1 counters, windows, and protocol states, and later the link engines;
+- **engine state**: FOP-1 and FARM-1 counters, windows, and protocol states, the link engines, and the sync search engine;
 - **helper storage** in caller memory, such as the segmenter and reassembler, and the C ABI handles.
 
 "Protected" means error-correcting memory (EDAC/ECC) with scrubbing, or an equivalent the platform provides. Single-bit errors are then corrected before software reads them, and uncorrectable errors are reported to the platform (a trap or a reset) rather than silently read. Radiation-tolerant processors commonly provide this. An example is the fault-tolerant LEON parts, for which Aldis provides best-effort Rust support (OI-08). The integrator confirms it for the actual part and memory map.
@@ -23,7 +23,7 @@ Aldis is written so that **invalid values cannot be constructed** (RS-020, "pars
 4. **Exposure is small for the codecs and grows with long-lived state.**
    - **Codecs:** stateless. Each call parses from raw octets, and the parsed values live on the stack only for that call.
    - **Configurations:** live for the whole mission. Their constructors are `const` (RS-012), so they can be placed in flash or ROM (§3).
-   - **Engine state (M3 onward):** lives in RAM for the whole mission and changes on every call. This is where an unprotected upset is most likely to matter. M3 planning decides how Aldis hardens it (roadmap, M3).
+   - **Engine state (M3–M5):** lives in RAM for the whole mission and changes on every call. This is where an unprotected upset is most likely to matter; Aldis currently relies on platform EDAC and scrubbing (option (a) below).
 
 **Without the assumption, no language is safe.** A corrupted pointer, return address, or loop counter in C or C++ is as dangerous as a corrupted enum in Rust; it is only harder to reason about. Aldis does not try to make software alone tolerate arbitrary memory corruption. It states the assumption so that the integrator can meet it.
 
@@ -38,7 +38,7 @@ Aldis is written so that **invalid values cannot be constructed** (RS-020, "pars
 
 - **GEN-015** ([design rules](02-design-rules.md) §1) states the assumption; it is verified by inspection of this document.
 - **The hazard and failure-mode analysis** at the M2 exit ([M2 plan](milestones/m2-frame-codecs.md) WP-8) includes an upset in unprotected memory as a failure mode, with this assumption as its control.
-- **Milestone 3 planning** ([roadmap](08-roadmap.md)) decides how the COP-1 engines' state is hardened against upsets. The options, in order of cost:
+- **Engine-state hardening options** (option **(a)** is the active baseline for M3–M5):
   - **(a)** rely on this assumption alone;
   - **(b)** keep long-lived state in its raw wire form and parse it on each use, so that a corrupted value fails the parse instead of being undefined;
   - **(c)** a checksum over the engine state, checked on each call, whose mismatch triggers the protocol's own recovery.

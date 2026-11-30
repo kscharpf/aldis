@@ -87,6 +87,25 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
         valid_pvns: ValidPvns,
         max_packet_len: usize,
     ) -> Result<Self> {
+        let max_zone = P::max_zone_len(&protocol);
+        Self::new_with_max_zone(
+            vc,
+            protocol,
+            field_len,
+            valid_pvns,
+            max_packet_len,
+            max_zone,
+        )
+    }
+
+    const fn new_with_max_zone(
+        vc: P::Vc,
+        protocol: P::Params,
+        field_len: usize,
+        valid_pvns: ValidPvns,
+        max_packet_len: usize,
+        max_zone: usize,
+    ) -> Result<Self> {
         if max_packet_len == 0 {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_PACKET_LEN));
         }
@@ -94,11 +113,16 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
         // A set holds only the PVNs of compiled codecs (GEN-009), so a Space Packet idle packet
         // is chosen only with `spp`, and an Encapsulation Idle Packet only with `epp`, or, in a
         // build with `spp` alone, the kind `checked` rejects for a zone shorter than 7 octets.
-        let kind = P::IDLE_KIND.unwrap_or(if space_idle_chosen(valid_pvns, zone) {
-            IdlePacketKind::SpacePacket
-        } else {
-            IdlePacketKind::Encapsulation
-        });
+        let kind = match P::IDLE_KIND {
+            Some(k) => k,
+            None => {
+                if space_idle_chosen(valid_pvns, zone) {
+                    IdlePacketKind::SpacePacket
+                } else {
+                    IdlePacketKind::Encapsulation
+                }
+            }
+        };
         Self {
             vc,
             protocol,
@@ -110,7 +134,7 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
             idle_packet_kind: kind,
             idle_pattern: 0x00,
         }
-        .checked()
+        .checked_with_max_zone(max_zone)
     }
 
     /// The same configuration with the idle policy, the idle packet kind that completes a field
@@ -120,13 +144,28 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
     /// `InvalidConfig` (`idle_packet_kind`) if the kind's PVN is not in the valid set, or it is
     /// a Space Packet idle packet and the packet zone is shorter than 7 octets (LNK-078).
     pub fn with_idle(self, policy: IdlePolicy, kind: IdlePacketKind, pattern: u8) -> Result<Self> {
+        let max_zone = P::max_zone_len(&self.protocol);
+        self.with_idle_with_max_zone(policy, kind, pattern, max_zone)
+    }
+
+    const fn with_idle_with_max_zone(
+        self,
+        policy: IdlePolicy,
+        kind: IdlePacketKind,
+        pattern: u8,
+        max_zone: usize,
+    ) -> Result<Self> {
+        let idle_packet_kind = match P::IDLE_KIND {
+            Some(k) => k,
+            None => kind,
+        };
         Self {
             idle_policy: policy,
-            idle_packet_kind: P::IDLE_KIND.unwrap_or(kind),
+            idle_packet_kind,
             idle_pattern: pattern,
             ..self
         }
-        .checked()
+        .checked_with_max_zone(max_zone)
     }
 
     /// The same configuration with a release deadline: the longest a started field waits to be
@@ -140,11 +179,10 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
     }
 
     /// Checks the relations between the parameters (LNK-078).
-    fn checked(self) -> Result<Self> {
-        let bad = |f| Error::new(ErrorKind::InvalidConfig).with_field(f);
+    const fn checked_with_max_zone(self, max_zone: usize) -> Result<Self> {
         let zone = self.zone_len();
-        if zone == 0 || zone > P::max_zone_len(&self.protocol) {
-            return Err(bad(field::FIELD_LEN));
+        if zone == 0 || zone > max_zone {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FIELD_LEN));
         }
         if P::IDLE_KIND.is_none() {
             let fits = match self.idle_packet_kind {
@@ -152,7 +190,9 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
                 IdlePacketKind::Encapsulation => true,
             };
             if !self.idle_packet_kind.is_valid_in(self.valid_pvns) || !fits {
-                return Err(bad(field::IDLE_PACKET_KIND));
+                return Err(
+                    Error::new(ErrorKind::InvalidConfig).with_field(field::IDLE_PACKET_KIND)
+                );
             }
         }
         Ok(self)
@@ -213,6 +253,139 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
     #[must_use]
     pub const fn idle_pattern(&self) -> u8 {
         self.idle_pattern
+    }
+}
+
+#[cfg(all(feature = "tm", any(feature = "spp", feature = "epp")))]
+impl PacketGeneratorConfig<crate::protocol::Tm> {
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u16 -> usize on 16-bit+ targets"
+    )]
+    const MAX_ZONE: usize = (aldis_tm::PacketOffset::MAX as usize).saturating_add(1);
+
+    /// Const-evaluable counterpart of [`Self::new`] for TM (LNK-010…LNK-015, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        vc: aldis_core::ids::VcId<3>,
+        protocol: crate::protocol::TmParams,
+        field_len: usize,
+        valid_pvns: ValidPvns,
+        max_packet_len: usize,
+    ) -> Result<Self> {
+        Self::new_with_max_zone(
+            vc,
+            protocol,
+            field_len,
+            valid_pvns,
+            max_packet_len,
+            Self::MAX_ZONE,
+        )
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_idle`] for TM (LNK-013, LNK-014, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_idle`].
+    pub const fn with_idle_const(
+        self,
+        policy: IdlePolicy,
+        kind: IdlePacketKind,
+        pattern: u8,
+    ) -> Result<Self> {
+        self.with_idle_with_max_zone(policy, kind, pattern, Self::MAX_ZONE)
+    }
+}
+
+#[cfg(all(feature = "aos", any(feature = "spp", feature = "epp")))]
+impl PacketGeneratorConfig<crate::protocol::Aos> {
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u16 -> usize on 16-bit+ targets"
+    )]
+    const fn max_zone(protocol: crate::protocol::AosParams) -> usize {
+        (aldis_aos::PacketPointer::max_offset(protocol.edition) as usize).saturating_add(1)
+    }
+
+    /// Const-evaluable counterpart of [`Self::new`] for AOS (LNK-010…LNK-015, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        vc: aldis_core::ids::VcId<6>,
+        protocol: crate::protocol::AosParams,
+        field_len: usize,
+        valid_pvns: ValidPvns,
+        max_packet_len: usize,
+    ) -> Result<Self> {
+        let max_zone = Self::max_zone(protocol);
+        Self::new_with_max_zone(
+            vc,
+            protocol,
+            field_len,
+            valid_pvns,
+            max_packet_len,
+            max_zone,
+        )
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_idle`] for AOS (LNK-013, LNK-014, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_idle`].
+    pub const fn with_idle_const(
+        self,
+        policy: IdlePolicy,
+        kind: IdlePacketKind,
+        pattern: u8,
+    ) -> Result<Self> {
+        let max_zone = Self::max_zone(self.protocol);
+        self.with_idle_with_max_zone(policy, kind, pattern, max_zone)
+    }
+}
+
+#[cfg(all(feature = "uslp", feature = "epp"))]
+impl PacketGeneratorConfig<crate::protocol::Uslp> {
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u16 -> usize on 16-bit+ targets"
+    )]
+    const MAX_ZONE: usize = (aldis_uslp::TfdzOffset::MAX as usize).saturating_add(1);
+
+    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-010…LNK-015, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        vc: aldis_core::ids::VcId<6>,
+        protocol: crate::protocol::UslpParams,
+        field_len: usize,
+        valid_pvns: ValidPvns,
+        max_packet_len: usize,
+    ) -> Result<Self> {
+        Self::new_with_max_zone(
+            vc,
+            protocol,
+            field_len,
+            valid_pvns,
+            max_packet_len,
+            Self::MAX_ZONE,
+        )
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_idle`] for USLP (LNK-013, LNK-014, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_idle`].
+    pub const fn with_idle_const(
+        self,
+        policy: IdlePolicy,
+        kind: IdlePacketKind,
+        pattern: u8,
+    ) -> Result<Self> {
+        self.with_idle_with_max_zone(policy, kind, pattern, Self::MAX_ZONE)
     }
 }
 
@@ -283,6 +456,20 @@ pub struct GeneratorStatus {
     pub field: Occupancy,
 }
 
+impl GeneratorStatus {
+    const ZERO: Self = Self {
+        packets_in: Counter::new(),
+        fields_out: Counter::new(),
+        idle_packets: Counter::new(),
+        idle_fields: Counter::new(),
+        refused: Counter::new(),
+        would_block: Counter::new(),
+        discarded_octets: Counter::new(),
+        queue: Occupancy::new(),
+        field: Occupancy::new(),
+    };
+}
+
 /// The `PacketGenerator` of one VC (LNK-010…LNK-015).
 ///
 /// `D` is the capacity of the data field in octets and `Q` the capacity of the packet queue in
@@ -341,11 +528,14 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     /// `CapacityExceeded` (`field_len` or `max_packet_len`) if the configuration needs more
     /// than `D` octets of data field, or a Maximum Packet Length above the octets of the packet zone
     /// and the queue together, which no empty generator could take (GEN-011, LNK-015).
-    pub fn new(config: PacketGeneratorConfig<P>) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: PacketGeneratorBuffers::ZERO,
-        })
+    pub const fn new(config: PacketGeneratorConfig<P>) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: PacketGeneratorBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -364,8 +554,10 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
-    pub fn new_head(config: PacketGeneratorConfig<P>) -> Result<PacketGeneratorHead<P>> {
-        Self::check_capacity(&config)?;
+    pub const fn new_head(config: PacketGeneratorConfig<P>) -> Result<PacketGeneratorHead<P>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(PacketGeneratorHead {
             config,
             fill: 0,
@@ -374,16 +566,15 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
             releasable: false,
             queue_len: 0,
             tail: 0,
-            status: GeneratorStatus::default(),
+            status: GeneratorStatus::ZERO,
         })
     }
 
-    fn check_capacity(config: &PacketGeneratorConfig<P>) -> Result<()> {
-        let exceeded = |f| Error::new(ErrorKind::CapacityExceeded).with_field(f);
+    const fn check_capacity(config: &PacketGeneratorConfig<P>) -> Result<()> {
         if config.field_len > D {
-            Err(exceeded(field::FIELD_LEN))
+            Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::FIELD_LEN))
         } else if config.max_packet_len > config.zone_len().saturating_add(Q) {
-            Err(exceeded(field::MAX_PACKET_LEN))
+            Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_PACKET_LEN))
         } else {
             Ok(())
         }

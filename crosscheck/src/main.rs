@@ -92,7 +92,7 @@ const NOT_CHECKED: &[(&str, &str)] = &[
 // req: VER-040
 fn main() -> ExitCode {
     let mut disagreements = run(
-        "Cross-check against spacepackets 0.18.0 (docs/verification/cross-checks.md)",
+        "Cross-check against spacepackets 0.19.0 (docs/verification/cross-checks.md)",
         CHECKED,
     );
     for (file, reason) in NOT_CHECKED {

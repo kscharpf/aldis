@@ -35,9 +35,9 @@ impl UslpChannel {
     /// # Errors
     /// `InvalidConfig` (`frame_len`) if a frame of that length would have no data field octet
     /// after the header, the Insert Zone and the FECF (CMN-041).
-    pub fn new(physical: UslpPhysicalChannelConfig, ocf: DeliveryService) -> Result<Self> {
+    pub const fn new(physical: UslpPhysicalChannelConfig, ocf: DeliveryService) -> Result<Self> {
         let channel = Self { physical, ocf };
-        if <Uslp as ReceiveProtocol>::fits(physical.frame_len(), &channel, None) {
+        if uslp_fits(physical.frame_len(), &channel) {
             Ok(channel)
         } else {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN))
@@ -84,18 +84,30 @@ impl MapSet {
     ///
     /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
-    pub fn new(maps: &[MapId<4>]) -> Self {
-        Self(maps.iter().fold(0u16, |set, map| {
-            set | 1u16.wrapping_shl(u32::from(map.get()))
-        }))
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 (4-bit MapId) -> u32 for const shift"
+    )]
+    pub const fn new(maps: &[MapId<4>]) -> Self {
+        let mut set = 0u16;
+        let mut rest = maps;
+        while let Some((map, tail)) = rest.split_first() {
+            set |= 1u16.wrapping_shl(map.get() as u32);
+            rest = tail;
+        }
+        Self(set)
     }
 
     /// Whether `map` is in the set.
     ///
     /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
-    pub fn contains(&self, map: MapId<4>) -> bool {
-        self.0 & 1u16.wrapping_shl(u32::from(map.get())) != 0
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 (4-bit MapId) -> u32 for const shift"
+    )]
+    pub const fn contains(&self, map: MapId<4>) -> bool {
+        self.0 & 1u16.wrapping_shl(map.get() as u32) != 0
     }
 }
 
@@ -141,6 +153,68 @@ impl UslpVc {
     }
 }
 
+const fn uslp_fits(frame_len: usize, channel: &UslpChannel) -> bool {
+    let fecf = channel.physical.fecf();
+    let needed = PRIMARY_HEADER_LEN
+        .saturating_add(channel.physical.insert_zone_len())
+        .saturating_add(if fecf { 2 } else { 0 })
+        .saturating_add(1);
+    frame_len >= needed
+}
+
+impl<const V: usize> super::FrameReceiverConfig<Uslp, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-050…LNK-054, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(channel: UslpChannel, vcs: &[super::VcEntry<Uslp>]) -> Result<Self> {
+        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
+        let frame_len = channel.physical.frame_len();
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+        }
+        let mut table = [None; V];
+        let mut dst: &mut [Option<super::VcEntry<Uslp>>] = &mut table;
+        let mut rest = vcs;
+        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = e_tail;
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == entry.vc.get() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                }
+                later = l_tail;
+            }
+            if !uslp_fits(frame_len, &channel) {
+                return Err(bad_len);
+            }
+            *slot = Some(*entry);
+            dst = d_tail;
+            rest = e_tail;
+        }
+        Ok(Self {
+            channel,
+            vcs: table,
+            raw_frames: false,
+        })
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for USLP (LNK-079, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_raw_frames`].
+    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
+        if on && self.channel.physical.insert_zone_len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
+        }
+        Ok(Self {
+            raw_frames: on,
+            ..self
+        })
+    }
+}
+
 impl ReceiveProtocol for Uslp {
     type Channel = UslpChannel;
     type VcParams = UslpVc;
@@ -156,12 +230,7 @@ impl ReceiveProtocol for Uslp {
     }
 
     fn fits(frame_len: usize, channel: &UslpChannel, _: Option<&UslpVc>) -> bool {
-        let fecf = channel.physical.fecf();
-        let needed = PRIMARY_HEADER_LEN
-            .saturating_add(channel.physical.insert_zone_len())
-            .saturating_add(if fecf { 2 } else { 0 })
-            .saturating_add(1);
-        frame_len >= needed
+        uslp_fits(frame_len, channel)
     }
 
     fn refuse_unserved(_: &UslpChannel, frame: &[u8]) -> Result<()> {

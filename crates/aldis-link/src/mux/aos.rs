@@ -6,7 +6,7 @@ use aldis_aos::{
 use aldis_core::ids::{SpacecraftId, VcId};
 use aldis_core::layout::OCF_LEN;
 use aldis_core::security::SecurityLayout;
-use aldis_core::{CopFrameKind, Error, ErrorKind, Result, field};
+use aldis_core::{CopFrameKind, Error, ErrorKind, FrameFormat, Result, field};
 
 use super::{Admitted, FrameFields, Fsh, MuxProtocol, VcConfig};
 use crate::protocol::Aos;
@@ -32,12 +32,12 @@ impl AosChannel {
     /// # Errors
     /// `InvalidConfig` (`spacecraft_id`) for a SCID above 255 in the Issue 4 edition, whose
     /// SCID has 8 bits (732.0 §4.1.2.2.3 and its note 1; AOS-002).
-    pub fn new(
+    pub const fn new(
         physical: AosPhysicalChannelConfig,
         scid: SpacecraftId<10>,
         cycle_in_use: bool,
     ) -> Result<Self> {
-        if physical.edition() == AosEdition::Issue4Compatible && scid.get() > 0xFF {
+        if matches!(physical.edition(), AosEdition::Issue4Compatible) && scid.get() > 0xFF {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID))
         } else {
             Ok(Self {
@@ -132,6 +132,177 @@ impl AosVc {
     }
 }
 
+const fn aos_check_channel(channel: &AosChannel, vcs: &[Option<VcConfig<Aos>>]) -> Result<()> {
+    let mut rest = vcs;
+    while let Some((slot, tail)) = rest.split_first() {
+        if let Some(v) = slot
+            && v.params.config.scid().get() != channel.scid.get()
+        {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID));
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+const fn aos_overhead(channel: &AosChannel, vc: Option<&VcConfig<Aos>>) -> usize {
+    let primary_header_len = if channel.physical.fhec() {
+        Aos::PRIMARY_HEADER_LEN.saturating_add(2)
+    } else {
+        Aos::PRIMARY_HEADER_LEN
+    };
+    let secondary_len = channel.physical.insert_zone_len();
+    let (sec_h, sec_t, vc_ocf) = match vc {
+        Some(v) => {
+            let s = v.params.config.security();
+            (s.header_len(), s.trailer_len(), v.params.config.ocf())
+        }
+        None => (0, 0, false),
+    };
+    let ocf = if vc_ocf { OCF_LEN } else { 0 };
+    let fecf = if channel.physical.fecf() { 2 } else { 0 };
+    primary_header_len
+        .saturating_add(secondary_len)
+        .saturating_add(sec_h)
+        .saturating_add(sec_t)
+        .saturating_add(ocf)
+        .saturating_add(fecf)
+}
+
+impl<const V: usize> super::ChannelMuxConfig<Aos, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for AOS (LNK-030…LNK-036, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        channel: AosChannel,
+        policy: super::MuxPolicy,
+        vcs: &[VcConfig<Aos>],
+    ) -> Result<Self> {
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
+        }
+        let mut sorted = [None; V];
+        let mut outer = vcs;
+        while let Some((v, o_tail)) = outer.split_first() {
+            let vid = v.params.config.vcid().get();
+            let mut rank = 0usize;
+            let mut inner = vcs;
+            while let Some((o, i_tail)) = inner.split_first() {
+                if o.params.config.vcid().get() < vid {
+                    rank = rank.saturating_add(1);
+                }
+                inner = i_tail;
+            }
+            let mut dst: &mut [Option<VcConfig<Aos>>] = &mut sorted;
+            let mut rem = rank;
+            let mut placed = false;
+            while let Some((slot, d_tail)) = dst.split_first_mut() {
+                if rem == 0 {
+                    if slot.is_some() {
+                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                    }
+                    *slot = Some(*v);
+                    placed = true;
+                    break;
+                }
+                rem = rem.saturating_sub(1);
+                dst = d_tail;
+            }
+            if !placed {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+            }
+            outer = o_tail;
+        }
+        let cfg = Self {
+            channel,
+            policy,
+            idle_pattern: 0,
+            vcs: sorted,
+            count: vcs.len(),
+        };
+        if let Err(e) = aos_check_channel(&cfg.channel, &cfg.vcs) {
+            return Err(e);
+        }
+        if let Err(e) = cfg.check_fixed_priority() {
+            return Err(e);
+        }
+        let frame_len = cfg.channel.physical.frame_len();
+        if frame_len <= aos_overhead(&cfg.channel, None) {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+        }
+        let mut rest: &[Option<VcConfig<Aos>>] = &cfg.vcs;
+        while let Some((slot, tail)) = rest.split_first() {
+            if let Some(v) = slot
+                && frame_len <= aos_overhead(&cfg.channel, Some(v))
+            {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+            }
+            rest = tail;
+        }
+        if frame_len.saturating_sub(aos_overhead(&cfg.channel, None)) == Aos::SDU_HEADER_LEN {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+        }
+        Ok(cfg)
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_insert_zone_fill`] for AOS (LNK-034, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_insert_zone_fill`].
+    pub const fn with_insert_zone_fill_const(self, idle_pattern: u8) -> Result<Self> {
+        if self.channel.physical.insert_zone_len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
+        }
+        Ok(Self {
+            idle_pattern,
+            ..self
+        })
+    }
+}
+
+impl<const V: usize, const F: usize> super::ChannelMux<Aos, V, F> {
+    const fn init_vc_ocf(vcs: &[Option<VcConfig<Aos>>; V]) -> [Option<[u8; OCF_LEN]>; V] {
+        let mut vc_ocf = [None; V];
+        let mut src: &[Option<VcConfig<Aos>>] = vcs;
+        let mut dst: &mut [Option<[u8; OCF_LEN]>] = &mut vc_ocf;
+        while let (Some((v, s_tail)), Some((o, o_tail))) =
+            (src.split_first(), dst.split_first_mut())
+        {
+            if let Some(v) = v
+                && v.params.config.ocf()
+            {
+                *o = Some(v.params.ocf);
+            }
+            src = s_tail;
+            dst = o_tail;
+        }
+        vc_ocf
+    }
+
+    /// Const-evaluable counterpart of [`Self::new`] for AOS (LNK-030…LNK-036, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(config: super::ChannelMuxConfig<Aos, V>) -> Result<Self> {
+        let frame_len = config.channel.physical.frame_len();
+        let vc_ocf = Self::init_vc_ocf(&config.vcs);
+        Self::new_with_slots(config, frame_len, None, None, vc_ocf, [None; V])
+    }
+
+    /// Const-evaluable counterpart of [`Self::new_head`] for AOS (CABI-040, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new_head`].
+    pub const fn new_head_const(
+        config: super::ChannelMuxConfig<Aos, V>,
+    ) -> Result<super::ChannelMuxHead<Aos, V>> {
+        let frame_len = config.channel.physical.frame_len();
+        let vc_ocf = Self::init_vc_ocf(&config.vcs);
+        Self::new_head_with_slots(config, frame_len, None, None, vc_ocf, [None; V])
+    }
+}
+
 impl MuxProtocol for Aos {
     type Channel = AosChannel;
     type VcParams = AosVc;
@@ -184,15 +355,7 @@ impl MuxProtocol for Aos {
     // VCID 63 is no VC of the codec's configuration (`AosVirtualChannelConfig::new`), so the
     // OID VC cannot be listed; each VC belongs to the master channel of the physical channel.
     fn check_channel(channel: &AosChannel, vcs: &[Option<VcConfig<Self>>]) -> Result<()> {
-        if vcs
-            .iter()
-            .flatten()
-            .any(|v| v.params.config.scid() != channel.scid)
-        {
-            Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID))
-        } else {
-            Ok(())
-        }
+        aos_check_channel(channel, vcs)
     }
 
     fn header_extension(channel: &AosChannel, _: Option<&AosVc>, _: bool) -> bool {
