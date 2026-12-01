@@ -765,7 +765,7 @@ their result from another record (VER-056).
 with `git merge-tree --write-tree` to find the paths that conflicted. A rebase onto `main` leaves \
 no merge and is not counted.
 - **Review:** reviews of the pull request (the reviewer agent posts them under the maintainer's \
-account, ending in `Generated with [Claude Code]`, and they count), inline review comments, and \
+account, ending in `🤖 Generated with <agent>`, and they count), inline review comments, and \
 conversation comments whose first line is a heading naming a review; an inline or conversation \
 comment that contains the marker is read as a reply and not counted. Only the maintainer's own \
 reviews are events of their active time and count toward the approval. A fix is a commit other \
