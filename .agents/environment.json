@@ -1,3 +1,3 @@
 {
-  "install": "rustup toolchain install 1.100.0 --profile minimal -c clippy -c rustfmt -c llvm-tools -t thumbv7em-none-eabihf -t armv7r-none-eabihf -t riscv32imac-unknown-none-elf -t riscv64gc-unknown-none-elf"
+  "install": "rustup toolchain install 1.100.1 --profile minimal -c clippy -c rustfmt -c llvm-tools -t thumbv7em-none-eabihf -t armv7r-none-eabihf -t riscv32imac-unknown-none-elf -t riscv64gc-unknown-none-elf"
 }

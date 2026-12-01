@@ -153,7 +153,7 @@ Verus
   Version: 0.2026.11.22.1ce6a59
   Profile: release
   Platform: linux_x86_64
-  Toolchain: 1.100.0-x86_64-unknown-linux-gnu
+  Toolchain: 1.100.1-x86_64-unknown-linux-gnu
 ";
         assert_eq!(
             parse_version(sample).as_deref(),

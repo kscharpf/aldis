@@ -141,7 +141,7 @@ RUN case "$TARGETARCH" in \
  && rm -rf /tmp/kani.tar.gz /opt/cargo/registry /opt/cargo/git
 
 # Verus for the gating check verus (OI-42 option (b), docs/verification/formal-verification.md §10).
-# Uses the pinned Rust 1.100.0 toolchain installed above; checked against the SHA-256 that GitHub
+# Uses the pinned Rust 1.100.1 toolchain installed above; checked against the SHA-256 that GitHub
 # records for each release asset. xtask/src/verus.rs pins the same version and refuses another.
 ENV PATH=/opt/verus:$PATH
 RUN case "$TARGETARCH" in \
