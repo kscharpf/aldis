@@ -40,6 +40,7 @@ mod trace;
 mod unsafe_forbid;
 mod vectors;
 mod verify;
+mod verus;
 mod wp_status;
 
 use std::process::ExitCode;
@@ -148,6 +149,9 @@ commands:
   kani                         run the Kani proof harnesses and print each one's result and
                                time; a spike, not a gate (docs/verification/formal-verification.md,
                                OI-42; needs the pinned Kani)
+  verus                        run the standalone Verus deductive proofs and print each one's
+                               result and time (docs/verification/formal-verification.md §10,
+                               OI-42 option (b); needs the pinned Verus)
   changelog                    print the unreleased changes, generated from the titles of the
                                merged pull requests after the base of CHANGELOG.md (GEN-080)
   changelog release <version> <YYYY-MM-DD>
@@ -335,6 +339,7 @@ fn run(args: &[&str]) -> Result<usize, String> {
         ["coverage", rest @ ..] => coverage::main(rest),
         ["fuzz", "smoke", rest @ ..] => fuzz::smoke(rest),
         ["kani"] => kani::run(),
+        ["verus"] => verus::run(),
         ["features"] => features::check(),
         ["consistency"] => consistency::check(),
         ["rs020"] => rs020::check(),

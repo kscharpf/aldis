@@ -785,6 +785,10 @@ const GATE_ONLY: &[(&str, &str)] = &[
     ("kani", "nightly-only (VER-059)"),
     ("ffi-miri-lib", "nightly-only (VER-059)"),
     (
+        "verus",
+        "not mirrored: needs verus; `cargo xtask verus` runs it by hand",
+    ),
+    (
         "c-sanitizers",
         "not mirrored: needs the pinned clang with its sanitizer runtimes; `cargo xtask header sanitizers <cc>` runs it by hand",
     ),

@@ -167,17 +167,17 @@ fn is_test_or_kani_cfg(toks: &[Tok], i: usize) -> bool {
         return false;
     }
     match inner.first().map(|t| t.text.as_str()) {
-        Some("test" | "kani") if inner.len() == 1 => true,
+        Some("test" | "kani" | "verus_keep_ghost") if inner.len() == 1 => true,
         Some("all") => inner
             .iter()
-            .any(|t| matches!(t.text.as_str(), "test" | "kani")),
+            .any(|t| matches!(t.text.as_str(), "test" | "kani" | "verus_keep_ghost")),
         Some("any") => {
             let args = inner.get(2..inner.len().saturating_sub(1)).unwrap_or(&[]);
             !args.is_empty()
                 && args
                     .iter()
                     .filter(|t| t.text != ",")
-                    .all(|t| matches!(t.text.as_str(), "test" | "kani"))
+                    .all(|t| matches!(t.text.as_str(), "test" | "kani" | "verus_keep_ghost"))
         }
         _ => false,
     }

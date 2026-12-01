@@ -92,6 +92,7 @@ use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 mod act;
 mod classify;
 mod commit;
+mod kernel;
 pub mod protocol;
 
 #[cfg(feature = "uslp")]
@@ -1114,12 +1115,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1Head<Q, 
 
     /// Whether `k` is a valid FOP Sliding Window Width: 1..=min(255, `Q`) (232.1 §5.1.12;
     /// COP-015). The type holds the bounds 1 and 255; this checks the one that depends on `Q`.
-    #[expect(
-        clippy::as_conversions,
-        reason = "u8 to usize is lossless, and `usize::from` is not a const fn"
-    )]
     const fn k_fits(k: NonZeroU8) -> bool {
-        (k.get() as usize) <= Q
+        kernel::window_fits_queue(k.get(), Q)
     }
 }
 

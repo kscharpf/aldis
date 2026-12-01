@@ -171,7 +171,7 @@ fn cfg_test_only(pred: &[Tok]) -> bool {
         return false;
     };
     match head.text.as_str() {
-        "test" | "kani" => pred.len() == 1,
+        "test" | "kani" | "verus_keep_ghost" => pred.len() == 1,
         op @ ("all" | "any") if pred.get(1).is_some_and(|t| t.text == "(") => {
             let inner = pred.get(2..pred.len().saturating_sub(1)).unwrap_or(&[]);
             let mut members = Vec::new();
