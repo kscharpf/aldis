@@ -441,7 +441,7 @@ mod aos_impl {
                     .ok_or(Error::out_of_range(
                         field::BITSTREAM_DATA_POINTER,
                         u64::from(ValidBitCount::MAX),
-                        u64::try_from(valid_bits).unwrap_or(u64::MAX),
+                        crate::common::len_u64(valid_bits),
                     ))
             }
         }

@@ -51,9 +51,19 @@ impl Counter {
     }
 
     /// Counts `n` occurrences, saturating at `u64::MAX` (LNK-002).
-    pub fn add(&mut self, n: usize) {
-        self.0 = self.0.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+    pub const fn add(&mut self, n: usize) {
+        self.0 = self.0.saturating_add(len_u64(n));
     }
+}
+
+/// Widens a `usize` to `u64` losslessly; compile-time checked for `usize::BITS <= 64`.
+#[expect(
+    clippy::as_conversions,
+    reason = "const assert proves usize::BITS <= u64::BITS (lossless)"
+)]
+pub(crate) const fn len_u64(n: usize) -> u64 {
+    const { assert!(usize::BITS <= u64::BITS) };
+    n as u64
 }
 
 /// The occupancy of storage an engine retains between inputs, with its high-water mark

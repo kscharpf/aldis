@@ -248,7 +248,7 @@ mod tm_impl {
                         .ok_or(Error::out_of_range(
                             field::FIRST_HEADER_POINTER,
                             u64::from(PacketOffset::MAX),
-                            u64::try_from(n).unwrap_or(u64::MAX),
+                            crate::common::len_u64(n),
                         ))?,
                     Pointer::NoStart => FirstHeaderPointer::NO_PACKET_START,
                     Pointer::OnlyIdle => FirstHeaderPointer::ONLY_IDLE_DATA,
@@ -368,7 +368,7 @@ mod aos_impl {
                             .ok_or(Error::out_of_range(
                                 field::FIRST_HEADER_POINTER,
                                 u64::from(PacketPointer::max_offset(edition)),
-                                u64::try_from(n).unwrap_or(u64::MAX),
+                                crate::common::len_u64(n),
                             ))?;
                         (PacketPointer::StartsAt(offset), offset.get())
                     }
@@ -514,7 +514,7 @@ mod uslp_impl {
                         .ok_or(Error::out_of_range(
                             field::FHP_LVO_POINTER,
                             u64::from(TfdzOffset::MAX),
-                            u64::try_from(n).unwrap_or(u64::MAX),
+                            crate::common::len_u64(n),
                         )),
                     Pointer::NoStart => Ok(FirstHeaderPointer::NoPacketStartOrEnd),
                     Pointer::OnlyIdle => Err(Error::new(ErrorKind::InvalidState)),
