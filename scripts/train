@@ -71,7 +71,7 @@
 # when git or gh fails.
 set -euo pipefail
 
-marker='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+marker='🤖 Generated with scripts/train'
 export NO_COLOR=1 GH_FORCE_TTY=0 GH_NO_UPDATE_NOTIFIER=1
 
 usage() {

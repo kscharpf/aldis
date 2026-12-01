@@ -38,7 +38,7 @@
 # requested and no review outstanding, the review to answer
 # has a reply, and every required context is success on the head.
 # A reply: a PR comment (`gh pr comment`) posted after the newest submitted review whose last
-# non-empty line is the marker `🤖 Generated with [Claude Code](https://claude.com/claude-code)`
+# non-empty line starts with the marker prefix `🤖 Generated with `
 # (AGENTS.md, `MARKER` in xtask/src/metrics/pr.rs). Every review needs one, also a review without
 # findings and a review that itself ends in the marker; a later review is not a reply. Reviews
 # not yet submitted and inline comments do not count.
@@ -46,7 +46,7 @@
 # cannot be set.
 set -euo pipefail
 
-marker='🤖 Generated with [Claude Code](https://claude.com/claude-code)'
+marker='🤖 Generated with '
 
 train=0
 label=0
@@ -228,7 +228,7 @@ status_one() {
         | if $r == null then empty
           elif any(.comments[];
                    .createdAt > $r.submittedAt
-                   and ((.body // "") | gsub("\\s+$"; "") | split("\n") | last) == "@MARKER@")
+                   and (((.body // "") | gsub("\\s+$"; "") | split("\n") | last) | startswith("@MARKER@")))
           then empty
           else "\($r.author.login) \($r.state) \($r.submittedAt)" end'
     unanswered="$(gh pr view "$n" --json reviews,comments --jq "${reply_filter//@MARKER@/$marker}")"
@@ -240,7 +240,7 @@ status_one() {
         | if $r == null then empty
           else [.comments[]
                 | select(.createdAt > $r.submittedAt
-                    and ((.body // "") | gsub("\\s+$"; "") | split("\n") | last) == "@MARKER@")]
+                    and (((.body // "") | gsub("\\s+$"; "") | split("\n") | last) | startswith("@MARKER@")))]
                | max_by(.createdAt) // empty | @MODE@ end'
     reply_filter_new="${reply_filter_new//@MARKER@/$marker}"
     reply_at="$(gh pr view "$n" --json reviews,comments \

@@ -229,7 +229,7 @@ body="$(cat "$STUB/created-body")"
 contains "$body" "- #11 [feat(m1/wp-1): add a](https://github.test/o/r/pull/11)" &&
     contains "$body" "- #12 [fix(spp): fix b](https://github.test/o/r/pull/12)" &&
     contains "$body" "## Merge Danger" &&
-    contains "$body" "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    contains "$body" "🤖 Generated with scripts/train"
 check "the body lists the PRs and has the three sections" $?
 contains "$out" "https://github.test/o/r/pull/99"
 check "prints the PR URL" $?
