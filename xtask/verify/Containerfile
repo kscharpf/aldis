@@ -140,6 +140,23 @@ RUN case "$TARGETARCH" in \
  && cargo kani --version | grep -q '0\.68\.0' \
  && rm -rf /tmp/kani.tar.gz /opt/cargo/registry /opt/cargo/git
 
+# Verus for the gating check verus (OI-42 option (b), docs/verification/formal-verification.md §10).
+# Uses the pinned Rust 1.100.0 toolchain installed above; checked against the SHA-256 that GitHub
+# records for each release asset. xtask/src/verus.rs pins the same version and refuses another.
+ENV PATH=/opt/verus:$PATH
+RUN case "$TARGETARCH" in \
+      amd64) varch=x86; sha=c955d5958877f4f907cce80aa996d4239a481984829d82e325938c7bf242b0db ;; \
+      arm64) varch=arm64; sha=69e059e0256cdfd48ce5f65b72b68dc54ac5c40e2878e07195dd87fb2b582c0e ;; \
+      *) echo "unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/verus.zip \
+      "https://github.com/verus-lang/verus/releases/download/release/0.2026.11.22.1ce6a59/verus-0.2026.11.22.1ce6a59-$varch-linux.zip" \
+ && echo "$sha  /tmp/verus.zip" | sha256sum -c - \
+ && unzip -q /tmp/verus.zip -d /tmp/verus-unpack \
+ && mv "/tmp/verus-unpack/verus-$varch-linux" /opt/verus \
+ && rm -rf /tmp/verus.zip /tmp/verus-unpack \
+ && verus --version | grep -q 'Version: 0\.2026\.11\.22\.1ce6a59'
+
 COPY xtask/verify/entrypoint.sh /usr/local/bin/aldis-verify
 RUN chmod 0755 /usr/local/bin/aldis-verify
 ENTRYPOINT ["/usr/local/bin/aldis-verify"]

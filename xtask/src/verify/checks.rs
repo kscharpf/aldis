@@ -199,6 +199,13 @@ pub const KANI: PathList = PathList {
     ],
 };
 
+/// Read by the gating check `verus` (OI-42 option (b)): standalone Verus deductive proofs.
+/// `xtask` (which runs `cargo xtask verus`) and `rust-toolchain.toml` are in `RUN`.
+pub const VERUS: PathList = PathList {
+    name: "verus",
+    patterns: &["verus/**"],
+};
+
 /// Read by the check `stack` (VER-011, GEN-022): the library crates and `aldis-ffi`, whose
 /// static library it builds for each bare-metal target; the exerciser, which it also builds, and
 /// the vectors that the exerciser's build script embeds. Its budgets and exemptions
@@ -345,6 +352,7 @@ const RUST_TEST_INPUTS: Inputs = Inputs::Paths(&[&RUN, &RUST, &XTASK_TESTS]);
 const CPP_INPUTS: Inputs = Inputs::Paths(&[&RUN, &CPP]);
 const FFI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &FFI]);
 const KANI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &KANI]);
+const VERUS_INPUTS: Inputs = Inputs::Paths(&[&RUN, &VERUS]);
 const SANITIZER_INPUTS: Inputs = Inputs::Paths(&[&RUN, &C_SANITIZERS_LIST]);
 const MIRI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &FFI_MIRI_LIST]);
 const STACK_INPUTS: Inputs = Inputs::Paths(&[&RUN, &STACK]);
@@ -529,6 +537,7 @@ fn rust() -> Vec<Check> {
             check("kani", c, false, 641, "cargo xtask kani\n"),
         )
     });
+    out.push(verus_check());
     out.extend(c_sanitizer_checks());
     out.extend([
         grouped(
@@ -543,6 +552,18 @@ fn rust() -> Vec<Check> {
         grouped(Group::Cross, check("deny", c, false, 2, DENY)),
     ]);
     out
+}
+
+/// Standalone Verus deductive proofs (OI-42 option (b), `docs/verification/formal-verification.md`
+/// §10): gating PR check (~2 s).
+fn verus_check() -> Check {
+    grouped(
+        Group::Host,
+        reading(
+            VERUS_INPUTS,
+            check("verus", Host::Container, false, 5, "cargo xtask verus\n"),
+        ),
+    )
 }
 
 /// The check of the C ABI under sanitizers (VER-026; m5 plan D4): the C vector harness under
@@ -1160,6 +1181,10 @@ mod tests {
             }
             if c.name == "kani" {
                 assert_eq!(lists, [&RUN, &KANI]);
+                continue;
+            }
+            if c.name == "verus" {
+                assert_eq!(lists, [&RUN, &VERUS]);
                 continue;
             }
             if c.name == "c-sanitizers" {
