@@ -168,6 +168,9 @@ pr "$current" "[$marked]" "[$(comment 2026-01-06T00:00:00Z "Fixed in abc123.
 
 🤖 Generated with Gemini")]"
 expect "READY" "an agent review answered by a Gemini marker"
+pr "$current" "[$marked]" "[$(comment 2026-01-06T00:00:00Z "   ")]"
+expect "NOT READY" "a whitespace-only comment after a review does not crash jq" \
+    "review unanswered"
 pr "$old" "[]" "[]"
 expect "NOT READY" "a head behind origin/main" "behind origin/main by 1"
 

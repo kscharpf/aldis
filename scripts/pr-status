@@ -228,7 +228,8 @@ status_one() {
         | if $r == null then empty
           elif any(.comments[];
                    .createdAt > $r.submittedAt
-                   and (((.body // "") | gsub("\\s+$"; "") | split("\n") | last) | startswith("@MARKER@")))
+                   and ((((.body // "") | gsub("\\s+$"; "") | split("\n") | last) // "")
+                        | startswith("@MARKER@")))
           then empty
           else "\($r.author.login) \($r.state) \($r.submittedAt)" end'
     unanswered="$(gh pr view "$n" --json reviews,comments --jq "${reply_filter//@MARKER@/$marker}")"
@@ -240,7 +241,8 @@ status_one() {
         | if $r == null then empty
           else [.comments[]
                 | select(.createdAt > $r.submittedAt
-                    and (((.body // "") | gsub("\\s+$"; "") | split("\n") | last) | startswith("@MARKER@")))]
+                    and ((((.body // "") | gsub("\\s+$"; "") | split("\n") | last) // "")
+                         | startswith("@MARKER@")))]
                | max_by(.createdAt) // empty | @MODE@ end'
     reply_filter_new="${reply_filter_new//@MARKER@/$marker}"
     reply_at="$(gh pr view "$n" --json reviews,comments \
