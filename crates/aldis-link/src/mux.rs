@@ -28,6 +28,7 @@ use core::ops::Range;
 
 use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::layout::{FrameLayout, LayoutSpec, OCF_LEN};
 use aldis_core::oid::OidGenerator;
 use aldis_core::security::SecurityLayout;
@@ -1508,6 +1509,27 @@ mod uslp;
 #[cfg(feature = "uslp")]
 pub use uslp::{UslpChannel, UslpOffer, UslpVc};
 
+impl<P: MuxProtocol, const V: usize, const F: usize> StateIntegrity for ChannelMux<P, V, F> {
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_u64(self.head.mc_count);
+        h.update_bool(self.head.insert_fresh);
+        h.update_u64(self.bufs.oid_counts.sequence_controlled);
+        h.update_u64(self.bufs.oid_counts.expedited);
+        for c in &self.bufs.counts {
+            h.update_u64(c.sequence_controlled);
+            h.update_u64(c.expedited);
+        }
+        h.update_u64(self.head.status.frames_out.get());
+        h.update_u64(self.head.status.oid_frames.get());
+        h.update_u64(self.head.status.refused.get());
+        h.update_u64(self.head.status.would_block.get());
+        h.update_u64(self.head.status.discarded_octets.get());
+        h.update_u64(self.head.status.insert_repeated.get());
+        h.finish()
+    }
+}
+
 #[cfg(all(test, feature = "aos"))]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[expect(
@@ -1695,5 +1717,22 @@ mod tests {
         let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
         let _ = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 3);
+
+        // StateIntegrity / GuardedState check (GEN-015)
+        let mut g = aldis_core::integrity::GuardedState::new(m);
+        let d0 = g.digest();
+        g.update(|mux| {
+            let _ = next(mux);
+        })
+        .unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+        let bad = aldis_core::integrity::StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted =
+            aldis_core::integrity::GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            aldis_core::ErrorKind::InternalError
+        );
     }
 }

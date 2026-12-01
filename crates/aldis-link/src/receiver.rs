@@ -37,6 +37,7 @@ use core::fmt::Debug;
 use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
 use aldis_core::ids::MapId;
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::layout::{FrameLayout, FramedBytes, LayoutSpec};
 use aldis_core::ocf::Ocf;
 use aldis_core::security::SecurityLayout;
@@ -1188,6 +1189,35 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
             replay: None,
         })?;
         Ok(actions)
+    }
+}
+
+impl<P: ReceiveProtocol, const V: usize> StateIntegrity for FrameReceiver<P, V> {
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_bool(self.mc.is_some());
+        h.update_u64(self.mc.unwrap_or(0));
+        h.update_bool(self.config.raw_frames);
+        for slot in &self.slots {
+            h.update_bool(slot.is_some());
+            if let Some(s) = slot {
+                h.update_bool(s.expect_sequence.is_some());
+                h.update_u64(s.expect_sequence.unwrap_or(0));
+                h.update_bool(s.expect_expedited.is_some());
+                h.update_u64(s.expect_expedited.unwrap_or(0));
+                h.update_bool(s.cycle.is_some());
+                h.update_bool(s.cycle.unwrap_or(false));
+                h.update_bool(s.pending_gap);
+            }
+        }
+        h.update_u64(self.status.frames_in.get());
+        h.update_u64(self.status.raw_frames_in.get());
+        h.update_u64(self.status.refused.get());
+        h.update_u64(self.status.frame_loss.get());
+        h.update_u64(self.status.unknown_channel.get());
+        h.update_u64(self.status.oid_frames.get());
+        h.update_u64(self.status.gaps.get());
+        h.finish()
     }
 }
 

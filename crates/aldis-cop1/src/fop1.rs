@@ -87,6 +87,7 @@ use crate::fop1_table::{
 };
 use crate::notify::{Alert, Directive, DirectiveNotify, TimeoutType, TransferNotify};
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 
 mod act;
 mod classify;
@@ -1573,6 +1574,49 @@ impl<'o, B: aldis_core::OutputBuffer + ?Sized> OutArea<'o, B> {
     }
 }
 
+impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> StateIntegrity
+    for Fop1<Q, F, N, P>
+{
+    #[expect(
+        clippy::as_conversions,
+        reason = "TimeoutType and SuspendState are fieldless enums hashed by discriminant"
+    )]
+    fn state_digest(&self) -> StateDigest {
+        let c = &self.head.core;
+        let mut h = StateHasher::new();
+        h.update_u64(c.t1_initial.as_micros());
+        h.update_u8(c.transmission_limit.get());
+        h.update_u8(c.timeout_type as u8);
+        h.update_u8(c.k.get());
+        h.update_u8(c.ad_repetitions.get());
+        h.update_u8(c.bc_repetitions.get());
+        h.update_u8(c.state.number());
+        h.update_u8(c.v_s.get());
+        h.update_u8(c.nn_r.get());
+        h.update_bool(c.wait.is_some());
+        h.update_bool(c.ad_out.is_some());
+        h.update_u8(c.ad_out.unwrap_or(FrameSeqNum::new(0)).get());
+        h.update_bool(c.bc_out_ready);
+        h.update_bool(c.bd_out.is_some());
+        h.update_u32(c.bd_out.unwrap_or(0));
+        h.update_bool(c.pending_initiate.is_some());
+        h.update_u32(c.pending_initiate.unwrap_or(0));
+        h.update_bool(c.deadline.is_some());
+        h.update_u64(c.deadline.unwrap_or(Instant::from_micros(0)).as_micros());
+        h.update_u8(c.transmission_count);
+        h.update_u8(c.suspend_state as u8);
+        for slot in &c.sent {
+            h.update_bool(slot.is_some());
+            if let Some(s) = slot {
+                h.update_usize(s.len);
+                h.update_u8(s.sequence_number.get());
+                h.update_bool(s.to_be_retransmitted);
+            }
+        }
+        h.finish()
+    }
+}
+
 // Kani proof harnesses, compiled only by `cargo kani` (docs/verification/formal-verification.md).
 #[cfg(kani)]
 mod proofs;
@@ -2846,5 +2890,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn fop1_state_integrity_tracks_transitions_and_detects_upset() {
+        // req: GEN-015, COP-001
+        use aldis_core::integrity::{GuardedState, StateDigest};
+        let mut g = GuardedState::new(fresh());
+        let d0 = g.digest();
+        let mut out = [0u8; F];
+        let now = Instant::from_micros(100);
+        g.try_update(|e| {
+            let d = e.decide(
+                Fop1Input::Directive {
+                    handle: 1,
+                    directive: Directive::InitiateAdWithoutClcwCheck,
+                },
+                now,
+                &mut out,
+            )?;
+            let _ = d.commit();
+            let d2 = e.decide(
+                Fop1Input::RequestAd {
+                    handle: 2,
+                    fdu: &[0xAA, 0xBB],
+                },
+                now,
+                &mut out,
+            )?;
+            let _ = d2.commit();
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+
+        let bad = StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted = GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
     }
 }

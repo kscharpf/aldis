@@ -40,6 +40,7 @@
 //! every input ([`AsmSearch::MAX_OUT_LEN`], SYNC-014).
 
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::asm::ASM;
@@ -530,6 +531,36 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     }
 }
 
+impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize> StateIntegrity
+    for AsmSearch<FRAME, CHUNK, ACTIONS>
+{
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_usize(self.head.config.frame_len());
+        h.update_u8(self.head.config.asm_errors().get());
+        h.update_u64(self.head.units_returned);
+        h.update_u64(self.head.skipped_bits_total);
+        match self.head.phase {
+            Phase::Searching { window, read } => {
+                h.update_u8(0);
+                h.update_u32(window);
+                h.update_u64(read);
+            }
+            Phase::Collecting {
+                errors,
+                skipped,
+                collected,
+            } => {
+                h.update_u8(1);
+                h.update_u8(errors.get());
+                h.update_u64(skipped);
+                h.update_usize(collected);
+            }
+        }
+        h.finish()
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
@@ -608,5 +639,32 @@ mod tests {
         };
         assert_eq!(SEARCH.state(), super::SearchState::Searching);
         assert_eq!(SEARCH.config().frame_len(), 2);
+    }
+
+    #[test]
+    fn asm_search_state_integrity_tracks_phases_and_detects_upset() {
+        // req: GEN-015, SYNC-012
+        use aldis_core::integrity::{GuardedState, StateDigest};
+        let cfg = SyncConfig::new(SyncProtocol::Tm, 2, AsmErrors::NONE).unwrap();
+        let mut g = GuardedState::new(Engine::new(cfg).unwrap());
+        let d0 = g.digest();
+        // Feed ASM + 1 byte of a 2-byte frame so the engine enters Phase::Collecting.
+        let mut out = [0u8; 10];
+        let _ = g
+            .try_update(|e| {
+                e.step(
+                    super::SearchInput::Chunk(&[0x1A, 0xCF, 0xFC, 0x1D, 0xAA]),
+                    &mut out,
+                )
+            })
+            .unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+        let bad = StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted = GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            aldis_core::ErrorKind::InternalError
+        );
     }
 }
