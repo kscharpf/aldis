@@ -2,12 +2,12 @@
 
 [![CI](https://github.com/kscharpf/aldis/actions/workflows/ci.yml/badge.svg)](https://github.com/kscharpf/aldis/actions/workflows/ci.yml)
 
-CCSDS (the Consultative Committee for Space Data Systems) publishes the standard protocols that spacecraft and ground stations use to exchange commands and telemetry. Aldis is a CCSDS protocol stack for spacecraft flight software and ground systems, written in Rust (`no_std`, no heap, panic-free) with a C ABI for C and C++ applications. It implements Space Packets, Encapsulation Packets, time codes, TM, TC, AOS, and USLP Transfer Frames, frame synchronization, COP-1, and the sans-I/O engines that link them: you hand the library bytes and time, and it hands back bytes and events.
+CCSDS (the Consultative Committee for Space Data Systems) publishes the standard protocols that spacecraft and ground stations use to exchange commands and telemetry. Aldis is a CCSDS protocol stack for spacecraft flight software and ground systems, written in Rust (`no_std`, no heap, panic-free) with a C ABI for C and C++ applications. It implements Space Packets, Encapsulation Packets, time codes, TM, TC, AOS, and USLP Transfer Frames, SDLS, frame synchronization, COP-1, and the sans-I/O engines that link them: you hand the library bytes and time, and it hands back bytes and events.
 
 Aldis has two aims. It is meant to be a usable CCSDS stack that comes with the correctness evidence expected of safety- and mission-critical software. It is also a showcase of how embedded high-assurance Rust can be built and verified, largely by coding agents under a reproducible merge gate.
 
 > [!NOTE]
-> **Pre-release, under active development.** It has not been qualified against any standard, its wire behaviour has been exercised against one independent implementation (YAMCS 5.14.0) only in the cases of the [record](docs/verification/records/APP-155.md), its API may change in any 0.x release, and the crates are not published to crates.io. Details: [status](#status) and [limits](#limits).
+> **Independent learning project — not flight software.** Aldis has no flight heritage, has not been qualified against any standard, and is pre-release under active development. It is developed using embedded high-assurance practices as a study and showcase, not as ready-to-fly software. Its wire behaviour has been exercised against one independent implementation (YAMCS 5.14.0) only in the cases of the [record](docs/verification/records/APP-155.md), its API may change in any 0.x release, and the crates are not published to crates.io. Details: [status](#status) and [limits](#limits).
 
 ## How it fits together
 
@@ -21,6 +21,7 @@ Data moves down through three kinds of part, and back up the same way on the oth
         |  carried in the data field of
         v
   FRAMES      TM, TC, AOS, USLP Transfer Frames                  aldis-tm, -tc, -aos, -uslp
+              (optional 355.0 SDLS protection via aldis-sdls)
         ^  built and taken apart by
         |
   ENGINES     aldis-link: packets to frames, channel multiplexing, reception,
@@ -149,7 +150,7 @@ verdict: the run matches refapp/golden/a3-uplink-loss.jsonl
 
 ## Using it
 
-The crates are not on crates.io. From Rust, depend on the facade crate `aldis` from git, and enable only the features you use (none is on by default, and with none it builds for a `no_std` target). The features are `core`, `time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`, `spp-time`, `sync`, `link`, `cop1`, and `full`. The tag is a [release](docs/08-roadmap.md#5-releases):
+The crates are not on crates.io. From Rust, depend on the facade crate `aldis` from git, and enable only the features you use (none is on by default, and with none it builds for a `no_std` target). The features are `core`, `time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`, `spp-time`, `sync`, `sdls`, `link`, `cop1`, and `full`. The tag is a [release](docs/08-roadmap.md#5-releases):
 
 ```toml
 [dependencies]
@@ -184,6 +185,8 @@ The [aldis-ffi README](crates/aldis-ffi/README.md) has the conventions, the bare
 | Reference application: C and C++ flight side | Deferred past `v0.9.0` |
 | Simplifying the crate architecture | Released |
 | Interoperability against an independent ground system (YAMCS 5.14.0, black box): TM frames, TC frames, and COP-1, nominal and lossy-link cases | Complete (no release; no new vectors or hazards) |
+| SDLS (355.0-B-2 Security Header/Trailer, SA table, AAD masking, pluggable AEAD provider) | On `main` (post-`v0.9.0`) |
+| Opt-in CRC-32C engine-state integrity checksums (`GuardedState`) and Verus FOP-1 proofs | On `main` (post-`v0.9.0`) |
 
 Each released row has its tests, test vectors, and hazard analysis. The [roadmap](docs/08-roadmap.md) has the milestone detail, and its [coverage table](docs/08-roadmap.md#9-ccsds-document-coverage) lists the CCSDS documents and sections covered.
 
@@ -200,6 +203,7 @@ Each released row has its tests, test vectors, and hazard analysis. The [roadmap
 Every claim of correctness is backed by a check that the merge gate runs or by a record a person signed, not by assertion. The README does not repeat them; the documents do.
 
 - [Verification](docs/06-verification.md): the lints, link-time panic freedom, coverage, fuzzing, mutation testing, hand-derived test vectors from blind independent models, cross-checks, and the targets (including bare-metal QEMU runs).
+- [Formal verification](docs/verification/formal-verification.md): Kani bounded model checking and Verus proofs of FOP-1 and FARM-1.
 - [Test vectors](docs/07-test-vectors.md) and [cross-checks](docs/verification/cross-checks.md): the shared conformance data, which is also run through other implementations of the standards: the `spacepackets` Rust crate, and NASA cFE's `MSG` module (v7.0.1, vendored unmodified), which agrees with `aldis-spp` on the Space Packet primary header, the sequence count, and cFE's CUC telemetry time.
 - [Traceability](docs/06-verification.md): every requirement cites its Blue Book clause and every test names the requirements it covers; `cargo xtask trace` reports what is traced.
 - [The merge gate](docs/06-verification.md#7-verification-runs-and-the-merge-gate): a reproducible run of every check in a digest-pinned image, with a published evidence record.
@@ -269,6 +273,12 @@ cargo xtask verify                                     # every check in the pinn
 (cd exerciser && cargo run --release --target thumbv7em-none-eabihf)   # vectors under QEMU (stable)
 (cd fuzz && cargo +$(cat ../tooling-nightly) fuzz run crc_variants)    # needs cargo-fuzz
 ```
+
+## Export control
+
+This repository contains publicly available open-source software implemented solely from public specifications (CCSDS Blue Books and public SANA registries). It does not contain ITAR-controlled technical data or non-standard cryptography. Downstream users and integrators are responsible for determining and complying with any applicable export control laws (such as the EAR or ITAR) when incorporating this software into their own products, closed-source distributions, or flight systems.
+
+Do not submit ITAR-controlled technical data, proprietary mission configurations, or non-public test vectors in issues or pull requests.
 
 ## License
 
