@@ -155,8 +155,16 @@ impl Proto for Uslp {
             .collect();
         UslpVc::new(
             MapSet::new(&maps),
-            vc["cop"].as_bool().unwrap(),
-            vc.get("role").and_then(Value::as_str) != Some("unserved"),
+            if vc["cop"].as_bool().unwrap() {
+                aldis_link::receiver::CopInEffect::Enabled
+            } else {
+                aldis_link::receiver::CopInEffect::Disabled
+            },
+            if vc.get("role").and_then(Value::as_str) == Some("unserved") {
+                aldis_link::receiver::VcService::Unserved
+            } else {
+                aldis_link::receiver::VcService::Served
+            },
         )
     }
 }

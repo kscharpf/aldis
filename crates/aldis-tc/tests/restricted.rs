@@ -221,7 +221,10 @@ fn frame_type_has_three_flag_combinations() {
     for bypass in [false, true] {
         for control in [false, true] {
             let reserved = !bypass && control;
-            if let Some(ty) = FrameType::from_flags(bypass, control) {
+            if let Some(ty) = FrameType::from_flags(
+                aldis_core::BypassFlag::from_bit(bypass),
+                aldis_core::ControlCommandFlag::from_bit(control),
+            ) {
                 assert!(!reserved);
                 assert_eq!(
                     (ty.bypass_flag(), ty.control_command_flag()),

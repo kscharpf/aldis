@@ -361,7 +361,18 @@ pub(crate) fn qos(value: u32) -> Result<Qos> {
 /// `InvalidField` for a flag that is not 0 or 1; `InvalidConfig` (`valid_pvns`) for neither.
 #[cfg(all(feature = "link", any(feature = "spp", feature = "epp")))]
 pub(crate) fn valid_pvns(space: u8, encapsulation: u8) -> Result<ValidPvns> {
-    ValidPvns::new(flag(space)?, flag(encapsulation)?)
+    use aldis::link::common::{EncapsulationPackets, SpacePackets};
+    let space = if flag(space)? {
+        SpacePackets::Allow
+    } else {
+        SpacePackets::Deny
+    };
+    let encapsulation = if flag(encapsulation)? {
+        EncapsulationPackets::Allow
+    } else {
+        EncapsulationPackets::Deny
+    };
+    ValidPvns::new(space, encapsulation)
 }
 
 /// The idle policy of a C constant (LNK-014).

@@ -356,7 +356,18 @@ proptest! {
         // req: LNK-074, API-057, API-058, VER-023
         let config = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::BOTH, 40)
             .unwrap()
-            .with_delivery(deliver_incomplete, deliver_idle);
+            .with_delivery(
+                if deliver_incomplete {
+                    aldis_link::extractor::IncompletePackets::Deliver
+                } else {
+                    aldis_link::extractor::IncompletePackets::Discard
+                },
+                if deliver_idle {
+                    aldis_link::extractor::IdlePackets::Deliver
+                } else {
+                    aldis_link::extractor::IdlePackets::Drop
+                },
+            );
         let mut extractor = PacketExtractor::<Tm, M, 24>::new(config).unwrap();
         let mut area = vec![0u8; M + 24];
         for (field, pointer, gap) in &fields {

@@ -62,7 +62,7 @@ pub use tc::{TcChannel, TcVc};
 #[cfg(feature = "tm")]
 pub use tm::{TmChannel, TmContent, TmVc};
 #[cfg(feature = "uslp")]
-pub use uslp::{MapSet, UslpChannel, UslpVc};
+pub use uslp::{CopInEffect, MapSet, UslpChannel, UslpVc, VcService};
 
 /// The most actions one input of a `FrameReceiver` returns (LNK-074, API-057).
 ///

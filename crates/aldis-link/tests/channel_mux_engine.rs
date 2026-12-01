@@ -604,7 +604,12 @@ fn a_uslp_offer_is_checked_against_the_vc_and_its_cop() {
     let mut out = [0; F];
     let invalid = |f| named(ErrorKind::InvalidField, f);
     let cop = |vcf_count, bypass, protocol_control| {
-        Cop::new(vcf_count, bypass, protocol_control).unwrap()
+        Cop::new(
+            vcf_count,
+            aldis_core::BypassFlag::from_bit(bypass),
+            aldis_core::ControlCommandFlag::from_bit(protocol_control),
+        )
+        .unwrap()
     };
     let route = |map, qos| Route {
         map: MapId::<4>::new(map).unwrap(),
@@ -641,7 +646,11 @@ fn a_uslp_offer_is_checked_against_the_vc_and_its_cop() {
     // The reserved flag combination of Table 4-1 (Bypass 0, Protocol Control Command 1) cannot
     // be built, and the others are the variants.
     assert_eq!(
-        failure(Cop::new(0, false, true)),
+        failure(Cop::new(
+            0,
+            aldis_core::BypassFlag::SequenceControlled,
+            aldis_core::ControlCommandFlag::Control,
+        )),
         invalid(field::PROTOCOL_CONTROL_COMMAND_FLAG)
     );
     let (ad, bd, bc) = (

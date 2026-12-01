@@ -79,12 +79,24 @@ pub enum FrameKind {
 impl FrameKind {
     /// The kind of the two flags, or `None` for the reserved `01` (732.1 Table 4-1).
     #[must_use]
-    pub const fn from_flags(bypass: bool, protocol_control: bool) -> Option<Self> {
+    pub const fn from_flags(
+        bypass: aldis_core::BypassFlag,
+        protocol_control: aldis_core::ControlCommandFlag,
+    ) -> Option<Self> {
         match (bypass, protocol_control) {
-            (false, false) => Some(Self::SequenceControlled),
-            (true, false) => Some(Self::Expedited),
-            (true, true) => Some(Self::ProtocolControl),
-            (false, true) => None,
+            (aldis_core::BypassFlag::SequenceControlled, aldis_core::ControlCommandFlag::Data) => {
+                Some(Self::SequenceControlled)
+            }
+            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Data) => {
+                Some(Self::Expedited)
+            }
+            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Control) => {
+                Some(Self::ProtocolControl)
+            }
+            (
+                aldis_core::BypassFlag::SequenceControlled,
+                aldis_core::ControlCommandFlag::Control,
+            ) => None,
         }
     }
 
@@ -432,7 +444,10 @@ impl RawRest {
     /// The frame kind, or `ReservedValue` naming `protocol_control_command_flag` for the
     /// reserved `01`, in both modes (732.1 Table 4-1; USLP-001).
     pub(crate) const fn kind(&self) -> Result<FrameKind, Error> {
-        match FrameKind::from_flags(self.bypass, self.protocol_control) {
+        match FrameKind::from_flags(
+            aldis_core::BypassFlag::from_bit(self.bypass),
+            aldis_core::ControlCommandFlag::from_bit(self.protocol_control),
+        ) {
             Some(k) => Ok(k),
             None => Err(Error::new(ErrorKind::ReservedValue)
                 .with_field(field::PROTOCOL_CONTROL_COMMAND_FLAG)),
@@ -596,26 +611,33 @@ mod tests {
     #[test]
     fn frame_kinds_follow_table_4_1() {
         // req: USLP-001
+        use aldis_core::{BypassFlag, ControlCommandFlag};
         assert_eq!(
-            FrameKind::from_flags(false, false),
+            FrameKind::from_flags(BypassFlag::SequenceControlled, ControlCommandFlag::Data),
             Some(FrameKind::SequenceControlled)
         );
         assert_eq!(
-            FrameKind::from_flags(true, false),
+            FrameKind::from_flags(BypassFlag::Bypass, ControlCommandFlag::Data),
             Some(FrameKind::Expedited)
         );
         assert_eq!(
-            FrameKind::from_flags(true, true),
+            FrameKind::from_flags(BypassFlag::Bypass, ControlCommandFlag::Control),
             Some(FrameKind::ProtocolControl)
         );
-        assert_eq!(FrameKind::from_flags(false, true), None);
+        assert_eq!(
+            FrameKind::from_flags(BypassFlag::SequenceControlled, ControlCommandFlag::Control),
+            None
+        );
         for k in [
             FrameKind::SequenceControlled,
             FrameKind::Expedited,
             FrameKind::ProtocolControl,
         ] {
             assert_eq!(
-                FrameKind::from_flags(k.bypass_flag(), k.protocol_control_flag()),
+                FrameKind::from_flags(
+                    BypassFlag::from_bit(k.bypass_flag()),
+                    ControlCommandFlag::from_bit(k.protocol_control_flag()),
+                ),
                 Some(k)
             );
         }

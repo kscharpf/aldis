@@ -156,12 +156,24 @@ impl DownlinkProtocol for Tm {
     }
 
     fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error> {
+        use aldis::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
             TmParams,
             ValidPvns::from_versions(&[tm::PACKET_VERSION])?,
             usize::from(tm::MAX_PACKET_LENGTH),
         )?
-        .with_delivery(tm::DELIVER_INCOMPLETE_PACKETS, tm::DELIVER_IDLE_PACKETS))
+        .with_delivery(
+            if tm::DELIVER_INCOMPLETE_PACKETS {
+                IncompletePackets::Deliver
+            } else {
+                IncompletePackets::Discard
+            },
+            if tm::DELIVER_IDLE_PACKETS {
+                IdlePackets::Deliver
+            } else {
+                IdlePackets::Drop
+            },
+        ))
     }
 
     fn decode<'a>(
@@ -212,6 +224,7 @@ impl DownlinkProtocol for Aos {
     }
 
     fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error> {
+        use aldis::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
             AosParams {
                 edition: AosEdition::Issue5,
@@ -219,7 +232,18 @@ impl DownlinkProtocol for Aos {
             ValidPvns::from_versions(&[aos::PACKET_VERSION])?,
             usize::from(aos::MAX_PACKET_LENGTH),
         )?
-        .with_delivery(aos::DELIVER_INCOMPLETE_PACKETS, AOS_DELIVER_IDLE_PACKETS))
+        .with_delivery(
+            if aos::DELIVER_INCOMPLETE_PACKETS {
+                IncompletePackets::Deliver
+            } else {
+                IncompletePackets::Discard
+            },
+            if AOS_DELIVER_IDLE_PACKETS {
+                IdlePackets::Deliver
+            } else {
+                IdlePackets::Drop
+            },
+        ))
     }
 
     fn decode<'a>(
@@ -287,7 +311,11 @@ impl DownlinkProtocol for Uslp {
         let entry = |id: u8| -> Result<VcEntry<Self>, Error> {
             Ok(VcEntry::new(
                 VcId::<6>::new(id).ok_or_else(invalid)?,
-                UslpVc::new(maps, false, true),
+                UslpVc::new(
+                    maps,
+                    aldis::link::receiver::CopInEffect::Disabled,
+                    aldis::link::receiver::VcService::Served,
+                ),
             ))
         };
         let [realtime, payload, _] = Self::vcids();
@@ -311,8 +339,16 @@ impl DownlinkProtocol for Uslp {
             usize::from(uslp_down::MAX_PACKET_LENGTH),
         )?
         .with_delivery(
-            uslp_down::DELIVER_INCOMPLETE_PACKETS,
-            USLP_DELIVER_IDLE_PACKETS,
+            if uslp_down::DELIVER_INCOMPLETE_PACKETS {
+                aldis::link::extractor::IncompletePackets::Deliver
+            } else {
+                aldis::link::extractor::IncompletePackets::Discard
+            },
+            if USLP_DELIVER_IDLE_PACKETS {
+                aldis::link::extractor::IdlePackets::Deliver
+            } else {
+                aldis::link::extractor::IdlePackets::Drop
+            },
         ))
     }
 

@@ -291,12 +291,23 @@ fn pe_config<P: PacketProtocol>(
     c: &aldis_packet_extractor_config_t,
     params: P::Params,
 ) -> Result<PacketExtractorConfig<P>> {
+    use aldis::link::extractor::{IdlePackets, IncompletePackets};
+    let incomplete = if flag(c.deliver_incomplete)? {
+        IncompletePackets::Deliver
+    } else {
+        IncompletePackets::Discard
+    };
+    let idle = if flag(c.deliver_idle)? {
+        IdlePackets::Deliver
+    } else {
+        IdlePackets::Drop
+    };
     Ok(PacketExtractorConfig::<P>::new(
         params,
         valid_pvns(c.space_packets, c.encapsulation_packets)?,
         c.max_packet_len,
     )?
-    .with_delivery(flag(c.deliver_incomplete)?, flag(c.deliver_idle)?))
+    .with_delivery(incomplete, idle))
 }
 
 #[expect(

@@ -389,8 +389,8 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                 let cop = v.get("cop").and_then(|c| {
                     Cop::new(
                         num(&c["vcf_count"]),
-                        num(&c["bypass"]) == 1,
-                        num(&c["protocol_control"]) == 1,
+                        aldis_core::BypassFlag::from_bit(num(&c["bypass"]) == 1),
+                        aldis_core::ControlCommandFlag::from_bit(num(&c["protocol_control"]) == 1),
                     )
                     .map_err(|e| early = Some(e))
                     .ok()

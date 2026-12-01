@@ -192,7 +192,10 @@ fn frame_kind_has_three_flag_combinations() {
     let t = variable(64, VcParams::new(TransferFrameType::Variable));
     for bypass in [false, true] {
         for control in [false, true] {
-            if let Some(kind) = FrameKind::from_flags(bypass, control) {
+            if let Some(kind) = FrameKind::from_flags(
+                aldis_core::BypassFlag::from_bit(bypass),
+                aldis_core::ControlCommandFlag::from_bit(control),
+            ) {
                 assert!(bypass || !control);
                 assert_eq!(
                     (kind.bypass_flag(), kind.protocol_control_flag()),

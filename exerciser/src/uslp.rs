@@ -195,9 +195,20 @@ fn tfdf_group(t: &mut Tally) {
         FrameKind::ProtocolControl,
     ] {
         let flags = (k.bypass_flag(), k.protocol_control_flag());
-        t.check(FrameKind::from_flags(bb(flags.0), flags.1) == Some(k));
+        t.check(
+            FrameKind::from_flags(
+                aldis_core::BypassFlag::from_bit(bb(flags.0)),
+                aldis_core::ControlCommandFlag::from_bit(flags.1),
+            ) == Some(k),
+        );
     }
-    t.check(FrameKind::from_flags(bb(false), true).is_none());
+    t.check(
+        FrameKind::from_flags(
+            bb(aldis_core::BypassFlag::SequenceControlled),
+            aldis_core::ControlCommandFlag::Control,
+        )
+        .is_none(),
+    );
     t.check(SourceOrDestination::Destination.bit());
     t.check(UslpAnomaly::ALL.iter().map(|a| a.bit()).eq([0, 1]));
     t.check(UslpAnomaly::from_bit(bb(1)) == Some(UslpAnomaly::OidHeaderMismatch));

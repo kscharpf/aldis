@@ -717,7 +717,10 @@ mod tc {
 
     /// The frame, whole.
     fn frame(p: P) -> Option<Vec<u8>> {
-        let frame_type = FrameType::from_flags(flag(p.bypass)?, flag(p.control)?)?;
+        let frame_type = FrameType::from_flags(
+            aldis_core::BypassFlag::from_bit(flag(p.bypass)?),
+            aldis_core::ControlCommandFlag::from_bit(flag(p.control)?),
+        )?;
         let fields = FrameFields {
             frame_type,
             spacecraft_id: TcSpacecraftId::new(u16::try_from(p.scid).ok()?)?,
@@ -1321,7 +1324,10 @@ mod uslp {
             source_or_destination: channel.source_or_destination,
             vc_id: channel.vc_id,
             map_id: channel.map_id,
-            kind: FrameKind::from_flags(flag(p.bypass)?, flag(p.protocol)?)?,
+            kind: FrameKind::from_flags(
+                aldis_core::BypassFlag::from_bit(flag(p.bypass)?),
+                aldis_core::ControlCommandFlag::from_bit(flag(p.protocol)?),
+            )?,
             vcf_count: p.count,
         };
         let content = FrameContent {

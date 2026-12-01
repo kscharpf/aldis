@@ -93,7 +93,10 @@ fn config_group(t: &mut Tally) {
 
 fn header_group(t: &mut Tally) {
     for (b, c) in [(false, false), (true, false), (true, true), (false, true)] {
-        let ft = FrameType::from_flags(bb(b), bb(c));
+        let ft = FrameType::from_flags(
+            aldis_core::BypassFlag::from_bit(bb(b)),
+            aldis_core::ControlCommandFlag::from_bit(bb(c)),
+        );
         t.check(ft.map(|f| (f.bypass_flag(), f.control_command_flag())) == ft.map(|_| (b, c)));
     }
     for bits in 0..4_u8 {
