@@ -433,7 +433,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     }
 
     /// The checks of `SubmitSdu` that depend on the SDU only (LNK-020).
-    fn check_sdu(&self, sdu: &[u8]) -> Result<()> {
+    const fn check_sdu(&self, sdu: &[u8]) -> Result<()> {
         let mismatch = Error::new(ErrorKind::LengthMismatch).with_field(field::SDU_LEN);
         let wrong_len = if P::SPANNING {
             sdu.is_empty()
@@ -446,8 +446,8 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         if sdu.len() > self.head.config.max_sdu_len {
             return Err(Error::out_of_range(
                 field::MAX_SDU_LEN,
-                u64::try_from(self.head.config.max_sdu_len).unwrap_or(u64::MAX),
-                u64::try_from(sdu.len()).unwrap_or(u64::MAX),
+                crate::common::len_u64(self.head.config.max_sdu_len),
+                crate::common::len_u64(sdu.len()),
             ));
         }
         Ok(())
@@ -637,7 +637,7 @@ mod uslp_impl {
                     .ok_or(Error::out_of_range(
                         field::FHP_LVO_POINTER,
                         u64::from(TfdzOffset::MAX),
-                        u64::try_from(at).unwrap_or(u64::MAX),
+                        crate::common::len_u64(at),
                     )),
             }
         }

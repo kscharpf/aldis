@@ -418,8 +418,8 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         if input.frame.len() > max {
             let e = Error::out_of_range(
                 field::MAX_UNIT_LEN,
-                u64::try_from(max).unwrap_or(u64::MAX),
-                u64::try_from(input.frame.len()).unwrap_or(u64::MAX),
+                crate::common::len_u64(max),
+                crate::common::len_u64(input.frame.len()),
             );
             return Err(refuse(&mut self.head.status, e));
         }

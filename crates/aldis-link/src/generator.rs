@@ -691,6 +691,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
             return Err(Error::new(ErrorKind::WouldBlock));
         }
         let into_field = room.min(packet.len());
+        // `into_field <= packet.len()` by `min` above, so `split_at_checked` never returns `None`.
         let (head, rest) = packet.split_at_checked(into_field).unwrap_or((&[], packet));
         if !head.is_empty() {
             self.head.first_start.get_or_insert(self.head.fill);
@@ -732,8 +733,8 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
         if packet.len() > self.head.config.max_packet_len {
             return Err(Error::out_of_range(
                 field::MAX_PACKET_LEN,
-                u64::try_from(self.head.config.max_packet_len).unwrap_or(u64::MAX),
-                u64::try_from(packet.len()).unwrap_or(u64::MAX),
+                crate::common::len_u64(self.head.config.max_packet_len),
+                crate::common::len_u64(packet.len()),
             ));
         }
         Ok(())
@@ -786,6 +787,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
             let (field, spill_len) = self.write_field(out, &mut spill)?;
             self.head.status.fields_out.incr();
             self.reset_field();
+            // `spill_len <= spill.len()` (written by `write_field` into `spill`).
             let spilled = spill.get(..spill_len).unwrap_or(&[]);
             self.append_to_zone(spilled);
             self.pull_from_queue()?;
