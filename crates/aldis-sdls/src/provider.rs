@@ -46,6 +46,7 @@ impl FreshNonce {
     /// Nonce octets in big-endian wire order (`1..=16` octets; 355.0-B-2 §4.1.1.3; OI-84).
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
+        // Invariant: `from_counter` checked `usize::from(len) <= SequenceNumber::MAX_OCTETS`.
         self.bytes.get(..usize::from(self.len)).unwrap_or_default()
     }
 }
