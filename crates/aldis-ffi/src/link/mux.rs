@@ -974,8 +974,8 @@ fn flat_offer(input: &aldis_channel_mux_input_t) -> Result<FlatOffer> {
     let cop = if flag(input.cop_present)? {
         Some(Cop::new(
             input.cop_vcf_count,
-            flag(input.cop_bypass)?,
-            flag(input.cop_protocol_control)?,
+            aldis::core::BypassFlag::from_bit(flag(input.cop_bypass)?),
+            aldis::core::ControlCommandFlag::from_bit(flag(input.cop_protocol_control)?),
         )?)
     } else {
         None

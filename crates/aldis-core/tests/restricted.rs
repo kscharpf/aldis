@@ -724,7 +724,10 @@ fn cop_frame_kind_has_three_flag_combinations() {
     let mut kinds = 0;
     for bypass in [false, true] {
         for control in [false, true] {
-            match CopFrameKind::from_flags(bypass, control) {
+            match CopFrameKind::from_flags(
+                aldis_core::BypassFlag::from_bit(bypass),
+                aldis_core::ControlCommandFlag::from_bit(control),
+            ) {
                 Some(kind) => {
                     kinds += 1;
                     assert_eq!(

@@ -19,10 +19,10 @@ use aldis_core::ocf::Ocf;
 use aldis_core::{ErrorKind, PhysicalChannel};
 use aldis_link::protocol::{Aos, Tc, Tm, Uslp};
 use aldis_link::receiver::{
-    AosChannel, AosContent, AosVc, CallerDiscardReason, ChannelScope, DeliveryService,
+    AosChannel, AosContent, AosVc, CallerDiscardReason, ChannelScope, CopInEffect, DeliveryService,
     DiscardReason, FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver, FrameReceiverConfig, MapSet,
     ReceiveProtocol, ReceiverInput, ReceiverOutput, TcChannel, TcVc, TmChannel, TmContent, TmVc,
-    UslpChannel, UslpVc, VcEntry,
+    UslpChannel, UslpVc, VcEntry, VcService,
 };
 use aldis_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
 use aldis_tm::{DataFieldContent, FshLen, TmPhysicalChannelConfig, TmVirtualChannelConfig};
@@ -287,9 +287,18 @@ fn uslp_config() -> FrameReceiverConfig<Uslp, 8> {
     FrameReceiverConfig::new(
         uslp_channel(LEN, 2, false, DeliveryService::Mc),
         &[
-            VcEntry::new(vc(1), UslpVc::new(maps(&[0, 2]), false, true)),
-            VcEntry::new(vc(2), UslpVc::new(maps(&[0]), true, true)),
-            VcEntry::new(vc(3), UslpVc::new(maps(&[0]), false, false)),
+            VcEntry::new(
+                vc(1),
+                UslpVc::new(maps(&[0, 2]), CopInEffect::Disabled, VcService::Served),
+            ),
+            VcEntry::new(
+                vc(2),
+                UslpVc::new(maps(&[0]), CopInEffect::Enabled, VcService::Served),
+            ),
+            VcEntry::new(
+                vc(3),
+                UslpVc::new(maps(&[0]), CopInEffect::Disabled, VcService::Unserved),
+            ),
         ],
     )
     .unwrap()
@@ -902,7 +911,10 @@ fn a_truncated_uslp_frame_is_not_served() {
     let maps = MapSet::new(&[MapId::<4>::new(0).unwrap()]);
     let config = FrameReceiverConfig::<Uslp, 4>::new(
         uslp_variable(LEN, DeliveryService::Mc),
-        &[VcEntry::new(vc(1), UslpVc::new(maps, false, true))],
+        &[VcEntry::new(
+            vc(1),
+            UslpVc::new(maps, CopInEffect::Disabled, VcService::Served),
+        )],
     )
     .unwrap();
     let mut rx = FrameReceiver::<Uslp, 4>::new(config);
@@ -942,7 +954,10 @@ fn variable_length_uslp_frames_are_routed_by_their_own_length() {
     let maps = MapSet::new(&[MapId::<4>::new(0).unwrap()]);
     let config = FrameReceiverConfig::<Uslp, 4>::new(
         uslp_variable(LEN, DeliveryService::Mc),
-        &[VcEntry::new(vc(1), UslpVc::new(maps, false, true))],
+        &[VcEntry::new(
+            vc(1),
+            UslpVc::new(maps, CopInEffect::Disabled, VcService::Served),
+        )],
     )
     .unwrap();
     assert!(config.channel().is_variable() && config.channel().insert_zone_len() == 0);
@@ -1297,7 +1312,11 @@ fn a_configuration_is_checked_where_it_is_built() {
         (channel.insert_zone_len(), channel.ocf()),
         (3, DeliveryService::Vc)
     );
-    let p = UslpVc::new(MapSet::new(&[MapId::<4>::new(2).unwrap()]), true, false);
+    let p = UslpVc::new(
+        MapSet::new(&[MapId::<4>::new(2).unwrap()]),
+        CopInEffect::Enabled,
+        VcService::Unserved,
+    );
     assert!(p.cop() && !p.served() && p.maps().contains(MapId::<4>::new(2).unwrap()));
     assert!(!p.maps().contains(MapId::<4>::new(3).unwrap()));
     assert!(TcVc::SERVED.served() && !TcVc::UNSERVED.served());
@@ -1305,7 +1324,7 @@ fn a_configuration_is_checked_where_it_is_built() {
     assert!(!aos_config(true).raw_frames());
     assert!(!config.vcs().nth(1).unwrap().params().ocf());
     assert!(!tm_vc(1, TmContent::Vca, false, None).ocf());
-    let q = UslpVc::new(MapSet::default(), false, true);
+    let q = UslpVc::new(MapSet::default(), CopInEffect::Disabled, VcService::Served);
     assert!(!q.cop() && q.served());
     assert!(!MapSet::default().contains(MapId::<4>::new(0).unwrap()));
 }
@@ -1338,7 +1357,7 @@ fn a_frame_too_short_for_its_parts_is_refused_by_the_configuration() {
             UslpChannel::new(physical, DeliveryService::None)?,
             &[VcEntry::new(
                 vc(1),
-                UslpVc::new(MapSet::default(), false, true),
+                UslpVc::new(MapSet::default(), CopInEffect::Disabled, VcService::Served),
             )],
         )
     };
@@ -1770,7 +1789,11 @@ fn sdls_verified_uslp_frame_recovers_data_field() {
         UslpChannel::new(pc, DeliveryService::None).unwrap(),
         &[VcEntry::new(
             vcid,
-            UslpVc::new(MapSet::new(&[map_id]), false, true),
+            UslpVc::new(
+                MapSet::new(&[map_id]),
+                CopInEffect::Disabled,
+                VcService::Served,
+            ),
         )],
     )
     .unwrap();

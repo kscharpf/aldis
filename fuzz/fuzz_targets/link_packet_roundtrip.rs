@@ -241,7 +241,18 @@ fn round_trip<P: PacketProtocol>(
 fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
     let config = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::BOTH, 40)
         .unwrap()
-        .with_delivery(u.arbitrary()?, u.arbitrary()?);
+        .with_delivery(
+            if u.arbitrary()? {
+                aldis_link::extractor::IncompletePackets::Deliver
+            } else {
+                aldis_link::extractor::IncompletePackets::Discard
+            },
+            if u.arbitrary()? {
+                aldis_link::extractor::IdlePackets::Deliver
+            } else {
+                aldis_link::extractor::IdlePackets::Drop
+            },
+        );
     let mut extractor = PacketExtractor::<Tm, M, 24>::new(config).unwrap();
     let mut area = vec![0u8; M + 24];
     for _ in 0..u.int_in_range(1..=30)? {

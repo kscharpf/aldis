@@ -8,9 +8,9 @@ use core::hint::black_box as bb;
 use aldis_aos::{
     AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent as AosContent,
 };
-use aldis_core::ErrorKind;
 use aldis_core::ids::{MapId, SpacecraftId, VcId};
 use aldis_core::security::SecurityLayout;
+use aldis_core::{BypassFlag, ControlCommandFlag, ErrorKind};
 use aldis_link::access::{
     ACCESS_GENERATOR_MAX_ACTIONS, AccessGenerator, AccessGeneratorConfig, AccessInput, AccessOutput,
 };
@@ -411,10 +411,11 @@ fn uslp(t: &mut Tally) {
                 map,
                 qos: Qos::Expedited,
             }),
-            cop: Cop::new(bb(0), true, bb(true)).ok(),
+            cop: Cop::new(bb(0), BypassFlag::Bypass, bb(ControlCommandFlag::Control)).ok(),
         },
     };
-    t.check(Cop::new(bb(0), false, bb(true)).is_err());
+    let (seq, ctrl) = (BypassFlag::SequenceControlled, ControlCommandFlag::Control);
+    t.check(Cop::new(bb(0), seq, bb(ctrl)).is_err());
     t.check(
         Cop::TypeAd { vcf_count: bb(4) }.vcf_count() == Some(4) && !Cop::TypeBd.protocol_control(),
     );

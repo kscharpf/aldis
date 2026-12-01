@@ -108,6 +108,28 @@ pub enum Qos {
     Expedited,
 }
 
+/// Whether Space Packets (PVN `0`) are accepted in [`ValidPvns::new`] (LNK-010, LNK-062,
+/// LNK-078, GEN-009).
+#[cfg(any(feature = "spp", feature = "epp"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpacePackets {
+    /// Reject Space Packets.
+    Deny,
+    /// Accept Space Packets (requires feature `spp`).
+    Allow,
+}
+
+/// Whether Encapsulation Packets (PVN `7`) are accepted in [`ValidPvns::new`] (LNK-010, LNK-062,
+/// LNK-078, GEN-009).
+#[cfg(any(feature = "spp", feature = "epp"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EncapsulationPackets {
+    /// Reject Encapsulation Packets.
+    Deny,
+    /// Accept Encapsulation Packets (requires feature `epp`).
+    Allow,
+}
+
 /// The Packet Version Numbers a VC or MAP used for Packet Transfer accepts (LNK-010, LNK-078).
 ///
 /// Space Packets (`000`), Encapsulation Packets (`111`), or both (132.0 §5.4 Table 5-4; 732.0
@@ -167,14 +189,16 @@ impl ValidPvns {
         encapsulation: true,
     };
 
-    /// The set that holds the Space Packet PVN if `space` and the Encapsulation Packet PVN if
-    /// `encapsulation`.
+    /// The set that holds the Space Packet PVN if `space` is [`SpacePackets::Allow`] and the
+    /// Encapsulation Packet PVN if `encapsulation` is [`EncapsulationPackets::Allow`].
     ///
     /// # Errors
-    /// `InvalidConfig` (`valid_pvns`) if neither is set, or if one that is set has its codec
-    /// not compiled in: Space Packets need the feature `spp`, Encapsulation Packets `epp`
+    /// `InvalidConfig` (`valid_pvns`) if neither is allowed, or if one that is allowed has its
+    /// codec not compiled in: Space Packets need the feature `spp`, Encapsulation Packets `epp`
     /// (LNK-078, GEN-009).
-    pub const fn new(space: bool, encapsulation: bool) -> Result<Self> {
+    pub const fn new(space: SpacePackets, encapsulation: EncapsulationPackets) -> Result<Self> {
+        let space = matches!(space, SpacePackets::Allow);
+        let encapsulation = matches!(encapsulation, EncapsulationPackets::Allow);
         if acceptable(space, encapsulation) {
             Ok(Self {
                 space,
@@ -192,12 +216,12 @@ impl ValidPvns {
     /// engines delimit only these two packets, 133.0 §4.1.3.5, 133.1 §4.1.2.8), or the version
     /// of a codec not compiled in (LNK-078, GEN-009).
     pub fn from_versions(versions: &[u8]) -> Result<Self> {
-        let mut space = false;
-        let mut encapsulation = false;
+        let mut space = SpacePackets::Deny;
+        let mut encapsulation = EncapsulationPackets::Deny;
         for &v in versions {
             match v {
-                0 => space = true,
-                7 => encapsulation = true,
+                0 => space = SpacePackets::Allow,
+                7 => encapsulation = EncapsulationPackets::Allow,
                 _ => return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VALID_PVNS)),
             }
         }
@@ -274,7 +298,7 @@ pub(crate) const fn check_empty_area(capacity: usize, needed: usize) -> aldis_co
 mod tests {
     use super::{Counter, Occupancy, Qos};
     #[cfg(any(feature = "spp", feature = "epp"))]
-    use super::{IdlePacketKind, ValidPvns};
+    use super::{EncapsulationPackets, IdlePacketKind, SpacePackets, ValidPvns};
     #[cfg(any(feature = "spp", feature = "epp"))]
     use aldis_core::{ErrorKind, field};
 
@@ -317,7 +341,9 @@ mod tests {
     #[test]
     fn the_valid_pvn_set_is_never_empty() {
         // req: LNK-078, RS-020
-        assert_invalid_pvns(ValidPvns::new(false, false).unwrap_err());
+        assert_invalid_pvns(
+            ValidPvns::new(SpacePackets::Deny, EncapsulationPackets::Deny).unwrap_err(),
+        );
         assert_eq!(ValidPvns::from_versions(&[0, 7]), Ok(ValidPvns::BOTH));
         assert_eq!(ValidPvns::from_versions(&[7]), Ok(ValidPvns::ENCAPSULATION));
         assert_eq!(ValidPvns::from_versions(&[0, 0]), Ok(ValidPvns::SPACE));
@@ -335,8 +361,12 @@ mod tests {
     #[test]
     fn a_build_with_spp_alone_has_only_the_space_packet_pvn() {
         // req: LNK-078, GEN-009
-        assert_invalid_pvns(ValidPvns::new(false, true).unwrap_err());
-        assert_invalid_pvns(ValidPvns::new(true, true).unwrap_err());
+        assert_invalid_pvns(
+            ValidPvns::new(SpacePackets::Deny, EncapsulationPackets::Allow).unwrap_err(),
+        );
+        assert_invalid_pvns(
+            ValidPvns::new(SpacePackets::Allow, EncapsulationPackets::Allow).unwrap_err(),
+        );
         assert_invalid_pvns(ValidPvns::from_versions(&[7]).unwrap_err());
         assert_invalid_pvns(ValidPvns::from_versions(&[0, 7]).unwrap_err());
         assert_eq!(ValidPvns::from_versions(&[0]), Ok(ValidPvns::SPACE));
@@ -348,8 +378,12 @@ mod tests {
     #[test]
     fn a_build_with_epp_alone_has_only_the_encapsulation_pvn() {
         // req: LNK-078, GEN-009
-        assert_invalid_pvns(ValidPvns::new(true, false).unwrap_err());
-        assert_invalid_pvns(ValidPvns::new(true, true).unwrap_err());
+        assert_invalid_pvns(
+            ValidPvns::new(SpacePackets::Allow, EncapsulationPackets::Deny).unwrap_err(),
+        );
+        assert_invalid_pvns(
+            ValidPvns::new(SpacePackets::Allow, EncapsulationPackets::Allow).unwrap_err(),
+        );
         assert_invalid_pvns(ValidPvns::from_versions(&[0]).unwrap_err());
         assert_invalid_pvns(ValidPvns::from_versions(&[0, 7]).unwrap_err());
         assert_eq!(ValidPvns::from_versions(&[7]), Ok(ValidPvns::ENCAPSULATION));

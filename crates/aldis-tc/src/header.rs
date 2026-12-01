@@ -170,7 +170,10 @@ impl RawHeader {
     /// The frame type, or `ReservedValue` naming `control_command_flag` for the reserved
     /// combination, in both modes (232.0 Table 4-1; TC-002).
     pub(crate) const fn frame_type(&self) -> Result<FrameType, Error> {
-        match FrameType::from_flags(self.bypass, self.control_command) {
+        match FrameType::from_flags(
+            aldis_core::BypassFlag::from_bit(self.bypass),
+            aldis_core::ControlCommandFlag::from_bit(self.control_command),
+        ) {
             Some(t) => Ok(t),
             None => Err(reserved(crate::field::CONTROL_COMMAND_FLAG)),
         }
@@ -336,13 +339,29 @@ mod tests {
     #[test]
     fn frame_types_follow_table_4_1() {
         // req: TC-002
-        assert_eq!(FrameType::from_flags(false, false), Some(FrameType::Ad));
-        assert_eq!(FrameType::from_flags(true, false), Some(FrameType::Bd));
-        assert_eq!(FrameType::from_flags(true, true), Some(FrameType::Bc));
-        assert_eq!(FrameType::from_flags(false, true), None);
+        use aldis_core::{BypassFlag, ControlCommandFlag};
+        assert_eq!(
+            FrameType::from_flags(BypassFlag::SequenceControlled, ControlCommandFlag::Data),
+            Some(FrameType::Ad)
+        );
+        assert_eq!(
+            FrameType::from_flags(BypassFlag::Bypass, ControlCommandFlag::Data),
+            Some(FrameType::Bd)
+        );
+        assert_eq!(
+            FrameType::from_flags(BypassFlag::Bypass, ControlCommandFlag::Control),
+            Some(FrameType::Bc)
+        );
+        assert_eq!(
+            FrameType::from_flags(BypassFlag::SequenceControlled, ControlCommandFlag::Control),
+            None
+        );
         for t in [FrameType::Ad, FrameType::Bd, FrameType::Bc] {
             assert_eq!(
-                FrameType::from_flags(t.bypass_flag(), t.control_command_flag()),
+                FrameType::from_flags(
+                    BypassFlag::from_bit(t.bypass_flag()),
+                    ControlCommandFlag::from_bit(t.control_command_flag()),
+                ),
                 Some(t)
             );
         }

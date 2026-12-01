@@ -72,7 +72,10 @@ fn const_bitstream_cltu_extractor_access() {
     const CLTU_USLP: CltuPacker<Uslp, 64> = ok!(CltuPacker::new(CLTU_USLP_CFG));
     assert_eq!(CLTU_USLP.config().max_unit_len(), 64);
 
-    const PVNS: ValidPvns = ok!(ValidPvns::new(true, true));
+    const PVNS: ValidPvns = ok!(ValidPvns::new(
+        aldis_link::common::SpacePackets::Allow,
+        aldis_link::common::EncapsulationPackets::Allow,
+    ));
     const USLP_P: UslpParams = ok!(UslpParams::new(
         Upid::Packets,
         MapId::<4>::from_const::<0>(),
@@ -132,7 +135,10 @@ fn const_bitstream_cltu_extractor_access() {
 #[test]
 fn const_packet_generator() {
     // req: RS-012
-    const PVNS: ValidPvns = ok!(ValidPvns::new(true, true));
+    const PVNS: ValidPvns = ok!(ValidPvns::new(
+        aldis_link::common::SpacePackets::Allow,
+        aldis_link::common::EncapsulationPackets::Allow,
+    ));
     const USLP_P: UslpParams = ok!(UslpParams::new(
         Upid::Packets,
         MapId::<4>::from_const::<0>(),
@@ -451,7 +457,11 @@ fn const_frame_receiver_and_channel_mux() {
             ok!(RxUslpChannel::new(USLP_PHYS, DeliveryService::None)),
             &[VcEntry::new(
                 VcId::<6>::from_const::<1>(),
-                RxUslpVc::new(MAPS, false, true),
+                RxUslpVc::new(
+                    MAPS,
+                    aldis_link::receiver::CopInEffect::Disabled,
+                    aldis_link::receiver::VcService::Served,
+                ),
             )],
         ))
         .with_raw_frames_const(false));
@@ -539,7 +549,11 @@ fn const_frame_receiver_and_channel_mux() {
 )]
 fn runtime_const_constructors_cover_happy_and_error_paths() {
     // req: RS-012
-    let pvns = ValidPvns::new(true, true).unwrap();
+    let pvns = ValidPvns::new(
+        aldis_link::common::SpacePackets::Allow,
+        aldis_link::common::EncapsulationPackets::Allow,
+    )
+    .unwrap();
     let uslp_p = UslpParams::new(
         Upid::Packets,
         MapId::<4>::from_const::<0>(),
@@ -748,7 +762,11 @@ fn runtime_const_constructors_cover_happy_and_error_paths() {
     let maps = MapSet::new(&[MapId::<4>::from_const::<0>()]);
     let uslp_seg_entry1 = VcEntry::new(
         VcId::<6>::from_const::<1>(),
-        RxUslpVc::new(maps, false, true),
+        RxUslpVc::new(
+            maps,
+            aldis_link::receiver::CopInEffect::Disabled,
+            aldis_link::receiver::VcService::Served,
+        ),
     );
     let rx_uslp_ch = RxUslpChannel::new(uslp_phys_iz, DeliveryService::None).unwrap();
     assert!(
@@ -1231,11 +1249,19 @@ fn runtime_const_constructors_cover_remaining_branches() {
         &[
             VcEntry::new(
                 VcId::<6>::from_const::<1>(),
-                RxUslpVc::new(maps, false, true),
+                RxUslpVc::new(
+                    maps,
+                    aldis_link::receiver::CopInEffect::Disabled,
+                    aldis_link::receiver::VcService::Served,
+                ),
             ),
             VcEntry::new(
                 VcId::<6>::from_const::<2>(),
-                RxUslpVc::new(maps, false, true),
+                RxUslpVc::new(
+                    maps,
+                    aldis_link::receiver::CopInEffect::Disabled,
+                    aldis_link::receiver::VcService::Served,
+                ),
             ),
         ],
     )

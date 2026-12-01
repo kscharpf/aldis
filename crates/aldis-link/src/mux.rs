@@ -190,18 +190,31 @@ pub enum Cop {
 }
 
 impl Cop {
-    /// The block of the two flags and the count FOP-1 gives. With `bypass` the count is dropped:
-    /// the mux uses its own expedited count (LNK-032).
+    /// The block of the two flags and the count FOP-1 gives. With [`BypassFlag::Bypass`] the
+    /// count is dropped: the mux uses its own expedited count (LNK-032).
     ///
     /// # Errors
-    /// `InvalidField` (`protocol_control_command_flag`) for Bypass 0 with Protocol Control
-    /// Command 1, the reserved combination of 732.1 Table 4-1.
-    pub const fn new(vcf_count: u64, bypass: bool, protocol_control: bool) -> Result<Self> {
+    /// `InvalidField` (`protocol_control_command_flag`) for [`BypassFlag::SequenceControlled`]
+    /// with [`ControlCommandFlag::Control`], the reserved combination of 732.1 Table 4-1.
+    pub const fn new(
+        vcf_count: u64,
+        bypass: aldis_core::BypassFlag,
+        protocol_control: aldis_core::ControlCommandFlag,
+    ) -> Result<Self> {
         match (bypass, protocol_control) {
-            (false, false) => Ok(Self::TypeAd { vcf_count }),
-            (true, false) => Ok(Self::TypeBd),
-            (true, true) => Ok(Self::TypeBc),
-            (false, true) => Err(Error::new(ErrorKind::InvalidField)
+            (aldis_core::BypassFlag::SequenceControlled, aldis_core::ControlCommandFlag::Data) => {
+                Ok(Self::TypeAd { vcf_count })
+            }
+            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Data) => {
+                Ok(Self::TypeBd)
+            }
+            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Control) => {
+                Ok(Self::TypeBc)
+            }
+            (
+                aldis_core::BypassFlag::SequenceControlled,
+                aldis_core::ControlCommandFlag::Control,
+            ) => Err(Error::new(ErrorKind::InvalidField)
                 .with_field(field::PROTOCOL_CONTROL_COMMAND_FLAG)),
         }
     }

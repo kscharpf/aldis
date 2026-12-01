@@ -106,7 +106,11 @@ impl UpProtocol for Uslp {
         // One MAP: the FOP-1 target of the ground node takes one (issue #719, D6).
         // COP-1 is in effect, so FARM-1 decides the sequence and the receiver counts nothing
         // (732.1 §4.3.7.2, LNK-051). No OCF is delivered: the uplink has none (APP-181).
-        let params = UslpVc::new(MapSet::new(&[ids.map]), true, true);
+        let params = UslpVc::new(
+            MapSet::new(&[ids.map]),
+            aldis::link::receiver::CopInEffect::Enabled,
+            aldis::link::receiver::VcService::Served,
+        );
         Ok(FrameReceiver::new(FrameReceiverConfig::new(
             UslpChannel::new(physical()?, DeliveryService::None)?,
             &[VcEntry::new(vc, params)],
