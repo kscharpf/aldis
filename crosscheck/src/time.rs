@@ -1,4 +1,4 @@
-//! Time code vectors (301.0-B-4) against `spacepackets` 0.18.0: `time/pfield`, `time/cuc`,
+//! Time code vectors (301.0-B-4) against `spacepackets` 0.19.0: `time/pfield`, `time/cuc`,
 //! `time/cds`, `time/ascii`, and the Time Code Field of `spp/secondary_header_time`.
 //!
 //! CUC goes through `CucTime`, CDS through `get_dyn_time_provider_from_bytes` and `CdsTime`,

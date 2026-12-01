@@ -1,10 +1,9 @@
 //! The USLP implementation of the `ChannelMux` (732.1; LNK-030…LNK-036, LNK-076, LNK-082).
 
-use aldis_core::PhysicalChannel;
 use aldis_core::ids::{MapId, SpacecraftId};
 use aldis_core::layout::OCF_LEN;
 use aldis_core::security::SecurityLayout;
-use aldis_core::{CopFrameKind, Error, ErrorKind, Result, field};
+use aldis_core::{CopFrameKind, Error, ErrorKind, FrameFormat, Result, field};
 use aldis_uslp::PhysicalChannelConfig as UslpPhysicalChannelConfig;
 use aldis_uslp::VcConfig as UslpVcConfig;
 use aldis_uslp::{
@@ -45,14 +44,17 @@ impl UslpChannel {
     /// # Errors
     /// `InvalidConfig` (`transfer_frame_type`) for a physical channel of variable-length
     /// frames, which the mux does not build.
-    pub fn new(
+    pub const fn new(
         physical: UslpPhysicalChannelConfig,
         scid: SpacecraftId<16>,
         source_or_destination: SourceOrDestination,
         oid_vcf_len: VcfCountLen,
         mc_ocf: Option<[u8; OCF_LEN]>,
     ) -> Result<Self> {
-        if physical.variable_length() {
+        if matches!(
+            physical.frame_type(),
+            aldis_uslp::TransferFrameType::Variable
+        ) {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::TRANSFER_FRAME_TYPE));
         }
         Ok(Self {
@@ -209,6 +211,170 @@ pub struct UslpOffer {
     pub cop: Option<Cop>,
 }
 
+const fn uslp_check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Uslp>>]) -> Result<()> {
+    let mut rest = vcs;
+    // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
+    while let Some((slot, tail)) = rest.split_first() {
+        if let Some(v) = slot {
+            if v.params.config.vc_id().get() == aldis_uslp::OID_VCID {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+            }
+            if v.params.config.spacecraft_id().get() != channel.scid.get() {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID));
+            }
+            if matches!(v.params.config.ocf(), OcfUse::Required) != channel.mc_ocf.is_some() {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::OCF_FLAG));
+            }
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::as_conversions,
+    reason = "lossless widening u8 (VcfCountLen) -> usize in const context"
+)]
+const fn uslp_overhead(channel: &UslpChannel, vc: Option<&VcConfig<Uslp>>, bypass: bool) -> usize {
+    let count_len = match vc {
+        Some(v) => v.params.count_len(bypass).get() as usize,
+        None => channel.oid_vcf_len.get() as usize,
+    };
+    let primary_header_len = aldis_uslp::PRIMARY_HEADER_LEN.saturating_add(count_len);
+    let secondary_len = channel.physical.insert_zone_len();
+    let (sec_h, sec_t) = match vc {
+        Some(v) => (
+            v.params.security.header_len(),
+            v.params.security.trailer_len(),
+        ),
+        None => (0, 0),
+    };
+    let ocf = if channel.mc_ocf.is_some() { OCF_LEN } else { 0 };
+    let fecf = if channel.physical.fecf() { 2 } else { 0 };
+    primary_header_len
+        .saturating_add(secondary_len)
+        .saturating_add(sec_h)
+        .saturating_add(sec_t)
+        .saturating_add(ocf)
+        .saturating_add(fecf)
+}
+
+impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-030…LNK-036, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        channel: UslpChannel,
+        policy: super::MuxPolicy,
+        vcs: &[VcConfig<Uslp>],
+    ) -> Result<Self> {
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
+        }
+        let mut sorted = [None; V];
+        let mut outer = vcs;
+        // bound: at most `V` iterations (`outer` shrinks by one each step).
+        while let Some((v, o_tail)) = outer.split_first() {
+            let vid = v.params.config.vc_id().get();
+            let mut rank = 0usize;
+            let mut inner = vcs;
+            // bound: at most `V` iterations (`inner` shrinks by one each step).
+            while let Some((o, i_tail)) = inner.split_first() {
+                if o.params.config.vc_id().get() < vid {
+                    rank = rank.saturating_add(1);
+                }
+                inner = i_tail;
+            }
+            let mut dst: &mut [Option<VcConfig<Uslp>>] = &mut sorted;
+            let mut pos = 0usize;
+            // bound: at most `V` iterations (`dst` shrinks by one each step).
+            while let Some((slot, d_tail)) = dst.split_first_mut() {
+                if pos == rank {
+                    if slot.is_some() {
+                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                    }
+                    *slot = Some(*v);
+                }
+                pos = pos.saturating_add(1);
+                dst = d_tail;
+            }
+            outer = o_tail;
+        }
+        let cfg = Self {
+            channel,
+            policy,
+            idle_pattern: 0,
+            vcs: sorted,
+            count: vcs.len(),
+        };
+        if let Err(e) = uslp_check_channel(&cfg.channel, &cfg.vcs) {
+            return Err(e);
+        }
+        if let Err(e) = cfg.check_fixed_priority() {
+            return Err(e);
+        }
+        let frame_len = cfg.channel.physical.frame_len();
+        if frame_len <= uslp_overhead(&cfg.channel, None, false) {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+        }
+        let mut rest: &[Option<VcConfig<Uslp>>] = &cfg.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
+        while let Some((slot, tail)) = rest.split_first() {
+            if let Some(v) = slot
+                && (frame_len <= uslp_overhead(&cfg.channel, Some(v), false)
+                    || frame_len <= uslp_overhead(&cfg.channel, Some(v), true))
+            {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+            }
+            rest = tail;
+        }
+        if frame_len.saturating_sub(uslp_overhead(&cfg.channel, None, true)) <= Uslp::SDU_HEADER_LEN
+        {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+        }
+        Ok(cfg)
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_insert_zone_fill`] for USLP (LNK-034, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_insert_zone_fill`].
+    pub const fn with_insert_zone_fill_const(self, idle_pattern: u8) -> Result<Self> {
+        if self.channel.physical.insert_zone_len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
+        }
+        Ok(Self {
+            idle_pattern,
+            ..self
+        })
+    }
+}
+
+impl<const V: usize, const F: usize> super::ChannelMux<Uslp, V, F> {
+    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-030…LNK-036, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(config: super::ChannelMuxConfig<Uslp, V>) -> Result<Self> {
+        let frame_len = config.channel.physical.frame_len();
+        let mc_ocf = config.channel.mc_ocf;
+        Self::new_with_slots(config, frame_len, mc_ocf, None, [None; V], [None; V])
+    }
+
+    /// Const-evaluable counterpart of [`Self::new_head`] for USLP (CABI-040, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new_head`].
+    pub const fn new_head_const(
+        config: super::ChannelMuxConfig<Uslp, V>,
+    ) -> Result<super::ChannelMuxHead<Uslp, V>> {
+        let frame_len = config.channel.physical.frame_len();
+        let mc_ocf = config.channel.mc_ocf;
+        Self::new_head_with_slots(config, frame_len, mc_ocf, None, [None; V], [None; V])
+    }
+}
+
 impl MuxProtocol for Uslp {
     type Channel = UslpChannel;
     type VcParams = UslpVc;
@@ -292,28 +458,7 @@ impl MuxProtocol for Uslp {
     }
 
     fn check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Self>>]) -> Result<()> {
-        // The frame length is at most `MAX_FRAME_LEN`, which the physical channel's
-        // constructor checks.
-        let bad = |f| Error::new(ErrorKind::InvalidConfig).with_field(f);
-        if vcs.iter().flatten().any(|v| v.id() == aldis_uslp::OID_VCID) {
-            return Err(bad(field::VC_ID));
-        }
-        let spacecraft = |v: &VcConfig<Self>| v.params.config.spacecraft_id() != channel.scid;
-        if vcs.iter().flatten().any(spacecraft) {
-            return Err(bad(field::SPACECRAFT_ID));
-        }
-        // 732.1 has two "Inclusion of OCF Required" parameters, one of the master channel
-        // (Table 5-2, §4.1.5.3) and one of each VC (Table 5-3). The mux fills an OCF only
-        // from `MC_OCF` (`vc_ocf` is `None` for USLP), so a VC that requires one is refused
-        // without an `MC_OCF`, and a VC that does not is refused beside one, so that the
-        // codec configuration describes the frames the mux builds.
-        let ocf = |v: &VcConfig<Self>| {
-            (v.params.config.ocf() == OcfUse::Required) != channel.mc_ocf.is_some()
-        };
-        if vcs.iter().flatten().any(ocf) {
-            return Err(bad(field::OCF_FLAG));
-        }
-        Ok(())
+        uslp_check_channel(channel, vcs)
     }
 
     fn header_extension(channel: &UslpChannel, vc: Option<&UslpVc>, bypass: bool) -> VcfCountLen {

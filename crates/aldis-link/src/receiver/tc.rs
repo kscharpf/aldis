@@ -70,6 +70,66 @@ impl TcVc {
     }
 }
 
+const fn tc_fits(frame_len: usize, channel: &TcChannel) -> bool {
+    let fecf = channel.physical.fecf();
+    // At least one data octet (CMN-041, OI-41); the Maximum Transfer Frame Length (232.0
+    // Tables 5-1 to 5-3) bounds the physical channel's frame length, which no frame exceeds.
+    frame_len
+        >= HEADER_LEN
+            .saturating_add(if fecf { 2 } else { 0 })
+            .saturating_add(1)
+}
+
+impl<const V: usize> super::FrameReceiverConfig<Tc, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-050…LNK-054, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(channel: TcChannel, vcs: &[super::VcEntry<Tc>]) -> Result<Self> {
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+        }
+        let mut table = [None; V];
+        let mut dst: &mut [Option<super::VcEntry<Tc>>] = &mut table;
+        let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == entry.vc.get() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                }
+                later = l_tail;
+            }
+            *slot = Some(*entry);
+            dst = d_tail;
+            rest = e_tail;
+        }
+        Ok(Self {
+            channel,
+            vcs: table,
+            raw_frames: false,
+        })
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for TC (LNK-079, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_raw_frames`].
+    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
+        if on {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
+        }
+        Ok(Self {
+            raw_frames: false,
+            ..self
+        })
+    }
+}
+
 impl ReceiveProtocol for Tc {
     type Channel = TcChannel;
     type VcParams = TcVc;
@@ -85,13 +145,7 @@ impl ReceiveProtocol for Tc {
     }
 
     fn fits(frame_len: usize, channel: &TcChannel, _: Option<&TcVc>) -> bool {
-        let fecf = channel.physical.fecf();
-        // At least one data octet (CMN-041, OI-41); the Maximum Transfer Frame Length (232.0
-        // Tables 5-1 to 5-3) bounds the physical channel's frame length, which no frame exceeds.
-        frame_len
-            >= HEADER_LEN
-                .saturating_add(if fecf { 2 } else { 0 })
-                .saturating_add(1)
+        tc_fits(frame_len, channel)
     }
 
     fn raw_insert_zone_offset(_: &TcChannel, _: &[u8]) -> Result<usize> {

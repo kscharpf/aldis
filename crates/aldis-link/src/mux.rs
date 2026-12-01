@@ -54,9 +54,6 @@ pub const CHANNEL_MUX_MAX_ACTIONS: usize = 2;
 /// in a header of at most 64 octets (132.0 §4.1.3.2.3, Table 5-2).
 pub const MAX_FSH_DATA: usize = 63;
 
-/// The VCIDs of every protocol fit 6 bits.
-const VCID_SPACE: usize = 64;
-
 /// The Data Field of a Transfer Frame Secondary Header: 1 to 63 octets after the Identification
 /// Field, which the mux adds (132.0 §4.1.3.2.3; LNK-033, TM-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,14 +69,26 @@ impl Fsh {
     /// `InvalidConfig` (`fsh_len`) unless `data` holds 1 to 63 octets.
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
-    pub fn new(data: &[u8]) -> Result<Self> {
-        let len = u8::try_from(data.len())
-            .ok()
-            .filter(|&n| n >= 1 && usize::from(n) <= MAX_FSH_DATA)
-            .ok_or(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN))?;
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "checked 1 <= data.len() <= MAX_FSH_DATA (63) before narrowing to u8"
+    )]
+    pub const fn new(data: &[u8]) -> Result<Self> {
+        if data.is_empty() || data.len() > MAX_FSH_DATA {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN));
+        }
+        let len = data.len() as u8;
         let mut buf = [0_u8; MAX_FSH_DATA];
-        for (d, s) in buf.iter_mut().zip(data) {
-            *d = *s;
+        let mut dst: &mut [u8] = &mut buf;
+        let mut src = data;
+        // bound: at most `MAX_FSH_DATA` iterations (`dst` and `src` shrink by one each step).
+        while let (Some((d, d_tail)), Some((&s, s_tail))) =
+            (dst.split_first_mut(), src.split_first())
+        {
+            *d = s;
+            dst = d_tail;
+            src = s_tail;
         }
         Ok(Self { len, data: buf })
     }
@@ -135,8 +144,12 @@ impl Fsh {
     }
 
     /// The length of the whole Secondary Header: the Identification Field and the data.
-    fn total_len(&self) -> usize {
-        self.len().saturating_add(1)
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 -> usize in const context"
+    )]
+    const fn total_len(&self) -> usize {
+        (self.len as usize).saturating_add(1)
     }
 
     /// The Identification Field: version `00` and the length minus one (132.0 §4.1.3.2.2–3).
@@ -337,6 +350,19 @@ pub struct MuxStatus {
     pub discarded_octets: Counter,
     /// The offered fields (API-060).
     pub slots: Occupancy,
+}
+
+impl MuxStatus {
+    const ZERO: Self = Self {
+        frames_out: Counter::new(),
+        oid_frames: Counter::new(),
+        offers: Counter::new(),
+        refused: Counter::new(),
+        would_block: Counter::new(),
+        insert_repeated: Counter::new(),
+        discarded_octets: Counter::new(),
+        slots: Occupancy::new(),
+    };
 }
 
 /// The per-frame values the protocol writes into the primary header (LNK-032, LNK-082).
@@ -605,17 +631,38 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
         })
     }
 
+    /// Checks that no two configured VCs share a priority under `FixedPriority` (LNK-031).
+    const fn check_fixed_priority(&self) -> Result<()> {
+        if !matches!(self.policy, MuxPolicy::FixedPriority) {
+            return Ok(());
+        }
+        let mut rest: &[Option<VcConfig<P>>] = &self.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
+        while let Some((first, tail)) = rest.split_first() {
+            if let Some(v) = first {
+                let mut later = tail;
+                // bound: at most `V - 1` iterations (`later` shrinks by one each step).
+                while let Some((other, l_tail)) = later.split_first() {
+                    if let Some(o) = other
+                        && o.priority == v.priority
+                    {
+                        return Err(
+                            Error::new(ErrorKind::InvalidConfig).with_field(field::VC_PRIORITY)
+                        );
+                    }
+                    later = l_tail;
+                }
+            }
+            rest = tail;
+        }
+        Ok(())
+    }
+
     /// Checks the relations between the parameters (LNK-078).
     fn checked(self) -> Result<Self> {
         let bad = |f| Error::new(ErrorKind::InvalidConfig).with_field(f);
         P::check_channel(&self.channel, &self.vcs)?;
-        if self.policy == MuxPolicy::FixedPriority {
-            for v in self.vcs() {
-                if self.vcs().filter(|o| o.priority == v.priority).count() > 1 {
-                    return Err(bad(field::VC_PRIORITY));
-                }
-            }
-        }
+        self.check_fixed_priority()?;
         let mc_ocf = P::mc_ocf(&self.channel).is_some();
         let mc_fsh = P::mc_fsh(&self.channel).is_some();
         if self.vcs().any(|v| mc_ocf && P::vc_ocf(&v.params).is_some()) {
@@ -763,6 +810,10 @@ struct VcCounts {
 }
 
 impl VcCounts {
+    const ZERO: Self = Self {
+        sequence_controlled: 0,
+        expedited: 0,
+    };
     const fn get(&self, bypass: bool) -> u64 {
         if bypass {
             self.expedited
@@ -834,9 +885,11 @@ pub struct ChannelMuxHead<P: MuxProtocol, const V: usize> {
 pub struct ChannelMuxBuffers<const V: usize, const F: usize> {
     slots: [[u8; F]; V],
     insert: [u8; F],
-    /// The frame counts of the VCs, 0 at the start: they are plain integers, and all zero is
-    /// their empty state, so they live here and keep the head small (CABI-040, #240).
-    counts: [VcCounts; VCID_SPACE],
+    /// The frame counts of the configured VCs, 0 at the start: they are plain integers, and all
+    /// zero is their empty state, so they live here and keep the head small (CABI-040, #240).
+    counts: [VcCounts; V],
+    /// The frame counts of the OID VC when it is not one of the configured VCs.
+    oid_counts: VcCounts,
 }
 
 impl<const V: usize, const F: usize> ChannelMuxBuffers<V, F> {
@@ -846,10 +899,8 @@ impl<const V: usize, const F: usize> ChannelMuxBuffers<V, F> {
         Self {
             slots: [[0; F]; V],
             insert: [idle; F],
-            counts: [VcCounts {
-                sequence_controlled: 0,
-                expedited: 0,
-            }; VCID_SPACE],
+            counts: [VcCounts::ZERO; V],
+            oid_counts: VcCounts::ZERO,
         }
     }
 }
@@ -898,6 +949,52 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     #[doc(hidden)]
     pub const BUFFERS_OFFSET: usize = core::mem::offset_of!(Self, bufs);
 
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
+    const fn new_head_with_slots(
+        config: ChannelMuxConfig<P, V>,
+        frame_len: usize,
+        mc_ocf: Option<[u8; OCF_LEN]>,
+        mc_fsh: Option<Fsh>,
+        vc_ocf: [Option<[u8; OCF_LEN]>; V],
+        vc_fsh: [Option<Fsh>; V],
+    ) -> Result<ChannelMuxHead<P, V>> {
+        if frame_len > F {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::FRAME_LEN));
+        }
+        Ok(ChannelMuxHead {
+            config,
+            held: [None; V],
+            vc_ocf,
+            vc_fsh,
+            mc_ocf,
+            mc_fsh,
+            insert_fresh: false,
+            mc_count: 0,
+            selector: Selector::new(),
+            oid: OidGenerator::new(),
+            status: MuxStatus::ZERO,
+        })
+    }
+
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
+    const fn new_with_slots(
+        config: ChannelMuxConfig<P, V>,
+        frame_len: usize,
+        mc_ocf: Option<[u8; OCF_LEN]>,
+        mc_fsh: Option<Fsh>,
+        vc_ocf: [Option<[u8; OCF_LEN]>; V],
+        vc_fsh: [Option<Fsh>; V],
+    ) -> Result<Self> {
+        let idle = config.idle_pattern;
+        match Self::new_head_with_slots(config, frame_len, mc_ocf, mc_fsh, vc_ocf, vc_fsh) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: ChannelMuxBuffers::with_idle(idle),
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The head of a mux with no field offered: the part of [`Self::new`] that is built from
     /// the configuration.
     ///
@@ -918,7 +1015,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             mc_count: 0,
             selector: Selector::new(),
             oid: OidGenerator::new(),
-            status: MuxStatus::default(),
+            status: MuxStatus::ZERO,
         };
         head.init_slots();
         Ok(head)
@@ -1019,6 +1116,15 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                     .iter()
                     .flatten()
                     .fold(0_usize, |n, h| n.saturating_add(h.len));
+                let mut new_counts = [VcCounts::ZERO; V];
+                for (dst, vc_cfg) in new_counts.iter_mut().zip(config.vcs()) {
+                    for (old_vc, &old_count) in self.head.config.vcs().zip(&self.bufs.counts) {
+                        if old_vc.vc() == vc_cfg.vc() {
+                            *dst = old_count;
+                        }
+                    }
+                }
+                self.bufs.counts = new_counts;
                 self.head.config = config;
                 self.head.held = [None; V];
                 self.head.selector = Selector::new();
@@ -1052,11 +1158,16 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     fn try_offer(&mut self, offer: &Offer<'_, P>) -> Result<()> {
-        let (pos, vc) = self
+        let Some(((vc, slot), held)) = self
             .head
             .config
-            .find(offer.vc.into())
-            .ok_or(Error::new(ErrorKind::UnknownChannel))?;
+            .vcs()
+            .zip(self.bufs.slots.iter_mut())
+            .zip(self.head.held.iter_mut())
+            .find(|((v, _), _)| v.vc().into() == offer.vc.into())
+        else {
+            return Err(Error::new(ErrorKind::UnknownChannel));
+        };
         let admitted = P::admit(&vc.params, &offer.meta)?;
         if offer.field.len()
             != self
@@ -1066,15 +1177,6 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         {
             return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FIELD_LEN));
         }
-        let Some((slot, held)) = self
-            .bufs
-            .slots
-            .iter_mut()
-            .zip(self.head.held.iter_mut())
-            .nth(pos)
-        else {
-            return Err(Error::new(ErrorKind::InternalError));
-        };
         if held.is_some() {
             return Err(Error::new(ErrorKind::WouldBlock));
         }
@@ -1171,7 +1273,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         if out.capacity() < frame_len {
             return Err(Error::buffer_too_small(frame_len));
         }
-        let (selector, pick) = self.pick()?;
+        let (selector, pick) = self.pick();
         let fields = self.fields(&pick);
         let layout = FrameLayout::compute(
             &self
@@ -1217,7 +1319,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// Chooses the VC of the next frame by the policy, on a copy of the policy state (LNK-031).
-    fn pick(&self) -> Result<(Selector, Pick<P>)> {
+    fn pick(&self) -> (Selector, Pick<P>) {
         let cfg = &self.head.config;
         let held = &self.head.held;
         let mut selector = self.head.selector;
@@ -1228,27 +1330,26 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             |i| cfg.vcs().nth(i).map_or(0, VcConfig::priority),
             |i| cfg.vcs().nth(i).map_or(Weight::ONE, VcConfig::weight),
         );
-        let pick = if let Some(p) = selected {
-            let (Some(vc), Some(h)) = (cfg.vcs().nth(p), held.get(p).copied().flatten()) else {
-                return Err(Error::new(ErrorKind::InternalError));
-            };
+        let pick = if let Some((p, (vc, Some(h)))) =
+            selected.and_then(|p| cfg.vcs().zip(held.iter().copied()).enumerate().nth(p))
+        {
             Pick {
-                selected,
-                vc_pos: selected,
+                selected: Some(p),
+                vc_pos: Some(p),
                 vc: Some(*vc),
                 held: Some(h),
             }
         } else {
             selector.forfeit();
-            let oid = cfg.oid_vc();
+            let (vc_pos, vc) = cfg.oid_vc().unzip();
             Pick {
-                selected,
-                vc_pos: oid.map(|(p, _)| p),
-                vc: oid.map(|(_, v)| *v),
+                selected: None,
+                vc_pos,
+                vc: vc.copied(),
                 held: None,
             }
         };
-        Ok((selector, pick))
+        (selector, pick)
     }
 
     /// The values of the primary header: the counts are those of the frame selected (LNK-032).
@@ -1266,11 +1367,11 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             },
             |h| h.kind,
         );
-        let counted = self
-            .bufs
-            .counts
-            .get(usize::from(vc.into()))
-            .map_or(0, |c| c.get(kind.bypass_flag()));
+        let counted = pick
+            .vc_pos
+            .and_then(|p| self.bufs.counts.get(p))
+            .unwrap_or(&self.bufs.oid_counts)
+            .get(kind.bypass_flag());
         FrameFields {
             vc,
             oid: pick.held.is_none(),
@@ -1291,7 +1392,11 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             *slot = None;
         }
         let given = pick.held.is_some_and(|h| h.given_count.is_some());
-        if !given && let Some(c) = self.bufs.counts.get_mut(usize::from(fields.vc.into())) {
+        if !given {
+            let c = pick
+                .vc_pos
+                .and_then(|p| self.bufs.counts.get_mut(p))
+                .unwrap_or(&mut self.bufs.oid_counts);
             c.bump(fields.kind.bypass_flag());
         }
         if P::MC_COUNT {
@@ -1464,7 +1569,7 @@ mod tests {
         // req: LNK-032, OI-74
         // The mux has no start count (OI-74), so the test sets the counter next to the wrap.
         let mut m = mux(false);
-        m.bufs.counts[1] = VcCounts {
+        m.bufs.counts[0] = VcCounts {
             sequence_controlled: 0x00FF_FFFE,
             expedited: 0,
         };
@@ -1485,7 +1590,7 @@ mod tests {
     fn the_aos_vc_frame_count_cycle_counts_the_wraps() {
         // req: LNK-032, OI-74
         let mut m = mux(true);
-        m.bufs.counts[1] = VcCounts {
+        m.bufs.counts[0] = VcCounts {
             sequence_controlled: 0x00FF_FFFF,
             expedited: 0,
         };
@@ -1494,7 +1599,7 @@ mod tests {
         // cycle counts the wrap.
         assert_eq!(got, [(0x00FF_FFFF, 0x50), (0, 0x51), (1, 0x51)]);
         // The cycle is 4 bits: it wraps after 16 cycles.
-        m.bufs.counts[1] = VcCounts {
+        m.bufs.counts[0] = VcCounts {
             sequence_controlled: (0xF_u64 << 24) | 0x00FF_FFFF,
             expedited: 0,
         };
@@ -1519,7 +1624,7 @@ mod tests {
                     for frames in 1_u64..6 {
                         let start = (k << 24) - off;
                         let mut m = mux(cycle_in_use);
-                        m.bufs.counts[1] = VcCounts {
+                        m.bufs.counts[0] = VcCounts {
                             sequence_controlled: start,
                             expedited: 0,
                         };
@@ -1538,5 +1643,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn vc_counts_scale_with_v_and_survive_reconfigure_reorder() {
+        // req: LNK-032, LNK-003
+        assert!(
+            core::mem::size_of::<super::ChannelMuxBuffers<4, 64>>()
+                < core::mem::size_of::<super::ChannelMuxBuffers<8, 64>>()
+        );
+        let physical =
+            AosPhysicalChannelConfig::new(28, false, 0, true, AosEdition::Issue5).unwrap();
+        let channel =
+            AosChannel::new(physical, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
+        let vc1 = VcConfig::<Aos>::new(AosVc::new(
+            AosVirtualChannelConfig::new(
+                SpacecraftId::<10>::new(421).unwrap(),
+                VcId::<6>::new(1).unwrap(),
+                DataFieldContent::VcaSdu,
+            )
+            .unwrap(),
+        ));
+        let vc2 = VcConfig::<Aos>::new(AosVc::new(
+            AosVirtualChannelConfig::new(
+                SpacecraftId::<10>::new(421).unwrap(),
+                VcId::<6>::new(2).unwrap(),
+                DataFieldContent::VcaSdu,
+            )
+            .unwrap(),
+        ));
+        let mut m: ChannelMux<Aos, 2, 32> = ChannelMux::new(
+            ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc2]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(next(&mut m).0, 0);
+        assert_eq!(next(&mut m).0, 1);
+        let mut out = [0_u8; 32];
+        // Reconfigure with VCs in reversed order: VC 1 moves from slot 0 to slot 1.
+        let reordered = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc2, vc1]).unwrap();
+        let _ = m.step(MuxInput::Reconfigure(reordered), &mut out).unwrap();
+        assert_eq!(next(&mut m).0, 2);
+        // Reconfigure introducing a brand-new VC (VC 3) that was not in the previous config.
+        let vc3 = VcConfig::<Aos>::new(AosVc::new(
+            AosVirtualChannelConfig::new(
+                SpacecraftId::<10>::new(421).unwrap(),
+                VcId::<6>::new(3).unwrap(),
+                DataFieldContent::VcaSdu,
+            )
+            .unwrap(),
+        ));
+        let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
+        let _ = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
+        assert_eq!(next(&mut m).0, 3);
     }
 }

@@ -153,8 +153,8 @@ impl Farm1Window {
     /// # Errors
     /// `InvalidConfig` naming `farm_sliding_window_w` for a W outside 2..=254 or odd
     /// (API-040).
-    pub fn retransmission_allowed(w: u16) -> Result<Self> {
-        if !(2..=254).contains(&w) || w & 1 == 1 {
+    pub const fn retransmission_allowed(w: u16) -> Result<Self> {
+        if !matches!(w, 2..=254) || w & 1 == 1 {
             return Err(bad_window(field::FARM_SLIDING_WINDOW_W));
         }
         let half = w / 2;
@@ -169,11 +169,11 @@ impl Farm1Window {
     /// `InvalidConfig` naming `farm_sliding_window_w` for a W outside 1..=256,
     /// `farm_positive_window_pw` for a PW outside 1..=W, and `farm_negative_window_nw` when
     /// W − PW exceeds 127, the largest NW of Table 7-2 (API-040).
-    pub fn retransmission_not_allowed(w: u16, pw: u16) -> Result<Self> {
-        if !(1..=256).contains(&w) {
+    pub const fn retransmission_not_allowed(w: u16, pw: u16) -> Result<Self> {
+        if !matches!(w, 1..=256) {
             return Err(bad_window(field::FARM_SLIDING_WINDOW_W));
         }
-        if !(1..=w).contains(&pw) {
+        if pw < 1 || pw > w {
             return Err(bad_window(field::FARM_POSITIVE_WINDOW_PW));
         }
         let nw = w.saturating_sub(pw);
@@ -691,13 +691,18 @@ impl Farm1 {
     /// A FARM-1 in State S1 (Open) with the Retransmit Flag and the FARM-B Counter at 0, expecting
     /// `v_r` as the next N(S) (232.1 §6.1; COP-002, COP-030, OI-58).
     #[must_use]
-    pub fn new(config: Farm1Config, v_r: FrameSeqNum) -> Self {
+    pub const fn new(config: Farm1Config, v_r: FrameSeqNum) -> Self {
         Self {
             config,
             state: Farm1State::Open,
             retransmit: false,
             v_r,
-            farm_b_counter: FarmBCounter::default(),
+            farm_b_counter: const {
+                match FarmBCounter::new(0) {
+                    Some(c) => c,
+                    None => panic!("0 is in range of FarmBCounter"),
+                }
+            },
             no_rf_available: false,
             no_bit_lock: false,
         }
@@ -1155,5 +1160,26 @@ mod tests {
             assert_eq!((after, actions.len()), (f, 0));
             assert_eq!(after.clcw(), f.clcw());
         }
+    }
+
+    #[test]
+    fn farm1_is_const_constructible() {
+        // req: RS-012, COP-030
+        const WINDOW: Farm1Window = match Farm1Window::retransmission_allowed(10) {
+            Ok(w) => w,
+            Err(_) => panic!(),
+        };
+        const STATUS: ClcwStatus = match ClcwStatus::new(0) {
+            Some(s) => s,
+            None => panic!(),
+        };
+        const CONFIG: Farm1Config = Farm1Config {
+            vc_id: TcVcId::from_const::<1>(),
+            window: WINDOW,
+            status: STATUS,
+        };
+        const FARM: Farm1 = Farm1::new(CONFIG, FrameSeqNum::new(0));
+        assert_eq!(FARM.state(), Farm1State::Open);
+        assert_eq!(FARM.v_r().get(), 0);
     }
 }

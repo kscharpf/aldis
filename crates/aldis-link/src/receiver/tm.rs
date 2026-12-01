@@ -5,7 +5,7 @@ use aldis_core::FrameFormat;
 use aldis_core::ids::VcId;
 use aldis_core::{Error, ErrorKind, Result, field};
 use aldis_tm::{
-    DataFieldContent, FirstHeaderPointer, FshLen, TmPhysicalChannelConfig, TmVirtualChannelConfig,
+    DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
 
 use super::{
@@ -151,8 +151,90 @@ impl TmVc {
     ///
     /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
-    pub fn fsh_len(&self) -> Option<usize> {
-        self.config.fsh().map(FshLen::octets)
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 (FshLen) -> usize in const context"
+    )]
+    pub const fn fsh_len(&self) -> Option<usize> {
+        match self.config.fsh() {
+            Some(n) => Some(n.get() as usize),
+            None => None,
+        }
+    }
+}
+
+const fn tm_fits(frame_len: usize, channel: &TmChannel, v: &TmVc) -> bool {
+    let fecf = channel.physical.fecf();
+    let fixed = PRIMARY_HEADER_LEN
+        .saturating_add(if fecf { 2 } else { 0 })
+        .saturating_add(1);
+    let fsh = match v.fsh_len() {
+        Some(n) => n,
+        None => 0,
+    };
+    let own = fsh.saturating_add(if v.ocf() { 4 } else { 0 });
+    frame_len >= fixed.saturating_add(own)
+}
+
+const fn tm_agrees(vc: VcId<3>, params: &TmVc) -> bool {
+    params.config.vcid().get() == vc.get()
+}
+
+impl<const V: usize> super::FrameReceiverConfig<Tm, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for TM (LNK-050…LNK-054, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(channel: TmChannel, vcs: &[super::VcEntry<Tm>]) -> Result<Self> {
+        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
+        let frame_len = channel.physical.frame_len();
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+        }
+        let mut table = [None; V];
+        let mut dst: &mut [Option<super::VcEntry<Tm>>] = &mut table;
+        let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == entry.vc.get() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                }
+                later = l_tail;
+            }
+            if !tm_agrees(entry.vc, &entry.params) {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+            }
+            if !tm_fits(frame_len, &channel, &entry.params) {
+                return Err(bad_len);
+            }
+            *slot = Some(*entry);
+            dst = d_tail;
+            rest = e_tail;
+        }
+        Ok(Self {
+            channel,
+            vcs: table,
+            raw_frames: false,
+        })
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for TM (LNK-079, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_raw_frames`].
+    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
+        if on {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
+        }
+        Ok(Self {
+            raw_frames: false,
+            ..self
+        })
     }
 }
 
@@ -184,7 +266,7 @@ impl ReceiveProtocol for Tm {
     }
 
     fn agrees(vc: VcId<3>, params: &TmVc) -> bool {
-        params.config.vcid() == vc
+        tm_agrees(vc, params)
     }
 
     fn raw_insert_zone_offset(_: &TmChannel, _: &[u8]) -> Result<usize> {

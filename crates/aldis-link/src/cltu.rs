@@ -212,6 +212,16 @@ pub struct CltuStatus {
     pub pending: Occupancy,
 }
 
+impl CltuStatus {
+    const ZERO: Self = Self {
+        frames_in: Counter::new(),
+        units_out: Counter::new(),
+        refused: Counter::new(),
+        discarded_octets: Counter::new(),
+        pending: Occupancy::new(),
+    };
+}
+
 /// The unit in progress (RS-021: the frame sizes of `CltuInput::AddFrame` decide the next state, so a closed
 /// enum).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,11 +286,14 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     /// `CapacityExceeded` (`max_unit_len`) if the Maximum Length of Data Unit exceeds `U`.
     ///
     /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
-    pub fn new(config: CltuPackerConfig<P>) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: CltuPackerBuffers::ZERO,
-        })
+    pub const fn new(config: CltuPackerConfig<P>) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: CltuPackerBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -299,13 +312,15 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
-    pub fn new_head(config: CltuPackerConfig<P>) -> Result<CltuPackerHead<P>> {
-        Self::check_capacity(&config)?;
+    pub const fn new_head(config: CltuPackerConfig<P>) -> Result<CltuPackerHead<P>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(CltuPackerHead {
             config,
             len: 0,
             unit: Unit::Empty,
-            status: CltuStatus::default(),
+            status: CltuStatus::ZERO,
         })
     }
 

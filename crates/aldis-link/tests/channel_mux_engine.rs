@@ -1109,6 +1109,17 @@ fn a_uslp_frame_names_the_destination_when_the_channel_is_one() {
     // The SCID 0x1234 ends in the top four bits of octet 2; the next bit is the flag.
     assert_eq!(out[2] >> 4, 0x4);
     assert_eq!(out[2] >> 3 & 1, 1);
+    let err = ChannelMuxConfig::<Uslp, V>::new(
+        channel,
+        MuxPolicy::FixedPriority,
+        &[
+            uslp_vc(1, false).with_priority(1),
+            uslp_vc(2, false).with_priority(1),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidConfig);
+    assert_eq!(err.field(), Some(field::VC_PRIORITY));
 }
 
 #[test]
@@ -1129,6 +1140,14 @@ fn an_issue_4_aos_frame_has_an_8_bit_scid_and_zero_spare_bits() {
         .unwrap();
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     assert_eq!(&out[..6], [0x7F, 0xC1, 0, 0, 0, 0]);
+    let err = ChannelMuxConfig::<Aos, V>::new(
+        channel,
+        MuxPolicy::FixedPriority,
+        &[aos_vc_of(255, 1, 1), aos_vc_of(255, 2, 1)],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidConfig);
+    assert_eq!(err.field(), Some(field::VC_PRIORITY));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use aldis_aos::{AosPhysicalChannelConfig, BitstreamPointer, Bpdu};
 use aldis_core::bits::be_uint;
 use aldis_core::ids::VcId;
-use aldis_core::{FrameFormat, Result};
+use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
 
 use super::{
     ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput, header,
@@ -68,8 +68,8 @@ impl AosChannel {
         self.physical.fhec()
     }
 
-    fn header_len(&self) -> usize {
-        Aos::primary_header_len(&self.physical.fhec())
+    const fn header_len(&self) -> usize {
+        PRIMARY_HEADER_LEN.saturating_add(if self.physical.fhec() { 2 } else { 0 })
     }
 }
 
@@ -120,6 +120,76 @@ impl AosVc {
     }
 }
 
+const fn aos_fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) -> bool {
+    let fecf = channel.physical.fecf();
+    let ocf = match vc {
+        Some(v) if v.ocf => 4,
+        _ => 0,
+    };
+    let needed = channel
+        .header_len()
+        .saturating_add(channel.physical.insert_zone_len())
+        .saturating_add(if fecf { 2 } else { 0 })
+        .saturating_add(ocf)
+        .saturating_add(1);
+    frame_len >= needed
+}
+
+impl<const V: usize> super::FrameReceiverConfig<Aos, V> {
+    /// Const-evaluable counterpart of [`Self::new`] for AOS (LNK-050…LNK-054, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(channel: AosChannel, vcs: &[super::VcEntry<Aos>]) -> Result<Self> {
+        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
+        let frame_len = channel.physical.frame_len();
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
+        }
+        let mut table = [None; V];
+        let mut dst: &mut [Option<super::VcEntry<Aos>>] = &mut table;
+        let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == entry.vc.get() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                }
+                later = l_tail;
+            }
+            if !aos_fits(frame_len, &channel, Some(&entry.params)) {
+                return Err(bad_len);
+            }
+            *slot = Some(*entry);
+            dst = d_tail;
+            rest = e_tail;
+        }
+        Ok(Self {
+            channel,
+            vcs: table,
+            raw_frames: false,
+        })
+    }
+
+    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for AOS (LNK-079, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::with_raw_frames`].
+    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
+        if on && self.channel.physical.insert_zone_len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
+        }
+        Ok(Self {
+            raw_frames: on,
+            ..self
+        })
+    }
+}
+
 impl ReceiveProtocol for Aos {
     type Channel = AosChannel;
     type VcParams = AosVc;
@@ -135,14 +205,7 @@ impl ReceiveProtocol for Aos {
     }
 
     fn fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) -> bool {
-        let fecf = channel.physical.fecf();
-        let needed = channel
-            .header_len()
-            .saturating_add(channel.physical.insert_zone_len())
-            .saturating_add(if fecf { 2 } else { 0 })
-            .saturating_add(if vc.is_some_and(|v| v.ocf) { 4 } else { 0 })
-            .saturating_add(1);
-        frame_len >= needed
+        aos_fits(frame_len, channel, vc)
     }
 
     fn raw_insert_zone_offset(channel: &AosChannel, _: &[u8]) -> Result<usize> {

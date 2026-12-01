@@ -114,3 +114,8 @@ required-features = ["spp", "epp", "tc", "uslp"]
 [[test]]
 name = "engine_contract"
 required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]
+
+# RS-012: every engine and config is const-constructible for ROM/static placement.
+[[test]]
+name = "const_init"
+required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]

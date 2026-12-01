@@ -1434,7 +1434,7 @@
  * 64-bit words of one `aldis_channel_mux_t` (CABI-031): the tag and the largest of the engines
  * of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
  */
-#define ALDIS_CHANNEL_MUX_WORDS 2658
+#define ALDIS_CHANNEL_MUX_WORDS 2548
 
 /**
  * The most octets of a Secondary Header's data (132.0 §4.1.3.2.3, Table 5-2).

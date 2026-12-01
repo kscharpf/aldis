@@ -303,6 +303,23 @@ pub struct ReceiverStatus {
     pub count_discontinuities: Counter,
 }
 
+impl ReceiverStatus {
+    const ZERO: Self = Self {
+        frames_in: Counter::new(),
+        raw_frames_in: Counter::new(),
+        refused: Counter::new(),
+        frame_loss: Counter::new(),
+        unknown_channel: Counter::new(),
+        not_served: Counter::new(),
+        crc_mismatch: Counter::new(),
+        header_uncorrectable: Counter::new(),
+        security: Counter::new(),
+        oid_frames: Counter::new(),
+        gaps: Counter::new(),
+        count_discontinuities: Counter::new(),
+    };
+}
+
 /// One virtual channel of a receiver: its identifier and the parameters of its protocol
 /// (132.0 §5 Table 5-2; 232.0 §5; 732.0 §5 Table 5-2; 732.1 §5 Table 5-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -981,25 +998,34 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     /// A receiver that has seen no frame: the first count of each channel sets its expectation
     /// (LNK-051).
     #[must_use]
-    pub fn new(config: FrameReceiverConfig<P, V>) -> Self {
+    pub const fn new(config: FrameReceiverConfig<P, V>) -> Self {
         Self {
             slots: Self::slots_of(&config),
             config,
             mc: None,
-            status: ReceiverStatus::default(),
+            status: ReceiverStatus::ZERO,
         }
     }
 
-    fn slots_of(config: &FrameReceiverConfig<P, V>) -> [Option<Slot<P>>; V] {
+    const fn slots_of(config: &FrameReceiverConfig<P, V>) -> [Option<Slot<P>>; V] {
         let mut slots = [None; V];
-        for (slot, entry) in slots.iter_mut().zip(config.vcs.iter().flatten()) {
-            *slot = Some(Slot {
-                entry: *entry,
-                expect_sequence: None,
-                expect_expedited: None,
-                cycle: None,
-                pending_gap: false,
-            });
+        let mut dst: &mut [Option<Slot<P>>] = &mut slots;
+        let mut src: &[Option<VcEntry<P>>] = &config.vcs;
+        // bound: at most `V` iterations (`dst` and `src` shrink by one each step).
+        while let (Some((slot, s_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), src.split_first())
+        {
+            if let Some(entry) = entry {
+                *slot = Some(Slot {
+                    entry: *entry,
+                    expect_sequence: None,
+                    expect_expedited: None,
+                    cycle: None,
+                    pending_gap: false,
+                });
+            }
+            dst = s_tail;
+            src = e_tail;
         }
         slots
     }

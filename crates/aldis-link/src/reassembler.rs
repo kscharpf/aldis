@@ -279,6 +279,92 @@ impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
     }
 }
 
+#[cfg(feature = "tc")]
+impl<const M: usize> MapReassemblerConfig<crate::protocol::Tc, M> {
+    /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-070…LNK-073, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        channel: TcReassemblerParams,
+        maps: &[ReassemblerMap<crate::protocol::Tc>],
+    ) -> Result<Self> {
+        let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
+        if maps.is_empty() {
+            return Err(bad);
+        }
+        if maps.len() > M {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
+        }
+        let mut table = [None; M];
+        let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Tc>>] = &mut table;
+        let mut rest = maps;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((map, m_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
+                    return Err(bad);
+                }
+                later = l_tail;
+            }
+            *slot = Some(*map);
+            dst = d_tail;
+            rest = m_tail;
+        }
+        Ok(Self {
+            channel,
+            maps: table,
+        })
+    }
+}
+
+#[cfg(feature = "uslp")]
+impl<const M: usize> MapReassemblerConfig<crate::protocol::Uslp, M> {
+    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-070…LNK-073, RS-012).
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub const fn new_const(
+        channel: (),
+        maps: &[ReassemblerMap<crate::protocol::Uslp>],
+    ) -> Result<Self> {
+        let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
+        if maps.is_empty() {
+            return Err(bad);
+        }
+        if maps.len() > M {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
+        }
+        let mut table = [None; M];
+        let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Uslp>>] = &mut table;
+        let mut rest = maps;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((map, m_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
+                    return Err(bad);
+                }
+                later = l_tail;
+            }
+            *slot = Some(*map);
+            dst = d_tail;
+            rest = m_tail;
+        }
+        Ok(Self {
+            channel,
+            maps: table,
+        })
+    }
+}
+
 /// An FDU or TFDF for the reassembler, as the `FrameReceiver` delivers it (docs/04-engines.md
 /// §3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -394,6 +480,20 @@ pub struct ReassemblerStatus {
     pub assembly: Occupancy,
 }
 
+impl ReassemblerStatus {
+    const ZERO: Self = Self {
+        fdus_in: Counter::new(),
+        delivered: Counter::new(),
+        refused: Counter::new(),
+        gap_discards: Counter::new(),
+        sequence_violations: Counter::new(),
+        unknown_maps: Counter::new(),
+        sdus_too_long: Counter::new(),
+        discarded_octets: Counter::new(),
+        assembly: Occupancy::new(),
+    };
+}
+
 /// The SDU in progress of a MAP (RS-021: the segment flags passed in decide the next state, so a
 /// closed enum).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,11 +585,14 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`) if a MAP's maximum SDU length exceeds `S` (LNK-073).
-    pub fn new(config: MapReassemblerConfig<P, M>) -> Result<Self> {
-        Ok(Self {
-            head: Self::new_head(config)?,
-            bufs: MapReassemblerBuffers::ZERO,
-        })
+    pub const fn new(config: MapReassemblerConfig<P, M>) -> Result<Self> {
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: MapReassemblerBuffers::ZERO,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -509,24 +612,30 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
     /// LNK-003; docs/04-engines.md §3.3.
-    pub fn new_head(config: MapReassemblerConfig<P, M>) -> Result<MapReassemblerHead<P, M>> {
-        Self::check_capacity(&config)?;
+    pub const fn new_head(config: MapReassemblerConfig<P, M>) -> Result<MapReassemblerHead<P, M>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
+        }
         Ok(MapReassemblerHead {
             config,
             slots: [Assembly::Idle; M],
-            status: ReassemblerStatus::default(),
+            status: ReassemblerStatus::ZERO,
         })
     }
 
-    fn check_capacity(config: &MapReassemblerConfig<P, M>) -> Result<()> {
-        if config
-            .maps()
-            .any(|m| m.max_sdu_len().is_some_and(|max| max > S))
-        {
-            Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_SDU_LEN))
-        } else {
-            Ok(())
+    const fn check_capacity(config: &MapReassemblerConfig<P, M>) -> Result<()> {
+        let mut rest: &[Option<ReassemblerMap<P>>] = &config.maps;
+        // bound: at most `M` iterations (`rest` shrinks by one each step).
+        while let Some((slot, tail)) = rest.split_first() {
+            if let Some(m) = slot
+                && let Some(max) = m.max_sdu_len()
+                && max > S
+            {
+                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_SDU_LEN));
+            }
+            rest = tail;
         }
+        Ok(())
     }
 
     /// The configuration in force.
