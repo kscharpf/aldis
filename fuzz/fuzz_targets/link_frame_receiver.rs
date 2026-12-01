@@ -102,9 +102,30 @@ fn uslp() -> FrameReceiver<Uslp, 8> {
             )
             .unwrap(),
             &[
-                VcEntry::new(vc(1), UslpVc::new(maps(&[0, 2]), false, true)),
-                VcEntry::new(vc(2), UslpVc::new(maps(&[0]), true, true)),
-                VcEntry::new(vc(3), UslpVc::new(maps(&[0]), false, false)),
+                VcEntry::new(
+                    vc(1),
+                    UslpVc::new(
+                        maps(&[0, 2]),
+                        aldis_link::receiver::CopInEffect::Disabled,
+                        aldis_link::receiver::VcService::Served,
+                    ),
+                ),
+                VcEntry::new(
+                    vc(2),
+                    UslpVc::new(
+                        maps(&[0]),
+                        aldis_link::receiver::CopInEffect::Enabled,
+                        aldis_link::receiver::VcService::Served,
+                    ),
+                ),
+                VcEntry::new(
+                    vc(3),
+                    UslpVc::new(
+                        maps(&[0]),
+                        aldis_link::receiver::CopInEffect::Disabled,
+                        aldis_link::receiver::VcService::Unserved,
+                    ),
+                ),
             ],
         )
         .unwrap(),

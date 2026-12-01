@@ -701,7 +701,14 @@ impl FramedPackets {
                     usize::from(a::MAX_PACKET_LENGTH),
                 )
                 .map_err(bad)?
-                .with_delivery(a::DELIVER_INCOMPLETE_PACKETS, false);
+                .with_delivery(
+                    if a::DELIVER_INCOMPLETE_PACKETS {
+                        aldis::link::extractor::IncompletePackets::Deliver
+                    } else {
+                        aldis::link::extractor::IncompletePackets::Discard
+                    },
+                    aldis::link::extractor::IdlePackets::Drop,
+                );
                 let down = Down::Aos {
                     realtime: Extractor::new(config).map_err(bad)?,
                     payload: Extractor::new(config).map_err(bad)?,
@@ -723,7 +730,14 @@ impl FramedPackets {
                     usize::from(u::MAX_PACKET_LENGTH),
                 )
                 .map_err(bad)?
-                .with_delivery(u::DELIVER_INCOMPLETE_PACKETS, false);
+                .with_delivery(
+                    if u::DELIVER_INCOMPLETE_PACKETS {
+                        aldis::link::extractor::IncompletePackets::Deliver
+                    } else {
+                        aldis::link::extractor::IncompletePackets::Discard
+                    },
+                    aldis::link::extractor::IdlePackets::Drop,
+                );
                 let down = Down::Uslp {
                     realtime: Extractor::new(config).map_err(bad)?,
                     payload: Extractor::new(config).map_err(bad)?,

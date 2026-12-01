@@ -413,7 +413,14 @@ fn the_extractor_capacities_are_checked() {
             .min_packet_len(),
         7
     );
-    assert_eq!(c.with_delivery(false, true).min_packet_len(), 1);
+    assert_eq!(
+        c.with_delivery(
+            aldis_link::extractor::IncompletePackets::Discard,
+            aldis_link::extractor::IdlePackets::Deliver,
+        )
+        .min_packet_len(),
+        1
+    );
     assert_eq!(
         PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::BOTH, 0)
             .unwrap_err()
@@ -520,7 +527,10 @@ fn judgement_calls_of_oi_78_for_the_extractor() {
     assert!(a.is_empty());
     // A partial packet whose header is incomplete is discarded, not delivered incomplete, and so
     // is a partial idle packet.
-    let cfg = ext_config().with_delivery(true, false);
+    let cfg = ext_config().with_delivery(
+        aldis_link::extractor::IncompletePackets::Deliver,
+        aldis_link::extractor::IdlePackets::Drop,
+    );
     let mut e = TmExt::new(cfg).unwrap();
     let mut f = spp(20, 1);
     f.extend_from_slice(&[0x00, 0x01, 0xC0]);
@@ -711,7 +721,10 @@ fn configurations_report_what_they_were_built_with() {
     assert_eq!(g.idle_policy(), IdlePolicy::IdleField);
     assert_eq!(g.idle_packet_kind(), IdlePacketKind::SpacePacket);
     assert_eq!(g.idle_pattern(), 0x5A);
-    let e = ext_config().with_delivery(true, true);
+    let e = ext_config().with_delivery(
+        aldis_link::extractor::IncompletePackets::Deliver,
+        aldis_link::extractor::IdlePackets::Deliver,
+    );
     assert_eq!(e.valid_pvns(), ValidPvns::BOTH);
     assert_eq!(e.max_packet_len(), 40);
     assert!(e.deliver_incomplete() && e.deliver_idle());
@@ -797,7 +810,11 @@ fn the_extractor_resynchronises_in_the_cases_the_vectors_leave_open() {
     assert!(matches!(a.get(0), Some(ExtractorOutput::Packets { .. })));
     assert_eq!(e.status().discarded_octets.get(), 0);
     // A partial packet with a known length is delivered incomplete on a gap.
-    let mut e = TmExt::new(ext_config().with_delivery(true, false)).unwrap();
+    let mut e = TmExt::new(ext_config().with_delivery(
+        aldis_link::extractor::IncompletePackets::Deliver,
+        aldis_link::extractor::IdlePackets::Drop,
+    ))
+    .unwrap();
     let mut f = spp(10, 1);
     f.extend_from_slice(&spp(30, 2)[..14]);
     e.step(field_in(&f, 0), &mut out).unwrap();
@@ -935,7 +952,11 @@ fn a_release_checks_the_area_even_with_nothing_to_give() {
 fn the_worst_case_of_the_extractor_has_four_actions() {
     // req: LNK-074, API-057
     let mut out = [0u8; 100];
-    let mut e = TmExt::new(ext_config().with_delivery(true, false)).unwrap();
+    let mut e = TmExt::new(ext_config().with_delivery(
+        aldis_link::extractor::IncompletePackets::Deliver,
+        aldis_link::extractor::IdlePackets::Drop,
+    ))
+    .unwrap();
     let mut first = spp(16, 1);
     first.extend_from_slice(&spp(30, 2)[..8]);
     e.step(field_in(&first, 0), &mut out).unwrap();

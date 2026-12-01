@@ -62,7 +62,7 @@ pub use tc::{TcChannel, TcVc};
 #[cfg(feature = "tm")]
 pub use tm::{TmChannel, TmContent, TmVc};
 #[cfg(feature = "uslp")]
-pub use uslp::{MapSet, UslpChannel, UslpVc};
+pub use uslp::{CopInEffect, MapSet, UslpChannel, UslpVc, VcService};
 
 /// The most actions one input of a `FrameReceiver` returns (LNK-074, API-057).
 ///
@@ -566,6 +566,8 @@ enum Track {
 /// frames missing for a gap, and anything else (the same count again, or half the range or
 /// more behind) a discontinuity: the classification of [`aldis_core::counter::ModCounter`].
 fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
+    // A 0-bit counter has mask 0 (`checked_shr(64)` returns `None`); all protocol callers pass
+    // `bits` in `8..=56`.
     let mask = u64::MAX
         .checked_shr(u64::BITS.saturating_sub(bits))
         .unwrap_or(0);
@@ -575,7 +577,7 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
             let missing = value.wrapping_sub(e) & mask;
             if missing == 0 {
                 Track::InSequence
-            } else if missing <= mask.checked_shr(1).unwrap_or(0) {
+            } else if missing <= (mask >> 1) {
                 Track::Gap(missing)
             } else {
                 Track::Discontinuity

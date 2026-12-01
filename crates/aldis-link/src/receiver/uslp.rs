@@ -112,6 +112,24 @@ impl MapSet {
     }
 }
 
+/// Whether COP is in effect on a USLP VC (732.1 §4.3.7.2, §5 Table 5-2; LNK-051).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CopInEffect {
+    /// COP is not in effect: the receiver counts sequence-controlled frames.
+    Disabled,
+    /// COP is in effect: FARM-1 checks decide sequence, so the receiver does not count frames.
+    Enabled,
+}
+
+/// Whether the receiver provides the service of a configured USLP VC (LNK-050, LNK-081; OI-73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VcService {
+    /// The receiver does not provide this VC's service (`NotServed`).
+    Unserved,
+    /// The receiver serves this VC.
+    Served,
+}
+
 /// The parameters of a USLP VC that the receiver needs (732.1 §5 Table 5-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UslpVc {
@@ -121,12 +139,17 @@ pub struct UslpVc {
 }
 
 impl UslpVc {
-    /// A VC with the MAPs `maps`. With `cop` the COP is in effect on it and the FARM-1 checks
-    /// decide the sequence (732.1 §4.3.7.2), so the receiver does not count its frames
-    /// (LNK-051). With `served` false the receiver does not provide its service: `NotServed`.
+    /// A VC with the MAPs `maps`. With [`CopInEffect::Enabled`] the COP is in effect on it and
+    /// the FARM-1 checks decide the sequence (732.1 §4.3.7.2), so the receiver does not count
+    /// its frames (LNK-051). With [`VcService::Unserved`] the receiver does not provide its
+    /// service: `NotServed`.
     #[must_use]
-    pub const fn new(maps: MapSet, cop: bool, served: bool) -> Self {
-        Self { maps, cop, served }
+    pub const fn new(maps: MapSet, cop: CopInEffect, service: VcService) -> Self {
+        Self {
+            maps,
+            cop: matches!(cop, CopInEffect::Enabled),
+            served: matches!(service, VcService::Served),
+        }
     }
 
     /// The MAPs of the VC.

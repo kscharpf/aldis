@@ -120,7 +120,10 @@ fn trip<P: PacketProtocol>(
         t.check(false);
         return;
     };
-    let ext_config = ext_config.with_delivery(bb(true), bb(false));
+    let ext_config = ext_config.with_delivery(
+        bb(aldis_link::extractor::IncompletePackets::Deliver),
+        bb(aldis_link::extractor::IdlePackets::Drop),
+    );
     t.check(ext_config.valid_pvns() == ValidPvns::BOTH && ext_config.max_packet_len() == 48);
     t.check(ext_config.deliver_incomplete() && !ext_config.deliver_idle());
     t.check(ext_config.min_packet_len() == 3);
@@ -369,8 +372,19 @@ fn common(t: &mut Tally) {
     o.set(bb(2));
     t.check(o.current() == 2 && o.high_water() == 9);
     t.check(Qos::default() == Qos::SequenceControlled && Qos::Expedited != Qos::default());
-    t.check(ValidPvns::new(bb(false), bb(false)).is_err());
-    t.check(ValidPvns::new(bb(true), bb(false)) == Ok(ValidPvns::SPACE));
+    t.check(
+        ValidPvns::new(
+            bb(aldis_link::common::SpacePackets::Deny),
+            bb(aldis_link::common::EncapsulationPackets::Deny),
+        )
+        .is_err(),
+    );
+    t.check(
+        ValidPvns::new(
+            bb(aldis_link::common::SpacePackets::Allow),
+            bb(aldis_link::common::EncapsulationPackets::Deny),
+        ) == Ok(ValidPvns::SPACE),
+    );
     t.check(ValidPvns::from_versions(&[bb(7)]) == Ok(ValidPvns::ENCAPSULATION));
     t.check(ValidPvns::from_versions(&[bb(0), 7]) == Ok(ValidPvns::BOTH));
     t.check(ValidPvns::from_versions(&[bb(1)]).is_err() && ValidPvns::from_versions(&[]).is_err());
@@ -721,8 +735,22 @@ fn receiver_uslp(t: &mut Tally) {
         FrameReceiverConfig::<Uslp, 4>::new(
             UslpChannel::new(physical, DeliveryService::Mc).ok()?,
             &[
-                VcEntry::new(one, UslpVc::new(maps, bb(false), bb(true))),
-                VcEntry::new(two, UslpVc::new(maps, bb(true), bb(false))),
+                VcEntry::new(
+                    one,
+                    UslpVc::new(
+                        maps,
+                        bb(aldis_link::receiver::CopInEffect::Disabled),
+                        bb(aldis_link::receiver::VcService::Served),
+                    ),
+                ),
+                VcEntry::new(
+                    two,
+                    UslpVc::new(
+                        maps,
+                        bb(aldis_link::receiver::CopInEffect::Enabled),
+                        bb(aldis_link::receiver::VcService::Unserved),
+                    ),
+                ),
             ],
         )
         .ok()

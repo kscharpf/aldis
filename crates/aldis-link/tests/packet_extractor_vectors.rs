@@ -41,8 +41,16 @@ fn config<P: Proto>(c: &Map<String, Value>) -> PacketExtractorConfig<P> {
     )
     .unwrap()
     .with_delivery(
-        c["deliver_incomplete"].as_bool().unwrap(),
-        c["deliver_idle"].as_bool().unwrap(),
+        if c["deliver_incomplete"].as_bool().unwrap() {
+            aldis_link::extractor::IncompletePackets::Deliver
+        } else {
+            aldis_link::extractor::IncompletePackets::Discard
+        },
+        if c["deliver_idle"].as_bool().unwrap() {
+            aldis_link::extractor::IdlePackets::Deliver
+        } else {
+            aldis_link::extractor::IdlePackets::Drop
+        },
     )
 }
 

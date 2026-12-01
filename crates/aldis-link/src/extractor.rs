@@ -103,6 +103,25 @@ pub struct PacketExtractorConfig<P: PacketProtocol> {
     deliver_idle: bool,
 }
 
+/// Whether [`PacketExtractor`] delivers partial packets flagged incomplete (the Packet Quality
+/// Indicator, 132.0 §5.4 Table 5-4; LNK-061).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IncompletePackets {
+    /// Discard partial packets on a gap or length error.
+    Discard,
+    /// Deliver partial packets flagged incomplete.
+    Deliver,
+}
+
+/// Whether [`PacketExtractor`] delivers idle packets for diagnostics (LNK-063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdlePackets {
+    /// Drop idle packets (counted in status only).
+    Drop,
+    /// Deliver idle packets to the caller.
+    Deliver,
+}
+
 impl<P: PacketProtocol> PacketExtractorConfig<P> {
     /// The configuration for packets of the PVNs `valid_pvns` of at most `max_packet_len`
     /// octets. It discards partial packets and drops idle packets (LNK-061, LNK-063).
@@ -130,10 +149,10 @@ impl<P: PacketProtocol> PacketExtractorConfig<P> {
     /// 132.0 §5.4 Table 5-4; LNK-061) and the delivery of idle packets for diagnostics
     /// (LNK-063).
     #[must_use]
-    pub const fn with_delivery(self, deliver_incomplete: bool, deliver_idle: bool) -> Self {
+    pub const fn with_delivery(self, incomplete: IncompletePackets, idle: IdlePackets) -> Self {
         Self {
-            deliver_incomplete,
-            deliver_idle,
+            deliver_incomplete: matches!(incomplete, IncompletePackets::Deliver),
+            deliver_idle: matches!(idle, IdlePackets::Deliver),
             ..self
         }
     }
@@ -695,6 +714,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// What the octets of the packet in progress say: its PVN as soon as the first octet is
     /// there, its length as soon as the length field is complete (LNK-062).
     fn look(&mut self) -> Look {
+        // `self.head.fill <= self.bufs.buf.len()` is maintained by `push`.
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let Some(&first) = held.first() else {
             return Look::More;
@@ -722,6 +742,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// Returns the complete packet in progress, unless it is an idle packet to drop
     /// (LNK-063).
     fn emit<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
+        // `self.head.fill <= self.bufs.buf.len()` is maintained by `push`.
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let Some(&first) = held.first() else {
             return Ok(());
@@ -744,6 +765,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
         if self.head.fill == 0 {
             return Ok(());
         }
+        // `0 < self.head.fill <= self.bufs.buf.len()` (guarded above and maintained by `push`).
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let first = held.first().copied().unwrap_or(0);
         let idle = packet::kind_of(first).is_some_and(|k| packet::is_idle(k, held));

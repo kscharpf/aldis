@@ -179,9 +179,3 @@ reason = "output: the number of frames missing before a frame; any u64 is meanin
 [[exemption]]
 item = "aldis_link::segmenter::SegmenterOutput::Discarded.octets"
 reason = "output: the octets of the SDU in progress that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
-
-# aldis-cop1
-
-[[exemption]]
-item = "aldis_cop1::fop1::Fop1Output::Transmit.repetitions"
-reason = "output, pending #682: 0 for a Type-BD frame until the clause is settled"

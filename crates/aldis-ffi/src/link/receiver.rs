@@ -712,9 +712,20 @@ impl RxProtocol for Uslp {
     }
 
     fn vc_params(vc: &aldis_frame_receiver_vc_t, _: VcId<6>) -> Result<UslpVc> {
-        let served = parse::<aldis_link_content>(vc.content)?
-            != aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED;
-        Ok(UslpVc::new(map_set(vc.maps)?, flag(vc.cop)?, served))
+        use aldis::link::receiver::{CopInEffect, VcService};
+        let service = if parse::<aldis_link_content>(vc.content)?
+            == aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED
+        {
+            VcService::Unserved
+        } else {
+            VcService::Served
+        };
+        let cop = if flag(vc.cop)? {
+            CopInEffect::Enabled
+        } else {
+            CopInEffect::Disabled
+        };
+        Ok(UslpVc::new(map_set(vc.maps)?, cop, service))
     }
 
     fn plain<'a>(
