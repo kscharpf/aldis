@@ -133,7 +133,6 @@ fn the_static_engine_in_a_cell_decides_and_commits() {
 }
 
 #[cfg(feature = "uslp")]
-#[cfg_attr(coverage_nightly, coverage(off))]
 mod uslp {
     use aldis_cop1::{
         Directive, Fop1, Fop1Config, Fop1Input, Fop1State, Fop1Target, TimeoutType,
