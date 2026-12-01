@@ -2,33 +2,16 @@
 //! OI-70, OI-77, OI-78).
 
 use aldis_aos::{AosPhysicalChannelConfig, BitstreamPointer, Bpdu};
-use aldis_core::bits::be_uint;
-use aldis_core::ids::VcId;
 use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
 
 use super::{
-    ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput, header,
-    lay_out_with_security, ocf_of, spec, vc_of,
+    ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput,
+    lay_out_with_security, ocf_of, spec,
 };
 use crate::protocol::Aos;
 
 /// The octets of the AOS Primary Header without the FHEC (732.0 §4.1.2).
 const PRIMARY_HEADER_LEN: usize = Aos::PRIMARY_HEADER_LEN;
-/// The VCID of an OID frame, all ones (732.0 §4.1.2.3.3, §4.1.4.1.5.1).
-const OID_VC: u8 = 63;
-
-/// The fields the receiver reads of the AOS Primary Header by bit position (732.0 §4.1.2;
-/// GEN-051).
-mod layout {
-    use aldis_core::bits::Field;
-
-    use super::PRIMARY_HEADER_LEN as N;
-
-    pub(super) type Vcid = Field<N, 10, 6>;
-    pub(super) type Replay = Field<N, 40, 1>;
-    pub(super) type CycleUse = Field<N, 41, 1>;
-    pub(super) type Cycle = Field<N, 44, 4>;
-}
 
 /// The parameters of an AOS physical channel that the receiver needs (732.0 §5 Table 5-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -217,12 +200,13 @@ impl ReceiveProtocol for Aos {
         plain: &Self::Plain<'_>,
     ) -> Result<()> {
         let frame = Self::plain_octets(plain);
-        let h = header::<PRIMARY_HEADER_LEN>(frame)?;
-        let [_, _, c0, c1, c2, _] = h;
-        let vc: VcId<6> = vc_of::<Self>(layout::Vcid::get_u8(&h))?;
-        let replay = layout::Replay::flag(&h);
-        let cycle_use = layout::CycleUse::flag(&h);
-        let oid = vc.get() == OID_VC;
+        // Route on the FHEC-corrected Primary Header produced by the codec (732.0 §4.3.7.2;
+        // LNK-050): `plain_octets` are the raw received octets before correction.
+        let header = plain.header();
+        let vc = header.vcid();
+        let replay = header.replay_flag();
+        let cycle = header.vc_frame_count_cycle();
+        let oid = header.is_oid();
         let params = cx.params(vc);
         let channel = *cx.cfg().channel();
         // The OCF is a service of the VC (VC_OCF): a frame of a VC that is not configured has
@@ -256,10 +240,13 @@ impl ReceiveProtocol for Aos {
         // Frames of the Replay service take no part in the counting (OI-70).
         let mut raised = false;
         if !oid && !replay {
-            let (value, bits) = if cycle_use {
-                (be_uint(&[layout::Cycle::get_u8(&h), c0, c1, c2]), 28)
-            } else {
-                (be_uint(&[c0, c1, c2]), 24)
+            let cycle_use = cycle.is_some();
+            let (value, bits) = match cycle {
+                Some(c) => (
+                    (u64::from(c.get()) << 24) | u64::from(header.vc_frame_count().get()),
+                    28,
+                ),
+                None => (u64::from(header.vc_frame_count().get()), 24),
             };
             // A change of the Cycle Use Flag restarts the count: a discontinuity (OI-78).
             let changed = cx.change_cycle_use(vc, cycle_use);
