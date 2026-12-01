@@ -42,5 +42,5 @@ Spend the review on what no check covers: the reading of the Blue Book behind ea
 
 - Read the diff file by file: `gh pr diff <n> --name-only`, then `git diff origin/main...<head> -- <path>` for each file. Never load the whole diff at once.
 - Before posting, check that you have not already posted a review of this head (`gh pr view <n> --json reviews`).
-- Post with `gh pr review <n> --comment` only: `--request-changes` and `--approve` fail on the maintainer's own pull requests, so say in the body which findings block the merge. End the body with the marker line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- Post with `gh pr review <n> --comment` only: `--request-changes` and `--approve` fail on the maintainer's own pull requests, so say in the body which findings block the merge. End the body with the agent marker line of [AGENTS.md](../../AGENTS.md) (starting with `🤖 Generated with ` and naming the actual agent).
 - Return a short summary: findings ranked by severity, each with `path:line`, and the nit batch.

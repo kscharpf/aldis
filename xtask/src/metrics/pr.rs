@@ -11,9 +11,11 @@ use super::stages::{self, ApprovalKind, Stages};
 use super::time;
 use super::waits::{self, Commit, Waits};
 
-/// The line the agent's replies end with; a conversation or inline comment that contains it is a
-/// reply, not a review. A review of the pull request counts with it (#287).
-pub const MARKER: &str = "Generated with [Claude Code]";
+/// The prefix of the marker line an agent's comments and reviews end with (AGENTS.md); a
+/// conversation or inline comment that contains it is a reply, not a review. A review of the pull
+/// request counts with it (#287). Matching the prefix recognizes both historical
+/// `🤖 Generated with [Claude Code](...)` comments and other agents such as Gemini.
+pub const MARKER: &str = "🤖 Generated with";
 
 /// The commit status a published passing record sets (VER-058).
 const STATUS: &str = "aldis/verify";
@@ -997,6 +999,12 @@ pub mod tests {
         assert!(!is_review_comment(&c("## Response to the review\n")));
         assert!(!is_review_comment(&c("Thanks for the review. I rebased.")));
         assert!(!is_review_comment(&c(&format!("## Code review\n{MARKER}"))));
+        assert!(!is_review_comment(&c(
+            "## Code review\n🤖 Generated with Gemini"
+        )));
+        assert!(!is_review_comment(&c(
+            "## Code review\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+        )));
     }
 
     // req: VER-063
