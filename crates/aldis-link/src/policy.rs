@@ -83,6 +83,12 @@ impl Selector {
         }
     }
 
+    pub(crate) fn hash_into(&self, h: &mut aldis_core::integrity::StateHasher) {
+        h.update_bool(self.last.is_some());
+        h.update_usize(self.last.unwrap_or(0));
+        h.update_u16(self.left);
+    }
+
     /// The position of the VC for the next frame among `count` VCs, or `None` if none is
     /// offered (LNK-031).
     ///

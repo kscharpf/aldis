@@ -1593,7 +1593,14 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> StateIntegri
         h.update_u8(c.state.number());
         h.update_u8(c.v_s.get());
         h.update_u8(c.nn_r.get());
-        h.update_bool(c.wait.is_some());
+        if let Some(w) = c.wait {
+            h.update_u8(1);
+            h.update_u32(w.handle);
+            h.update_usize(w.len);
+            h.update_bool(w.fresh);
+        } else {
+            h.update_u8(0);
+        }
         h.update_bool(c.ad_out.is_some());
         h.update_u8(c.ad_out.unwrap_or(FrameSeqNum::new(0)).get());
         h.update_bool(c.bc_out_ready);
@@ -1611,6 +1618,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> StateIntegri
                 h.update_usize(s.len);
                 h.update_u8(s.sequence_number.get());
                 h.update_bool(s.to_be_retransmitted);
+                h.update_bool(s.handle().is_some());
+                h.update_u32(s.handle().unwrap_or(0));
             }
         }
         h.finish()
@@ -2919,6 +2928,15 @@ mod tests {
                 &mut out,
             )?;
             let _ = d2.commit();
+            let d3 = e.decide(
+                Fop1Input::RequestAd {
+                    handle: 3,
+                    fdu: &[0xCC, 0xDD],
+                },
+                now,
+                &mut out,
+            )?;
+            let _ = d3.commit();
             Ok(())
         })
         .unwrap();

@@ -618,8 +618,13 @@ fn finish_verify(
 }
 
 impl<P, const N: usize> StateIntegrity for SdlsEngine<P, N> {
+    #[expect(
+        clippy::as_conversions,
+        reason = "VerificationStatus is a fieldless enum hashed by discriminant"
+    )]
     fn state_digest(&self) -> StateDigest {
         let mut h = StateHasher::new();
+        h.update_u8(self.last_status as u8);
         for slot in &self.sas {
             match slot {
                 Some(entry) => {
