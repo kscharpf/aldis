@@ -33,7 +33,7 @@ use aldis_core::layout::{FrameLayout, LayoutSpec, OCF_LEN};
 use aldis_core::oid::OidGenerator;
 use aldis_core::security::SecurityLayout;
 use aldis_core::writer::{Fixed, FrameWriter, Unsealed};
-use aldis_core::{CopFrameKind, Error, ErrorKind, Result, field};
+use aldis_core::{BypassFlag, ControlCommandFlag, CopFrameKind, Error, ErrorKind, Result, field};
 #[cfg(feature = "tm")]
 use aldis_tm::FshLen;
 
@@ -198,24 +198,19 @@ impl Cop {
     /// with [`ControlCommandFlag::Control`], the reserved combination of 732.1 Table 4-1.
     pub const fn new(
         vcf_count: u64,
-        bypass: aldis_core::BypassFlag,
-        protocol_control: aldis_core::ControlCommandFlag,
+        bypass: BypassFlag,
+        protocol_control: ControlCommandFlag,
     ) -> Result<Self> {
         match (bypass, protocol_control) {
-            (aldis_core::BypassFlag::SequenceControlled, aldis_core::ControlCommandFlag::Data) => {
+            (BypassFlag::SequenceControlled, ControlCommandFlag::Data) => {
                 Ok(Self::TypeAd { vcf_count })
             }
-            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Data) => {
-                Ok(Self::TypeBd)
+            (BypassFlag::Bypass, ControlCommandFlag::Data) => Ok(Self::TypeBd),
+            (BypassFlag::Bypass, ControlCommandFlag::Control) => Ok(Self::TypeBc),
+            (BypassFlag::SequenceControlled, ControlCommandFlag::Control) => {
+                Err(Error::new(ErrorKind::InvalidField)
+                    .with_field(field::PROTOCOL_CONTROL_COMMAND_FLAG))
             }
-            (aldis_core::BypassFlag::Bypass, aldis_core::ControlCommandFlag::Control) => {
-                Ok(Self::TypeBc)
-            }
-            (
-                aldis_core::BypassFlag::SequenceControlled,
-                aldis_core::ControlCommandFlag::Control,
-            ) => Err(Error::new(ErrorKind::InvalidField)
-                .with_field(field::PROTOCOL_CONTROL_COMMAND_FLAG)),
         }
     }
 
