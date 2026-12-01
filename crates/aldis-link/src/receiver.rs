@@ -894,6 +894,13 @@ const fn discard_counter(status: &mut ReceiverStatus, reason: DiscardReason) -> 
 /// # Errors
 /// `LengthMismatch` (`frame_len`) for a shorter frame: the configuration keeps the frame length
 /// above the header, so this is the frame of a caller that did not check its length.
+#[cfg_attr(
+    not(any(feature = "tm", feature = "tc", feature = "uslp")),
+    expect(
+        dead_code,
+        reason = "AOS reads its FHEC-corrected header from Plain<AosFrame> (GEN-009 subsets)"
+    )
+)]
 pub(crate) fn header<const N: usize>(frame: &[u8]) -> Result<[u8; N]> {
     frame
         .first_chunk::<N>()
@@ -907,10 +914,10 @@ pub(crate) fn header<const N: usize>(frame: &[u8]) -> Result<[u8; N]> {
 /// `OutOfRange` (`vc_id`) if `raw` needs more bits than the identifier has: the callers mask
 /// the field they read, so this is not reachable from a frame.
 #[cfg_attr(
-    not(any(feature = "tm", feature = "tc", feature = "aos")),
+    not(any(feature = "tm", feature = "tc")),
     expect(
         dead_code,
-        reason = "only TM, TC, and AOS read the VCID by it (GEN-009 subsets)"
+        reason = "only TM and TC read the VCID by it (GEN-009 subsets)"
     )
 )]
 pub(crate) fn vc_of<P: Protocol>(raw: u8) -> Result<P::Vc> {

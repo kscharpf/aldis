@@ -1795,3 +1795,115 @@ fn sdls_verified_uslp_frame_recovers_data_field() {
     // First octet is the 1-octet TFDF header (OctetStream); payload follows immediately.
     assert_eq!(&delivered[1..], payload);
 }
+
+#[test]
+fn aos_fhec_corrected_header_drives_routing_and_counting() {
+    // req: LNK-050, LNK-051; 732.0 §4.3.7.2; #708
+    use aldis_aos::{
+        AosFrame, AosFrameContent, AosFrameFields, AosVirtualChannelConfig,
+        DataFieldContent as AosDataFieldContent, FrameCountCycle, PduHeader, VcFrameCount, VcTable,
+        encode,
+    };
+    use aldis_core::SecuritySlices;
+    use aldis_core::ids::SpacecraftId;
+    use aldis_core::security::NoSecurity;
+
+    let pc = AosPhysicalChannelConfig::new(LEN, true, 2, true, AosEdition::Issue5).unwrap();
+    let scid = SpacecraftId::<10>::new(0x155).unwrap();
+    let vc1 = vc(1);
+    let vc2 = vc(2);
+    let vcs = VcTable::<2>::try_from_iter(
+        pc,
+        [
+            AosVirtualChannelConfig::new(scid, vc1, AosDataFieldContent::VcaSdu),
+            AosVirtualChannelConfig::new(scid, vc2, AosDataFieldContent::VcaSdu),
+        ],
+    )
+    .unwrap();
+
+    let encode_vc1 = |count: u32| {
+        // 8-octet header (6 + 2 FHEC), 2-octet Insert Zone, 2-octet FECF => 28-octet data field.
+        let data = [0x42_u8; LEN - 8 - 2 - 2];
+        let mut fields = AosFrameFields::new(
+            scid,
+            vc1,
+            VcFrameCount::new(count).unwrap(),
+            PduHeader::None,
+        );
+        fields.cycle = Some(FrameCountCycle::new(1).unwrap());
+        let mut content = AosFrameContent::new(&data);
+        content.insert_zone = &[0xA1, 0xA2];
+        let mut buf = vec![0_u8; LEN];
+        assert_eq!(
+            encode(&pc, &vcs, &fields, &content, buf.as_mut_slice()).unwrap(),
+            LEN
+        );
+        buf
+    };
+
+    let cfg = FrameReceiverConfig::<Aos, 4>::new(
+        AosChannel::new(pc),
+        &[
+            VcEntry::new(vc1, AosVc::new(AosContent::Vca, false)),
+            VcEntry::new(vc2, AosVc::new(AosContent::Vca, false)),
+        ],
+    )
+    .unwrap();
+    let mut rx = FrameReceiver::new(cfg);
+
+    let step = |rx: &mut FrameReceiver<Aos, 4>, wire: &[u8]| {
+        let decoded = AosFrame::decode(wire, &pc, &vcs).unwrap();
+        assert_eq!(decoded.vcid(), vc1);
+        let plain = decoded.into_plain(NoSecurity).unwrap();
+        let mut area = vec![0_u8; rx.config().area_len()];
+        rx.step(ReceiverInput::Frame(plain), area.as_mut_slice())
+            .unwrap()
+    };
+
+    let delivered_vc1 = |out: &aldis_core::engine::Actions<
+        ReceiverOutput<Aos>,
+        FRAME_RECEIVER_MAX_ACTIONS,
+    >| {
+        out.iter().any(|a| {
+                matches!(a, ReceiverOutput::DataField { vc, gap: false, replay: Some(false), .. } if *vc == vc1)
+            })
+    };
+
+    // 1. Single-bit flip in VCID (1 -> raw 17, an unknown VC): FHEC corrects back to VC 1.
+    let mut f0 = encode_vc1(0);
+    f0[1] ^= 0x10;
+    let out0 = step(&mut rx, &f0);
+    assert!(delivered_vc1(&out0), "expected VC 1, got {out0:?}");
+    assert!(
+        !out0
+            .iter()
+            .any(|a| matches!(a, ReceiverOutput::FrameDiscarded { .. }))
+    );
+
+    // 2. Flip in VCID (1 -> raw 2, another configured VC): must still route to VC 1, not VC 2.
+    let mut f1 = encode_vc1(1);
+    f1[1] ^= 0x03;
+    let out1 = step(&mut rx, &f1);
+    assert!(
+        delivered_vc1(&out1),
+        "expected VC 1 (not VC 2), got {out1:?}"
+    );
+
+    // 3. Flip Replay Flag (octet 5 bit 7) + Cycle (octet 5 low nibble, same 2 symbols):
+    // FHEC restores replay=false and cycle=1, so VC 1's counter advances from 1 -> 2 without gap.
+    let mut f2 = encode_vc1(2);
+    f2[5] ^= 0x81;
+    let out2 = step(&mut rx, &f2);
+    assert!(delivered_vc1(&out2), "expected replay=false, got {out2:?}");
+
+    // Confirm the counter actually advanced to 2 by sending count 4 (expecting a gap of 1).
+    let out4 = step(&mut rx, &encode_vc1(4));
+    assert!(
+        out4.iter().any(|a| matches!(
+            a,
+            ReceiverOutput::FrameGap { scope: ChannelScope::VirtualChannel(vc), missing: 1 }
+                if *vc == vc1
+        )),
+        "expected 1-frame gap on VC 1 after count 2 -> 4, got {out4:?}"
+    );
+}
