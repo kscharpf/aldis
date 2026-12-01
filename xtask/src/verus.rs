@@ -13,8 +13,8 @@ use crate::repo;
 /// The pinned Verus release; `xtask/verify/Containerfile` installs the same.
 pub const VERUS_VERSION: &str = "0.2026.11.22.1ce6a59";
 
-/// Standalone Verus proof files, relative to the repository root.
-const PROOFS: &[&str] = &["verus/fop1.rs"];
+/// Verified production Rust modules, relative to the repository root.
+const PROOFS: &[&str] = &["crates/aldis-cop1/src/fop1/kernel.rs"];
 
 /// Extracts the release string from `verus --version` output (`Version: <ver>`).
 fn parse_version(stdout: &str) -> Option<String> {
@@ -88,7 +88,7 @@ pub fn run() -> Result<usize, String> {
     for proof in PROOFS {
         let start = Instant::now();
         let out = Command::new("verus")
-            .arg(proof)
+            .args(["--edition=2024", "--crate-type=lib", proof])
             .current_dir(&root)
             .output()
             .map_err(|e| format!("verus {proof}: {e}"))?;

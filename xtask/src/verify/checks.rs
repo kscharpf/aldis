@@ -199,11 +199,11 @@ pub const KANI: PathList = PathList {
     ],
 };
 
-/// Read by the gating check `verus` (OI-42 option (b)): standalone Verus deductive proofs.
-/// `xtask` (which runs `cargo xtask verus`) and `rust-toolchain.toml` are in `RUN`.
+/// Read by the gating check `verus` (OI-42 option (b)): production Rust modules verified directly
+/// by Verus (`cargo xtask verus`). `xtask` and `rust-toolchain.toml` are in `RUN`.
 pub const VERUS: PathList = PathList {
     name: "verus",
-    patterns: &["verus/**"],
+    patterns: &["crates/aldis-cop1/src/fop1/kernel.rs"],
 };
 
 /// Read by the check `stack` (VER-011, GEN-022): the library crates and `aldis-ffi`, whose

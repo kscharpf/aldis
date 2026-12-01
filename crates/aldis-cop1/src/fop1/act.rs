@@ -42,7 +42,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             Fop1Action::InitiateAdRetransmission | Fop1Action::InitiateBcRetransmission => {
                 // §5.2.7: Abort, count, timer, then the marks.
                 self.actions.push(Fop1Output::Abort)?;
-                self.core.transmission_count = self.core.transmission_count.saturating_add(1);
+                self.core.transmission_count =
+                    super::kernel::next_transmission_count(self.core.transmission_count);
                 self.start_timer(ctx.now);
                 let bc = matches!(action, Fop1Action::InitiateBcRetransmission);
                 for sent in self.core.sent.iter_mut().flatten() {
@@ -190,7 +191,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// Type-AD frame N(R) acknowledges, in queue order, NN(R) := N(R), and
     /// `Transmission_Count` := 1.
     fn remove_acked(&mut self, n_r: FrameSeqNum) -> Result<()> {
-        let count = usize::from(n_r.get().wrapping_sub(self.core.nn_r.get()));
+        let count = usize::from(super::kernel::acked_count(n_r.get(), self.core.nn_r.get()));
         for handle in self
             .core
             .sent
@@ -286,8 +287,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             })?;
             return Ok(());
         }
-        let outstanding = self.core.v_s.get().wrapping_sub(self.core.nn_r.get());
-        if outstanding >= self.core.k.get() {
+        if !super::kernel::can_send_ad(self.core.v_s.get(), self.core.nn_r.get(), self.core.k.get())
+        {
             return Ok(());
         }
         let Some(waiting) = self.core.wait.take() else {
@@ -327,7 +328,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             kind: SentKind::Ad(waiting.handle),
             to_be_retransmitted: false,
         })?;
-        self.core.v_s = self.core.v_s.next();
+        self.core.v_s = FrameSeqNum::new(super::kernel::next_seq_num(self.core.v_s.get()));
         self.start_timer(now);
         self.core.ad_out = Some(sequence_number);
         self.actions.push(Fop1Output::Transmit {

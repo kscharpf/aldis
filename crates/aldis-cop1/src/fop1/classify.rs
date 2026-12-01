@@ -21,51 +21,36 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         if clcw.vc_id.get() != self.head.target.clcw_vc_id {
             return Err(Error::new(ErrorKind::UnknownChannel).with_field(field::VC_ID));
         }
-        if clcw.cop_in_effect != CopInEffect::COP_1 {
-            return Ok(Fop1Event::E15);
-        }
-        if clcw.lockout {
-            return Ok(Fop1Event::E14);
-        }
-        let n_r = clcw.report_value;
-        let outstanding = self
-            .head
-            .core
-            .v_s
-            .get()
-            .wrapping_sub(self.head.core.nn_r.get());
-        let acked = n_r.get().wrapping_sub(self.head.core.nn_r.get());
-        let first = n_r == self.head.core.nn_r;
-        let (retransmit, wait) = (clcw.retransmit, clcw.wait);
-        let event = if acked > outstanding {
-            Fop1Event::E13
-        } else if acked == outstanding {
-            match (retransmit, wait, first) {
-                (true, _, _) => Fop1Event::E4,
-                (false, true, _) => Fop1Event::E3,
-                (false, false, true) => Fop1Event::E1,
-                (false, false, false) => Fop1Event::E2,
-            }
-        } else if !retransmit {
-            match (wait, first) {
-                (true, _) => Fop1Event::E7,
-                (false, true) => Fop1Event::E5,
-                (false, false) => Fop1Event::E6,
-            }
-        } else if self.head.core.transmission_limit.get() == 1 {
-            if first {
-                Fop1Event::E102
-            } else {
-                Fop1Event::E101
-            }
-        } else if !first {
-            if wait { Fop1Event::E9 } else { Fop1Event::E8 }
-        } else if self.head.core.transmission_count < self.head.core.transmission_limit.get() {
-            if wait { Fop1Event::E11 } else { Fop1Event::E10 }
-        } else if wait {
-            Fop1Event::E103
-        } else {
-            Fop1Event::E12
+        let class = super::kernel::classify_clcw(
+            clcw.cop_in_effect == CopInEffect::COP_1,
+            clcw.lockout,
+            clcw.wait,
+            clcw.retransmit,
+            clcw.report_value.get(),
+            self.head.core.v_s.get(),
+            self.head.core.nn_r.get(),
+            self.head.core.transmission_count,
+            self.head.core.transmission_limit.get(),
+        );
+        let event = match class {
+            super::kernel::ClcwClass::E1 => Fop1Event::E1,
+            super::kernel::ClcwClass::E2 => Fop1Event::E2,
+            super::kernel::ClcwClass::E3 => Fop1Event::E3,
+            super::kernel::ClcwClass::E4 => Fop1Event::E4,
+            super::kernel::ClcwClass::E5 => Fop1Event::E5,
+            super::kernel::ClcwClass::E6 => Fop1Event::E6,
+            super::kernel::ClcwClass::E7 => Fop1Event::E7,
+            super::kernel::ClcwClass::E8 => Fop1Event::E8,
+            super::kernel::ClcwClass::E9 => Fop1Event::E9,
+            super::kernel::ClcwClass::E10 => Fop1Event::E10,
+            super::kernel::ClcwClass::E11 => Fop1Event::E11,
+            super::kernel::ClcwClass::E12 => Fop1Event::E12,
+            super::kernel::ClcwClass::E13 => Fop1Event::E13,
+            super::kernel::ClcwClass::E14 => Fop1Event::E14,
+            super::kernel::ClcwClass::E15 => Fop1Event::E15,
+            super::kernel::ClcwClass::E101 => Fop1Event::E101,
+            super::kernel::ClcwClass::E102 => Fop1Event::E102,
+            super::kernel::ClcwClass::E103 => Fop1Event::E103,
         };
         Ok(event)
     }
