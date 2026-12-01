@@ -964,8 +964,8 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         let out_of_range = |f, limit: usize| {
             Error::out_of_range(
                 f,
-                u64::try_from(limit).unwrap_or(u64::MAX),
-                u64::try_from(data.len()).unwrap_or(u64::MAX),
+                crate::common::len_u64(limit),
+                crate::common::len_u64(data.len()),
             )
         };
         if kind == Kind::Packet {
