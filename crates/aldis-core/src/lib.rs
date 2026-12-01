@@ -13,6 +13,7 @@
 //! | [`ids`] | Range-checked identifiers | API-001, API-002, RS-010 |
 //! | [`time`] | `Instant`, `Duration` | API-003 |
 //! | [`crc`] | FECF CRC-16 | CMN-001…CMN-004 |
+//! | [`integrity`] | Software integrity checksums (`StateDigest`, `StateHasher`, `StateIntegrity`, `GuardedState`) | GEN-015 |
 //! | [`ocf`] | Operational Control Field classification | CMN-010, CMN-011 |
 //! | [`oid`] | OID pseudo-noise generators | CMN-020…CMN-023 |
 //! | [`output`] | `OutputBuffer`: write-only caller buffer abstraction | API-061, CABI-022, GEN-071 |
@@ -63,6 +64,7 @@ pub mod field;
 pub mod finishing;
 pub mod format;
 pub mod ids;
+pub mod integrity;
 pub mod layout;
 pub mod lookup;
 pub mod mode;

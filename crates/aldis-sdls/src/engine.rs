@@ -4,6 +4,7 @@ use core::ops::Range;
 
 use aldis_core::error::{Error, ErrorKind, Result};
 use aldis_core::field;
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::security::{FrameCtx, HookLayout, Protocol, SecuredFields, SecurityHook};
 
 use crate::aad::{MAX_AAD_LEN, build_aad};
@@ -614,4 +615,67 @@ fn finish_verify(
         }
     }
     Ok(())
+}
+
+impl<P, const N: usize> StateIntegrity for SdlsEngine<P, N> {
+    #[expect(
+        clippy::as_conversions,
+        reason = "VerificationStatus is a fieldless enum hashed by discriminant"
+    )]
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_u8(self.last_status as u8);
+        for slot in &self.sas {
+            match slot {
+                Some(entry) => {
+                    h.update_u8(1);
+                    h.update_u16(entry.config.spi.get());
+                    h.update_u32(entry.config.key.get());
+                    h.update_usize(entry.config.mac_len.get());
+                    h.update_u64(entry.config.window.get());
+                    h.update_u128(entry.sn.get());
+                }
+                None => h.update_u8(0),
+            }
+        }
+        h.finish()
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use aldis_core::error::ErrorKind;
+    use aldis_core::integrity::{GuardedState, StateDigest};
+    use aldis_core::security::FrameCtx;
+
+    use super::{SaConfig, SdlsEngine};
+    use crate::types::{AntiReplayWindow, KeyId, Spi};
+
+    #[test]
+    fn sdls_engine_state_integrity_tracks_sas_and_detects_upset() {
+        // req: GEN-015
+        let mut g = GuardedState::new(SdlsEngine::<(), 2>::new(()));
+        let d0 = g.digest();
+        let sa = SaConfig::baseline_gcm(
+            Spi::new(1).unwrap(),
+            FrameCtx::Tm {
+                scid: aldis_core::ids::SpacecraftId::from_const::<1>(),
+                vcid: aldis_core::ids::VcId::from_const::<0>(),
+            },
+            KeyId::new(1),
+            AntiReplayWindow::new(8).unwrap(),
+        )
+        .unwrap();
+        g.try_update(|e| e.add_sa(sa)).unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+
+        let bad = StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted = GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
+    }
 }

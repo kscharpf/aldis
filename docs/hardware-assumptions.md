@@ -23,7 +23,7 @@ Aldis is written so that **invalid values cannot be constructed** (RS-020, "pars
 4. **Exposure is small for the codecs and grows with long-lived state.**
    - **Codecs:** stateless. Each call parses from raw octets, and the parsed values live on the stack only for that call.
    - **Configurations:** live for the whole mission. Their constructors are `const` (RS-012), so they can be placed in flash or ROM (§3).
-   - **Engine state (M3–M5):** lives in RAM for the whole mission and changes on every call. This is where an unprotected upset is most likely to matter; Aldis currently relies on platform EDAC and scrubbing (option (a) below).
+   - **Engine state (M3–M5):** lives in RAM for the whole mission and changes on every call. This is where an unprotected upset is most likely to matter; Aldis relies on platform EDAC and scrubbing (option (a) below) for full protection, and also provides an opt-in software integrity checksum wrapper (`aldis_core::integrity::GuardedState`, option (c) below) for long-lived mutable control state (`Fop1`, `Farm1`, `SdlsEngine`, `ChannelMux`, `FrameReceiver`, and `AsmSearch`).
 
 **Without the assumption, no language is safe.** A corrupted pointer, return address, or loop counter in C or C++ is as dangerous as a corrupted enum in Rust; it is only harder to reason about. Aldis does not try to make software alone tolerate arbitrary memory corruption. It states the assumption so that the integrator can meet it.
 
@@ -38,7 +38,7 @@ Aldis is written so that **invalid values cannot be constructed** (RS-020, "pars
 
 - **GEN-015** ([design rules](02-design-rules.md) §1) states the assumption; it is verified by inspection of this document.
 - **The hazard and failure-mode analysis** at the M2 exit ([M2 plan](milestones/m2-frame-codecs.md) WP-8) includes an upset in unprotected memory as a failure mode, with this assumption as its control.
-- **Engine-state hardening options** (option **(a)** is the active baseline for M3–M5):
-  - **(a)** rely on this assumption alone;
+- **Engine-state hardening options** (option **(a)** is the active baseline for full SEU protection; option **(c)** is implemented as an opt-in defense-in-depth layer):
+  - **(a)** rely on platform EDAC/ECC and scrubbing (required for full protection against arbitrary memory corruption, including invalid Rust enum discriminants);
   - **(b)** keep long-lived state in its raw wire form and parse it on each use, so that a corrupted value fails the parse instead of being undefined;
-  - **(c)** a checksum over the engine state, checked on each call, whose mismatch triggers the protocol's own recovery.
+  - **(c)** **implemented (opt-in):** `aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity, GuardedState}` maintains a deterministic CRC-32C digest over the canonical long-lived control state of `Fop1`, `Farm1`, `SdlsEngine`, `ChannelMux`, `FrameReceiver`, and `AsmSearch`, checked before each access (`ErrorKind::InternalError` on mismatch) and refreshed after each mutation. Ephemeral scratch buffers and payload octets are excluded. Because reading a corrupted Rust enum discriminant is undefined behaviour before safe code can hash it (§2.1), option (c) is defense in depth for non-ECC targets or counter/window/sequence-number upsets, not a substitute for hardware ECC where arbitrary bit flips in enum discriminants are in scope.

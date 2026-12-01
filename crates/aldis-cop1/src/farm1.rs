@@ -42,6 +42,7 @@
 //! such token (S1 with E1 or E2); no cell actually pushes more than 2.
 
 use aldis_core::ids::FrameSeqNum;
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::time::Instant;
 use aldis_core::{Checked, Error, ErrorKind, Plain, Result, field};
 use aldis_tc::{
@@ -977,6 +978,24 @@ impl Farm1 {
 #[cfg(kani)]
 mod proofs;
 
+impl StateIntegrity for Farm1 {
+    #[expect(clippy::as_conversions, reason = "Farm1State is #[repr(usize)]")]
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_u8(self.config.vc_id.get());
+        h.update_u16(self.config.window.width());
+        h.update_u16(self.config.window.positive());
+        h.update_u8(self.config.status.get());
+        h.update_usize(self.state as usize);
+        h.update_bool(self.retransmit);
+        h.update_u8(self.v_r.get());
+        h.update_u8(self.farm_b_counter.get());
+        h.update_bool(self.no_rf_available);
+        h.update_bool(self.no_bit_lock);
+        h.finish()
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
@@ -1181,5 +1200,29 @@ mod tests {
         const FARM: Farm1 = Farm1::new(CONFIG, FrameSeqNum::new(0));
         assert_eq!(FARM.state(), Farm1State::Open);
         assert_eq!(FARM.v_r().get(), 0);
+    }
+
+    #[test]
+    fn farm1_state_integrity_tracks_mutations_and_detects_upset() {
+        // req: GEN-015, COP-030
+        use aldis_core::integrity::{GuardedState, StateDigest, StateIntegrity};
+        let mut g = GuardedState::new(farm());
+        assert!(g.verify().is_ok());
+        let d0 = g.digest();
+        g.update(|f| f.v_r = FrameSeqNum::new(f.v_r.get().wrapping_add(1)))
+            .unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+        let bad = StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted = GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
+        assert_eq!(
+            corrupted.get().unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
+        assert_eq!(farm().state_digest(), farm().state_digest());
     }
 }

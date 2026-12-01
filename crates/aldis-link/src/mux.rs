@@ -28,6 +28,7 @@ use core::ops::Range;
 
 use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::layout::{FrameLayout, LayoutSpec, OCF_LEN};
 use aldis_core::oid::OidGenerator;
 use aldis_core::security::SecurityLayout;
@@ -1508,6 +1509,49 @@ mod uslp;
 #[cfg(feature = "uslp")]
 pub use uslp::{UslpChannel, UslpOffer, UslpVc};
 
+impl<P: MuxProtocol, const V: usize, const F: usize> StateIntegrity for ChannelMux<P, V, F> {
+    fn state_digest(&self) -> StateDigest {
+        let mut h = StateHasher::new();
+        h.update_u64(self.head.mc_count);
+        h.update_bool(self.head.insert_fresh);
+        self.head.selector.hash_into(&mut h);
+        h.update_bool(self.head.mc_ocf.is_some());
+        h.update_bytes(&self.head.mc_ocf.unwrap_or([0; OCF_LEN]));
+        h.update_bool(self.head.mc_fsh.is_some());
+        for ocf in &self.head.vc_ocf {
+            h.update_bool(ocf.is_some());
+            h.update_bytes(&ocf.unwrap_or([0; OCF_LEN]));
+        }
+        for fsh in &self.head.vc_fsh {
+            h.update_bool(fsh.is_some());
+        }
+        for slot in &self.head.held {
+            if let Some(held) = slot {
+                h.update_u8(1);
+                h.update_usize(held.len);
+                h.update_bool(held.kind.bypass_flag());
+                h.update_bool(held.given_count.is_some());
+                h.update_u64(held.given_count.unwrap_or(0));
+            } else {
+                h.update_u8(0);
+            }
+        }
+        h.update_u64(self.bufs.oid_counts.sequence_controlled);
+        h.update_u64(self.bufs.oid_counts.expedited);
+        for c in &self.bufs.counts {
+            h.update_u64(c.sequence_controlled);
+            h.update_u64(c.expedited);
+        }
+        h.update_u64(self.head.status.frames_out.get());
+        h.update_u64(self.head.status.oid_frames.get());
+        h.update_u64(self.head.status.refused.get());
+        h.update_u64(self.head.status.would_block.get());
+        h.update_u64(self.head.status.discarded_octets.get());
+        h.update_u64(self.head.status.insert_repeated.get());
+        h.finish()
+    }
+}
+
 #[cfg(all(test, feature = "aos"))]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[expect(
@@ -1695,5 +1739,37 @@ mod tests {
         let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
         let _ = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 3);
+
+        // StateIntegrity / GuardedState check (GEN-015)
+        let mut g = aldis_core::integrity::GuardedState::new(m);
+        let d0 = g.digest();
+        g.try_update(|mux| {
+            let field = [0_u8; 20];
+            let _ = mux.step(
+                MuxInput::Offer(Offer {
+                    vc: VcId::<6>::new(1).unwrap(),
+                    field: &field,
+                    meta: (),
+                }),
+                &mut out,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(g.digest(), d0);
+        assert!(g.verify().is_ok());
+        g.try_update(|mux| {
+            let _ = mux.step(MuxInput::Opportunity, &mut out)?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(g.verify().is_ok());
+        let bad = aldis_core::integrity::StateDigest::from_u32(g.digest().to_u32() ^ 1);
+        let corrupted =
+            aldis_core::integrity::GuardedState::from_parts(g.into_inner().unwrap(), bad);
+        assert_eq!(
+            corrupted.verify().unwrap_err().kind(),
+            aldis_core::ErrorKind::InternalError
+        );
     }
 }

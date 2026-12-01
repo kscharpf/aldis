@@ -686,6 +686,17 @@ fn runtime_const_constructors_cover_happy_and_error_paths() {
         .unwrap()
         .with_raw_frames_const(false)
         .unwrap();
+    let rx_tm_guarded = aldis_core::integrity::GuardedState::new(FrameReceiver::new(rx_tm));
+    assert!(rx_tm_guarded.verify().is_ok());
+    let rx_bad = aldis_core::integrity::StateDigest::from_u32(rx_tm_guarded.digest().to_u32() ^ 1);
+    let rx_corrupted = aldis_core::integrity::GuardedState::from_parts(
+        rx_tm_guarded.into_inner().unwrap(),
+        rx_bad,
+    );
+    assert_eq!(
+        rx_corrupted.verify().unwrap_err().kind(),
+        ErrorKind::InternalError
+    );
     assert!(rx_tm.with_raw_frames_const(true).is_err());
     assert!(FrameReceiverConfig::<Tm, 2>::new_const(rx_tm_ch, &[tm_e0, tm_e0, tm_e0]).is_err());
     assert!(FrameReceiverConfig::<Tm, 2>::new_const(rx_tm_ch, &[tm_e0, tm_e0]).is_err());
