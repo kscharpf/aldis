@@ -409,6 +409,9 @@ impl Fop1Target<UslpFormat> {
     /// range of COP-1, and the expedited VCF Count is absent, because FOP-1 keeps no expedited
     /// counter. A VC that needs another length cannot use this target.
     ///
+    /// A `const fn`: a target of constant parameters is built and checked when the program is
+    /// built, for a [`Fop1Config`] in a `const` (see [`Fop1::new`]).
+    ///
     /// # Errors
     /// `InvalidConfig`, checked in this order:
     /// - (`transfer_frame_type`) for a fixed-length Physical Channel or Virtual Channel: Control
@@ -427,14 +430,15 @@ impl Fop1Target<UslpFormat> {
     ///   frames;
     /// - (`max_frame_len`) for a frame too short for a Set V(R) command;
     /// - and those of [`UslpVcTable::new`](aldis_uslp::VcTable::new).
-    pub fn uslp(
+    pub const fn uslp(
         physical: UslpPhysical,
         vc: UslpVcConfig,
         map: MapConfig,
         tfdf: TfdfHeader,
     ) -> Result<Self> {
-        let variable = |t| matches!(t, TransferFrameType::Variable);
-        if !variable(physical.frame_type()) || !variable(vc.frame_type()) {
+        if !matches!(physical.frame_type(), TransferFrameType::Variable)
+            || !matches!(vc.frame_type(), TransferFrameType::Variable)
+        {
             return Err(bad_config(field::TRANSFER_FRAME_TYPE));
         }
         if vc.truncated_frame_len().is_some() {
@@ -472,16 +476,21 @@ impl Fop1Target<UslpFormat> {
         // The Primary Header with the VCF Count of a Type-AD frame (one octet, because the VCF
         // Count Length check above refuses any other length; OI-66), the TFDF Header (one octet:
         // the rules with a pointer are refused above), the TFDZ, and the FECF.
+        let primary_header_len =
+            UslpFormat::PRIMARY_HEADER_LEN.saturating_add(vc.vcf_count_len(false).octets());
         let max_fdu_len = max_fdu_len(
             max_frame_len,
             physical.fecf(),
-            UslpFormat::primary_header_len(&vc.vcf_count_len(false)),
+            primary_header_len,
             tfdf.len(),
         );
         if max_fdu_len < SET_VR_LEN {
             return Err(bad_config(field::MAX_FRAME_LEN));
         }
-        let table = UslpVcTable::new(physical, &[vc], &[map])?;
+        let table = match UslpVcTable::new(physical, &[vc], &[map]) {
+            Ok(table) => table,
+            Err(e) => return Err(e),
+        };
         Ok(Self::new(
             UslpChannel {
                 table,
@@ -1140,12 +1149,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
     /// no `unsafe`. A Rust caller whose stack cannot hold it (at the `[fop1]` sizes of
     /// `capacities.toml`, 16 × 1024 octets, it cannot: OI-45, VER-011) places it in a `static`
     /// from a `const` configuration: this is a `const fn`, as are [`Fop1Target::tc`],
-    /// [`Fop1Head::new`], and the constructors under them, so the compiler builds the engine and
-    /// its zeroed store and checks the configuration (GEN-011). The C ABI places the engine in
-    /// caller storage with [`Fop1Head::new`] and the hidden offsets ([`HEAD_OFFSET`](Self::HEAD_OFFSET),
-    /// [`BUFFERS_OFFSET`](Self::BUFFERS_OFFSET); CABI-040). The target of a USLP channel
-    /// ([`Fop1Target::uslp`]) is not a `const fn`, so a `static` of the USLP format has no
-    /// `const` configuration.
+    /// `Fop1Target::uslp` (with the `uslp` feature), [`Fop1Head::new`], and the constructors under
+    /// them, so the compiler builds the engine and its zeroed store and checks the configuration
+    /// (GEN-011). The C ABI places the engine in caller storage with [`Fop1Head::new`] and the
+    /// hidden offsets ([`HEAD_OFFSET`](Self::HEAD_OFFSET),
+    /// [`BUFFERS_OFFSET`](Self::BUFFERS_OFFSET); CABI-040).
     ///
     /// [`decide`](Self::decide) takes `&mut self`, so an engine that is to be driven sits in a
     /// cell with a `const` constructor, which gives the `&mut` with no `unsafe` in the caller:

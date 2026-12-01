@@ -131,3 +131,128 @@ fn the_static_engine_in_a_cell_decides_and_commits() {
     assert!(actions.iter().next().is_some());
     assert_eq!(engine.state(), Fop1State::Active);
 }
+
+#[cfg(feature = "uslp")]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod uslp {
+    use aldis_cop1::{
+        Directive, Fop1, Fop1Config, Fop1Input, Fop1State, Fop1Target, TimeoutType,
+        fop1_max_actions,
+    };
+    use aldis_core::ids::FrameSeqNum;
+    use aldis_core::security::SecurityLayout;
+    use aldis_core::time::{Duration, Instant};
+    use aldis_core::{ErrorKind, Result, field};
+    use aldis_uslp::{
+        MapConfig, PhysicalChannelConfig, TfdfHeader, TfdzRule, TransferFrameType, Upid,
+        UslpFormat, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
+    };
+    use core::num::NonZeroU8;
+    use std::sync::Mutex;
+
+    const Q: usize = 16;
+    const F: usize = 1024;
+    const N: usize = fop1_max_actions(Q);
+    type Engine = Fop1<Q, F, N, UslpFormat>;
+
+    const _: () = assert!(size_of::<Engine>() > 4096);
+
+    const fn config(k: u8) -> Fop1Config<UslpFormat> {
+        let Ok(physical) = PhysicalChannelConfig::new(TransferFrameType::Variable, F, 0, true)
+        else {
+            panic!("the physical channel is valid")
+        };
+        let Ok(seq_len) = VcfCountLen::new(1) else {
+            panic!("1 is a valid VCF count length")
+        };
+        let params = VcParams {
+            vcf_count_len_sequence: seq_len,
+            ..VcParams::new(TransferFrameType::Variable)
+        };
+        let scid = UslpSpacecraftId::from_const::<0x2A5>();
+        let vcid = UslpVcId::from_const::<5>();
+        let mapid = UslpMapId::from_const::<2>();
+        let Ok(vc) = VcConfig::new(scid, vcid, params) else {
+            panic!("the VC is valid")
+        };
+        let map = MapConfig::new(scid, vcid, mapid, SecurityLayout::NONE);
+        let tfdf = TfdfHeader {
+            rule: TfdzRule::NoSegmentation,
+            upid: Upid::OctetStream,
+        };
+        let Ok(target) = Fop1Target::uslp(physical, vc, map, tfdf) else {
+            panic!("the USLP target is valid")
+        };
+        let Some(transmission_limit) = NonZeroU8::new(3) else {
+            panic!("3 is not 0")
+        };
+        let Some(sliding_window_k) = NonZeroU8::new(k) else {
+            panic!("K is not 0")
+        };
+        Fop1Config {
+            target,
+            t1_initial: Duration::from_micros(1_000_000),
+            transmission_limit,
+            timeout_type: TimeoutType::Tt0,
+            sliding_window_k,
+            ad_repetitions: NonZeroU8::MIN,
+            bc_repetitions: NonZeroU8::MIN,
+        }
+    }
+
+    static ENGINE: Engine = match Fop1::new(config(8)) {
+        Ok(engine) => engine,
+        Err(_) => panic!("the USLP configuration is valid"),
+    };
+
+    static CELL: Mutex<Engine> = Mutex::new(match Fop1::new(config(8)) {
+        Ok(engine) => engine,
+        Err(_) => panic!("the USLP configuration is valid"),
+    });
+
+    const REFUSED: Result<Engine> = Fop1::new(config(17));
+
+    #[test]
+    fn the_static_uslp_engine_is_the_initial_engine() {
+        // req: GEN-011, USLP-013
+        assert_eq!(ENGINE.state(), Fop1State::Initial);
+        assert_eq!(ENGINE.v_s(), FrameSeqNum::new(0));
+        assert_eq!(ENGINE.nn_r(), FrameSeqNum::new(0));
+        assert_eq!(ENGINE.sliding_window_k().get(), 8);
+        assert_eq!(ENGINE.target().max_frame_len(), F);
+    }
+
+    #[test]
+    fn the_static_uslp_engine_equals_the_engine_built_at_run_time() {
+        // req: GEN-011, GEN-012, USLP-013
+        assert_eq!(&ENGINE, &Engine::new(config(8)).unwrap());
+    }
+
+    #[test]
+    fn a_refused_uslp_configuration_is_a_compile_time_value() {
+        // req: GEN-011, USLP-013
+        let e = REFUSED.unwrap_err();
+        assert_eq!(
+            (e.kind(), e.field()),
+            (ErrorKind::InvalidConfig, Some(field::SLIDING_WINDOW_K))
+        );
+    }
+
+    #[test]
+    fn the_static_uslp_engine_in_a_cell_decides_and_commits() {
+        // req: GEN-011, API-058, USLP-013
+        let mut engine = CELL.lock().unwrap();
+        assert_eq!(engine.state(), Fop1State::Initial);
+        let mut out = [0u8; F];
+        let input = Fop1Input::Directive {
+            handle: 1,
+            directive: Directive::InitiateAdWithoutClcwCheck,
+        };
+        let actions = engine
+            .decide(input, Instant::from_micros(0), &mut out)
+            .unwrap()
+            .commit();
+        assert!(actions.iter().next().is_some());
+        assert_eq!(engine.state(), Fop1State::Active);
+    }
+}
