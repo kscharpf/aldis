@@ -695,6 +695,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// What the octets of the packet in progress say: its PVN as soon as the first octet is
     /// there, its length as soon as the length field is complete (LNK-062).
     fn look(&mut self) -> Look {
+        // `self.head.fill <= self.bufs.buf.len()` is maintained by `append`.
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let Some(&first) = held.first() else {
             return Look::More;
@@ -722,6 +723,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// Returns the complete packet in progress, unless it is an idle packet to drop
     /// (LNK-063).
     fn emit<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
+        // `self.head.fill <= self.bufs.buf.len()` is maintained by `append`.
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let Some(&first) = held.first() else {
             return Ok(());
@@ -744,6 +746,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
         if self.head.fill == 0 {
             return Ok(());
         }
+        // `0 < self.head.fill <= self.bufs.buf.len()` (guarded above and maintained by `append`).
         let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
         let first = held.first().copied().unwrap_or(0);
         let idle = packet::kind_of(first).is_some_and(|k| packet::is_idle(k, held));
