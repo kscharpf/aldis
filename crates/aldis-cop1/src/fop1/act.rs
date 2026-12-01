@@ -5,6 +5,8 @@
 //! cell. It changes the small state of the decision and appends its actions; the engine and the
 //! store are only read.
 
+use core::num::NonZeroU8;
+
 use aldis_core::engine::OutRange;
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::time::Instant;
@@ -73,7 +75,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                     kind: FrameKind::Bd,
                     sequence_number: FrameSeqNum::new(0),
                     retransmission: false,
-                    repetitions: 0,
+                    // 232.0 §2.4.2; 231.0 Annex A3: Type-BD always requests Repetitions = 1.
+                    repetitions: NonZeroU8::MIN,
                     frame: range,
                 })?;
             }
@@ -266,7 +269,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         if self.core.ad_out.is_some() {
             return Ok(());
         }
-        let repetitions = self.core.ad_repetitions.get();
+        let repetitions = self.core.ad_repetitions;
         if let Some(sent) = self
             .core
             .sent
@@ -335,7 +338,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             kind: FrameKind::Ad,
             sequence_number,
             retransmission: false,
-            repetitions: self.core.ad_repetitions.get(),
+            repetitions: self.core.ad_repetitions,
             frame: range,
         })
     }
@@ -374,7 +377,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             kind: FrameKind::Bc,
             sequence_number,
             retransmission: false,
-            repetitions: self.core.bc_repetitions.get(),
+            repetitions: self.core.bc_repetitions,
             frame: range,
         })
     }
@@ -389,7 +392,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         if !self.core.bc_out_ready {
             return Ok(());
         }
-        let repetitions = self.core.bc_repetitions.get();
+        let repetitions = self.core.bc_repetitions;
         if let Some(sent) = self
             .core
             .sent

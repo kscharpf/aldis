@@ -5644,7 +5644,8 @@ typedef struct {
    */
   uint8_t retransmission;
   /**
-   * For `TRANSMIT`: the configured systematic retransmission value, 0 for a Type-BD frame.
+   * For `TRANSMIT`: the configured systematic retransmission value; `1` for a Type-BD frame
+   * (232.0 §2.4.2; 231.0 Annex A3).
    */
   uint8_t repetitions;
   /**

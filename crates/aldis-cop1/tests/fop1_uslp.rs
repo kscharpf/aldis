@@ -383,9 +383,9 @@ fn type_ad_and_type_bd_frames_carry_the_fdu_as_the_tfdz() {
         Some(Fop1Output::Transmit {
             kind: FrameKind::Ad,
             retransmission: false,
-            repetitions: 2,
+            repetitions,
             ..
-        })
+        }) if repetitions.get() == 2
     ));
     // The next Type-AD frame has N(S) = 1 in the VCF Count.
     let (f, frame, _) = go(
