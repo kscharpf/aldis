@@ -163,7 +163,9 @@ pub(crate) const fn next_seq_num(v_s: u8) -> u8 {
 /// Saturating increment of `Transmission_Count` (232.1 §5.2.7; GEN-020).
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     requires count >= 1,
-    ensures res >= 1,
+    ensures
+        res >= 1,
+        res == if count < 255 { (count + 1) as u8 } else { 255u8 },
 ))]
 pub(crate) const fn next_transmission_count(count: u8) -> u8 {
     count.saturating_add(1)
@@ -182,9 +184,78 @@ pub(crate) const fn window_fits_queue(k: u8, q: usize) -> bool {
     (k as usize) <= q
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Mathematical specification of CCSDS 232.1-B-2 Table 5-1 CLCW event classification over
+/// unbounded integers (`mod256_sub`).
+spec fn spec_classify_clcw(
+    cop_is_cop1: bool,
+    lockout: bool,
+    wait: bool,
+    retransmit: bool,
+    n_r: u8,
+    v_s: u8,
+    nn_r: u8,
+    transmission_count: u8,
+    transmission_limit: u8,
+) -> ClcwClass {
+    let out = mod256_sub(v_s, nn_r);
+    let ack = mod256_sub(n_r, nn_r);
+    let first = n_r == nn_r;
+    if !cop_is_cop1 {
+        ClcwClass::E15
+    } else if lockout {
+        ClcwClass::E14
+    } else if ack > out {
+        ClcwClass::E13
+    } else if ack == out {
+        if retransmit {
+            ClcwClass::E4
+        } else if wait {
+            ClcwClass::E3
+        } else if first {
+            ClcwClass::E1
+        } else {
+            ClcwClass::E2
+        }
+    } else if !retransmit {
+        if wait {
+            ClcwClass::E7
+        } else if first {
+            ClcwClass::E5
+        } else {
+            ClcwClass::E6
+        }
+    } else if transmission_limit == 1 {
+        if first { ClcwClass::E102 } else { ClcwClass::E101 }
+    } else if !first {
+        if wait { ClcwClass::E9 } else { ClcwClass::E8 }
+    } else if transmission_count < transmission_limit {
+        if wait { ClcwClass::E11 } else { ClcwClass::E10 }
+    } else if wait {
+        ClcwClass::E103
+    } else {
+        ClcwClass::E12
+    }
+}
+
+} // verus!
+
 /// Classifies a CLCW into its CCSDS 232.1-B-2 Table 5-1 event (232.1 §5.3.2.1; COP-012, GEN-024).
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(ev =>
     ensures
+        ev == spec_classify_clcw(
+            cop_is_cop1,
+            lockout,
+            wait,
+            retransmit,
+            n_r,
+            v_s,
+            nn_r,
+            transmission_count,
+            transmission_limit,
+        ),
         (ev == ClcwClass::E15) <==> !cop_is_cop1,
         (ev == ClcwClass::E14) <==> (cop_is_cop1 && lockout),
         (ev == ClcwClass::E13) <==> (
@@ -196,14 +267,6 @@ pub(crate) const fn window_fits_queue(k: u8, q: usize) -> bool {
             cop_is_cop1
             && !lockout
             && mod256_sub(n_r, nn_r) == mod256_sub(v_s, nn_r)
-        ),
-        (ev == ClcwClass::E1) <==> (
-            cop_is_cop1
-            && !lockout
-            && !retransmit
-            && !wait
-            && n_r == nn_r
-            && v_s == nn_r
         ),
         (matches!(
             ev,
