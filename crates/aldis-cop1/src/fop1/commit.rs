@@ -49,12 +49,13 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
                 (_, Some(octets)) => Payload::Ad(octets),
                 (_, None) => continue,
             };
-            // The decision encoded the same frame into the output area, so this cannot fail.
-            engine
+            // Invariant: `Fop1::new` checked `F >= target.max_frame_len()` (so `slot` fits any
+            // frame of `target`), and `Fop1::decide` already encoded this same `(sequence_number,
+            // payload)` into the output area, so re-encoding into `slot` cannot fail (API-058).
+            let _ = engine
                 .head
                 .target
-                .encode(sent.sequence_number, payload, slot)
-                .ok();
+                .encode(sent.sequence_number, payload, slot);
         }
         match draft.core.wait {
             None => store.wait_fdu.fill(0),

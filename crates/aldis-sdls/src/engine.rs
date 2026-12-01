@@ -304,6 +304,9 @@ impl<P: AeadProvider, const N: usize> SecurityHook for SdlsEngine<P, N> {
     fn protect(&mut self, ctx: &FrameCtx, frame: &mut [u8], fields: &SecuredFields) -> Result<()> {
         let mut aad_buf = [0_u8; MAX_AAD_LEN];
         let plan = prepare_protect(&mut self.sas, *ctx, frame, fields, &mut aad_buf)?;
+        // Invariant: `prepare_protect` validated `fields.trailer().end <= frame.len()` and
+        // `build_aad` guarantees `plan.aad_len <= MAX_AAD_LEN == aad_buf.len()`; `SecuredFields`
+        // guarantees `fields.data().end == fields.trailer().start <= fields.trailer().end`.
         let aad = aad_buf.get(..plan.aad_len).unwrap_or_default();
         let (before_trailer, trailer_and_after) = frame
             .split_at_mut_checked(fields.trailer().start)
@@ -339,6 +342,8 @@ impl<P: AeadProvider, const N: usize> SecurityHook for SdlsEngine<P, N> {
             &mut iv_buf,
             &mut aad_buf,
         )?;
+        // Invariant: `prepare_verify` validated `fields.trailer().end <= frame.len()`;
+        // `SecuredFields` guarantees `fields.data().end == fields.trailer().start <= trailer.end`.
         let (before_trailer, trailer_and_after) = frame
             .split_at_mut_checked(fields.trailer().start)
             .unwrap_or((&mut [], &mut []));
@@ -349,6 +354,8 @@ impl<P: AeadProvider, const N: usize> SecurityHook for SdlsEngine<P, N> {
 
         // §4.2.4.4 a–e: verify MAC / AEAD tag before checking or advancing anti-replay.
         let open_res = if matches!(plan.service, ServiceType::AuthenticatedEncryption) {
+            // Invariant: `IvLen` is bounded by `iv_buf.len() == 32` and `build_aad` guarantees
+            // `plan.aad_len <= MAX_AAD_LEN == aad_buf.len()`.
             let iv = iv_buf.get(..plan.iv_len).unwrap_or_default();
             let aad = aad_buf.get(..plan.aad_len).unwrap_or_default();
             self.provider.open_in_place(plan.key, iv, aad, data, tag)
@@ -471,6 +478,7 @@ fn prepare_protect(
                 let mut sn_buf = [0_u8; 8];
                 let iv_len = config.header.iv_len().get();
                 let sn_len = config.header.sn_len().get();
+                // Invariant: `IvLen` <= 32 (`iv_buf.len()`) and `SnLen` <= 8 (`sn_buf.len()`).
                 let iv_slice = iv_buf.get_mut(..iv_len).unwrap_or_default();
                 let sn_slice = sn_buf.get_mut(..sn_len).unwrap_or_default();
                 if sn_len > 0 {
@@ -549,6 +557,7 @@ fn prepare_verify(
 
     let hdr = SecurityHeaderView::decode(sh_bytes, config.header)?;
     let iv_len = hdr.iv().len();
+    // Invariant: `hdr.iv().len() == config.header.iv_len().get() <= 32 == iv_buf.len()`.
     let iv_slice = iv_buf.get_mut(..iv_len).unwrap_or_default();
     for (d, &s) in iv_slice.iter_mut().zip(hdr.iv().iter()) {
         *d = s;

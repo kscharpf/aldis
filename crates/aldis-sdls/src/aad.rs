@@ -83,6 +83,7 @@ pub fn build_aad(
     let Some(prefix) = frame.get(..aad_len) else {
         return Err(Error::new(ErrorKind::InvalidField).with_field(field::SECURED_FIELDS));
     };
+    // Invariant: `aad_len <= MAX_AAD_LEN == out.len()` was checked above.
     let dst = out.get_mut(..aad_len).unwrap_or_default();
     // Default every octet before the Security Header to 0x00 (§4.2.2.6.2 j).
     dst.fill(0);
@@ -121,6 +122,8 @@ pub fn build_aad(
     }
 
     // Security Header: all ones except the IV field (§4.2.2.6.2 h).
+    // Invariant: `SecuredFields` guarantees `hdr_start <= fields.data().start == aad_len`,
+    // and both `prefix` and `dst` have length `aad_len`.
     let sh_src = prefix.get(hdr_start..aad_len).unwrap_or_default();
     let sh_dst = dst.get_mut(hdr_start..aad_len).unwrap_or_default();
     for (d, &s) in sh_dst.iter_mut().zip(sh_src.iter()) {

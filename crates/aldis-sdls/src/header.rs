@@ -119,6 +119,8 @@ impl<'a> SecurityHeaderView<'a> {
             );
         }
         let spi = decode_spi(bytes)?;
+        // Invariant: `bytes.len() == format.total_len()` was checked above, and `HeaderFormat`
+        // guarantees `iv_range`, `sn_range`, and `pl_range` are sub-ranges of `2..total_len()`.
         let iv = bytes.get(format.iv_range()).unwrap_or_default();
         let sn = bytes.get(format.sn_range()).unwrap_or_default();
         let pad_len = bytes.get(format.pl_range()).unwrap_or_default();
