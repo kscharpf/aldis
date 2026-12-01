@@ -1043,8 +1043,6 @@ impl Fop1Core {
                         self.look_for_fdu();
                     }
                     ClcwEvent::E3 => {
-                        self.purge_sent();
-                        self.purge_wait();
                         self.alert_to_initial();
                     }
                     ClcwEvent::E4 => {
@@ -1080,8 +1078,13 @@ impl Fop1Core {
                     ClcwEvent::E11 => {
                         self.state = Fop1State::RetransmitWithWait;
                     }
+                    ClcwEvent::E103 => {
+                        if !matches!(self.state, Fop1State::RetransmitWithWait) {
+                            self.alert_to_initial();
+                        }
+                    }
                     ClcwEvent::E12 | ClcwEvent::E13 | ClcwEvent::E14 | ClcwEvent::E15
-                    | ClcwEvent::E101 | ClcwEvent::E102 | ClcwEvent::E103 => {
+                    | ClcwEvent::E101 | ClcwEvent::E102 => {
                         self.alert_to_initial();
                     }
                 }
@@ -1100,8 +1103,7 @@ impl Fop1Core {
         match self.state {
             Fop1State::Initial => {}
             Fop1State::Active
-            | Fop1State::RetransmitWithoutWait
-            | Fop1State::RetransmitWithWait => {
+            | Fop1State::RetransmitWithoutWait => {
                 if below {
                     self.initiate_ad_retransmission();
                     self.look_for_fdu();
@@ -1112,17 +1114,18 @@ impl Fop1Core {
                     }
                 }
             }
+            Fop1State::RetransmitWithWait => {
+                if !below {
+                    match timeout_type {
+                        TimeoutType::Tt0 => self.alert_to_initial(),
+                        TimeoutType::Tt1 => self.suspend(),
+                    }
+                }
+            }
             Fop1State::InitializingWithoutBcFrame => {
                 match timeout_type {
                     TimeoutType::Tt0 => self.alert_to_initial(),
-                    TimeoutType::Tt1 => {
-                        if below {
-                            // E104 in S4: alert
-                            self.alert_to_initial();
-                        } else {
-                            self.suspend();
-                        }
-                    }
+                    TimeoutType::Tt1 => self.suspend(),
                 }
             }
             Fop1State::InitializingWithBcFrame => {
