@@ -270,6 +270,12 @@ cargo xtask verify                                     # every check in the pinn
 (cd fuzz && cargo +$(cat ../tooling-nightly) fuzz run crc_variants)    # needs cargo-fuzz
 ```
 
+## Export control
+
+This repository contains publicly available open-source software implemented solely from public specifications (CCSDS Blue Books and public SANA registries). It does not contain ITAR-controlled technical data or non-standard cryptography. Downstream users and integrators are responsible for determining and complying with any applicable export control laws (such as the EAR or ITAR) when incorporating this software into their own products, closed-source distributions, or flight systems.
+
+Do not submit ITAR-controlled technical data, proprietary mission configurations, or non-public test vectors in issues or pull requests.
+
 ## License
 
 Licensed under either of
