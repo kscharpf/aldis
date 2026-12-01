@@ -802,8 +802,10 @@ pub enum Fop1Output {
         sequence_number: FrameSeqNum,
         /// Whether this is a retransmission of a master copy from the `Sent_Queue`.
         retransmission: bool,
-        /// The configured systematic retransmission value; 0 for a Type-BD frame (COP-016).
-        repetitions: u8,
+        /// The Repetitions parameter to pass to the Lower Procedures: the configured value for
+        /// Type-AD and Type-BC frames, and `1` for Type-BD frames (232.0 §2.4.2; 231.0 Annex A3;
+        /// COP-016).
+        repetitions: NonZeroU8,
         /// Where the frame is in the output area (API-061).
         frame: OutRange,
     },
@@ -2486,7 +2488,7 @@ mod tests {
                         kind, repetitions, ..
                     } = *o
                     {
-                        Some((kind, repetitions))
+                        Some((kind, repetitions.get()))
                     } else {
                         None
                     }
@@ -2504,7 +2506,7 @@ mod tests {
             handle: 3,
             fdu: &FDU,
         };
-        assert_eq!(reps(&go(&a, bd, 1).1), vec![(FrameKind::Bd, 0)]);
+        assert_eq!(reps(&go(&a, bd, 1).1), vec![(FrameKind::Bd, 1)]);
         let unlock = directive(4, Directive::InitiateAdWithUnlock);
         assert_eq!(reps(&go(&fresh(), unlock, 1).1), vec![(FrameKind::Bc, 4)]);
     }

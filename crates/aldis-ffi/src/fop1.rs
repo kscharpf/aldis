@@ -419,7 +419,8 @@ pub struct aldis_fop1_action_t {
     pub sequence_number: u8,
     /// For `TRANSMIT`: 1 for a retransmission of a master copy, else 0.
     pub retransmission: u8,
-    /// For `TRANSMIT`: the configured systematic retransmission value, 0 for a Type-BD frame.
+    /// For `TRANSMIT`: the configured systematic retransmission value; `1` for a Type-BD frame
+    /// (232.0 §2.4.2; 231.0 Annex A3).
     pub repetitions: u8,
     /// For `TRANSMIT`: where the frame is in `out`.
     pub frame: aldis_range_t,
@@ -627,7 +628,7 @@ fn action(output: &Fop1Output) -> aldis_fop1_action_t {
             frame_kind: frame_kind(kind),
             sequence_number: sequence_number.get(),
             retransmission: u8::from(retransmission),
-            repetitions,
+            repetitions: repetitions.get(),
             frame: aldis_range_t {
                 offset: frame.start(),
                 len: frame.len(),
