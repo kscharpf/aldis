@@ -214,7 +214,7 @@ mod uslp {
 
     #[test]
     fn the_static_uslp_engine_is_the_initial_engine() {
-        // req: GEN-011, USLP-013
+        // req: GEN-011
         assert_eq!(ENGINE.state(), Fop1State::Initial);
         assert_eq!(ENGINE.v_s(), FrameSeqNum::new(0));
         assert_eq!(ENGINE.nn_r(), FrameSeqNum::new(0));
@@ -224,13 +224,13 @@ mod uslp {
 
     #[test]
     fn the_static_uslp_engine_equals_the_engine_built_at_run_time() {
-        // req: GEN-011, GEN-012, USLP-013
+        // req: GEN-011, GEN-012
         assert_eq!(&ENGINE, &Engine::new(config(8)).unwrap());
     }
 
     #[test]
     fn a_refused_uslp_configuration_is_a_compile_time_value() {
-        // req: GEN-011, USLP-013
+        // req: GEN-011
         let e = REFUSED.unwrap_err();
         assert_eq!(
             (e.kind(), e.field()),
@@ -240,7 +240,7 @@ mod uslp {
 
     #[test]
     fn the_static_uslp_engine_in_a_cell_decides_and_commits() {
-        // req: GEN-011, API-058, USLP-013
+        // req: GEN-011, API-058
         let mut engine = CELL.lock().unwrap();
         assert_eq!(engine.state(), Fop1State::Initial);
         let mut out = [0u8; F];
