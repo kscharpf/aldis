@@ -637,7 +637,7 @@ pub fn run(args: &[&str]) -> Result<usize, String> {
         annotated += loops.iter().filter(|l| l.needs_bound.is_some()).count();
         failures.extend(crate_problems(krate)?);
         for l in &loops {
-            let _ = writeln!(
+            writeln!(
                 out,
                 "crates/{krate}/src/{}:{}\t`{}`\t{}{}\t{}",
                 l.file,
@@ -648,7 +648,8 @@ pub fn run(args: &[&str]) -> Result<usize, String> {
                     .as_ref()
                     .map_or_else(String::new, |s| format!(" '{s}")),
                 l.needs_bound.map_or("by construction", |_| "annotated")
-            );
+            )
+            .expect("write to String");
         }
     }
     if list {

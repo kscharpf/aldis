@@ -465,6 +465,27 @@ mod tests {
     #[test]
     fn packet_identifiers() {
         // req: API-001, CMN-031
+        fn check_apid_and_version() {
+            assert!(Apid::new(2047).is_some_and(Apid::is_idle));
+            assert!(!Apid::new(0).unwrap().is_idle());
+            assert!(Apid::new(2048).is_none());
+            assert_eq!(u16::from(Apid::IDLE), 2047);
+            assert_eq!(
+                Apid::try_from(4096).unwrap_err().kind(),
+                ErrorKind::OutOfRange
+            );
+            assert_eq!(Apid::try_from(7).map(Apid::get), Ok(7));
+            assert_eq!(PacketVersion::SPACE_PACKET.get(), 0);
+            assert_eq!(PacketVersion::ENCAPSULATION.get(), 7);
+            assert_eq!(u8::from(PacketVersion::ENCAPSULATION), 7);
+            assert!(PacketVersion::new(8).is_none());
+            assert_eq!(
+                PacketVersion::try_from(9).unwrap_err().kind(),
+                ErrorKind::OutOfRange
+            );
+            assert_eq!(PacketVersion::try_from(7), Ok(PacketVersion::ENCAPSULATION));
+        }
+
         const SEQ_CONT: Continuity = SeqCount::new(SeqCount::MAX)
             .unwrap()
             .classify(SeqCount::new(0).unwrap());
@@ -472,15 +493,7 @@ mod tests {
             FrameSeqNum::new(FrameSeqNum::MAX).classify(FrameSeqNum::new(0));
         assert_eq!(SEQ_CONT, Continuity::InSequence);
         assert_eq!(FSN_CONT, Continuity::InSequence);
-        assert!(Apid::new(2047).is_some_and(Apid::is_idle));
-        assert!(!Apid::new(0).unwrap().is_idle());
-        assert!(Apid::new(2048).is_none());
-        assert_eq!(u16::from(Apid::IDLE), 2047);
-        assert_eq!(
-            Apid::try_from(4096).unwrap_err().kind(),
-            ErrorKind::OutOfRange
-        );
-        assert_eq!(Apid::try_from(7).map(Apid::get), Ok(7));
+        check_apid_and_version();
         let s_max = SeqCount::new(SeqCount::MAX).unwrap();
         let s0 = SeqCount::new(0).unwrap();
         assert_eq!(s_max.next(), s0);
@@ -502,14 +515,5 @@ mod tests {
         assert_eq!(u8::from(f_max), 255);
         assert_eq!(f_max.classify(FrameSeqNum::new(0)), Continuity::InSequence);
         assert_eq!(ModCounter::from(f_max).value(), 255);
-        assert_eq!(PacketVersion::SPACE_PACKET.get(), 0);
-        assert_eq!(PacketVersion::ENCAPSULATION.get(), 7);
-        assert_eq!(u8::from(PacketVersion::ENCAPSULATION), 7);
-        assert!(PacketVersion::new(8).is_none());
-        assert_eq!(
-            PacketVersion::try_from(9).unwrap_err().kind(),
-            ErrorKind::OutOfRange
-        );
-        assert_eq!(PacketVersion::try_from(7), Ok(PacketVersion::ENCAPSULATION));
     }
 }

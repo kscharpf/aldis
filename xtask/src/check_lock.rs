@@ -157,7 +157,7 @@ mod tests {
 
     impl Drop for TempLock {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
+            drop(std::fs::remove_dir_all(&self.dir));
         }
     }
 

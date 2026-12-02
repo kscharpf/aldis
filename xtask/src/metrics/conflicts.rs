@@ -58,7 +58,7 @@ pub mod tests {
         pub fn new(name: &str) -> Self {
             let dir = std::env::temp_dir()
                 .join(format!("aldis-xtask-metrics-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(std::fs::remove_dir_all(&dir));
             std::fs::create_dir_all(&dir).unwrap();
             let repo = Self(dir);
             repo.git(&["init", "-q"]);
@@ -105,7 +105,7 @@ pub mod tests {
 
     impl Drop for TempRepo {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

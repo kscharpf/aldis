@@ -34,7 +34,7 @@ fn step<'a, P: Fop1Format>(
     at: u64,
     out: &mut [u8],
 ) -> Option<()> {
-    let _ = f
+    let _actions = f
         .decide(bb(input), Instant::from_micros(at), out)
         .ok()?
         .commit();
@@ -167,7 +167,7 @@ fn inputs(t: &mut Tally, mut f: Engine) -> Option<()> {
             limit: NonZeroU8::new(bb(3))?,
         },
     };
-    let _ = f
+    let _actions = f
         .decide_event(bb(Fop1Event::E38), limit, Instant::from_micros(9), &mut out)
         .ok()?
         .commit();
@@ -176,7 +176,7 @@ fn inputs(t: &mut Tally, mut f: Engine) -> Option<()> {
         kind: FrameKind::Ad,
         accepted: bb(true),
     };
-    let _ = f
+    let _actions = f
         .decide_event(
             bb(Fop1Event::E45),
             bd_done,

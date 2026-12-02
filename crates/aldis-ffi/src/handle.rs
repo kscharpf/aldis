@@ -77,11 +77,12 @@ impl<T> Handle<T> {
     pub(crate) fn load(&self) -> T {
         const { assert!(!core::mem::needs_drop::<T>()) };
         let slot = self.slot.as_ptr();
-        // SAFETY: `get` checked that the slot is non-null, aligned, and tagged by `init`, which
-        // wrote an initialized `T`; the caller's contract keeps the storage valid for the call.
-        // The compile-time assertion ensures `T` has no drop glue, so duplicating its bytes is
-        // sound.
-        unsafe { (&raw const (*slot).state).read() }
+        // SAFETY: `slot` is non-null, aligned, and points to a live `Slot<T>` allocation.
+        let state_ptr = unsafe { &raw const (*slot).state };
+        // SAFETY: `get` checked that the slot is tagged by `init`, which wrote an initialized `T`;
+        // the caller's contract keeps the storage valid for the call. The compile-time assertion
+        // ensures `T` has no drop glue, so duplicating its bytes is sound.
+        unsafe { state_ptr.read() }
     }
 
     /// Writes the helper's state back.
@@ -96,10 +97,12 @@ impl<T> Handle<T> {
     pub(crate) fn store(&mut self, state: T) {
         const { assert!(!core::mem::needs_drop::<T>()) };
         let slot = self.slot.as_ptr();
+        // SAFETY: `slot` is non-null, aligned, and points to a live `Slot<T>` allocation.
+        let state_ptr = unsafe { &raw mut (*slot).state };
         // SAFETY: as for `load`; `&mut self` excludes concurrent borrows through this handle, and
         // the compile-time assertion ensures the old state has no drop glue to run, so
         // overwriting it is sound.
-        unsafe { (&raw mut (*slot).state).write(state) }
+        unsafe { state_ptr.write(state) }
     }
 
     /// Lends the state to `f` as `&T` for the duration of the call; the state is not copied.
@@ -250,16 +253,21 @@ pub(crate) unsafe fn init_with<S: Storage>(
     const { assert!(fits::<S, S::State>()) };
     let storage = check_storage(storage)?.as_ptr();
     let slot = storage.cast::<Slot<S::State>>();
-    // SAFETY: non-null, aligned for `S`, and non-wrapping, hence aligned for `Slot<T>`, and valid
-    // for `size_of::<Slot<T>>()` ≤ `size_of::<S>()` octets (the caller's contract and `fits`).
-    // The tag fields are written through raw field pointers, so no reference to the not yet
-    // initialized state exists.
-    unsafe {
-        (&raw mut (*slot).magic).write(S::MAGIC);
-        (&raw mut (*slot).generation).write(GENERATION);
-        (&raw mut (*slot).addr).write(storage.addr());
-        build(&raw mut (*slot).state);
-    }
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>` (`fits` checked).
+    let magic_ptr = unsafe { &raw mut (*slot).magic };
+    // SAFETY: `magic_ptr` is aligned and valid for writes of `u32` inside caller storage.
+    unsafe { magic_ptr.write(S::MAGIC) };
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let gen_ptr = unsafe { &raw mut (*slot).generation };
+    // SAFETY: `gen_ptr` is aligned and valid for writes of `u32` inside caller storage.
+    unsafe { gen_ptr.write(GENERATION) };
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let addr_ptr = unsafe { &raw mut (*slot).addr };
+    // SAFETY: `addr_ptr` is aligned and valid for writes of `usize` inside caller storage.
+    unsafe { addr_ptr.write(storage.addr()) };
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let state_ptr = unsafe { &raw mut (*slot).state };
+    build(state_ptr);
     Ok(())
 }
 
@@ -285,15 +293,21 @@ pub(crate) unsafe fn init_try<S: Storage>(
     const { assert!(fits::<S, S::State>()) };
     let storage = check_storage(storage)?.as_ptr();
     let slot = storage.cast::<Slot<S::State>>();
-    // SAFETY: non-null, aligned for `S`, and non-wrapping, hence aligned for `Slot<T>`, and valid
-    // for `size_of::<Slot<T>>()` <= `size_of::<S>()` octets. `build` writes `(*slot).state` on
-    // `Ok(())`; only then are the tag fields written through raw field pointers.
-    unsafe {
-        build(&raw mut (*slot).state)?;
-        (&raw mut (*slot).magic).write(S::MAGIC);
-        (&raw mut (*slot).generation).write(GENERATION);
-        (&raw mut (*slot).addr).write(storage.addr());
-    }
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>` (`fits` checked).
+    let state_ptr = unsafe { &raw mut (*slot).state };
+    build(state_ptr)?;
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let magic_ptr = unsafe { &raw mut (*slot).magic };
+    // SAFETY: `build` succeeded; `magic_ptr` is aligned and valid for writes of `u32`.
+    unsafe { magic_ptr.write(S::MAGIC) };
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let gen_ptr = unsafe { &raw mut (*slot).generation };
+    // SAFETY: `gen_ptr` is aligned and valid for writes of `u32`.
+    unsafe { gen_ptr.write(GENERATION) };
+    // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+    let addr_ptr = unsafe { &raw mut (*slot).addr };
+    // SAFETY: `addr_ptr` is aligned and valid for writes of `usize`.
+    unsafe { addr_ptr.write(storage.addr()) };
     Ok(())
 }
 
@@ -354,21 +368,16 @@ const fn layout_fits<E: InPlace>() -> bool {
 #[expect(unsafe_code, reason = "initializes an engine in place (GEN-071)")]
 pub(crate) unsafe fn place<E: InPlace>(engine: *mut E, head: E::Head) {
     const { assert!(layout_fits::<E>()) };
-    // SAFETY: by the contract `engine` is valid for writes of `size_of::<E>()` octets. The
-    // assertion above keeps the head in the engine, and `HEAD_OFFSET` is its offset (the
-    // trait's contract), so the write is in bounds and aligned. After the zeroing and the head
-    // every octet is initialized; `Buffers` is valid when zero and `Head` and `Buffers` are the
-    // other fields valid when zero (the trait's contract), so the engine is valid and the reference is sound.
-    // Zeroing and writing go through raw pointers, so no reference to uninitialized memory is
-    // made before the engine is valid.
-    unsafe {
-        engine.cast::<u8>().write_bytes(0, size_of::<E>());
-        engine
-            .byte_add(E::HEAD_OFFSET)
-            .cast::<E::Head>()
-            .write(head);
-        (*engine).finish_place();
-    }
+    // SAFETY: by the contract `engine` is valid for writes of `size_of::<E>()` octets.
+    unsafe { engine.cast::<u8>().write_bytes(0, size_of::<E>()) };
+    // SAFETY: `layout_fits` guarantees `HEAD_OFFSET + size_of::<E::Head>() <= size_of::<E>()`.
+    let head_ptr = unsafe { engine.byte_add(E::HEAD_OFFSET) }.cast::<E::Head>();
+    // SAFETY: `HEAD_OFFSET` is the aligned offset of `E::Head` (trait contract), valid for writes.
+    unsafe { head_ptr.write(head) };
+    // SAFETY: after zeroing and writing `head`, every byte is initialized and all other fields are
+    // valid when zero (trait contract), so `&mut *engine` is sound.
+    let engine_ref = unsafe { &mut *engine };
+    engine_ref.finish_place();
 }
 
 /// Builds the engine of the single-engine helper `S` in `storage` from its head, in place
@@ -388,9 +397,13 @@ pub(crate) unsafe fn init_engine<S: Storage>(
 where
     S::State: InPlace,
 {
-    // SAFETY: `init_with` passes a pointer to the state in the slot, valid for writes of one
-    // engine and aligned for it; the contract of `init_with` is the caller's.
-    unsafe { init_with(storage, |state| place(state, head)) }
+    let build = |state: *mut S::State| {
+        // SAFETY: `init_with` passes a pointer to the state in the slot, valid for writes of one
+        // engine and aligned for it.
+        unsafe { place(state, head) };
+    };
+    // SAFETY: forwarded from the caller; `build` initializes the whole engine in place.
+    unsafe { init_with(storage, build) }
 }
 
 /// The `repr(u8)` layout of an enum variant with one field (RFC 2195): the tag, then the field.
@@ -455,15 +468,14 @@ pub(crate) use engine_enum;
 unsafe fn place_variant<S: Variant<E>, E: InPlace>(state: *mut S, head: E::Head) {
     const { assert!(size_of::<Tagged<E>>() <= size_of::<S>()) };
     let tagged = state.cast::<Tagged<E>>();
-    // SAFETY: by the contract of `Variant`, `S` has the layout of a union of `repr(C)` structs of
-    // tag and field (RFC 2195), so `Tagged<E>` is the layout of this variant and in bounds
-    // (the assertion above). The tag is written through a raw field pointer, so no reference to
-    // the not yet initialized engine exists; `place` then initializes the engine in the field,
-    // which is aligned and valid for writes of one `E`.
-    unsafe {
-        (&raw mut (*tagged).tag).write(S::TAG);
-        place(&raw mut (*tagged).payload, head);
-    }
+    // SAFETY: by the contract of `Variant` (RFC 2195), `Tagged<E>` is in-bounds of `S`.
+    let tag_ptr = unsafe { &raw mut (*tagged).tag };
+    // SAFETY: `tag_ptr` is aligned and valid for writes of `u8`.
+    unsafe { tag_ptr.write(S::TAG) };
+    // SAFETY: `Tagged<E>` is in-bounds of `S`, so projecting `payload` stays in-bounds.
+    let payload_ptr = unsafe { &raw mut (*tagged).payload };
+    // SAFETY: `payload_ptr` is aligned and valid for writes of one `E`.
+    unsafe { place(payload_ptr, head) };
 }
 
 /// Builds the engine `E` as the variant of the sum helper `S` that holds it, in `storage`
@@ -482,9 +494,13 @@ pub(crate) unsafe fn init_variant<S: Storage, E: InPlace>(
 where
     S::State: Variant<E>,
 {
-    // SAFETY: `init_with` passes a pointer to the state in the slot, valid for writes of one
-    // `S::State` and aligned for it.
-    unsafe { init_with(storage, |state| place_variant::<S::State, E>(state, head)) }
+    let build = |state: *mut S::State| {
+        // SAFETY: `init_with` passes a pointer to the state in the slot, valid for writes of one
+        // `S::State` and aligned for it.
+        unsafe { place_variant::<S::State, E>(state, head) };
+    };
+    // SAFETY: forwarded from the caller; `build` initializes the variant in place.
+    unsafe { init_with(storage, build) }
 }
 
 /// The C types of an engine's `_step` call and how a call's octets and result are read and
@@ -572,20 +588,23 @@ unsafe fn dispatch<S: StepIo>(
         Out<'_, S::Actions>,
     ) -> Result<()>,
 ) -> Result<()> {
-    // SAFETY: forwarded from the caller; each check below is of a caller pointer, valid as the
-    // `# Safety` of the entry point states.
-    unsafe {
-        let mut h = get(h)?;
-        let value = abi::read(input)?;
-        let (data_ptr, data_len) = S::data(&value);
-        let data = abi::bytes_disjoint(data_ptr, data_len, &[h.range()])?;
-        let mut area = abi::bytes_uninit(out, out_cap, &[(data_ptr, data_len), h.range()])?;
-        let actions = abi::out_disjoint(
+    // SAFETY: forwarded from the caller; `get` checks NULL, alignment, and tag.
+    let mut h = unsafe { get(h) }?;
+    // SAFETY: forwarded from the caller; `abi::read` checks NULL, alignment, and range.
+    let value = unsafe { abi::read(input) }?;
+    let (data_ptr, data_len) = S::data(&value);
+    // SAFETY: forwarded from the caller; `abi::bytes_disjoint` checks NULL, range, and overlap.
+    let data = unsafe { abi::bytes_disjoint(data_ptr, data_len, &[h.range()]) }?;
+    // SAFETY: forwarded from the caller; `abi::bytes_uninit` checks NULL, range, and overlap.
+    let mut area = unsafe { abi::bytes_uninit(out, out_cap, &[(data_ptr, data_len), h.range()]) }?;
+    // SAFETY: forwarded from the caller; `abi::out_disjoint` checks NULL, alignment, and overlap.
+    let actions = unsafe {
+        abi::out_disjoint(
             actions,
             &[h.range(), (data_ptr, data_len), (out.cast_const(), out_cap)],
-        )?;
-        h.update(|state| run(state, &value, data, &mut area, actions))
-    }
+        )
+    }?;
+    h.update(|state| run(state, &value, data, &mut area, actions))
 }
 
 /// `_step` of an engine without a clock (API-057, CABI-040): the checks of [`dispatch`], then
@@ -605,12 +624,11 @@ pub(crate) unsafe fn step<S: Step>(
     actions: *mut S::Actions,
     err: *mut aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: forwarded from the caller; `abi::call` and `dispatch` check them.
-    unsafe {
-        abi::call(err, || {
-            dispatch::<S>(h, input, out, out_cap, actions, S::step)
-        })
-    }
+    // SAFETY: forwarded from the caller; `abi::err_slot` checks alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: forwarded from the caller; `dispatch` checks all pointers.
+        unsafe { dispatch::<S>(h, input, out, out_cap, actions, S::step) }
+    })
 }
 
 /// `_step` of an engine with a clock (API-053, API-057, CABI-040): as [`step`], at the instant
@@ -629,9 +647,10 @@ pub(crate) unsafe fn step_timed<S: TimedStep>(
     err: *mut aldis_error_detail_t,
 ) -> u32 {
     let now = Instant::from_micros(now_us);
-    // SAFETY: forwarded from the caller; `abi::call` and `dispatch` check them.
-    unsafe {
-        abi::call(err, || {
+    // SAFETY: forwarded from the caller; `abi::err_slot` checks alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: forwarded from the caller; `dispatch` checks all pointers.
+        unsafe {
             dispatch::<S>(
                 h,
                 input,
@@ -640,8 +659,8 @@ pub(crate) unsafe fn step_timed<S: TimedStep>(
                 actions,
                 |state, value, data, area, actions| S::step(state, value, now, data, area, actions),
             )
-        })
-    }
+        }
+    })
 }
 
 /// The handle `storage` checked against the magic of `S` (CABI-032).
@@ -663,15 +682,18 @@ pub(crate) unsafe fn get<S: Storage>(storage: *mut S) -> Result<Handle<S::State>
     let storage = check_storage(storage)?;
     let slot = storage.cast::<Slot<S::State>>();
     let p = slot.as_ptr();
-    // SAFETY: `slot` is NonNull, aligned, and non-wrapping, checked above; the caller's contract
-    // makes the tag readable. Only the tag's plain integers are read before it is checked.
-    let (m, g, a) = unsafe {
-        (
-            (&raw const (*p).magic).read(),
-            (&raw const (*p).generation).read(),
-            (&raw const (*p).addr).read(),
-        )
-    };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds (`fits`).
+    let magic_ptr = unsafe { &raw const (*p).magic };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let m = unsafe { magic_ptr.read() };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds.
+    let gen_ptr = unsafe { &raw const (*p).generation };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let g = unsafe { gen_ptr.read() };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds.
+    let addr_ptr = unsafe { &raw const (*p).addr };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let a = unsafe { addr_ptr.read() };
     if m != S::MAGIC || m == DEAD || g != GENERATION || a != p.addr() {
         return Err(Error::new(ErrorKind::InvalidHandle));
     }
@@ -699,15 +721,18 @@ pub(crate) unsafe fn get_const<S: Storage>(storage: *const S) -> Result<ConstHan
     const { assert!(fits::<S, S::State>()) };
     let storage = check_storage_const(storage)?;
     let p = storage.cast::<Slot<S::State>>();
-    // SAFETY: `p` is non-null, aligned, and non-wrapping, checked above; the caller's contract
-    // makes the tag readable. Only the tag's plain integers are read before it is checked.
-    let (m, g, a) = unsafe {
-        (
-            (&raw const (*p).magic).read(),
-            (&raw const (*p).generation).read(),
-            (&raw const (*p).addr).read(),
-        )
-    };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds (`fits`).
+    let magic_ptr = unsafe { &raw const (*p).magic };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let m = unsafe { magic_ptr.read() };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds.
+    let gen_ptr = unsafe { &raw const (*p).generation };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let g = unsafe { gen_ptr.read() };
+    // SAFETY: `p` is non-null, aligned, and non-wrapping; tag fields lie in-bounds.
+    let addr_ptr = unsafe { &raw const (*p).addr };
+    // SAFETY: caller's contract makes the 16-byte tag readable.
+    let a = unsafe { addr_ptr.read() };
     if m != S::MAGIC || m == DEAD || g != GENERATION || a != p.addr() {
         return Err(Error::new(ErrorKind::InvalidHandle));
     }
@@ -727,11 +752,13 @@ pub(crate) unsafe fn get_const<S: Storage>(storage: *const S) -> Result<ConstHan
     reason = "clears the tag of caller storage (CABI-032, GEN-071)"
 )]
 pub(crate) unsafe fn deinit<S: Storage>(storage: *mut S) {
-    // SAFETY: as for `get`, whose checks pass before the tag is written.
-    unsafe {
-        if let Ok(h) = get(storage) {
-            (&raw mut (*h.slot.as_ptr()).magic).write(DEAD);
-        }
+    // SAFETY: forwarded from the caller; `get` checks NULL, alignment, and tag.
+    if let Ok(h) = unsafe { get(storage) } {
+        let slot = h.slot.as_ptr();
+        // SAFETY: `slot` is non-null, aligned, and in-bounds for `Slot<S::State>`.
+        let magic_ptr = unsafe { &raw mut (*slot).magic };
+        // SAFETY: `get` validated the handle, so writing `DEAD` to its magic field is sound.
+        unsafe { magic_ptr.write(DEAD) };
     }
 }
 
@@ -789,36 +816,38 @@ mod tests {
     fn init_checks_the_pointer() {
         // req: CABI-031
         let mut s = storage();
-        // SAFETY: every pointer is NULL or to `s`, or an unaligned address that is never read.
-        unsafe {
-            assert_eq!(
-                init(core::ptr::null_mut::<Storage>(), 7_u32),
-                Err(invalid_argument())
-            );
-            let odd = (&raw mut s).wrapping_byte_add(4);
-            assert_eq!(init(odd, 7_u32), Err(invalid_argument()));
-            init(&raw mut s, 7_u32).unwrap();
-            let mut h = get(&raw mut s).unwrap();
-            assert_eq!(h.load(), 7);
-            h.store(9);
-            assert_eq!(get(&raw mut s).unwrap().load(), 9);
-            assert_eq!(
-                h.range(),
-                ((&raw const s).cast::<u8>(), size_of::<Storage>())
-            );
-        }
+        // SAFETY: NULL is rejected before any write.
+        let r = unsafe { init(core::ptr::null_mut::<Storage>(), 7_u32) };
+        assert_eq!(r, Err(invalid_argument()));
+        let odd = (&raw mut s).wrapping_byte_add(4);
+        // SAFETY: misaligned pointer is rejected before any write.
+        let r = unsafe { init(odd, 7_u32) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: `s` is live, aligned storage.
+        unsafe { init(&raw mut s, 7_u32) }.unwrap();
+        // SAFETY: `s` was initialized by `init`.
+        let mut h = unsafe { get(&raw mut s) }.unwrap();
+        assert_eq!(h.load(), 7);
+        h.store(9);
+        // SAFETY: `s` is still initialized and live.
+        let got = unsafe { get(&raw mut s) }.unwrap().load();
+        assert_eq!(got, 9);
+        assert_eq!(
+            h.range(),
+            ((&raw const s).cast::<u8>(), size_of::<Storage>())
+        );
     }
 
     #[test]
     fn init_replaces_live_storage() {
         // req: CABI-031
         let mut s = storage();
-        // SAFETY: every pointer is to `s`.
-        unsafe {
-            init(&raw mut s, 7_u32).unwrap();
-            init(&raw mut s, 3_u32).unwrap();
-            assert_eq!(get(&raw mut s).unwrap().load(), 3);
-        }
+        // SAFETY: `s` is live, aligned storage.
+        unsafe { init(&raw mut s, 7_u32) }.unwrap();
+        // SAFETY: `s` is live, aligned storage; `init` overwrites live storage.
+        unsafe { init(&raw mut s, 3_u32) }.unwrap();
+        // SAFETY: `s` was initialized by `init`.
+        assert_eq!(unsafe { get(&raw mut s) }.unwrap().load(), 3);
     }
 
     #[test]
@@ -835,48 +864,53 @@ mod tests {
         // req: CABI-032
         let mut two = [storage(), storage()];
         let base = two.as_mut_ptr();
-        // SAFETY: every pointer is NULL or into `two`.
-        unsafe {
-            let first = base;
-            // Never initialized: zeroed storage.
-            assert_eq!(
-                get(first).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            init(first, 1_u32).unwrap();
-            // Foreign: another helper's magic.
-            assert_eq!(
-                get(first.cast::<Other>()).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            // Copied elsewhere: the address no longer matches.
-            let copy = base.add(1);
-            core::ptr::copy_nonoverlapping(first, copy, 1);
-            assert_eq!(
-                get(copy).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            // Another generation.
-            (&raw mut (*first.cast::<Slot<u32>>()).generation).write(GENERATION + 1);
-            assert!(get(first).is_err());
-            (&raw mut (*first.cast::<Slot<u32>>()).generation).write(GENERATION);
-            assert!(get(first).is_ok());
-            // Deinitialized.
-            deinit(first);
-            assert_eq!(
-                get(first).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            deinit(first);
-            assert_eq!(
-                get(first.cast::<Released>()).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            assert_eq!(
-                get(core::ptr::null_mut::<Storage>()).map(|_| ()),
-                Err(invalid_argument())
-            );
-        }
+        let first = base;
+        // Never initialized: zeroed storage.
+        // SAFETY: `first` is zero-initialized live storage.
+        let r = unsafe { get(first) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // SAFETY: `first` is live, aligned storage.
+        unsafe { init(first, 1_u32) }.unwrap();
+        // Foreign: another helper's magic.
+        // SAFETY: `first` has an initialized tag; wrong magic is rejected.
+        let r = unsafe { get(first.cast::<Other>()) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // Copied elsewhere: the address no longer matches.
+        // SAFETY: offset 1 is within the 2-element `two` array.
+        let copy = unsafe { base.add(1) };
+        // SAFETY: `first` and `copy` are non-overlapping elements of `two`.
+        unsafe { core::ptr::copy_nonoverlapping(first, copy, 1) };
+        // SAFETY: `copy` has an initialized tag copied from `first`.
+        let r = unsafe { get(copy) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // Another generation.
+        let slot_ptr = first.cast::<Slot<u32>>();
+        // SAFETY: `slot_ptr` is in-bounds of `first`.
+        let gen_ptr = unsafe { &raw mut (*slot_ptr).generation };
+        // SAFETY: `gen_ptr` is aligned and valid for writes of `u32`.
+        unsafe { gen_ptr.write(GENERATION + 1) };
+        // SAFETY: `first` has an initialized tag; mismatched generation is rejected.
+        let r = unsafe { get(first) };
+        assert!(r.is_err());
+        // SAFETY: `gen_ptr` is aligned and valid for writes of `u32`.
+        unsafe { gen_ptr.write(GENERATION) };
+        // SAFETY: `first` has a valid tag again.
+        let r = unsafe { get(first) };
+        assert!(r.is_ok());
+        // Deinitialized.
+        // SAFETY: `first` is a valid handle.
+        unsafe { deinit(first) };
+        // SAFETY: `first` has an initialized tag marked `DEAD`.
+        let r = unsafe { get(first) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // SAFETY: `deinit` ignores already-deinitialized storage.
+        unsafe { deinit(first) };
+        // SAFETY: `first` has an initialized tag marked `DEAD`, which never matches `Released`.
+        let r = unsafe { get(first.cast::<Released>()) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // SAFETY: NULL is rejected before any read.
+        let r = unsafe { get(core::ptr::null_mut::<Storage>()) }.map(|_| ());
+        assert_eq!(r, Err(invalid_argument()));
     }
 
     /// The size of FOP-1's state at its default capacity (`capacities.toml` `[fop1]`): 16
@@ -939,18 +973,18 @@ mod tests {
         let big = words.as_mut_ptr().cast::<Big>();
         let base = (big).addr();
         let at = core::mem::offset_of!(Slot<Window>, state);
-        // SAFETY: every pointer is to `big`.
-        unsafe {
-            init(big, window()).unwrap();
-            let mut h = get(big).unwrap();
-            // The closure sees the state where it lives in the caller's storage: no copy.
-            h.read(|w| assert_eq!((&raw const *w).addr(), base.wrapping_add(at)));
-            h.update(|w| assert_eq!((&raw const *w).addr(), base.wrapping_add(at)));
-            h.update(|w| w.commit(0, 10));
-            assert_eq!(h.read(|w| (w.lens[0], w.head)), (10, 1));
-            // A second handle sees the update: it was made in the storage.
-            assert_eq!(get(big).unwrap().read(|w| w.head), 1);
-        }
+        // SAFETY: `big` points to live, aligned `Big` storage.
+        unsafe { init(big, window()) }.unwrap();
+        // SAFETY: `big` was initialized by `init`.
+        let mut h = unsafe { get(big) }.unwrap();
+        // The closure sees the state where it lives in the caller's storage: no copy.
+        h.read(|w| assert_eq!((&raw const *w).addr(), base.wrapping_add(at)));
+        h.update(|w| assert_eq!((&raw const *w).addr(), base.wrapping_add(at)));
+        h.update(|w| w.commit(0, 10));
+        assert_eq!(h.read(|w| (w.lens[0], w.head)), (10, 1));
+        // A second handle sees the update: it was made in the storage.
+        // SAFETY: `big` is still live and initialized.
+        assert_eq!(unsafe { get(big) }.unwrap().read(|w| w.head), 1);
     }
 
     /// A plain Rust engine, with a layout the compiler chooses: a head, a padding hole, buffers.
@@ -988,20 +1022,21 @@ mod tests {
         // req: CABI-040
         // Storage that holds garbage, to show that every octet of the engine is overwritten.
         let mut slot = core::mem::MaybeUninit::<Toy>::uninit();
-        // SAFETY: `slot` is valid for writes of one `Toy`; reads follow `place`, which
-        // initializes all of it.
+        // SAFETY: `slot` is valid for writes of `size_of::<Toy>()` bytes.
         unsafe {
             slot.as_mut_ptr()
                 .cast::<u8>()
                 .write_bytes(0xFF, size_of::<Toy>());
-            place(slot.as_mut_ptr(), ToyHead { count: 7, flag: 3 });
-            let toy = slot.assume_init_ref();
-            assert_eq!((toy.head.count, toy.head.flag), (7, 3));
-            assert!(toy.bufs.octets.iter().all(|b| *b == 0));
-            assert_eq!(toy.bufs.counts, [0; 3]);
-            // `finish_place` saw the zeroed buffers.
-            assert!(toy.marked);
         }
+        // SAFETY: `slot` is non-null, aligned, and valid for writes of one `Toy`.
+        unsafe { place(slot.as_mut_ptr(), ToyHead { count: 7, flag: 3 }) };
+        // SAFETY: `place` initialized every field of `Toy`.
+        let toy = unsafe { slot.assume_init_ref() };
+        assert_eq!((toy.head.count, toy.head.flag), (7, 3));
+        assert!(toy.bufs.octets.iter().all(|b| *b == 0));
+        assert_eq!(toy.bufs.counts, [0; 3]);
+        // `finish_place` saw the zeroed buffers.
+        assert!(toy.marked);
     }
 
     /// A second engine, whose head is a plain integer.
@@ -1045,21 +1080,22 @@ mod tests {
         assert_eq!(<Sum as Variant<Toy2>>::TAG, 9);
         let mut storage = SumStorage { words: [!0; 12] };
         // SAFETY: `storage` is valid for writes of one `SumStorage`.
-        unsafe {
-            init_variant::<SumStorage, Toy2>(&raw mut storage, 41).unwrap();
-            let h = get(&raw mut storage).unwrap();
-            h.read(|sum| match sum {
-                Sum::Two(e) => assert_eq!((e.head, e.bufs), (41, [0; 5])),
-                Sum::One(_) => panic!("the tag of `Two` was not written"),
-            });
-            init_variant::<SumStorage, Toy>(&raw mut storage, ToyHead { count: 5, flag: 1 })
-                .unwrap();
-            let h = get(&raw mut storage).unwrap();
-            h.read(|sum| match sum {
-                Sum::One(e) => assert_eq!((e.head.count, e.head.flag, e.marked), (5, 1, true)),
-                Sum::Two(_) => panic!("the tag of `One` was not written"),
-            });
-        }
+        unsafe { init_variant::<SumStorage, Toy2>(&raw mut storage, 41) }.unwrap();
+        // SAFETY: `storage` was initialized by `init_variant`.
+        let h = unsafe { get(&raw mut storage) }.unwrap();
+        h.read(|sum| match sum {
+            Sum::Two(e) => assert_eq!((e.head, e.bufs), (41, [0; 5])),
+            Sum::One(_) => panic!("the tag of `Two` was not written"),
+        });
+        // SAFETY: `storage` is valid for writes of one `SumStorage`.
+        unsafe { init_variant::<SumStorage, Toy>(&raw mut storage, ToyHead { count: 5, flag: 1 }) }
+            .unwrap();
+        // SAFETY: `storage` was re-initialized by `init_variant`.
+        let h = unsafe { get(&raw mut storage) }.unwrap();
+        h.read(|sum| match sum {
+            Sum::One(e) => assert_eq!((e.head.count, e.head.flag, e.marked), (5, 1, true)),
+            Sum::Two(_) => panic!("the tag of `One` was not written"),
+        });
     }
 
     #[test]
@@ -1091,21 +1127,20 @@ mod tests {
         // req: CABI-040
         let mut words = big_words();
         let big = words.as_mut_ptr().cast::<Big>();
-        // SAFETY: every pointer is to `big`.
-        unsafe {
-            init(big, window()).unwrap();
-            let mut h = get(big).unwrap();
-            let step = |h: &mut Handle<Window>, len: u16| {
-                h.update(|w| {
-                    let at = w.decide(len)?;
-                    w.commit(at, len);
-                    Ok(())
-                })
-            };
-            assert_eq!(step(&mut h, 5), Ok(()));
-            assert_eq!(step(&mut h, 2000), Err(invalid_argument()));
-            assert_eq!(h.read(|w| (w.lens[0], w.lens[1], w.head)), (5, 0, 1));
-        }
+        // SAFETY: `big` points to live, aligned `Big` storage.
+        unsafe { init(big, window()) }.unwrap();
+        // SAFETY: `big` was initialized by `init`.
+        let mut h = unsafe { get(big) }.unwrap();
+        let step = |h: &mut Handle<Window>, len: u16| {
+            h.update(|w| {
+                let at = w.decide(len)?;
+                w.commit(at, len);
+                Ok(())
+            })
+        };
+        assert_eq!(step(&mut h, 5), Ok(()));
+        assert_eq!(step(&mut h, 2000), Err(invalid_argument()));
+        assert_eq!(h.read(|w| (w.lens[0], w.lens[1], w.head)), (5, 0, 1));
     }
 
     #[test]
@@ -1113,19 +1148,16 @@ mod tests {
         // req: CABI-032
         let mut words = big_words();
         let big = words.as_mut_ptr().cast::<Big>();
-        // SAFETY: every pointer is to `big`.
-        unsafe {
-            assert_eq!(
-                get(big).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            init(big, window()).unwrap();
-            deinit(big);
-            assert_eq!(
-                get(big).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-        }
+        // SAFETY: `big` is zero-initialized live storage.
+        let r = unsafe { get(big) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // SAFETY: `big` points to live, aligned `Big` storage.
+        unsafe { init(big, window()) }.unwrap();
+        // SAFETY: `big` is a valid handle.
+        unsafe { deinit(big) };
+        // SAFETY: `big` has an initialized tag marked `DEAD`.
+        let r = unsafe { get(big) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
     }
 
     #[test]
@@ -1135,53 +1167,47 @@ mod tests {
         let ptr = storage.as_mut_ptr().cast::<Storage>();
         let misaligned = ptr.wrapping_byte_add(1);
         let wrap = usize::MAX & !(align_of::<Storage>() - 1);
-        // SAFETY: invalid pointers are rejected before access; `ptr` points to `storage`.
-        unsafe {
-            // Null, misaligned, and wrapping pointers fail with InvalidField.
-            assert_eq!(
-                get_const(core::ptr::null::<Storage>()).map(|_| ()),
-                Err(invalid_argument())
-            );
-            assert_eq!(
-                get_const(misaligned.cast_const()).map(|_| ()),
-                Err(invalid_argument())
-            );
-            assert_eq!(
-                get_const(core::ptr::without_provenance::<Storage>(wrap)).map(|_| ()),
-                Err(invalid_argument())
-            );
-            // Zeroed storage is not tagged.
-            assert_eq!(
-                get_const(ptr.cast_const()).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            // Failed init_try leaves storage untagged.
-            assert_eq!(
-                init_try(ptr, |_| Err(Error::new(ErrorKind::InvalidConfig))),
-                Err(Error::new(ErrorKind::InvalidConfig))
-            );
-            assert_eq!(
-                get_const(ptr.cast_const()).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-            // Successful init_try tags storage and get_const reads it.
-            init_try(ptr, |dst| {
-                dst.write(42);
-                Ok(())
-            })
-            .unwrap();
-            let h = get_const(ptr.cast_const()).unwrap();
-            assert_eq!(h.read(|v| *v), 42);
-            assert_eq!(
-                h.range(),
-                (ptr.cast::<u8>().cast_const(), size_of::<Storage>())
-            );
-            // Deinit invalidates get_const.
-            deinit(ptr);
-            assert_eq!(
-                get_const(ptr.cast_const()).map(|_| ()),
-                Err(Error::new(ErrorKind::InvalidHandle))
-            );
-        }
+        // Null, misaligned, and wrapping pointers fail with InvalidField.
+        // SAFETY: NULL is rejected before any read.
+        let r = unsafe { get_const(core::ptr::null::<Storage>()) }.map(|_| ());
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: misaligned pointer is rejected before any read.
+        let r = unsafe { get_const(misaligned.cast_const()) }.map(|_| ());
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: wrapping pointer is rejected before any read.
+        let r = unsafe { get_const(core::ptr::without_provenance::<Storage>(wrap)) }.map(|_| ());
+        assert_eq!(r, Err(invalid_argument()));
+        // Zeroed storage is not tagged.
+        // SAFETY: `ptr` points to zero-initialized live storage.
+        let r = unsafe { get_const(ptr.cast_const()) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // Failed init_try leaves storage untagged.
+        // SAFETY: `ptr` points to live, aligned `Storage`.
+        let r = unsafe { init_try(ptr, |_| Err(Error::new(ErrorKind::InvalidConfig))) };
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidConfig)));
+        // SAFETY: `ptr` still holds zero-initialized tag.
+        let r = unsafe { get_const(ptr.cast_const()) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
+        // Successful init_try tags storage and get_const reads it.
+        let build = |dst: *mut u32| {
+            // SAFETY: `init_try` passes an aligned, writable pointer to `Slot::state`.
+            unsafe { dst.write(42) };
+            Ok(())
+        };
+        // SAFETY: `ptr` points to live, aligned `Storage`; `build` initializes `u32`.
+        unsafe { init_try(ptr, build) }.unwrap();
+        // SAFETY: `ptr` was tagged by `init_try`.
+        let h = unsafe { get_const(ptr.cast_const()) }.unwrap();
+        assert_eq!(h.read(|v| *v), 42);
+        assert_eq!(
+            h.range(),
+            (ptr.cast::<u8>().cast_const(), size_of::<Storage>())
+        );
+        // Deinit invalidates get_const.
+        // SAFETY: `ptr` is a valid handle.
+        unsafe { deinit(ptr) };
+        // SAFETY: `ptr` has an initialized tag marked `DEAD`.
+        let r = unsafe { get_const(ptr.cast_const()) }.map(|_| ());
+        assert_eq!(r, Err(Error::new(ErrorKind::InvalidHandle)));
     }
 }

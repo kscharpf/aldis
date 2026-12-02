@@ -226,6 +226,7 @@ const fn fdu(index: u16) -> [u8; FDU_LEN] {
 
 /// The index an FDU carries, after checking the rest of its octets.
 fn index_of(octets: &[u8]) -> u16 {
+    assert!(octets.len() >= 2);
     let index = u16::from_be_bytes([octets[0], octets[1]]);
     assert_eq!(
         octets,

@@ -288,14 +288,17 @@ pub unsafe extern "C" fn aldis_bitstream_generator_init(
     cfg: *const aldis_bitstream_generator_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let head = BitstreamGenerator::<Aos, Q>::new_head(bg_config(&cfg)?);
-            handle::init_engine(storage, head)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let head = BitstreamGenerator::<Aos, Q>::new_head(bg_config(&cfg)?);
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
+    })
 }
 
 /// The engine behind `h`.
@@ -387,15 +390,17 @@ pub unsafe extern "C" fn aldis_bitstream_generator_status(
     status: *mut aldis_bitstream_generator_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = bg_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            status.set(h.read(bg_status));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { bg_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        status.set(h.read(bg_status));
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

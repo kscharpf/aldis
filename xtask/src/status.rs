@@ -167,11 +167,11 @@ fn module(entries: &[Entry]) -> String {
             &format!("{meaning} (code {}; CABI-020).", e.code),
             4,
         ));
-        let _ = writeln!(out, "    {} = {},", e.constant(), e.code);
+        writeln!(out, "    {} = {},", e.constant(), e.code).expect("write to String");
     }
     out.push_str("}\nmirror!(pub aldis_status: u32 {\n    ALDIS_OK,\n");
     for e in entries {
-        let _ = writeln!(out, "    {},", e.constant());
+        writeln!(out, "    {},", e.constant()).expect("write to String");
     }
     out.push_str(
         "});\n\
@@ -186,12 +186,13 @@ fn module(entries: &[Entry]) -> String {
          const _: () = {\n",
     );
     for e in entries {
-        let _ = writeln!(
+        writeln!(
             out,
             "    assert!({} == code(ErrorKind::{}));",
             e.constant(),
             e.kind
-        );
+        )
+        .expect("write to String");
     }
     out.push_str("};\n");
     out

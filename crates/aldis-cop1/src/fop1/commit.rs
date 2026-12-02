@@ -59,6 +59,10 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
             // Invariant: `Fop1::new` checked `F >= target.max_frame_len()` (so `slot` fits any
             // frame of `target`), and `Fop1::decide` already encoded this same `(sequence_number,
             // payload)` into the output area, so re-encoding into `slot` cannot fail (API-058).
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "Fop1::new proved slot fits target.max_frame_len() and Fop1::decide already encoded this frame"
+            )]
             let _ = engine
                 .head
                 .target

@@ -361,7 +361,7 @@ pub fn run(list: bool) -> Result<usize, String> {
         total += types.len();
         if list {
             for (ty, funcs) in &types {
-                let _ = writeln!(report, "{krate}\t{ty}\t{}", funcs.join(", "));
+                writeln!(report, "{krate}\t{ty}\t{}", funcs.join(", ")).expect("write to String");
             }
         } else {
             all.extend(problems(
@@ -372,7 +372,7 @@ pub fn run(list: bool) -> Result<usize, String> {
         }
     }
     for p in &all {
-        let _ = writeln!(report, "error: {p}");
+        writeln!(report, "error: {p}").expect("write to String");
     }
     print!("{report}");
     println!(

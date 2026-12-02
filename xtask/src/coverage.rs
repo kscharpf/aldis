@@ -373,7 +373,7 @@ fn check_crate(
             count_totals[i] += count(s, m, "count");
         }
         let cells: Vec<String> = METRICS.iter().map(|m| cell(s, m)).collect();
-        let _ = writeln!(md, "| `{name}` | {} |", cells.join(" | "));
+        writeln!(md, "| `{name}` | {} |", cells.join(" | ")).expect("write to String");
     }
     if matched_files == 0 {
         return Err(format!(
@@ -384,7 +384,7 @@ fn check_crate(
     let cells: Vec<String> = (0..METRICS.len())
         .map(|i| format!("{}/{}", covered_totals[i], count_totals[i]))
         .collect();
-    let _ = writeln!(md, "| **total** | {} |", cells.join(" | "));
+    writeln!(md, "| **total** | {} |", cells.join(" | ")).expect("write to String");
 
     if gated && shrink {
         let missed: [u64; 4] =
@@ -516,9 +516,9 @@ fn judge(
     for (i, (metric, allowed)) in METRICS.iter().zip(waived).enumerate() {
         let total = count_totals[i];
         let missed = total.saturating_sub(covered_totals[i]);
-        let _ = write!(line, " {metric} {missed}/{total} missed");
+        write!(line, " {metric} {missed}/{total} missed").expect("write to String");
         if allowed > 0 {
-            let _ = write!(line, " ({allowed} waived)");
+            write!(line, " ({allowed} waived)").expect("write to String");
         }
         if !gated {
             continue;

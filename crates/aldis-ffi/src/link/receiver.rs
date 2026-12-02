@@ -1051,14 +1051,17 @@ pub unsafe extern "C" fn aldis_frame_receiver_init(
     cfg: *const aldis_frame_receiver_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let state = rx_state(&cfg)?;
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let state = rx_state(&cfg)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 /// The engine behind `h`.
@@ -1145,29 +1148,31 @@ pub unsafe extern "C" fn aldis_frame_receiver_status(
     status: *mut aldis_frame_receiver_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = rx_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(FrameReceiverState::status);
-            status.set(aldis_frame_receiver_status_t {
-                frames_in: s.frames_in.get(),
-                raw_frames_in: s.raw_frames_in.get(),
-                refused: s.refused.get(),
-                frame_loss: s.frame_loss.get(),
-                unknown_channel: s.unknown_channel.get(),
-                not_served: s.not_served.get(),
-                crc_mismatch: s.crc_mismatch.get(),
-                header_uncorrectable: s.header_uncorrectable.get(),
-                security: s.security.get(),
-                oid_frames: s.oid_frames.get(),
-                gaps: s.gaps.get(),
-                count_discontinuities: s.count_discontinuities.get(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { rx_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(FrameReceiverState::status);
+        status.set(aldis_frame_receiver_status_t {
+            frames_in: s.frames_in.get(),
+            raw_frames_in: s.raw_frames_in.get(),
+            refused: s.refused.get(),
+            frame_loss: s.frame_loss.get(),
+            unknown_channel: s.unknown_channel.get(),
+            not_served: s.not_served.get(),
+            crc_mismatch: s.crc_mismatch.get(),
+            header_uncorrectable: s.header_uncorrectable.get(),
+            security: s.security.get(),
+            oid_frames: s.oid_frames.get(),
+            gaps: s.gaps.get(),
+            count_discontinuities: s.count_discontinuities.get(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

@@ -548,13 +548,7 @@ mod tests {
         assert_eq!(j["bookkeeping_commits"], json!(["c", "e"]));
     }
 
-    // req: VER-063
-    #[test]
-    fn totals_shares_and_thresholds() {
-        let (mixed, process) = two();
-        let secs = mixed.verify_seconds();
-        assert_eq!(secs, process.verify_seconds());
-        let sum = totals(&[mixed.clone(), process.clone()]);
+    fn assert_above_threshold(sum: &Totals, secs: i64) {
         assert_eq!(
             sum.prs,
             BTreeMap::from([(Class::Process, 1), (Class::Mixed, 1)])
@@ -569,7 +563,7 @@ mod tests {
         assert_eq!(share(&sum.verify_s, Class::Process), "50 %");
         assert_eq!(share(&wide(&sum.commits), Class::Process), "60 %");
         assert!(sum.process_heavy());
-        let rows = measures(&sum);
+        let rows = measures(sum);
         let dur = time::duration;
         assert_eq!(rows[0].name, "Verification of process-only PRs");
         assert_eq!(rows[0].threshold, "≥ 33 % of the period's verify minutes");
@@ -593,6 +587,16 @@ mod tests {
         assert_eq!(doc["verify_s"]["product-only"], 0);
         assert_eq!(doc["bookkeeping_commits"], 2);
         assert_eq!(doc["bookkeeping_by_pr"][0]["pr"], 71);
+    }
+
+    // req: VER-063
+    #[test]
+    fn totals_shares_and_thresholds() {
+        let (mixed, process) = two();
+        let secs = mixed.verify_seconds();
+        assert_eq!(secs, process.verify_seconds());
+        let sum = totals(&[mixed.clone(), process.clone()]);
+        assert_above_threshold(&sum, secs);
         // Below the threshold: the process-only pull request ran no verification.
         let mut light = process;
         light.runs.clear();

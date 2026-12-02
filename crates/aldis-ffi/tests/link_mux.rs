@@ -190,74 +190,71 @@ fn the_storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = storage();
     let mut st = aldis_channel_mux_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: null handle pointer is rejected before any access; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_channel_mux_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: deliberately misaligned handle pointer is rejected before any access.
+    let rc = unsafe { aldis_channel_mux_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is live aligned storage; null `cfg` is rejected before any access.
+    let rc = unsafe { aldis_channel_mux_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is uninitialized storage and `st` is a live local.
+    let rc = unsafe { aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: null handle pointer is rejected before any access; `st` is a live local.
+    let rc = unsafe { aldis_channel_mux_status(null_mut(), &raw mut st, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` and `cfg` point to live locals.
+    let rc = unsafe { aldis_channel_mux_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is initialized and `st` is a live local.
+    let rc = unsafe { aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(st, aldis_channel_mux_status_t::default());
+    // A copy of live storage is foreign: the tag holds its own address.
+    let mut copy = storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct live allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_channel_mux_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_channel_mux_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_channel_mux_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_channel_mux_status(null_mut(), &raw mut st, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_channel_mux_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()),
-            0
-        );
-        assert_eq!(st, aldis_channel_mux_status_t::default());
-        // A copy of live storage is foreign: the tag holds its own address.
-        let mut copy = storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_channel_mux_status(&raw mut *copy, &raw mut st, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Storage of another engine: the magic differs.
-        let foreign = (&raw mut *s).cast::<aldis_frame_receiver_t>();
-        let mut rx = aldis_frame_receiver_status_t::default();
-        assert_eq!(
-            aldis_frame_receiver_status(foreign, &raw mut rx, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // The status output must not overlap the storage.
-        let inside = (&raw mut *s).cast::<aldis_channel_mux_status_t>();
-        assert_eq!(
-            aldis_channel_mux_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_channel_mux_deinit(&raw mut *s);
-        aldis_channel_mux_deinit(&raw mut *s);
-        aldis_channel_mux_deinit(null_mut());
-        assert_eq!(
-            aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` and `st` point to live locals.
+    let rc = unsafe { aldis_channel_mux_status(&raw mut *copy, &raw mut st, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Storage of another engine: the magic differs.
+    let foreign = (&raw mut *s).cast::<aldis_frame_receiver_t>();
+    let mut rx = aldis_frame_receiver_status_t::default();
+    // SAFETY: `foreign` points to live aligned storage with a different magic tag; `rx` is live.
+    let rc = unsafe { aldis_frame_receiver_status(foreign, &raw mut rx, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // The status output must not overlap the storage.
+    let inside = (&raw mut *s).cast::<aldis_channel_mux_status_t>();
+    // SAFETY: overlapping output pointer is rejected before any write.
+    let rc = unsafe { aldis_channel_mux_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` was initialized by `aldis_channel_mux_init`.
+    unsafe {
+        aldis_channel_mux_deinit(&raw mut *s);
+    }
+    // SAFETY: deinit is idempotent on already-deinitialized storage.
+    unsafe {
+        aldis_channel_mux_deinit(&raw mut *s);
+    }
+    // SAFETY: deinit ignores a null pointer.
+    unsafe {
+        aldis_channel_mux_deinit(null_mut());
+    }
+    // SAFETY: `s` is deinitialized storage and `st` is a live local.
+    let rc = unsafe { aldis_channel_mux_status(&raw mut *s, &raw mut st, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
@@ -280,6 +277,10 @@ fn the_protocol_is_chosen_in_the_configuration() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "integration test asserts across channel mux configuration fields"
+)]
 fn every_member_of_the_configuration_is_read_and_checked() {
     // req: CABI-040, CABI-022, LNK-078, LNK-031, LNK-033, LNK-034, LNK-035
     let invalid = |f: &dyn Fn(&mut aldis_channel_mux_config_t)| {
@@ -452,6 +453,10 @@ fn the_aos_edition_sets_the_scid_width() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "integration test exercises multi-step channel mux frame building and slot updates"
+)]
 fn the_step_builds_frames_and_changes_the_slots() {
     // req: CABI-040, LNK-030, LNK-033, LNK-034, LNK-076, API-057, API-058
     let mut s = storage();
@@ -660,6 +665,10 @@ fn a_slot_update_for_a_vcid_the_protocol_cannot_hold_is_unknown_and_changes_noth
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "integration test checks slot updates across TM, AOS, and USLP configurations"
+)]
 fn the_slots_of_tm_aos_and_uslp_take_their_values() {
     // req: CABI-040, LNK-033, LNK-034, LNK-032, LNK-076
     let mut d = detail();
@@ -882,59 +891,59 @@ fn the_step_checks_its_pointers() {
     let mut actions = aldis_channel_mux_actions_t::default();
     let mut out = [0_u8; 64];
     let mut field = input(ALDIS_CHANNEL_MUX_INPUT_OFFER);
-    // SAFETY: every pointer is NULL, to a live local, or an address inside the storage that is
-    // rejected before any access.
-    unsafe {
-        assert_eq!(
-            aldis_channel_mux_step(
-                &raw mut *s,
-                null(),
-                out.as_mut_ptr(),
-                out.len(),
-                &raw mut actions,
-                null_mut()
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_channel_mux_step(
-                &raw mut *s,
-                &raw const field,
-                out.as_mut_ptr(),
-                out.len(),
-                null_mut(),
-                null_mut()
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // The data of an input must not overlap the storage.
-        field.data = (&raw const *s).cast::<u8>();
-        field.data_len = 4;
-        assert_eq!(
-            aldis_channel_mux_step(
-                &raw mut *s,
-                &raw const field,
-                out.as_mut_ptr(),
-                out.len(),
-                &raw mut actions,
-                null_mut()
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // `NULL` data only with length 0.
-        field.data = null();
-        assert_eq!(
-            aldis_channel_mux_step(
-                &raw mut *s,
-                &raw const field,
-                out.as_mut_ptr(),
-                out.len(),
-                &raw mut actions,
-                null_mut()
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `s`, `out`, and `actions` are live; null input pointer is rejected before access.
+    let rc = unsafe {
+        aldis_channel_mux_step(
+            &raw mut *s,
+            null(),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut actions,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s`, `field`, and `out` are live; null `actions` pointer is rejected before access.
+    let rc = unsafe {
+        aldis_channel_mux_step(
+            &raw mut *s,
+            &raw const field,
+            out.as_mut_ptr(),
+            out.len(),
+            null_mut(),
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // The data of an input must not overlap the storage.
+    field.data = (&raw const *s).cast::<u8>();
+    field.data_len = 4;
+    // SAFETY: overlapping input data pointer is rejected before any access.
+    let rc = unsafe {
+        aldis_channel_mux_step(
+            &raw mut *s,
+            &raw const field,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut actions,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // `NULL` data only with length 0.
+    field.data = null();
+    // SAFETY: null data with non-zero length is rejected before any access.
+    let rc = unsafe {
+        aldis_channel_mux_step(
+            &raw mut *s,
+            &raw const field,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut actions,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]

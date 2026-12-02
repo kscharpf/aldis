@@ -524,7 +524,7 @@ fn run_check(
     env: &[(&str, &str)],
     download: Option<&str>,
 ) -> Result<Value, String> {
-    let _ = std::fs::remove_dir_all(temp);
+    drop(std::fs::remove_dir_all(temp));
     std::fs::create_dir_all(temp).map_err(|e| format!("{}: {e}", temp.display()))?;
     let log_path = logs.join(format!("{}.log", check.name));
     let log = File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
@@ -701,7 +701,7 @@ fn source() -> Value {
 /// `target/verify/<commit>`, emptied.
 fn out_dir(commit: &str) -> Result<PathBuf, String> {
     let out = repo::root().join("target/verify").join(commit);
-    let _ = std::fs::remove_dir_all(&out);
+    drop(std::fs::remove_dir_all(&out));
     std::fs::create_dir_all(out.join("logs")).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(out)
 }
@@ -728,7 +728,7 @@ fn host_checks(
             return Ok(outcome(check, Outcome::NotRun, Some("needs a macOS host")));
         }
         if !prepared {
-            let _ = std::fs::remove_dir_all(&src);
+            drop(std::fs::remove_dir_all(&src));
             let src_str = src.to_string_lossy();
             git(&["clone", "-q", "--shared", "--no-checkout", ".", &src_str])?;
             git(&[

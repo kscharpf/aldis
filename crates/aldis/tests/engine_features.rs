@@ -21,10 +21,13 @@ use aldis::link::receiver::{TcChannel, TmChannel};
 fn engines_are_nameable_through_the_facade() {
     // req: GEN-008, GEN-009
     // The `use` lines above compiling is the test; these name the types so they stay used.
-    let _ = core::any::type_name::<Fop1<1, 1, 1>>();
-    let _ = core::any::type_name::<Farm1>();
-    let _ = core::any::type_name::<TmChannel>();
-    let _ = core::any::type_name::<TcChannel>();
-    let _ = core::any::type_name::<PacketGenerator<Tm, 24, 64>>();
-    let _ = core::any::type_name::<PacketExtractor<Tm, 24, 64>>();
+    let names = [
+        core::any::type_name::<Fop1<1, 1, 1>>(),
+        core::any::type_name::<Farm1>(),
+        core::any::type_name::<TmChannel>(),
+        core::any::type_name::<TcChannel>(),
+        core::any::type_name::<PacketGenerator<Tm, 24, 64>>(),
+        core::any::type_name::<PacketExtractor<Tm, 24, 64>>(),
+    ];
+    assert!(names.iter().all(|name| !name.is_empty()));
 }

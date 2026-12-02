@@ -178,8 +178,8 @@ impl Channels {
             words: [0; ALDIS_USLP_TABLE_WORDS],
         };
         // SAFETY: every pointer is to a live struct or vector.
-        unsafe {
-            let rc = aldis_uslp_table_init(
+        let rc = unsafe {
+            aldis_uslp_table_init(
                 &raw mut storage,
                 &raw const self.pc,
                 self.vcs.as_ptr(),
@@ -187,12 +187,13 @@ impl Channels {
                 self.maps.as_ptr(),
                 self.maps.len(),
                 null_mut(),
-            );
-            if rc == ALDIS_OK {
-                aldis_uslp_table_deinit(&raw mut storage);
-            }
-            rc
+            )
+        };
+        if rc == ALDIS_OK {
+            // SAFETY: `storage` was just initialized by `aldis_uslp_table_init`.
+            unsafe { aldis_uslp_table_deinit(&raw mut storage) };
         }
+        rc
     }
 
     fn encode(
@@ -250,8 +251,8 @@ fn vc_and_map_arrays_are_c_arrays() {
         };
         // SAFETY: `storage` and `ch.pc` are live; `vcs` and `maps` are NULL or point to `len` and
         // `mp` live structs.
-        unsafe {
-            let rc = aldis_uslp_table_init(
+        let rc = unsafe {
+            aldis_uslp_table_init(
                 &raw mut storage,
                 &raw const ch.pc,
                 vcs,
@@ -259,12 +260,13 @@ fn vc_and_map_arrays_are_c_arrays() {
                 maps,
                 mp,
                 null_mut(),
-            );
-            if rc == ALDIS_OK {
-                aldis_uslp_table_deinit(&raw mut storage);
-            }
-            rc
+            )
+        };
+        if rc == ALDIS_OK {
+            // SAFETY: `storage` was just initialized by `aldis_uslp_table_init`.
+            unsafe { aldis_uslp_table_deinit(&raw mut storage) };
         }
+        rc
     };
     assert_eq!(ch.check(), ALDIS_OK);
     // A table with no virtual channel receives nothing (OI-55).
@@ -883,11 +885,10 @@ fn encode_oid_takes_a_generator_handle() {
             view.layout.tfdz.len - 1
         )
     );
-    // SAFETY: the handles are those of the live storage.
-    unsafe {
-        aldis_oid_generator_deinit(handles[0]);
-        aldis_oid_generator_deinit(handles[1]);
-    }
+    // SAFETY: `handles[0]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[0]) };
+    // SAFETY: `handles[1]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[1]) };
     assert_eq!(
         oid(&fl, &ct, handles[0], frames[0].as_mut_ptr()).0,
         ALDIS_ERR_INVALID_HANDLE
@@ -1280,98 +1281,106 @@ fn table_handle_lifecycle_and_overlap() {
         },
     ];
     let h = pair.as_mut_ptr();
-    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
-    unsafe {
-        for bad in [null_mut(), h.wrapping_byte_add(4)] {
-            assert_eq!(
-                aldis_uslp_table_init(
-                    bad,
-                    &raw const ch.pc,
-                    ch.vcs.as_ptr(),
-                    ch.vcs.len(),
-                    ch.maps.as_ptr(),
-                    ch.maps.len(),
-                    null_mut(),
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
-        assert_eq!(
-            aldis_uslp_decode(
-                frame.as_ptr(),
-                frame_len,
-                null(),
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_uslp_decode(
-                frame.as_ptr(),
-                frame_len,
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
+    for bad in [null_mut(), h.wrapping_byte_add(4)] {
+        // SAFETY: NULL or misaligned storage is rejected before any write.
+        let rc = unsafe {
             aldis_uslp_table_init(
-                h,
+                bad,
                 &raw const ch.pc,
                 ch.vcs.as_ptr(),
                 ch.vcs.len(),
                 ch.maps.as_ptr(),
                 ch.maps.len(),
                 null_mut(),
-            ),
-            ALDIS_OK
-        );
-        // Copied storage is foreign.
-        let moved = h.add(1);
-        core::ptr::copy_nonoverlapping(h, moved, 1);
-        assert_eq!(
-            aldis_uslp_decode(
-                frame.as_ptr(),
-                frame_len,
-                moved,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Output overlapping the table storage is rejected.
-        let mut n = 0_usize;
-        assert_eq!(
-            aldis_uslp_encode(
-                h,
-                &raw const fl,
-                &raw const ct,
-                h.cast::<u8>(),
-                64,
-                &raw mut n,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
-        aldis_uslp_table_deinit(h);
-        assert_eq!(
-            aldis_uslp_decode(
-                frame.as_ptr(),
-                frame_len,
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        aldis_uslp_table_deinit(null_mut());
+            )
+        };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+    // SAFETY: NULL handle is rejected before any read; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_uslp_decode(
+            frame.as_ptr(),
+            frame_len,
+            null(),
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `h` is zero-initialized storage; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_uslp_decode(
+            frame.as_ptr(),
+            frame_len,
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `h` and `ch` pointers are live and valid.
+    let rc = unsafe {
+        aldis_uslp_table_init(
+            h,
+            &raw const ch.pc,
+            ch.vcs.as_ptr(),
+            ch.vcs.len(),
+            ch.maps.as_ptr(),
+            ch.maps.len(),
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    // Copied storage is foreign.
+    // SAFETY: offset 1 is within the 2-element `pair` array.
+    let moved = unsafe { h.add(1) };
+    // SAFETY: `h` and `moved` are non-overlapping elements of `pair`.
+    unsafe { core::ptr::copy_nonoverlapping(h, moved, 1) };
+    // SAFETY: `moved` has an initialized tag copied from `h`; address mismatch is rejected.
+    let rc = unsafe {
+        aldis_uslp_decode(
+            frame.as_ptr(),
+            frame_len,
+            moved,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Output overlapping the table storage is rejected.
+    let mut n = 0_usize;
+    // SAFETY: output overlapping `h` is rejected before any write.
+    let rc = unsafe {
+        aldis_uslp_encode(
+            h,
+            &raw const fl,
+            &raw const ct,
+            h.cast::<u8>(),
+            64,
+            &raw mut n,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+    // SAFETY: `h` is a valid handle.
+    unsafe { aldis_uslp_table_deinit(h) };
+    // SAFETY: `h` has been deinitialized; dead tag is rejected.
+    let rc = unsafe {
+        aldis_uslp_decode(
+            frame.as_ptr(),
+            frame_len,
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_uslp_table_deinit(null_mut()) };
 }

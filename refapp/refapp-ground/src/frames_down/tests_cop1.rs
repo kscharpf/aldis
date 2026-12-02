@@ -176,6 +176,7 @@ const fn directive(d: Fop1Directive) -> OpsEntry {
 
 /// N(S) of a TC frame (octet 4, the low 8 bits of the sequence field) and its first octet.
 fn kind_and_ns(frame: &[u8]) -> (u8, u8) {
+    assert!(frame.len() > 4);
     (frame[0], frame[4])
 }
 

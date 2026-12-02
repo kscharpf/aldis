@@ -1819,13 +1819,14 @@ fn outputs(a: &Analysis) -> Result<(), String> {
             }
         };
         let evidence = list(&c.evidence).replace('|', "\\|");
-        let _ = writeln!(
+        writeln!(
             md,
             "| {} | {} | {} | {evidence} |",
             c.id,
             c.title,
             list(&c.hazards)
-        );
+        )
+        .expect("write to String");
     }
     let dir = repo::root().join("target/spec");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2158,7 +2159,7 @@ fn proves() {}
             } else {
                 "— | n/a: none"
             };
-            let _ = writeln!(s, "| `{slug}` | {row} |");
+            writeln!(s, "| `{slug}` | {row} |").expect("write to String");
         }
         s
     }

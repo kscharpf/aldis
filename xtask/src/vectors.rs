@@ -720,11 +720,11 @@ pub fn generated(write: bool) -> Result<usize, String> {
             continue;
         }
         let scratch = std::env::temp_dir().join(format!("aldis-gen{n}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
+        drop(std::fs::remove_dir_all(&scratch));
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         let result = run_generator(model, Some(&scratch))
             .and_then(|()| Ok((json_files(&scratch)?, json_files(&repo::root().join(dir))?)));
-        let _ = std::fs::remove_dir_all(&scratch);
+        drop(std::fs::remove_dir_all(&scratch));
         let (fresh, committed) = result?;
         for (rel, text) in &fresh {
             if committed.get(rel) != Some(text) {
@@ -811,7 +811,7 @@ mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(std::fs::remove_dir_all(&dir));
             std::fs::create_dir_all(&dir).unwrap();
             let repo = Self(dir);
             // `init -b` needs git 2.28; the nightly big-endian job runs the tests in a `cross`
@@ -858,7 +858,7 @@ mod tests {
 
     impl Drop for TempRepo {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
@@ -1179,7 +1179,7 @@ mod tests {
         let root = repo.path().to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(tag_blobs(&root, "v0.1.0"));
+            drop(tx.send(tag_blobs(&root, "v0.1.0")));
         });
         let blobs = rx
             .recv_timeout(Duration::from_secs(120))

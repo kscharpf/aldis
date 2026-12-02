@@ -106,7 +106,10 @@ fn log(rec: &Rec) -> Vec<(u64, Logged)> {
                 let user = &p[13..21];
                 let w: Vec<u16> = user
                     .chunks(2)
-                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .map(|c| {
+                        assert!(c.len() > 1);
+                        u16::from_be_bytes([c[0], c[1]])
+                    })
                     .collect();
                 Some((*t, Logged::Event(w[0], [w[1], w[2], w[3]])))
             }

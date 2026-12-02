@@ -1017,21 +1017,30 @@ pub unsafe extern "C" fn aldis_fop1_init(
     cfg: *const aldis_fop1_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match parse::<aldis_fop1_protocol>(cfg.protocol)? {
-                aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_TC => init_tc(storage, &cfg),
-                #[cfg(feature = "uslp")]
-                aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => init_uslp(storage, &cfg),
-                #[cfg(not(feature = "uslp"))]
-                aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => {
-                    Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL))
-                }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match parse::<aldis_fop1_protocol>(cfg.protocol)? {
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_TC => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+                // checks NULL and alignment.
+                unsafe { init_tc(storage, &cfg) }
             }
-        })
-    }
+            #[cfg(feature = "uslp")]
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+                // checks NULL and alignment.
+                unsafe { init_uslp(storage, &cfg) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => {
+                Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL))
+            }
+        }
+    })
 }
 
 /// Writes `list` in place into `actions`, zeroing unused slots (CABI-040: the struct is 1.7 KB,
@@ -1045,20 +1054,21 @@ fn write_actions(
     actions: &Out<'_, aldis_fop1_actions_t>,
 ) {
     let dest = actions.as_ptr();
-    // SAFETY: `abi::out_disjoint` checked that `dest` is non-null, aligned, and not
-    // overlapping any buffer of the call; the caller made it valid for a write of one
-    // `aldis_fop1_actions_t`. Only raw field pointers are used, and each item is written
-    // once, within the array, so no reference to uninitialized memory is made.
-    unsafe {
-        (&raw mut (*dest).count).write(list.len());
-        let items = (&raw mut (*dest).items).cast::<aldis_fop1_action_t>();
-        // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
-        for i in 0..ALDIS_FOP1_MAX_ACTIONS {
-            items.add(i).write(
-                list.get(i)
-                    .map_or_else(aldis_fop1_action_t::default, action),
-            );
-        }
+    // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+    let count_ptr = unsafe { &raw mut (*dest).count };
+    // SAFETY: `count_ptr` is aligned and valid for writes of `usize`.
+    unsafe { count_ptr.write(list.len()) };
+    // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+    let items = unsafe { &raw mut (*dest).items }.cast::<aldis_fop1_action_t>();
+    // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
+    for i in 0..ALDIS_FOP1_MAX_ACTIONS {
+        // SAFETY: `i < ALDIS_FOP1_MAX_ACTIONS`, so `items.add(i)` stays within the `items` array.
+        let item_ptr = unsafe { items.add(i) };
+        let value = list
+            .get(i)
+            .map_or_else(aldis_fop1_action_t::default, action);
+        // SAFETY: `item_ptr` is aligned and valid for writes of `aldis_fop1_action_t`.
+        unsafe { item_ptr.write(value) };
     }
 }
 
@@ -1215,24 +1225,28 @@ pub unsafe extern "C" fn aldis_fop1_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = engine(h)?;
-            let range = h.range();
-            let armed = abi::out_disjoint(armed, &[range])?;
-            let deadline_us =
-                abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())])?;
-            let deadline = h.read(|e| match e {
-                Engine::Tc(tc) => tc.next_deadline(),
-                #[cfg(feature = "uslp")]
-                Engine::Uslp(uslp) => uslp.next_deadline(),
-            });
-            armed.set(u8::from(deadline.is_some()));
-            deadline_us.set(deadline.map_or(0, Instant::as_micros));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { engine(h) }?;
+        let range = h.range();
+        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let armed = unsafe { abi::out_disjoint(armed, &[range]) }?;
+        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let deadline_us =
+            unsafe { abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())]) }?;
+        let deadline = h.read(|e| match e {
+            Engine::Tc(tc) => tc.next_deadline(),
+            #[cfg(feature = "uslp")]
+            Engine::Uslp(uslp) => uslp.next_deadline(),
+        });
+        armed.set(u8::from(deadline.is_some()));
+        deadline_us.set(deadline.map_or(0, Instant::as_micros));
+        Ok(())
+    })
 }
 
 /// Reads the state of FOP-1 (232.1 §5.1; API-056, CABI-040). It changes nothing.
@@ -1252,20 +1266,22 @@ pub unsafe extern "C" fn aldis_fop1_status(
     status: *mut aldis_fop1_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let snapshot = h.read(|engine| match engine {
-                Engine::Tc(tc) => status_of(tc),
-                #[cfg(feature = "uslp")]
-                Engine::Uslp(uslp) => status_of(uslp),
-            });
-            status.set(snapshot);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let snapshot = h.read(|engine| match engine {
+            Engine::Tc(tc) => status_of(tc),
+            #[cfg(feature = "uslp")]
+            Engine::Uslp(uslp) => status_of(uslp),
+        });
+        status.set(snapshot);
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032; no

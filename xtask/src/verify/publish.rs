@@ -272,11 +272,13 @@ pub(super) fn publish_in(dir: &Path, commit: &str, forge: &dyn Forge) -> Result<
                 "### STALE: behind `main`\n\n{}\n",
                 stale_notice(commit, false).join("\n")
             );
-            let _ = std::fs::OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(path)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, summary.as_bytes()));
+            drop(
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(path)
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, summary.as_bytes())),
+            );
         }
         return Ok(1);
     }

@@ -198,11 +198,12 @@ fn capacities_rs(entries: &[(String, String, u64)]) -> Result<String, String> {
             ));
         }
         let name = format!("ALDIS_{}_{}", c.section, c.key).to_ascii_uppercase();
-        let _ = write!(
+        write!(
             out,
             "\n/// {}.\n///\n/// `[{}] {}` of `capacities.toml` (CABI-030).\npub const {name}: usize = {value};\n",
             c.doc, c.section, c.key
-        );
+        )
+        .expect("write to String");
     }
     for (s, k, _) in entries {
         let known_section = CAPACITIES.iter().any(|c| c.section == s);

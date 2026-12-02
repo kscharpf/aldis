@@ -34,14 +34,17 @@ pub unsafe extern "C" fn aldis_crc16(
     crc: *mut u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let bytes = abi::bytes(data, len)?;
-            abi::out_disjoint(crc, &[(data, len)])?.set(crc16(bytes).get());
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `data` is valid for reads of `len` octets (or NULL with `len` 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes = unsafe { abi::bytes(data, len) }?;
+        // SAFETY: `crc` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        unsafe { abi::out_disjoint(crc, &[(data, len)]) }?.set(crc16(bytes).get());
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -58,28 +61,23 @@ mod tests {
         // req: CMN-001, CMN-002, CMN-003, CABI-022
         let mut crc = 0_u16;
         let frame = *b"123456789\x29\xB1";
-        // SAFETY: every pointer is to a live local, or NULL with length 0, or rejected.
-        unsafe {
-            assert_eq!(
-                aldis_crc16(frame.as_ptr(), 9, &raw mut crc, null_mut()),
-                ALDIS_OK
-            );
-            assert_eq!(crc, 0x29B1);
-            assert_eq!(aldis_crc16(null(), 0, &raw mut crc, null_mut()), ALDIS_OK);
-            assert_eq!(crc, 0xFFFF);
-            assert_eq!(
-                aldis_crc16(frame.as_ptr(), 11, &raw mut crc, null_mut()),
-                ALDIS_OK
-            );
-            assert_eq!(crc, 0, "the syndrome of a frame with its FECF");
-            assert_eq!(
-                aldis_crc16(null(), 1, &raw mut crc, null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert_eq!(
-                aldis_crc16(frame.as_ptr(), 1, null_mut(), null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
+        // SAFETY: `frame` is valid for 9 octets and `crc` is a live local.
+        let s = unsafe { aldis_crc16(frame.as_ptr(), 9, &raw mut crc, null_mut()) };
+        assert_eq!(s, ALDIS_OK);
+        assert_eq!(crc, 0x29B1);
+        // SAFETY: NULL with length 0 is permitted; `crc` is a live local.
+        let s = unsafe { aldis_crc16(null(), 0, &raw mut crc, null_mut()) };
+        assert_eq!(s, ALDIS_OK);
+        assert_eq!(crc, 0xFFFF);
+        // SAFETY: `frame` is valid for 11 octets and `crc` is a live local.
+        let s = unsafe { aldis_crc16(frame.as_ptr(), 11, &raw mut crc, null_mut()) };
+        assert_eq!(s, ALDIS_OK);
+        assert_eq!(crc, 0, "the syndrome of a frame with its FECF");
+        // SAFETY: NULL with non-zero length is rejected before any read.
+        let s = unsafe { aldis_crc16(null(), 1, &raw mut crc, null_mut()) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
+        // SAFETY: NULL output pointer is rejected before any write.
+        let s = unsafe { aldis_crc16(frame.as_ptr(), 1, null_mut(), null_mut()) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
     }
 }

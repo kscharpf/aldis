@@ -360,6 +360,10 @@ const fn is_gap<P: ReceiveProtocol>(o: &ReceiverOutput<P>, missing: u64) -> bool
 // ---- LNK-074: the worst cases ----
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat worst-case action-bound assertions across link protocols"
+)]
 fn the_worst_case_of_each_protocol_returns_exactly_the_bound() {
     // req: LNK-074, LNK-050, LNK-051, LNK-053, API-057
     assert_eq!(FRAME_RECEIVER_MAX_ACTIONS, 5);
@@ -1225,6 +1229,10 @@ fn counters_count_and_persist_across_a_reconfiguration() {
 // ---- LNK-078-style configuration errors ----
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat configuration validation assertion matrix"
+)]
 fn a_configuration_is_checked_where_it_is_built() {
     // req: API-040, RS-020, LNK-079
     let wide_vc = tm_vc(1, TmContent::Vca, false, None);

@@ -139,7 +139,10 @@ fn verify_buffer(
         return Err(Error::new(ErrorKind::Security));
     }
     if fecf {
-        // `verify_fecf` above already proved `buf.len() >= FECF_LEN`.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "verify_fecf above already proved buf.len() >= FECF_LEN"
+        )]
         let _ = write_fecf(buf);
     }
     Ok(())
@@ -478,16 +481,19 @@ mod tests {
 
         // Single closure type so `verify_with` is monomorphized once across all outcomes.
         let outcome = core::cell::Cell::new(Outcome::Valid);
-        let decode_fn = hrtb(|b| match outcome.get() {
-            Outcome::Valid => {
-                if b.get(8..10) != Some(&[0, 0]) {
-                    let _ = verify_fecf(b);
+        let decode_fn = hrtb(|b| {
+            assert!(b.len() >= 8);
+            match outcome.get() {
+                Outcome::Valid => {
+                    if b.get(8..10) != Some(&[0, 0]) {
+                        verify_fecf(b)?;
+                    }
+                    Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
                 }
-                Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
+                Outcome::ShortHeader => Ok(Demo::new(b, &b[2..3], &b[4..6], &b[6..8])),
+                Outcome::ShortTrailer => Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..7])),
+                Outcome::Err => Err(crate::Error::new(ErrorKind::Malformed)),
             }
-            Outcome::ShortHeader => Ok(Demo::new(b, &b[2..3], &b[4..6], &b[6..8])),
-            Outcome::ShortTrailer => Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..7])),
-            Outcome::Err => Err(crate::Error::new(ErrorKind::Malformed)),
         });
 
         // NoSecurity is rejected on non-zero security layout.
@@ -610,6 +616,7 @@ mod tests {
         // Trailer ends at 9, overlapping the 2-octet FECF at 8..10.
         let overlap_fecf = SecuredFields::adjacent(3, 2, 2, 2);
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &overlap_fecf, true, |b| {
+            assert!(b.len() >= 9);
             Ok(Demo::new(b, &b[3..5], &b[5..7], &b[7..9]))
         })
         .unwrap_err();
@@ -629,6 +636,7 @@ mod tests {
         // Trailer extends past buf.len() when fecf == false.
         let past_end = SecuredFields::adjacent(5, 2, 2, 2);
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &past_end, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
@@ -674,6 +682,7 @@ mod tests {
             write_fecf(&mut buf).unwrap();
             let mut hook = BadRangeHook(bad.clone());
             let e = Plain::verify_with(&mut hook, &ctx, &mut buf, &fields, true, |b| {
+                assert!(b.len() >= 8);
                 Ok(Demo::new(b, &b[2..4], &b[4..6], &b[6..8]))
             })
             .unwrap_err();
@@ -714,6 +723,7 @@ mod tests {
 
         // Shifted security header slice inside buf (1..3 instead of 2..4).
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(b, &b[1..3], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
@@ -722,6 +732,7 @@ mod tests {
 
         // Foreign security header slice outside buf.
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(b, &[0x10, 0x20], &b[4..6], &b[6..8]))
         })
         .unwrap_err();
@@ -730,6 +741,7 @@ mod tests {
 
         // Shifted security trailer slice inside buf (5..7 instead of 6..8).
         let e = Plain::verify_with(&mut FlipHook, &ctx, &mut buf, &fields, false, |b| {
+            assert!(b.len() >= 7);
             Ok(Demo::new(b, &b[2..4], &b[4..6], &b[5..7]))
         })
         .unwrap_err();
@@ -780,6 +792,7 @@ mod tests {
 
         // 2. decode returning a shifted slice (&buf[1..]).
         let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(&b[1..], &b[2..4], &b[4..8], &[]))
         })
         .unwrap_err();
@@ -788,6 +801,7 @@ mod tests {
 
         // 3. decode returning an unrelated longer static buffer.
         let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(&LONGER, &b[2..4], &b[4..8], &[]))
         })
         .unwrap_err();
@@ -798,6 +812,7 @@ mod tests {
         //    (e.g., frame has a 4-octet OCF after the data field, so data_field is 2 octets while
         //    fields.data() is 4 octets).
         let e = Plain::verify_with(&mut hdr_hook, &ctx, &mut buf, &hdr_only, false, |b| {
+            assert!(b.len() >= 6);
             Ok(Demo::new(b, &b[2..4], &b[4..6], &[]))
         })
         .unwrap_err();
@@ -809,6 +824,7 @@ mod tests {
         let trl_only = SecuredFields::adjacent(2, 0, 4, 2); // header 2..2, data 2..6, trailer 6..8
         let mut trl_hook = ExactHook(SecurityLayout::new(0, 2).unwrap());
         let e = Plain::verify_with(&mut trl_hook, &ctx, &mut buf, &trl_only, false, |b| {
+            assert!(b.len() >= 8);
             Ok(Demo::new(b, &[], &b[3..7], &b[6..8]))
         })
         .unwrap_err();

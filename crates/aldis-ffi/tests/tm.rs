@@ -131,13 +131,13 @@ fn vc_arrays_are_c_arrays() {
             words: [0; ALDIS_TM_TABLE_WORDS],
         };
         // SAFETY: `storage` and `mc` are live; `vcs` is NULL or points to `n` live structs.
-        unsafe {
-            let status = aldis_tm_table_init(&raw mut storage, &raw const mc, vcs, n, null_mut());
-            if status == ALDIS_OK {
-                aldis_tm_table_deinit(&raw mut storage);
-            }
-            status
+        let status =
+            unsafe { aldis_tm_table_init(&raw mut storage, &raw const mc, vcs, n, null_mut()) };
+        if status == ALDIS_OK {
+            // SAFETY: `storage` was just initialized by `aldis_tm_table_init`.
+            unsafe { aldis_tm_table_deinit(&raw mut storage) };
         }
+        status
     };
     let base = vcs();
     assert_eq!(check(base.as_ptr(), 2), ALDIS_OK);
@@ -163,139 +163,144 @@ fn the_with_functions_take_the_vc_security_layout() {
     let mut v = aldis_tm_frame_t::default();
     let mut d = detail();
     let mut found = 0_u32;
-    // SAFETY: every pointer is to a live local or table.
-    unsafe {
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                40,
-                table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                &raw mut d
-            ),
-            ALDIS_OK
-        );
-        let l = v.layout;
-        assert_eq!(
-            (
-                l.security_header.len,
-                l.data.offset,
-                l.data.len,
-                l.security_trailer.len
-            ),
-            (6, 12, 18, 8)
-        );
-        assert!(v.has_fecf && v.header.scid == 677 && v.header.vcid == 4);
-        // Validation decodes with VC 4's layout, so the frame matches its channel (c-abi.md §11).
-        assert_eq!(
-            aldis_tm_validate(
-                frame.as_ptr(),
-                40,
-                table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut found,
-                &raw mut d
-            ),
-            ALDIS_OK
-        );
-        // A lenient validate reports the anomalies of the frame it accepted (API-032).
-        let mut order = frame.clone();
-        order[4] |= 0x20;
-        aldis::core::crc::write_fecf(&mut order).unwrap();
-        found = u32::MAX;
-        assert_eq!(
-            aldis_tm_validate(
-                order.as_ptr(),
-                40,
-                table.as_ptr(),
-                ALDIS_MODE_LENIENT,
-                &raw mut found,
-                &raw mut d
-            ),
-            ALDIS_OK
-        );
-        assert_eq!(found, ALDIS_TM_ANOMALY_PACKET_ORDER_FLAG_SET);
-        // With VC 4 configured for VCA_SDUs, the Synchronization Flag disagrees.
-        let mut vca = vcs;
-        vca[0].content = ALDIS_TM_CONTENT_VCA_SDU;
-        let vca_table = TmTable::new(&mc, &vca);
-        assert_eq!(
-            aldis_tm_validate(
-                frame.as_ptr(),
-                40,
-                vca_table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut found,
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            (d.field, d.expected, d.found),
-            (ALDIS_FIELD_SYNC_FLAG, 1, 0)
-        );
-        // Another SCID is an unknown channel, with the configured and the found SCID.
-        let mut other = mc;
-        other.scid = 678;
-        let other_table = TmTable::new(&other, &vcs);
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                40,
-                other_table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                &raw mut d
-            ),
-            ALDIS_ERR_UNKNOWN_CHANNEL
-        );
-        assert_eq!(
-            (d.field, d.expected, d.found),
-            (ALDIS_FIELD_SPACECRAFT_ID, 678, 677)
-        );
-        // A corrupted data octet: only the unchecked decoders accept the frame.
-        let mut bad = frame.clone();
-        bad[20] ^= 1;
-        assert_eq!(
-            aldis_tm_decode_with(
-                bad.as_ptr(),
-                40,
-                table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut()
-            ),
-            ALDIS_ERR_CRC_MISMATCH
-        );
-        assert_eq!(
-            aldis_tm_decode_unchecked_with(
-                bad.as_ptr(),
-                40,
-                table.as_ptr(),
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut()
-            ),
-            ALDIS_OK
-        );
-        assert_eq!(
-            (v.layout.data.len, v.fecf),
-            (18, u16::from_be_bytes([frame[38], frame[39]]))
-        );
-        assert_eq!(
-            aldis_tm_decode_unchecked(
-                bad.as_ptr(),
-                40,
-                &raw const mc.pc,
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut()
-            ),
-            ALDIS_OK
-        );
-        assert_eq!(v.layout.data.len, 32);
-    }
+    // SAFETY: `frame`, `table`, `v`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            40,
+            table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    let l = v.layout;
+    assert_eq!(
+        (
+            l.security_header.len,
+            l.data.offset,
+            l.data.len,
+            l.security_trailer.len
+        ),
+        (6, 12, 18, 8)
+    );
+    assert!(v.has_fecf && v.header.scid == 677 && v.header.vcid == 4);
+    // Validation decodes with VC 4's layout, so the frame matches its channel (c-abi.md §11).
+    // SAFETY: `frame`, `table`, `found`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_validate(
+            frame.as_ptr(),
+            40,
+            table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut found,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    // A lenient validate reports the anomalies of the frame it accepted (API-032).
+    let mut order = frame.clone();
+    order[4] |= 0x20;
+    aldis::core::crc::write_fecf(&mut order).unwrap();
+    found = u32::MAX;
+    // SAFETY: `order`, `table`, `found`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_validate(
+            order.as_ptr(),
+            40,
+            table.as_ptr(),
+            ALDIS_MODE_LENIENT,
+            &raw mut found,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(found, ALDIS_TM_ANOMALY_PACKET_ORDER_FLAG_SET);
+    // With VC 4 configured for VCA_SDUs, the Synchronization Flag disagrees.
+    let mut vca = vcs;
+    vca[0].content = ALDIS_TM_CONTENT_VCA_SDU;
+    let vca_table = TmTable::new(&mc, &vca);
+    // SAFETY: `frame`, `vca_table`, `found`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_validate(
+            frame.as_ptr(),
+            40,
+            vca_table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut found,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(
+        (d.field, d.expected, d.found),
+        (ALDIS_FIELD_SYNC_FLAG, 1, 0)
+    );
+    // Another SCID is an unknown channel, with the configured and the found SCID.
+    let mut other = mc;
+    other.scid = 678;
+    let other_table = TmTable::new(&other, &vcs);
+    // SAFETY: `frame`, `other_table`, `v`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            40,
+            other_table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_UNKNOWN_CHANNEL);
+    assert_eq!(
+        (d.field, d.expected, d.found),
+        (ALDIS_FIELD_SPACECRAFT_ID, 678, 677)
+    );
+    // A corrupted data octet: only the unchecked decoders accept the frame.
+    let mut bad = frame.clone();
+    bad[20] ^= 1;
+    // SAFETY: `bad`, `table`, and `v` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            bad.as_ptr(),
+            40,
+            table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_CRC_MISMATCH);
+    // SAFETY: `bad`, `table`, and `v` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_unchecked_with(
+            bad.as_ptr(),
+            40,
+            table.as_ptr(),
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(
+        (v.layout.data.len, v.fecf),
+        (18, u16::from_be_bytes([frame[38], frame[39]]))
+    );
+    // SAFETY: `bad`, `mc.pc`, and `v` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_unchecked(
+            bad.as_ptr(),
+            40,
+            &raw const mc.pc,
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(v.layout.data.len, 32);
 }
 
 #[test]
@@ -304,26 +309,20 @@ fn the_header_decodes_alone() {
     let frame = sdls_frame();
     let mut h = aldis_tm_header_t::default();
     let mut d = detail();
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_tm_header_decode(frame.as_ptr(), 6, &raw mut h, &raw mut d),
-            ALDIS_OK
-        );
-        assert_eq!(
-            (h.scid, h.vcid, h.fsh_flag, h.first_header_pointer),
-            (677, 4, false, 0)
-        );
-        assert_eq!(
-            aldis_tm_header_decode(frame.as_ptr(), 5, &raw mut h, &raw mut d),
-            ALDIS_ERR_INCOMPLETE
-        );
-        assert_eq!((d.detail, d.needed), (ALDIS_DETAIL_NEEDED, 6));
-        assert_eq!(
-            aldis_tm_header_decode(frame.as_ptr(), 6, null_mut(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `frame`, `h`, and `d` are live locals.
+    let rc = unsafe { aldis_tm_header_decode(frame.as_ptr(), 6, &raw mut h, &raw mut d) };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(
+        (h.scid, h.vcid, h.fsh_flag, h.first_header_pointer),
+        (677, 4, false, 0)
+    );
+    // SAFETY: `frame` is valid for 5 octets; `h` and `d` are live locals.
+    let rc = unsafe { aldis_tm_header_decode(frame.as_ptr(), 5, &raw mut h, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INCOMPLETE);
+    assert_eq!((d.detail, d.needed), (ALDIS_DETAIL_NEEDED, 6));
+    // SAFETY: NULL output pointer is rejected before any write.
+    let rc = unsafe { aldis_tm_header_decode(frame.as_ptr(), 6, null_mut(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]
@@ -427,66 +426,65 @@ fn encode_arguments_are_checked() {
     let mut vca = fields;
     vca.sync_flag = 1;
     let mut view = aldis_tm_frame_t::default();
-    // SAFETY: every pointer is to a live local or table.
-    unsafe {
-        let mut d = detail();
-        assert_eq!(
+    let mut d = detail();
+    // SAFETY: `table`, `vca`, `content`, `frame`, `n`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_encode(
+            table.as_ptr(),
+            &raw const vca,
+            &raw const content,
+            frame.as_mut_ptr(),
+            40,
+            &raw mut n,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(
+        (d.field, d.expected, d.found),
+        (ALDIS_FIELD_SYNC_FLAG, 0, 1)
+    );
+    assert!(
+        frame.iter().all(|&b| b == 0xEE),
+        "encode rejects without writing"
+    );
+    // A NULL `fields` and a NULL `out_len` (CABI-022).
+    for (f, l) in [(null(), &raw mut n), (&raw const fields, null_mut())] {
+        // SAFETY: NULL `fields` or `out_len` is rejected before any access.
+        let rc = unsafe {
             aldis_tm_encode(
                 table.as_ptr(),
-                &raw const vca,
+                f,
                 &raw const content,
                 frame.as_mut_ptr(),
                 40,
-                &raw mut n,
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            (d.field, d.expected, d.found),
-            (ALDIS_FIELD_SYNC_FLAG, 0, 1)
-        );
-        assert!(
-            frame.iter().all(|&b| b == 0xEE),
-            "encode rejects without writing"
-        );
-        // A NULL `fields` and a NULL `out_len` (CABI-022).
-        for (f, l) in [(null(), &raw mut n), (&raw const fields, null_mut())] {
-            assert_eq!(
-                aldis_tm_encode(
-                    table.as_ptr(),
-                    f,
-                    &raw const content,
-                    frame.as_mut_ptr(),
-                    40,
-                    l,
-                    null_mut()
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        let mut pc = mc.pc;
-        pc.fecf = 2;
-        assert_eq!(
-            aldis_tm_peek_length(frame.as_ptr(), 0, &raw const pc, &raw mut n, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_tm_config_check(&raw const mc.pc, null_mut()),
-            ALDIS_OK
-        );
-        assert_eq!(
-            aldis_tm_decode(
-                frame.as_ptr(),
-                40,
-                &raw const mc.pc,
-                7,
-                &raw mut view,
-                null_mut()
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
+                l,
+                null_mut(),
+            )
+        };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    let mut pc = mc.pc;
+    pc.fecf = 2;
+    // SAFETY: `frame`, `pc`, and `n` are live locals.
+    let rc =
+        unsafe { aldis_tm_peek_length(frame.as_ptr(), 0, &raw const pc, &raw mut n, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `mc.pc` is a live local.
+    let rc = unsafe { aldis_tm_config_check(&raw const mc.pc, null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    // SAFETY: `frame`, `mc.pc`, and `view` are live locals; invalid mode is rejected.
+    let rc = unsafe {
+        aldis_tm_decode(
+            frame.as_ptr(),
+            40,
+            &raw const mc.pc,
+            7,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 /// A frame length above 4 095 octets is refused with the maximum (TM-001, OI-51).
@@ -741,11 +739,10 @@ fn encode_oid_forms_agree_and_check_the_content() {
     assert_eq!(call(&good, handles[1], &mut b).0, ALDIS_OK);
     assert_eq!(a, b);
     assert_ne!(a[10..34], first[10..34]);
-    // SAFETY: both handles are live.
-    unsafe {
-        aldis_oid_generator_deinit(handles[0]);
-        aldis_oid_generator_deinit(handles[1]);
-    }
+    // SAFETY: `handles[0]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[0]) };
+    // SAFETY: `handles[1]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[1]) };
 }
 
 /// One call of `aldis_tm_encode` with `fields` on `mc`, `vcs` into a fresh 2100-octet buffer:
@@ -793,65 +790,66 @@ fn an_only_idle_data_frame_on_an_sdls_vc_is_refused_or_flagged() {
     let mut v = aldis_tm_frame_t::default();
     let mut d = detail();
     let mut found = 0_u32;
-    // SAFETY: every pointer is to a live local or table.
-    unsafe {
-        for decode in [aldis_tm_decode_with, aldis_tm_decode_unchecked_with] {
-            assert_eq!(
-                decode(
-                    frame.as_ptr(),
-                    40,
-                    table.as_ptr(),
-                    ALDIS_MODE_STRICT,
-                    &raw mut v,
-                    &raw mut d
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert_eq!(d.field, ALDIS_FIELD_VC_ID);
-            assert_eq!(
-                decode(
-                    frame.as_ptr(),
-                    40,
-                    table.as_ptr(),
-                    ALDIS_MODE_LENIENT,
-                    &raw mut v,
-                    &raw mut d
-                ),
-                ALDIS_OK
-            );
-            assert_eq!(v.anomalies, ALDIS_TM_ANOMALY_ONLY_IDLE_DATA_ON_SDLS_VC);
-            assert_eq!(v.pointer, ALDIS_TM_POINTER_ONLY_IDLE_DATA);
-        }
-        // Validation refuses it in both modes: the managed parameters forbid it.
-        for mode in [ALDIS_MODE_STRICT, ALDIS_MODE_LENIENT] {
-            assert_eq!(
-                aldis_tm_validate(
-                    frame.as_ptr(),
-                    40,
-                    table.as_ptr(),
-                    mode,
-                    &raw mut found,
-                    &raw mut d
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert_eq!(d.field, ALDIS_FIELD_VC_ID);
-        }
-        // The decoder without the VC array has no SDLS knowledge, so it reads the layout of a
-        // channel without SDLS and flags nothing.
-        assert_eq!(
-            aldis_tm_decode(
+    for decode in [aldis_tm_decode_with, aldis_tm_decode_unchecked_with] {
+        // SAFETY: `frame`, `table`, `v`, and `d` are live locals.
+        let rc = unsafe {
+            decode(
                 frame.as_ptr(),
                 40,
-                &raw const mc.pc,
+                table.as_ptr(),
+                ALDIS_MODE_STRICT,
+                &raw mut v,
+                &raw mut d,
+            )
+        };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+        assert_eq!(d.field, ALDIS_FIELD_VC_ID);
+        // SAFETY: `frame`, `table`, `v`, and `d` are live locals.
+        let rc = unsafe {
+            decode(
+                frame.as_ptr(),
+                40,
+                table.as_ptr(),
                 ALDIS_MODE_LENIENT,
                 &raw mut v,
-                &raw mut d
-            ),
-            ALDIS_OK
-        );
-        assert_eq!(v.anomalies, 0);
+                &raw mut d,
+            )
+        };
+        assert_eq!(rc, ALDIS_OK);
+        assert_eq!(v.anomalies, ALDIS_TM_ANOMALY_ONLY_IDLE_DATA_ON_SDLS_VC);
+        assert_eq!(v.pointer, ALDIS_TM_POINTER_ONLY_IDLE_DATA);
     }
+    // Validation refuses it in both modes: the managed parameters forbid it.
+    for mode in [ALDIS_MODE_STRICT, ALDIS_MODE_LENIENT] {
+        // SAFETY: `frame`, `table`, `found`, and `d` are live locals.
+        let rc = unsafe {
+            aldis_tm_validate(
+                frame.as_ptr(),
+                40,
+                table.as_ptr(),
+                mode,
+                &raw mut found,
+                &raw mut d,
+            )
+        };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+        assert_eq!(d.field, ALDIS_FIELD_VC_ID);
+    }
+    // The decoder without the VC array has no SDLS knowledge, so it reads the layout of a
+    // channel without SDLS and flags nothing.
+    // SAFETY: `frame`, `mc.pc`, `v`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode(
+            frame.as_ptr(),
+            40,
+            &raw const mc.pc,
+            ALDIS_MODE_LENIENT,
+            &raw mut v,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(v.anomalies, 0);
 }
 
 #[test]
@@ -938,93 +936,98 @@ fn table_handle_lifecycle_and_overlap() {
         },
     ];
     let h = pair.as_mut_ptr();
-    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
-    unsafe {
-        for bad in [null_mut(), h.wrapping_byte_add(4)] {
-            assert_eq!(
-                aldis_tm_table_init(bad, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                frame.len(),
-                null(),
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_tm_table_init(h, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()),
-            ALDIS_OK
-        );
-        // Copied storage is foreign.
-        let moved = h.add(1);
-        core::ptr::copy_nonoverlapping(h, moved, 1);
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                frame.len(),
-                moved,
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Output overlapping the table storage is rejected.
-        let (sh, data, st) = ([0xA5_u8; 6], [0xD0_u8; 18], [0x5A_u8; 8]);
-        let content = aldis_tm_content_t {
-            security_header: sh.as_ptr(),
-            security_header_len: 6,
-            data: data.as_ptr(),
-            data_len: 18,
-            security_trailer: st.as_ptr(),
-            security_trailer_len: 8,
-            ..aldis_tm_content_t::default()
-        };
-        let f = packets(4);
-        let mut n = 0_usize;
-        assert_eq!(
-            aldis_tm_encode(
-                h,
-                &raw const f,
-                &raw const content,
-                h.cast::<u8>(),
-                40,
-                &raw mut n,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
-        aldis_tm_table_deinit(h);
-        assert_eq!(
-            aldis_tm_decode_with(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut v,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        aldis_tm_table_deinit(null_mut());
+    for bad in [null_mut(), h.wrapping_byte_add(4)] {
+        // SAFETY: NULL or misaligned storage is rejected before any write.
+        let rc =
+            unsafe { aldis_tm_table_init(bad, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()) };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+    // SAFETY: NULL handle is rejected before any read; `frame` and `v` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            frame.len(),
+            null(),
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `h` is zero-initialized storage; `frame` and `v` are live locals.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `h`, `mc`, and `vcs` are live and valid.
+    let rc = unsafe { aldis_tm_table_init(h, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    // Copied storage is foreign.
+    // SAFETY: offset 1 is within the 2-element `pair` array.
+    let moved = unsafe { h.add(1) };
+    // SAFETY: `h` and `moved` are non-overlapping elements of `pair`.
+    unsafe { core::ptr::copy_nonoverlapping(h, moved, 1) };
+    // SAFETY: `moved` has an initialized tag copied from `h`; address mismatch is rejected.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            frame.len(),
+            moved,
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Output overlapping the table storage is rejected.
+    let (sh, data, st) = ([0xA5_u8; 6], [0xD0_u8; 18], [0x5A_u8; 8]);
+    let content = aldis_tm_content_t {
+        security_header: sh.as_ptr(),
+        security_header_len: 6,
+        data: data.as_ptr(),
+        data_len: 18,
+        security_trailer: st.as_ptr(),
+        security_trailer_len: 8,
+        ..aldis_tm_content_t::default()
+    };
+    let f = packets(4);
+    let mut n = 0_usize;
+    // SAFETY: output overlapping `h` is rejected before any write.
+    let rc = unsafe {
+        aldis_tm_encode(
+            h,
+            &raw const f,
+            &raw const content,
+            h.cast::<u8>(),
+            40,
+            &raw mut n,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+    // SAFETY: `h` is a valid handle.
+    unsafe { aldis_tm_table_deinit(h) };
+    // SAFETY: `h` has been deinitialized; dead tag is rejected.
+    let rc = unsafe {
+        aldis_tm_decode_with(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut v,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_tm_table_deinit(null_mut()) };
 }
