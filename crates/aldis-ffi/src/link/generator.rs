@@ -278,7 +278,9 @@ fn pg_config<P: PacketProtocol>(
     Ok(config)
 }
 
-handle::impl_in_place!(<P: PacketProtocol, const ND: usize, const NQ: usize> PacketGenerator<P, ND, NQ> {
+// SAFETY: `head` and `bufs` are the only fields of `PacketGenerator`, offsets come from
+// `offset_of!`, and `PacketGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: PacketProtocol, const ND: usize, const NQ: usize> PacketGenerator<P, ND, NQ> {
     Head = PacketGeneratorHead<P>;
     Buffers = PacketGeneratorBuffers<ND, NQ>;
 });

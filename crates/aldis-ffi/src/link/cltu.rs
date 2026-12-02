@@ -233,7 +233,9 @@ const fn cp_config<P: CltuProtocol>(c: &aldis_cltu_packer_config_t) -> Result<Cl
     CltuPackerConfig::<P>::new(c.max_frames, c.max_unit_len)
 }
 
-handle::impl_in_place!(<P: CltuProtocol, const NU: usize> CltuPacker<P, NU> {
+// SAFETY: `head` and `bufs` are the only fields of `CltuPacker`, offsets come from `offset_of!`,
+// and `CltuPackerBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: CltuProtocol, const NU: usize> CltuPacker<P, NU> {
     Head = CltuPackerHead<P>;
     Buffers = CltuPackerBuffers<NU>;
 });

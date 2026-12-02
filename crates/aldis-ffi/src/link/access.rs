@@ -236,7 +236,9 @@ fn ag_config<P: AccessProtocol>(
     Ok(config.with_idle_pattern(c.idle_pattern))
 }
 
-handle::impl_in_place!(<P: AccessProtocol, const NQ: usize> AccessGenerator<P, NQ> {
+// SAFETY: `head` and `bufs` are the only fields of `AccessGenerator`, offsets come from
+// `offset_of!`, and `AccessGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: AccessProtocol, const NQ: usize> AccessGenerator<P, NQ> {
     Head = AccessGeneratorHead<P>;
     Buffers = AccessGeneratorBuffers<NQ>;
 });

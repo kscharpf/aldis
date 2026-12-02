@@ -729,13 +729,19 @@ pub(crate) unsafe fn next_deadline<S: Storage>(
     })
 }
 
-/// Implements [`InPlace`] for a `#[repr(C)]` protocol-parameterised engine whose `HEAD_OFFSET` and
-/// `BUFFERS_OFFSET` constants name its `Head` and zero-initialisable `Buffers` fields (CABI-031,
-/// GEN-071).
+/// Implements [`InPlace`] for a protocol-parameterised engine whose `HEAD_OFFSET` and
+/// `BUFFERS_OFFSET` constants come from `core::mem::offset_of!` (CABI-031, GEN-071, OI-91).
+///
+/// # Safety
+/// Every invocation must pass the `unsafe` keyword and uphold all preconditions of [`InPlace`]:
+/// - `<$engine>::HEAD_OFFSET` and `<$engine>::BUFFERS_OFFSET` are the `core::mem::offset_of!`
+///   offsets of the `Head` and `Buffers` fields of `$engine`;
+/// - every field of `$engine` other than the head (including `$buffers`) is valid when all of its
+///   bytes are zero.
 #[cfg(feature = "link")]
 macro_rules! impl_in_place {
     (
-        <$p:ident: $proto:path, $(const $c:ident: usize),+ $(,)?>
+        unsafe <$p:ident: $proto:path, $(const $c:ident: usize),+ $(,)?>
         $engine:ty {
             Head = $head:ty;
             Buffers = $buffers:ty;
@@ -746,8 +752,9 @@ macro_rules! impl_in_place {
             unsafe_code,
             reason = "the layout of an engine built in place (GEN-071)"
         )]
-        // SAFETY: `$engine` is `#[repr(C)]` with `head: $head` and `buffers: $buffers` at
-        // `HEAD_OFFSET` and `BUFFERS_OFFSET`; `$buffers` is valid when all-zero.
+        // SAFETY: caller attests the `InPlace` preconditions (`HEAD_OFFSET` and `BUFFERS_OFFSET`
+        // come from `core::mem::offset_of!` on `$engine`, and every non-head field, including
+        // `$buffers`, is valid when all of its bytes are zero; OI-91).
         unsafe impl<$p: $proto, $(const $c: usize),+> $crate::handle::InPlace for $engine {
             type Head = $head;
             type Buffers = $buffers;

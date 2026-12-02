@@ -381,7 +381,9 @@ fn ra_config<P: RaProtocol>(
     MapReassemblerConfig::new(channel, given)
 }
 
-handle::impl_in_place!(<P: ReassemblerProtocol, const NM: usize, const NS: usize> MapReassembler<P, NM, NS> {
+// SAFETY: `head` and `bufs` are the only fields of `MapReassembler`, offsets come from
+// `offset_of!`, and `MapReassemblerBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: ReassemblerProtocol, const NM: usize, const NS: usize> MapReassembler<P, NM, NS> {
     Head = MapReassemblerHead<P, NM>;
     Buffers = MapReassemblerBuffers<NM, NS>;
 });

@@ -912,7 +912,9 @@ fn mx_config<P: MxProtocol>(c: &aldis_channel_mux_config_t) -> Result<ChannelMux
     Ok(config)
 }
 
-handle::impl_in_place!(<P: MuxProtocol, const NV: usize, const NF: usize> ChannelMux<P, NV, NF> {
+// SAFETY: `head` and `bufs` are the only fields of `ChannelMux`, offsets come from `offset_of!`,
+// and `ChannelMuxBuffers` is plain octets and integers, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: MuxProtocol, const NV: usize, const NF: usize> ChannelMux<P, NV, NF> {
     Head = ChannelMuxHead<P, NV>;
     Buffers = ChannelMuxBuffers<NV, NF>;
     finish = place_slots;

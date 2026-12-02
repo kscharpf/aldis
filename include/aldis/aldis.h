@@ -15,7 +15,7 @@
 /**
  * ABI minor version (CABI-060).
  */
-#define ALDIS_ABI_VERSION_MINOR 17
+#define ALDIS_ABI_VERSION_MINOR 18
 
 /**
  * ABI patch version (CABI-060).

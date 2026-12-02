@@ -310,7 +310,9 @@ fn pe_config<P: PacketProtocol>(
     .with_delivery(incomplete, idle))
 }
 
-handle::impl_in_place!(<P: PacketProtocol, const NM: usize, const ND: usize> PacketExtractor<P, NM, ND> {
+// SAFETY: `head` and `bufs` are the only fields of `PacketExtractor`, offsets come from
+// `offset_of!`, and `PacketExtractorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: PacketProtocol, const NM: usize, const ND: usize> PacketExtractor<P, NM, ND> {
     Head = PacketExtractorHead<P>;
     Buffers = PacketExtractorBuffers<NM>;
 });

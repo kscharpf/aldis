@@ -254,7 +254,9 @@ fn bg_status(engine: &BitstreamGeneratorState) -> aldis_bitstream_generator_stat
     }
 }
 
-handle::impl_in_place!(<P: BitstreamProtocol, const NQ: usize> BitstreamGenerator<P, NQ> {
+// SAFETY: `head` and `bufs` are the only fields of `BitstreamGenerator`, offsets come from
+// `offset_of!`, and `BitstreamGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: BitstreamProtocol, const NQ: usize> BitstreamGenerator<P, NQ> {
     Head = BitstreamGeneratorHead<P>;
     Buffers = BitstreamGeneratorBuffers<NQ>;
 });

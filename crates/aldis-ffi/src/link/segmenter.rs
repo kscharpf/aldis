@@ -403,7 +403,9 @@ fn sg_config<P: SgProtocol>(c: &aldis_map_segmenter_config_t) -> Result<MapSegme
     MapSegmenterConfig::new(vc, channel, c.max_fdu_len, given)
 }
 
-handle::impl_in_place!(<P: SegmenterProtocol, const NM: usize, const NQ: usize> MapSegmenter<P, NM, NQ> {
+// SAFETY: `head` and `bufs` are the only fields of `MapSegmenter`, offsets come from
+// `offset_of!`, and `MapSegmenterBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: SegmenterProtocol, const NM: usize, const NQ: usize> MapSegmenter<P, NM, NQ> {
     Head = MapSegmenterHead<P, NM>;
     Buffers = MapSegmenterBuffers<NQ>;
 });
