@@ -38,6 +38,9 @@ use crate::protocol::Tc;
 #[cfg(feature = "uslp")]
 use crate::protocol::Uslp;
 
+mod kernel;
+use kernel::{CltuKernel, CltuLimits, KernelInput};
+
 /// The most actions one input of the `CltuPacker` returns (LNK-074, docs/04-engines.md §4).
 ///
 /// `AddFrame` returns the pending unit that the frame did not fit and then the new unit if the
@@ -258,9 +261,7 @@ pub struct CltuPacker<P: CltuProtocol, const U: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CltuPackerHead<P: CltuProtocol> {
     config: CltuPackerConfig<P>,
-    len: usize,
-    unit: Unit,
-    status: CltuStatus,
+    kernel: CltuKernel,
 }
 
 /// The unit buffer of a [`CltuPacker`]: `U` octets, valid when all zero, which is the empty
@@ -318,9 +319,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         }
         Ok(CltuPackerHead {
             config,
-            len: 0,
-            unit: Unit::Empty,
-            status: CltuStatus::ZERO,
+            kernel: CltuKernel::new(),
         })
     }
 
@@ -343,7 +342,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &CltuStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// Runs one input (API-057). The packer has no timer (API-053).
@@ -363,181 +362,22 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         input: CltuInput<'_, P>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<CltuActions> {
-        self.step_inner(input, out.as_target())
-    }
-
-    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: CltuInput<'_, P>,
-        out: &mut B,
-    ) -> Result<CltuActions> {
-        let mut actions = CltuActions::new();
-        match input {
-            CltuInput::AddFrame(frame) => self.add_frame(&frame, out, &mut actions)?,
-            CltuInput::Flush => {
-                let area = self.head.config.max_unit_len;
-                if out.capacity() < area {
-                    return Err(Error::buffer_too_small(area));
-                }
-                if let Some(unit) = self.emit(out, 0)? {
-                    actions = CltuActions::one(CltuOutput::DataUnit(unit));
-                }
-            }
+        let kernel_input = match input {
+            CltuInput::AddFrame(frame) => KernelInput::AddFrame(frame),
+            CltuInput::Flush => KernelInput::Flush,
             CltuInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let octets = self.head.len;
                 self.head.config = config;
-                self.head.unit = Unit::Empty;
-                self.head.len = 0;
-                self.head.status.discarded_octets.add(octets);
-                self.head.status.pending.set(0);
-                if octets > 0 {
-                    actions = CltuActions::one(CltuOutput::Discarded { octets });
-                }
+                KernelInput::Reconfigure
             }
-        }
-        Ok(actions)
-    }
-
-    /// `AddFrame` (LNK-044).
-    fn add_frame<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: &FrameIn<'_>,
-        out: &mut B,
-        actions: &mut CltuActions,
-    ) -> Result<()> {
-        let max = self.head.config.max_unit_len;
-        let refuse = |status: &mut CltuStatus, e: Error| {
-            status.refused.incr();
-            e
         };
-        if input.frame.is_empty() {
-            let e = Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN);
-            return Err(refuse(&mut self.head.status, e));
-        }
-        if input.frame.len() > max {
-            let e = Error::out_of_range(
-                field::MAX_UNIT_LEN,
-                crate::common::len_u64(max),
-                crate::common::len_u64(input.frame.len()),
-            );
-            return Err(refuse(&mut self.head.status, e));
-        }
-        if input.truncated && !P::TRUNCATED_FRAMES {
-            let e = Error::new(ErrorKind::InvalidField).with_field(field::TRUNCATED_FRAME_LEN);
-            return Err(refuse(&mut self.head.status, e));
-        }
-        let area = max.saturating_mul(2);
-        if out.capacity() < area {
-            return Err(Error::buffer_too_small(area));
-        }
-        let repetitions = match input.qos {
-            Qos::Expedited => Repetitions::ONE,
-            Qos::SequenceControlled => input.repetitions,
+        let limits = CltuLimits {
+            max_frames: self.head.config.max_frames,
+            max_unit_len: self.head.config.max_unit_len,
+            truncated_frames: P::TRUNCATED_FRAMES,
         };
-        let mut used = 0;
-        let mut first = None;
-        if let Unit::Open {
-            frames,
-            repetitions: held,
-            truncated,
-        } = self.head.unit
-        {
-            // Invariant: `Unit::Open` always holds `frames < max_frames` because reaching
-            // `max_frames` below emits immediately and resets the unit to `Unit::Empty`.
-            let fits = held == repetitions
-                && truncated == input.truncated
-                && self.head.len.saturating_add(input.frame.len()) <= max;
-            if !fits {
-                let unit = self.emit_open(frames, held, truncated, out, used)?;
-                used = unit.unit.end();
-                first = Some(unit);
-            }
-        }
-        // Append the frame to the unit in progress.
-        let frames = match self.head.unit {
-            Unit::Empty => 1,
-            Unit::Open { frames, .. } => frames.saturating_add(1),
-        };
-        let end = self.head.len.saturating_add(input.frame.len());
-        for (d, s) in self
-            .bufs
-            .unit
-            .iter_mut()
-            .skip(self.head.len)
-            .zip(input.frame)
-        {
-            *d = *s;
-        }
-        self.head.len = end;
-        self.head.unit = Unit::Open {
-            frames,
-            repetitions,
-            truncated: input.truncated,
-        };
-        self.head.status.frames_in.incr();
-        self.head.status.pending.set(self.head.len);
-        let second = if frames >= self.head.config.max_frames || self.head.len >= max {
-            Some(self.emit_open(frames, repetitions, input.truncated, out, used)?)
-        } else {
-            None
-        };
-        *actions = match (first, second) {
-            (Some(a), Some(b)) => {
-                CltuActions::two(CltuOutput::DataUnit(a), CltuOutput::DataUnit(b))
-            }
-            (Some(a), None) | (None, Some(a)) => CltuActions::one(CltuOutput::DataUnit(a)),
-            (None, None) => CltuActions::new(),
-        };
-        Ok(())
-    }
-
-    /// Writes the unit in progress to `out` at `at`, and empties it (LNK-044).
-    fn emit<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        out: &mut B,
-        at: usize,
-    ) -> Result<Option<DataUnit>> {
-        let Unit::Open {
-            frames,
-            repetitions,
-            truncated,
-        } = self.head.unit
-        else {
-            return Ok(None);
-        };
-        self.emit_open(frames, repetitions, truncated, out, at)
-            .map(Some)
-    }
-
-    /// Writes an open unit to `out` at `at`, and empties it (LNK-044).
-    fn emit_open<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        frames: usize,
-        repetitions: Repetitions,
-        truncated: bool,
-        out: &mut B,
-        at: usize,
-    ) -> Result<DataUnit> {
-        let end = at.saturating_add(self.head.len);
-        let dst = out
-            .init_range(at, end)
-            .ok_or(Error::buffer_too_small(end))?;
-        for (d, s) in dst
-            .iter_mut()
-            .zip(self.bufs.unit.iter().take(self.head.len))
-        {
-            *d = *s;
-        }
-        self.head.len = 0;
-        self.head.unit = Unit::Empty;
-        self.head.status.units_out.incr();
-        self.head.status.pending.set(0);
-        Ok(DataUnit {
-            unit: OutRange::new(at, end.saturating_sub(at)),
-            frames,
-            repetitions,
-            truncated,
-        })
+        self.head
+            .kernel
+            .step(&mut self.bufs.unit, limits, kernel_input, out.as_target())
     }
 }
