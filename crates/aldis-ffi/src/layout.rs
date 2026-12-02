@@ -233,6 +233,8 @@ pub const WORDS_SIZED: &[Row] = &words! { SIZED_FIT;
     ALDIS_AOS_TABLE_WORDS: aldis_aos_table_t,
     #[cfg(feature = "uslp")]
     ALDIS_USLP_TABLE_WORDS: aldis_uslp_table_t,
+    #[cfg(all(feature = "cop1", feature = "tc"))]
+    ALDIS_FOP1_WORDS: aldis_fop1_t,
 };
 
 /// The `ALDIS_*_WORDS` constants of the handles whose state is fixed or has room (see
@@ -240,8 +242,6 @@ pub const WORDS_SIZED: &[Row] = &words! { SIZED_FIT;
 pub const WORDS_ROOMY: &[Row] = &words! { Fit::AtLeast;
     #[cfg(all(feature = "cop1", feature = "tc"))]
     ALDIS_FARM1_WORDS: aldis_farm1_t,
-    #[cfg(all(feature = "cop1", feature = "tc"))]
-    ALDIS_FOP1_WORDS: aldis_fop1_t,
     #[cfg(feature = "core")]
     ALDIS_OID_GENERATOR_WORDS: aldis_oid_generator_t,
     #[cfg(feature = "spp")]

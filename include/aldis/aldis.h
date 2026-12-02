@@ -15,7 +15,7 @@
 /**
  * ABI minor version (CABI-060).
  */
-#define ALDIS_ABI_VERSION_MINOR 16
+#define ALDIS_ABI_VERSION_MINOR 17
 
 /**
  * ABI patch version (CABI-060).
@@ -1366,12 +1366,18 @@
 #define ALDIS_FOP1_MAX_ACTIONS 35
 
 /**
+ * The most USLP MAP IDs one `aldis_fop1_config_t` may configure (732.1 §4.1.2.5: 4-bit MAP IDs
+ * 0 to 15).
+ */
+#define ALDIS_FOP1_USLP_MAX_MAPS 16
+
+/**
  * 64-bit words of one `aldis_fop1_t` (CABI-031; 232.1 §5).
  *
  * The tag and the engine state at `ALDIS_FOP1_SENT_QUEUE_FRAMES` frames of
  * `ALDIS_FOP1_MAX_FRAME_OCTETS` octets; the build fails when the state outgrows it.
  */
-#define ALDIS_FOP1_WORDS 2283
+#define ALDIS_FOP1_WORDS 2315
 
 /**
  * The most actions one `aldis_access_generator_step` returns (LNK-074).
@@ -2649,6 +2655,35 @@ enum aldis_fop1_notice
 typedef enum aldis_fop1_notice aldis_fop1_notice;
 #else
 typedef uint32_t aldis_fop1_notice;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
+ * The frame protocol of a FOP-1 instance (232.1 §5; COP-010, USLP-013).
+ *
+ * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
+ * header (OI-57 convention 2; CABI-010).
+ *
+ */
+enum aldis_fop1_protocol
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  /**
+   * TC Transfer Frames (CCSDS 232.0-B-4); the default for zero-initialized configs.
+   */
+  ALDIS_FOP1_PROTOCOL_TC = 0,
+  /**
+   * Variable-length USLP Transfer Frames (CCSDS 732.1-B-3; USLP-013).
+   */
+  ALDIS_FOP1_PROTOCOL_USLP = 1,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum aldis_fop1_protocol aldis_fop1_protocol;
+#else
+typedef uint32_t aldis_fop1_protocol;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -5551,23 +5586,32 @@ typedef struct {
 
 /**
  * The managed parameters of one FOP-1 at start-up (232.1 §7.2 Table 7-1; COP-010, COP-015,
- * COP-016). FOP-1 starts in S6 (Initial).
+ * COP-016, USLP-013). FOP-1 starts in S6 (Initial).
+ *
+ * Zero-initialize the struct before setting members: `protocol` 0 selects TC and USLP-only
+ * fields (`map_count`, `map_ids`) are ignored for TC (OI-92).
  */
 typedef struct {
   /**
-   * The Spacecraft Identifier, 0 to 1023 (232.0 §4.1.2.5).
+   * `ALDIS_FOP1_PROTOCOL_TC` (0) or `ALDIS_FOP1_PROTOCOL_USLP` (1).
+   */
+  uint32_t protocol;
+  /**
+   * The Spacecraft Identifier: 0 to 1023 for TC (232.0 §4.1.2.5), 0 to 65535 for USLP
+   * (732.1 §4.1.2.2).
    */
   uint16_t scid;
   /**
-   * The Virtual Channel Identifier, 0 to 63 (232.0 §4.1.2.6).
+   * The Virtual Channel Identifier, 0 to 63 (232.0 §4.1.2.6; 732.1 §4.1.2.4).
    */
   uint8_t vc_id;
   /**
-   * 1 when the frames carry the Frame Error Control Field, 0 when not (232.0 §4.1.4).
+   * 1 when the frames carry the Frame Error Control Field, 0 when not (232.0 §4.1.4;
+   * 732.1 §4.1.6).
    */
   uint8_t fecf;
   /**
-   * The Maximum Transfer Frame Length, 6 to `ALDIS_FOP1_MAX_FRAME_OCTETS` octets, the most
+   * The Maximum Transfer Frame Length, at most `ALDIS_FOP1_MAX_FRAME_OCTETS` octets, the most
    * that one input writes to `out`.
    */
   size_t max_frame_len;
@@ -5597,11 +5641,21 @@ typedef struct {
    * COP-016).
    */
   uint8_t bc_repetitions;
+  /**
+   * For USLP: number of configured MAP IDs in `map_ids`, 1 to `ALDIS_FOP1_USLP_MAX_MAPS`.
+   * Ignored for TC.
+   */
+  uint8_t map_count;
+  /**
+   * For USLP: configured MAP IDs (0 to 15), no duplicates; `map_ids[0]` is used for Type-BC
+   * Protocol Control Command frames (732.1 §4.1.2.5). Ignored for TC.
+   */
+  uint8_t map_ids[ALDIS_FOP1_USLP_MAX_MAPS];
 } aldis_fop1_config_t;
 
 /**
  * One input of FOP-1 (232.1 §5.3.3, Table 5-1 events; API-057, CABI-040). A field that the
- * kind does not use is ignored.
+ * kind or protocol does not use is ignored.
  */
 typedef struct {
   /**
@@ -5635,8 +5689,23 @@ typedef struct {
    */
   uint8_t accepted;
   /**
-   * For `REQUEST_AD` and `REQUEST_BD`: the FDU, 1 to the Maximum Transfer Frame Length less
-   * the frame overhead octets, read once and copied (API-060); `NULL` only with `data_len` 0.
+   * For USLP `REQUEST_AD` and `REQUEST_BD`: destination MAP ID (0 to 15, must be configured).
+   * Ignored for TC.
+   */
+  uint8_t map_id;
+  /**
+   * For USLP `REQUEST_AD` and `REQUEST_BD`: 3-bit TFDZ Construction Rule (`ALDIS_USLP_RULE_*`,
+   * variable-length rules `011` to `111`; 732.1 §4.1.4.2). Ignored for TC.
+   */
+  uint8_t tfdf_rule;
+  /**
+   * For USLP `REQUEST_AD` and `REQUEST_BD`: 5-bit user-data UPID (`ALDIS_USLP_UPID_*`, 0 to
+   * 31; 732.1 §4.1.4.2). Ignored for TC.
+   */
+  uint8_t tfdf_upid;
+  /**
+   * For `REQUEST_AD` and `REQUEST_BD`: the FDU (TC) or TFDZ (USLP), read once and copied
+   * (API-060); `NULL` only with `data_len` 0.
    */
   const uint8_t *data;
   /**
@@ -10047,14 +10116,16 @@ void aldis_farm1_deinit(aldis_farm1_t *h);
 
 /**
  * Places a FOP-1 in State S6 (Initial) in `storage`, with V(S) = NN(R) = 0, every Out flag
- * Ready, and no timer (232.1 §5.1; COP-001, OI-59; CABI-031, CABI-032).
+ * Ready, and no timer (232.1 §5.1; COP-001, COP-010, USLP-013, OI-59; CABI-031, CABI-032).
  *
  * # Errors
  * `ALDIS_ERR_INVALID_FIELD` for `NULL` or misaligned `storage` or `cfg`, a flag that is not 0 or
- * 1, or a `timeout_type` with no constant; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`);
- * `ALDIS_ERR_INVALID_CONFIG` (`max_frame_len`, `sliding_window_k`, `t1_initial`,
- * `transmission_limit`, `ad_repetitions`, `bc_repetitions`) for a value outside its range or a
- * frame length above `ALDIS_FOP1_MAX_FRAME_OCTETS`.
+ * 1, or a `protocol` or `timeout_type` with no constant; `ALDIS_ERR_OUT_OF_RANGE`
+ * (`spacecraft_id`, `vc_id`, `map_id`); `ALDIS_ERR_CAPACITY_EXCEEDED` (`map_id`) for USLP
+ * `map_count` above `ALDIS_FOP1_USLP_MAX_MAPS`; `ALDIS_ERR_INVALID_CONFIG` (`link_protocol` if
+ * USLP is not enabled in this build, `map_id` for 0 or duplicate USLP MAPs, `max_frame_len`,
+ * `sliding_window_k`, `t1_initial`, `transmission_limit`, `ad_repetitions`, `bc_repetitions`)
+ * for a value outside its range or a frame length above `ALDIS_FOP1_MAX_FRAME_OCTETS`.
  *
  * # Safety
  * `storage` is valid for writes of one `aldis_fop1_t` and outlives its use; `cfg` is valid for a
