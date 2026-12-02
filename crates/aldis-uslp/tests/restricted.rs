@@ -953,3 +953,29 @@ fn primary_header_for_writer_takes_the_frame_length_of_the_field() {
         }
     }
 }
+
+/// `TfdfHeader::from_variable_octet` accepts every variable-length TFDZ construction rule
+/// (`011`–`111`, no pointer), round-tripping through `octets()`, and rejects every fixed-length
+/// rule (`000`–`010`) with `InvalidField` (`tfdz_construction_rule`) (732.1 §4.1.4.2; USLP-005,
+/// USLP-007).
+#[test]
+fn tfdf_header_from_variable_octet_accepts_variable_rules_and_rejects_fixed() {
+    // restricted: TfdfHeader
+    // req: USLP-005, USLP-007, VER-023
+    for octet in 0_u8..=u8::MAX {
+        let rule_bits = octet >> 5;
+        let made = TfdfHeader::from_variable_octet(octet);
+        if rule_bits <= 0b010 {
+            let e = made.unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidField);
+            assert_eq!(e.field(), Some(field::TFDZ_CONSTRUCTION_RULE));
+        } else {
+            let h = made.unwrap();
+            assert_eq!(h.len(), 1);
+            assert_eq!(h.rule.rule().bits(), rule_bits);
+            assert_eq!(h.rule.pointer(), None);
+            assert_eq!(h.upid.bits(), octet & 0x1F);
+            assert_eq!(h.octets(), [octet, 0, 0]);
+        }
+    }
+}
