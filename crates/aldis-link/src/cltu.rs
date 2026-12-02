@@ -435,23 +435,24 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
             Qos::Expedited => Repetitions::ONE,
             Qos::SequenceControlled => input.repetitions,
         };
-        let fits = match self.head.unit {
-            Unit::Empty => true,
-            Unit::Open {
-                frames,
-                repetitions: held,
-                truncated,
-            } => {
-                held == repetitions
-                    && truncated == input.truncated
-                    && frames < self.head.config.max_frames
-                    && self.head.len.saturating_add(input.frame.len()) <= max
-            }
-        };
         let mut used = 0;
-        if !fits && let Some(unit) = self.emit(out, used)? {
-            used = unit.unit.end();
-            actions.push(CltuOutput::DataUnit(unit))?;
+        let mut first = None;
+        if let Unit::Open {
+            frames,
+            repetitions: held,
+            truncated,
+        } = self.head.unit
+        {
+            // Invariant: `Unit::Open` always holds `frames < max_frames` because reaching
+            // `max_frames` below emits immediately and resets the unit to `Unit::Empty`.
+            let fits = held == repetitions
+                && truncated == input.truncated
+                && self.head.len.saturating_add(input.frame.len()) <= max;
+            if !fits {
+                let unit = self.emit_open(frames, held, truncated, out, used)?;
+                used = unit.unit.end();
+                first = Some(unit);
+            }
         }
         // Append the frame to the unit in progress.
         let frames = match self.head.unit {
@@ -459,12 +460,13 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
             Unit::Open { frames, .. } => frames.saturating_add(1),
         };
         let end = self.head.len.saturating_add(input.frame.len());
-        let dst = self
+        for (d, s) in self
             .bufs
             .unit
-            .get_mut(self.head.len..end)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in dst.iter_mut().zip(input.frame) {
+            .iter_mut()
+            .skip(self.head.len)
+            .zip(input.frame)
+        {
             *d = *s;
         }
         self.head.len = end;
@@ -475,11 +477,18 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         };
         self.head.status.frames_in.incr();
         self.head.status.pending.set(self.head.len);
-        if (frames >= self.head.config.max_frames || self.head.len >= max)
-            && let Some(unit) = self.emit(out, used)?
-        {
-            actions.push(CltuOutput::DataUnit(unit))?;
-        }
+        let second = if frames >= self.head.config.max_frames || self.head.len >= max {
+            Some(self.emit_open(frames, repetitions, input.truncated, out, used)?)
+        } else {
+            None
+        };
+        *actions = match (first, second) {
+            (Some(a), Some(b)) => {
+                CltuActions::two(CltuOutput::DataUnit(a), CltuOutput::DataUnit(b))
+            }
+            (Some(a), None) | (None, Some(a)) => CltuActions::one(CltuOutput::DataUnit(a)),
+            (None, None) => CltuActions::new(),
+        };
         Ok(())
     }
 
@@ -489,35 +498,46 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         out: &mut B,
         at: usize,
     ) -> Result<Option<DataUnit>> {
-        let (frames, repetitions, truncated) = match self.head.unit {
-            Unit::Open {
-                frames,
-                repetitions,
-                truncated,
-            } => (frames, repetitions, truncated),
-            Unit::Empty => return Ok(None),
+        let Unit::Open {
+            frames,
+            repetitions,
+            truncated,
+        } = self.head.unit
+        else {
+            return Ok(None);
         };
+        self.emit_open(frames, repetitions, truncated, out, at)
+            .map(Some)
+    }
+
+    /// Writes an open unit to `out` at `at`, and empties it (LNK-044).
+    fn emit_open<B: aldis_core::OutputBuffer + ?Sized>(
+        &mut self,
+        frames: usize,
+        repetitions: Repetitions,
+        truncated: bool,
+        out: &mut B,
+        at: usize,
+    ) -> Result<DataUnit> {
         let end = at.saturating_add(self.head.len);
         let dst = out
             .init_range(at, end)
             .ok_or(Error::buffer_too_small(end))?;
-        let src = self
-            .bufs
-            .unit
-            .get(..self.head.len)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in dst.iter_mut().zip(src) {
+        for (d, s) in dst
+            .iter_mut()
+            .zip(self.bufs.unit.iter().take(self.head.len))
+        {
             *d = *s;
         }
         self.head.len = 0;
         self.head.unit = Unit::Empty;
         self.head.status.units_out.incr();
         self.head.status.pending.set(0);
-        Ok(Some(DataUnit {
+        Ok(DataUnit {
             unit: OutRange::new(at, end.saturating_sub(at)),
             frames,
             repetitions,
             truncated,
-        }))
+        })
     }
 }

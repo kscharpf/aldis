@@ -528,15 +528,8 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     /// Removes the SDU of `len` octets at the head of the queue and closes the gap.
     fn pop(&mut self, len: usize) {
         let gone = len.saturating_add(PREFIX);
-        let left = self.head.queue_len.saturating_sub(gone);
-        // Close the gap octet by octet: a slice method that moves a range could panic.
-        for i in 0..left {
-            let octet = self.bufs.queue.get(gone.saturating_add(i)).copied();
-            if let (Some(octet), Some(dst)) = (octet, self.bufs.queue.get_mut(i)) {
-                *dst = octet;
-            }
-        }
-        self.head.queue_len = left;
+        self.head.queue_len =
+            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, 0, gone);
         self.head.sent = 0;
     }
 }

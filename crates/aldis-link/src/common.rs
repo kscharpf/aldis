@@ -303,6 +303,40 @@ pub(crate) const fn check_empty_area(capacity: usize, needed: usize) -> aldis_co
     }
 }
 
+/// Removes `n` octets starting at `at` from `buf[..used]` and closes the gap octet by octet
+/// (panic-free, GEN-020); returns the new length.
+pub(crate) fn remove_range(buf: &mut [u8], used: usize, at: usize, n: usize) -> usize {
+    let left = used.saturating_sub(at.saturating_add(n));
+    for i in 0..left {
+        let from = at.saturating_add(n).saturating_add(i);
+        let octet = buf.get(from).copied();
+        if let (Some(octet), Some(dst)) = (octet, buf.get_mut(at.saturating_add(i))) {
+            *dst = octet;
+        }
+    }
+    at.saturating_add(left).min(used)
+}
+
+/// Inserts `data` at `at` in `buf[..used]`, shifting trailing octets up octet by octet
+/// (panic-free, GEN-020); returns the new length clamped to `buf.len()`.
+#[cfg(any(feature = "spp", feature = "epp"))]
+pub(crate) fn insert_at(buf: &mut [u8], used: usize, at: usize, data: &[u8]) -> usize {
+    let n = data.len();
+    let tail = used.saturating_sub(at);
+    for i in (0..tail).rev() {
+        let octet = buf.get(at.saturating_add(i)).copied();
+        if let (Some(octet), Some(dst)) =
+            (octet, buf.get_mut(at.saturating_add(i).saturating_add(n)))
+        {
+            *dst = octet;
+        }
+    }
+    for (d, s) in buf.iter_mut().skip(at).zip(data) {
+        *d = *s;
+    }
+    used.saturating_add(n).min(buf.len())
+}
+
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
@@ -399,5 +433,26 @@ mod tests {
         assert_eq!(ValidPvns::from_versions(&[7]), Ok(ValidPvns::ENCAPSULATION));
         assert!(IdlePacketKind::Encapsulation.is_valid_in(ValidPvns::ENCAPSULATION));
         assert!(!IdlePacketKind::SpacePacket.is_valid_in(ValidPvns::ENCAPSULATION));
+    }
+
+    #[test]
+    fn remove_range_shifts_and_tolerates_bounds() {
+        // req: GEN-020
+        let mut buf = [1u8, 2, 3, 4, 5];
+        assert_eq!(super::remove_range(&mut buf, 5, 1, 2), 3);
+        assert_eq!(&buf[..3], &[1, 4, 5]);
+        // Out-of-bounds `used` exercises the `None` arm of `get`/`get_mut` without panicking.
+        assert_eq!(super::remove_range(&mut buf, 10, 0, 1), 9);
+    }
+
+    #[cfg(any(feature = "spp", feature = "epp"))]
+    #[test]
+    fn insert_at_shifts_and_tolerates_bounds() {
+        // req: GEN-020
+        let mut buf = [1u8, 2, 3, 0, 0];
+        assert_eq!(super::insert_at(&mut buf, 3, 1, &[8, 9]), 5);
+        assert_eq!(buf, [1, 8, 9, 2, 3]);
+        // Out-of-bounds `used` exercises the `None` arm of `get`/`get_mut` without panicking.
+        assert_eq!(super::insert_at(&mut buf, 8, 0, &[7]), 5);
     }
 }

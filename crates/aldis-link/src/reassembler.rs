@@ -763,11 +763,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             }
         };
         // An octet stream assembles nothing: it needs the octets of the FDU only.
-        let held_max = match map.max_sdu_len() {
-            Some(max) => max.saturating_sub(1),
-            None if map.service == MapService::OctetStream => 0,
-            None => return Err(Error::new(ErrorKind::InternalError)),
-        };
+        let held_max = map.max_sdu_len().map_or(0, |max| max.saturating_sub(1));
         let needed = held_max.saturating_add(data.len());
         if area < needed {
             return Err(Error::buffer_too_small(needed));
@@ -842,9 +838,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     /// Drops the SDU in progress of a MAP, counting its octets; returns whether there was one.
     fn drop_partial(&mut self, index: usize) -> bool {
         let held = self.held(index);
-        if let Some(slot) = self.head.slots.get_mut(index) {
-            *slot = Assembly::Idle;
-        }
+        set_assembly(&mut self.head.slots, index, Assembly::Idle);
         self.head.status.discarded_octets.add(held);
         self.refresh_occupancy();
         held > 0
@@ -868,10 +862,11 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             .ok_or(Error::new(ErrorKind::InternalError))?;
         let id = parsed.map;
         // Only an octet stream (and an idle TFDF) has no maximum, and uses none.
-        let max = match (parsed.unit, map.max_sdu_len()) {
-            (Unit::Stream(_) | Unit::Idle, _) => 0,
-            (_, Some(max)) => max,
-            (_, None) => return Err(Error::new(ErrorKind::InternalError)),
+        let max = match parsed.unit {
+            Unit::Stream(_) | Unit::Idle => 0,
+            Unit::Whole(_) | Unit::First(_) | Unit::Continuing(_) | Unit::Last(_) => {
+                map.max_sdu_len().unwrap_or(0)
+            }
         };
         let in_progress = self.held(index) > 0;
         let violation = ReassemblyEvent::SequenceViolation;
@@ -934,9 +929,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
                     .ok_or(Error::new(ErrorKind::InternalError))?;
                 let result =
                     Self::deliver_from(&mut self.head.status, map.service, (vc, id), buf, data, cx);
-                if let Some(slot) = self.head.slots.get_mut(index) {
-                    *slot = Assembly::Idle;
-                }
+                set_assembly(&mut self.head.slots, index, Assembly::Idle);
                 self.refresh_occupancy();
                 result
             }
@@ -959,9 +952,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
         for (d, s) in dst.iter_mut().zip(data) {
             *d = *s;
         }
-        if let Some(slot) = self.head.slots.get_mut(index) {
-            *slot = Assembly::Building { len: end };
-        }
+        set_assembly(&mut self.head.slots, index, Assembly::Building { len: end });
         self.refresh_occupancy();
         Ok(())
     }
@@ -1049,9 +1040,6 @@ fn count_packets(data: &[u8]) -> Result<usize> {
         let Length::Total(total) = packet::length(kind, rest) else {
             return Err(mismatch);
         };
-        if total == 0 {
-            return Err(mismatch);
-        }
         rest = rest.get(total..).ok_or(mismatch)?;
         count = count.saturating_add(1);
     }
@@ -1243,11 +1231,11 @@ mod uslp_impl {
                     Err(invalid(field::TFDZ_CONSTRUCTION_RULE))
                 }
                 ConstructionRule::SduStart | ConstructionRule::SduContinuation => {
-                    let zone = user(3)?;
-                    let pointer = match data.get(1..3) {
-                        Some(&[a, b]) => u16::from_be_bytes([a, b]),
-                        _ => return Err(invalid(field::FRAME_DATA_FIELD)),
-                    };
+                    let (&[_, a, b], zone) = data
+                        .split_first_chunk::<3>()
+                        .filter(|(_, u)| !u.is_empty())
+                        .ok_or(invalid(field::FRAME_DATA_FIELD))?;
+                    let pointer = u16::from_be_bytes([a, b]);
                     let (data, ends) = match LastValidOctet::from_raw(pointer) {
                         LastValidOctet::SduContinues => (zone, false),
                         LastValidOctet::At(at) => (
@@ -1279,3 +1267,26 @@ mod uslp_impl {
 
 #[cfg(feature = "uslp")]
 pub use uslp_impl::UslpFdu;
+
+/// Sets assembly slot `index` to `value`, ignoring an out-of-range index (panic-free, GEN-020).
+fn set_assembly(slots: &mut [Assembly], index: usize, value: Assembly) {
+    if let Some(slot) = slots.get_mut(index) {
+        *slot = value;
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::{Assembly, set_assembly};
+
+    #[test]
+    fn set_assembly_updates_in_bounds_and_ignores_out_of_bounds() {
+        // req: GEN-020
+        let mut slots = [Assembly::Idle; 1];
+        set_assembly(&mut slots, 0, Assembly::Building { len: 4 });
+        assert_eq!(slots[0], Assembly::Building { len: 4 });
+        set_assembly(&mut slots, 5, Assembly::Idle);
+        assert_eq!(slots[0], Assembly::Building { len: 4 });
+    }
+}
