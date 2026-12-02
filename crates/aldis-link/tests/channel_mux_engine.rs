@@ -190,14 +190,14 @@ fn uslp_config(cop: bool) -> ChannelMuxConfig<Uslp, V> {
 }
 
 /// The kind and the field name of a failed result.
-fn failure<T: std::fmt::Debug>(
+fn failure<T: core::fmt::Debug>(
     r: Result<T, aldis_core::Error>,
 ) -> (ErrorKind, Option<&'static str>) {
     let e = r.unwrap_err();
     (e.kind(), e.field().map(aldis_core::FieldId::name))
 }
 
-fn kind_of<T: std::fmt::Debug>(r: Result<T, aldis_core::Error>) -> ErrorKind {
+fn kind_of<T: core::fmt::Debug>(r: Result<T, aldis_core::Error>) -> ErrorKind {
     r.unwrap_err().kind()
 }
 
@@ -240,6 +240,10 @@ where
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat configuration validation assertion matrix"
+)]
 fn a_configuration_the_blue_books_forbid_is_refused() {
     // req: LNK-078, LNK-031, API-040, API-071
     let invalid = |f| named(ErrorKind::InvalidConfig, f);
@@ -430,6 +434,10 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat configuration getter assertion matrix"
+)]
 fn the_configuration_reports_what_it_holds() {
     // req: LNK-078, LNK-030, LNK-031
     let config = tm_config(MuxPolicy::RoundRobin);

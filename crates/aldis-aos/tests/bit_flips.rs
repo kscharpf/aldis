@@ -31,7 +31,6 @@
 //!   frame (537 million decodes).
 #![expect(
     clippy::unwrap_used,
-    clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     reason = "test fixtures fail loudly, and bit and octet bookkeeping on lengths the frames bound (RS-018)"
 )]
@@ -165,10 +164,10 @@ fn as_expected(f: &Frame, bytes: &[u8], bits: &[usize], mode: DecodeMode) -> boo
     match expected(f, bits) {
         Outcome::Corrected => got.is_ok_and(|g| {
             let sent = f.decode(&f.octets, mode).unwrap();
-            let symbols = if bits.len() == 1 || bits[0] / 4 == bits[1] / 4 {
-                CorrectedSymbols::One
-            } else {
-                CorrectedSymbols::Two
+            let symbols = match bits {
+                [_] => CorrectedSymbols::One,
+                [a, b] if a / 4 == b / 4 => CorrectedSymbols::One,
+                _ => CorrectedSymbols::Two,
             };
             g.header().to_octets() == sent.header().to_octets()
                 && g.data_unit() == sent.data_unit()

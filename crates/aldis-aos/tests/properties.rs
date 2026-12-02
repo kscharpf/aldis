@@ -243,14 +243,14 @@ proptest! {
     fn arbitrary_octets_never_panic((table, _) in aos_frame_decoder_input(), bytes in octets(0..64)) {
         // req: GEN-020, VER-023
         let pc = table.physical_channel();
-        let _ = AosFrame::decode(&bytes, &pc, &table);
-        let _ = AosFrame::decode_lenient(&bytes, &pc, &table);
-        let _ = aldis_aos::Mpdu::decode(&bytes, pc.edition());
-        let _ = aldis_aos::Mpdu::decode_lenient(&bytes, pc.edition());
-        let _ = aldis_aos::Bpdu::decode(&bytes);
-        let _ = aldis_aos::Bpdu::decode_lenient(&bytes);
-        let _ = AosFrame::peek_length(&bytes, &pc);
-        let _ = aldis_aos::AosPrimaryHeader::decode(&bytes, &pc);
+        let _a = AosFrame::decode(&bytes, &pc, &table);
+        let _b = AosFrame::decode_lenient(&bytes, &pc, &table);
+        let _c = aldis_aos::Mpdu::decode(&bytes, pc.edition());
+        let _d = aldis_aos::Mpdu::decode_lenient(&bytes, pc.edition());
+        let _e = aldis_aos::Bpdu::decode(&bytes);
+        let _f = aldis_aos::Bpdu::decode_lenient(&bytes);
+        let _g = AosFrame::peek_length(&bytes, &pc);
+        let _h = aldis_aos::AosPrimaryHeader::decode(&bytes, &pc);
     }
 }
 

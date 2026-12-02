@@ -230,10 +230,11 @@ fn expand_trains(
                 None => None,
             };
             if let Some((branch, (number, title))) = resolved {
-                let _ = write!(
+                write!(
                     out,
                     "Merge pull request #{number} from gh/{branch}\x1f{title}\x1e"
-                );
+                )
+                .expect("write to String");
             } else {
                 out.push_str(member);
                 out.push('\x1e');
@@ -326,9 +327,9 @@ fn generate(merges: &[Merge]) -> Generated {
                 .scope
                 .filter(|s| !s.contains('/') && (*s != BLUE_BOOK || t.kind != "fix"))
             {
-                let _ = write!(line, "{scope}: ");
+                write!(line, "{scope}: ").expect("write to String");
             }
-            let _ = write!(line, "{} (#{})", t.description, m.number);
+            write!(line, "{} (#{})", t.description, m.number).expect("write to String");
             (i, line)
         } else {
             g.malformed.push(format!("#{}: {}", m.number, m.title));
@@ -344,7 +345,7 @@ fn render(sections: &[Vec<String>; SECTIONS.len()]) -> String {
     let mut out = String::new();
     for (name, lines) in SECTIONS.iter().zip(sections) {
         if !lines.is_empty() {
-            let _ = write!(out, "### {name}\n{}\n\n", lines.join("\n"));
+            write!(out, "### {name}\n{}\n\n", lines.join("\n")).expect("write to String");
         }
     }
     out
@@ -421,7 +422,7 @@ fn insert_release(
     };
     let mut body = String::new();
     if !kept.is_empty() {
-        let _ = write!(body, "{kept}\n\n");
+        write!(body, "{kept}\n\n").expect("write to String");
     }
     body.push_str(generated);
     Ok(format!(

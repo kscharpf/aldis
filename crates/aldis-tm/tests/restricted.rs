@@ -338,6 +338,7 @@ fn physical_channel_frame_length_has_its_minimum() {
 
 /// Rewrites the First Header Pointer of `frame` to `raw` and reseals the FECF if present.
 fn with_pointer(frame: &mut [u8], raw: u16, fecf: bool) {
+    assert!(frame.len() >= 6);
     let [hi, lo] = raw.to_be_bytes();
     frame[4] = (frame[4] & 0xF8) | hi;
     frame[5] = lo;

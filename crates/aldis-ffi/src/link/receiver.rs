@@ -1047,14 +1047,17 @@ pub unsafe extern "C" fn aldis_frame_receiver_init(
     cfg: *const aldis_frame_receiver_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let state = rx_state(&cfg)?;
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let state = rx_state(&cfg)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 handle::step_io!(

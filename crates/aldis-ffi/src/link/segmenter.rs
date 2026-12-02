@@ -572,24 +572,33 @@ pub unsafe extern "C" fn aldis_map_segmenter_init(
     cfg: *const aldis_map_segmenter_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tc")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => sg_init::<Tc>(storage, &cfg),
-                #[cfg(not(feature = "tc"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-                #[cfg(feature = "uslp")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => sg_init::<Uslp>(storage, &cfg),
-                #[cfg(not(feature = "uslp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-                | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
+                // NULL and alignment.
+                unsafe { sg_init::<Tc>(storage, &cfg) }
             }
-        })
-    }
+            #[cfg(not(feature = "tc"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
+                // NULL and alignment.
+                unsafe { sg_init::<Uslp>(storage, &cfg) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+        }
+    })
 }
 
 handle::step_io!(

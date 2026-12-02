@@ -32,11 +32,13 @@ const REGRESSIONS: &str = concat!(
     "/proptest-regressions/generators_engine.txt"
 );
 
-fn kind<T: std::fmt::Debug>(r: Result<T, aldis_core::Error>) -> ErrorKind {
+fn kind<T: core::fmt::Debug>(r: Result<T, aldis_core::Error>) -> ErrorKind {
     r.unwrap_err().kind()
 }
 
-fn named<T: std::fmt::Debug>(r: Result<T, aldis_core::Error>) -> (ErrorKind, Option<&'static str>) {
+fn named<T: core::fmt::Debug>(
+    r: Result<T, aldis_core::Error>,
+) -> (ErrorKind, Option<&'static str>) {
     let e = r.unwrap_err();
     (e.kind(), e.field().map(aldis_core::FieldId::name))
 }
@@ -51,6 +53,10 @@ fn uslp_config(field_len: usize) -> AccessGeneratorConfig<Uslp> {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat configuration validation assertion matrix"
+)]
 fn an_access_configuration_the_blue_books_forbid_is_refused() {
     // req: LNK-078, LNK-020, API-040
     let invalid = |f| (ErrorKind::InvalidConfig, Some(f));
@@ -239,7 +245,7 @@ fn reassemble(fields: &[Vec<u8>], sdus: &mut Vec<Vec<u8>>, current: &mut Vec<u8>
             current.extend_from_slice(&f[3..]);
         } else {
             current.extend_from_slice(&f[3..=3 + usize::from(lvo)]);
-            sdus.push(std::mem::take(current));
+            sdus.push(core::mem::take(current));
         }
     }
 }

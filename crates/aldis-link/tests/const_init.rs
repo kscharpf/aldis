@@ -545,6 +545,7 @@ fn const_frame_receiver_and_channel_mux() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "runtime happy-path and error-path coverage for const constructors"
 )]
 fn runtime_const_constructors_cover_happy_and_error_paths() {
@@ -995,6 +996,7 @@ fn runtime_const_constructors_cover_happy_and_error_paths() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "runtime branch coverage for reassembler, segmenter, receiver, and mux const constructors"
 )]
 fn runtime_const_constructors_cover_remaining_branches() {

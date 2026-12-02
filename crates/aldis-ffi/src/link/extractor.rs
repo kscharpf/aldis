@@ -457,38 +457,43 @@ pub unsafe extern "C" fn aldis_packet_extractor_init(
     cfg: *const aldis_packet_extractor_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tm")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => handle::init_variant::<_, Pe<Tm>>(
-                    storage,
-                    Pe::new_head(pe_config(&cfg, TmParams)?)?,
-                ),
-                #[cfg(not(feature = "tm"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-                #[cfg(feature = "aos")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => handle::init_variant::<_, Pe<Aos>>(
-                    storage,
-                    Pe::new_head(pe_config(&cfg, aos_params(&cfg.channel)?)?)?,
-                ),
-                #[cfg(not(feature = "aos"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-                #[cfg(all(feature = "uslp", feature = "epp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                    handle::init_variant::<_, Pe<Uslp>>(
-                        storage,
-                        Pe::new_head(pe_config(&cfg, uslp_params(&cfg.channel)?)?)?,
-                    )
-                }
-                #[cfg(not(all(feature = "uslp", feature = "epp")))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tm")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
+                let head = Pe::new_head(pe_config(&cfg, TmParams)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Tm>>(storage, head) }
             }
-        })
-    }
+            #[cfg(not(feature = "tm"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
+            #[cfg(feature = "aos")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+                let head = Pe::new_head(pe_config(&cfg, aos_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Aos>>(storage, head) }
+            }
+            #[cfg(not(feature = "aos"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                let head = Pe::new_head(pe_config(&cfg, uslp_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Uslp>>(storage, head) }
+            }
+            #[cfg(not(all(feature = "uslp", feature = "epp")))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+        }
+    })
 }
 
 handle::step_io!(

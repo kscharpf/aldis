@@ -698,7 +698,7 @@ fn fop1_and_farm1_deliver_over_uslp_frames_through_a_loss() {
             );
             next += 1;
         }
-        for frame in std::mem::take(&mut link) {
+        for frame in core::mem::take(&mut link) {
             // The link loses the second Type-AD frame, once.
             if !dropped
                 && UslpFrame::decode(&frame, &t)

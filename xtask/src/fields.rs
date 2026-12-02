@@ -523,13 +523,14 @@ fn module(entries: &[Entry]) -> String {
         )));
         out.push_str(&const_item(e));
     }
-    let _ = write!(
+    write!(
         out,
         "\n/// Every field code, in code order from 1 (API-082).\npub const ALL: [FieldId; {}] = [\n",
         entries.len()
-    );
+    )
+    .expect("write to String");
     for e in entries {
-        let _ = writeln!(out, "    {},", e.constant());
+        writeln!(out, "    {},", e.constant()).expect("write to String");
     }
     out.push_str("];\n");
     out.push_str(
@@ -542,7 +543,7 @@ fn module(entries: &[Entry]) -> String {
          \x20   match code {\n",
     );
     for e in entries {
-        let _ = writeln!(out, "        {} => \"{}\",", e.code, e.name);
+        writeln!(out, "        {} => \"{}\",", e.code, e.name).expect("write to String");
     }
     out.push_str("        _ => \"\",\n    }\n}\n");
     out
@@ -570,12 +571,13 @@ fn ffi(entries: &[Entry]) -> String {
             kind_phrase(e.kind),
             e.defined_by
         )));
-        let _ = writeln!(
+        writeln!(
             out,
             "pub const ALDIS_FIELD_{}: u16 = {};",
             e.constant(),
             e.code
-        );
+        )
+        .expect("write to String");
     }
     out.push_str("\n// Each code is the code of its `aldis_core::field` constant (API-082).\nconst _: () = {\n");
     for e in entries {
@@ -586,13 +588,14 @@ fn ffi(entries: &[Entry]) -> String {
             out.push_str(&line);
             out.push('\n');
         } else if inner.len() <= MAX_WIDTH {
-            let _ = writeln!(out, "    assert!(\n{inner}\n    );");
+            writeln!(out, "    assert!(\n{inner}\n    );").expect("write to String");
         } else {
             // As rustfmt breaks a comparison that does not fit on one line.
-            let _ = writeln!(
+            writeln!(
                 out,
                 "    assert!(\n        ALDIS_FIELD_{c}\n            == field::{c}.code().get()\n    );"
-            );
+            )
+            .expect("write to String");
         }
     }
     out.push_str("};\n");

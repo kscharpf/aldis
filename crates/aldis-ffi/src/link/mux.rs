@@ -1166,30 +1166,45 @@ pub unsafe extern "C" fn aldis_channel_mux_init(
     cfg: *const aldis_channel_mux_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::as_ref_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for shared reads as `# Safety` states; `abi::as_ref_disjoint`
+        // checks NULL, alignment, and overlap with `storage`.
+        let cfg = unsafe {
+            abi::as_ref_disjoint(
                 cfg,
                 &[(storage.cast::<u8>(), size_of::<aldis_channel_mux_t>())],
-            )?;
-            match parse::<aldis_link_protocol>(cfg.protocol)? {
-                #[cfg(feature = "tm")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => mx_init::<Tm>(storage, cfg),
-                #[cfg(not(feature = "tm"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-                #[cfg(feature = "aos")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => mx_init::<Aos>(storage, cfg),
-                #[cfg(not(feature = "aos"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-                #[cfg(feature = "uslp")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => mx_init::<Uslp>(storage, cfg),
-                #[cfg(not(feature = "uslp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+            )
+        }?;
+        match parse::<aldis_link_protocol>(cfg.protocol)? {
+            #[cfg(feature = "tm")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
+                // NULL and alignment.
+                unsafe { mx_init::<Tm>(storage, cfg) }
             }
-        })
-    }
+            #[cfg(not(feature = "tm"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
+            #[cfg(feature = "aos")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
+                // NULL and alignment.
+                unsafe { mx_init::<Aos>(storage, cfg) }
+            }
+            #[cfg(not(feature = "aos"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
+                // NULL and alignment.
+                unsafe { mx_init::<Uslp>(storage, cfg) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+        }
+    })
 }
 
 handle::step_io!(

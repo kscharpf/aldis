@@ -890,9 +890,9 @@ cargo clippy -p refapp-flight --target thumbv7em-none-eabihf --locked
     );
     for (_, note, args) in REFAPP_HARNESS_RUNS {
         if !note.is_empty() {
-            let _ = writeln!(s, "# {note}");
+            writeln!(s, "# {note}").expect("write to String");
         }
-        let _ = writeln!(s, "cargo {}", args.join(" "));
+        writeln!(s, "cargo {}", args.join(" ")).expect("write to String");
     }
     s.push_str(
         "# Bare-metal Cortex-M4F flight node under QEMU (A6, APP-004, APP-102).\n\
@@ -1137,53 +1137,40 @@ mod tests {
         }
     }
 
+    fn assert_check_inputs(c: &Check) {
+        let lists: &[&PathList] = match c.inputs {
+            Inputs::Everything => {
+                assert_eq!(c.name, "spec");
+                return;
+            }
+            Inputs::Paths(lists) => lists,
+        };
+        assert!(lists.contains(&&RUN), "{}", c.name);
+        for only in SPEC_ONLY {
+            assert!(!lists.contains(&only), "{} {}", c.name, only.name);
+        }
+        match c.name.as_str() {
+            "header" => assert_eq!(lists, [&RUN, &FFI]),
+            "verus" => assert_eq!(lists, [&RUN, &VERUS]),
+            "c-sanitizers" => assert_eq!(lists, [&RUN, &C_SANITIZERS_LIST]),
+            "ffi-miri" | "ffi-miri-lib" => assert_eq!(lists, [&RUN, &FFI_MIRI_LIST]),
+            "stack" => assert_eq!(lists, [&RUN, &STACK]),
+            "refapp" => assert_eq!(lists, [&RUN, &RUST, &README_DIAGRAM]),
+            "shell" => assert_eq!(lists, [&RUN, &SCRIPTS, &WORKFLOWS]),
+            _ => {
+                assert_eq!(lists.contains(&&CPP), c.cpp, "{}", c.name);
+                assert_eq!(lists.contains(&&RUST), !c.cpp, "{}", c.name);
+                let tests = matches!(c.name.as_str(), "test" | "test-macos" | "big-endian");
+                assert_eq!(lists.contains(&&XTASK_TESTS), tests, "{}", c.name);
+            }
+        }
+    }
+
     // req: VER-056
     #[test]
     fn inputs_of_every_check() {
         for c in all() {
-            let lists: &[&PathList] = match c.inputs {
-                Inputs::Everything => {
-                    assert_eq!(c.name, "spec");
-                    continue;
-                }
-                Inputs::Paths(lists) => lists,
-            };
-            assert!(lists.contains(&&RUN), "{}", c.name);
-            for only in SPEC_ONLY {
-                assert!(!lists.contains(&only), "{} {}", c.name, only.name);
-            }
-            if c.name == "header" {
-                assert_eq!(lists, [&RUN, &FFI]);
-                continue;
-            }
-            if c.name == "verus" {
-                assert_eq!(lists, [&RUN, &VERUS]);
-                continue;
-            }
-            if c.name == "c-sanitizers" {
-                assert_eq!(lists, [&RUN, &C_SANITIZERS_LIST]);
-                continue;
-            }
-            if matches!(c.name.as_str(), "ffi-miri" | "ffi-miri-lib") {
-                assert_eq!(lists, [&RUN, &FFI_MIRI_LIST]);
-                continue;
-            }
-            if c.name == "stack" {
-                assert_eq!(lists, [&RUN, &STACK]);
-                continue;
-            }
-            if c.name == "refapp" {
-                assert_eq!(lists, [&RUN, &RUST, &README_DIAGRAM]);
-                continue;
-            }
-            if c.name == "shell" {
-                assert_eq!(lists, [&RUN, &SCRIPTS, &WORKFLOWS]);
-                continue;
-            }
-            assert_eq!(lists.contains(&&CPP), c.cpp, "{}", c.name);
-            assert_eq!(lists.contains(&&RUST), !c.cpp, "{}", c.name);
-            let tests = matches!(c.name.as_str(), "test" | "test-macos" | "big-endian");
-            assert_eq!(lists.contains(&&XTASK_TESTS), tests, "{}", c.name);
+            assert_check_inputs(&c);
         }
     }
 

@@ -1284,7 +1284,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let dir = std::env::temp_dir()
                 .join(format!("aldis-verify-scope-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(std::fs::remove_dir_all(&dir));
             std::fs::create_dir_all(&dir).unwrap();
             let repo = Self(dir);
             // `init -b` needs git 2.28; the nightly big-endian job runs the tests in a `cross`
@@ -1297,7 +1297,7 @@ mod tests {
         fn clone_of(origin: &Self, name: &str) -> Self {
             let dir = std::env::temp_dir()
                 .join(format!("aldis-verify-scope-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(std::fs::remove_dir_all(&dir));
             let repo = Self(dir.clone());
             origin.git(&[
                 "clone",
@@ -1394,7 +1394,7 @@ mod tests {
 
     impl Drop for Repo {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 

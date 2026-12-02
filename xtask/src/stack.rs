@@ -1227,7 +1227,7 @@ fn summary(md: &mut String, s: &Summary<'_>, config: &Config) {
     for kind in [Kind::Rust, Kind::CAbi] {
         let of: Vec<&Measured> = s.entries.iter().filter(|e| e.kind == kind).collect();
         let max = of.iter().map(|e| e.worst).max().unwrap_or(0);
-        let _ = writeln!(
+        writeln!(
             md,
             "- {} entry points (`{}`): {}, the largest {max} bytes; budget {}",
             match kind {
@@ -1237,9 +1237,10 @@ fn summary(md: &mut String, s: &Summary<'_>, config: &Config) {
             kind.key(),
             of.len(),
             budget(kind).map_or_else(|| "none".to_owned(), |b| format!("{b} bytes"))
-        );
+        )
+        .expect("write to String");
     }
-    let _ = writeln!(
+    writeln!(
         md,
         "- Rust entry points taken without the source index (macro-generated): {}\n\
          - public functions measured in neither build (inlined at every call, or never \
@@ -1249,7 +1250,8 @@ fn summary(md: &mut String, s: &Summary<'_>, config: &Config) {
         s.unseen.len(),
         s.frames.len(),
         s.problems.len()
-    );
+    )
+    .expect("write to String");
     for (unit, names) in s.panics {
         let list = if names.is_empty() {
             "none".to_owned()
@@ -1260,14 +1262,15 @@ fn summary(md: &mut String, s: &Summary<'_>, config: &Config) {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let _ = writeln!(
+        writeln!(
             md,
             "- panic paths in build `{unit}`, where the walk stops (GEN-020, VER-010): {list}"
-        );
+        )
+        .expect("write to String");
     }
     md.push('\n');
     for p in s.problems {
-        let _ = writeln!(md, "- **Problem:** {p}");
+        writeln!(md, "- **Problem:** {p}").expect("write to String");
     }
 }
 
@@ -1300,7 +1303,7 @@ fn report(s: &Summary<'_>, config: &Config) -> String {
                 Bound::Frame(b) => format!("own frame {b} bytes"),
                 Bound::Indirect(b) => format!("its own indirect calls {b} bytes"),
             };
-            let _ = writeln!(md, "| `{}` | {bound} |", cell(&e.function));
+            writeln!(md, "| `{}` | {bound} |", cell(&e.function)).expect("write to String");
         }
     }
     md.push_str(
@@ -1308,7 +1311,7 @@ fn report(s: &Summary<'_>, config: &Config) -> String {
          (frame bytes) |\n|---:|---|---|---|---|\n",
     );
     for e in s.entries {
-        let _ = writeln!(
+        writeln!(
             md,
             "| {} | {} | {} | `{}` ({}) | {} |",
             e.worst,
@@ -1317,7 +1320,8 @@ fn report(s: &Summary<'_>, config: &Config) -> String {
             cell(&e.display),
             e.frame.map_or_else(|| "?".to_owned(), |f| f.to_string()),
             cell(&e.below)
-        );
+        )
+        .expect("write to String");
     }
     if !s.unseen.is_empty() {
         md.push_str(
@@ -1326,14 +1330,14 @@ fn report(s: &Summary<'_>, config: &Config) -> String {
              instantiates it.\n\n",
         );
         for u in s.unseen {
-            let _ = writeln!(md, "- `{}`", cell(u));
+            writeln!(md, "- `{}`", cell(u)).expect("write to String");
         }
     }
     md.push_str("\n## Frames of the functions reached\n\n| Bytes | Function |\n|---:|---|\n");
     let mut frames: Vec<(u64, &str)> = s.frames.iter().map(|(n, &f)| (f, n.as_str())).collect();
     frames.sort_by(|a, b| b.cmp(a));
     for (f, name) in frames {
-        let _ = writeln!(md, "| {f} | `{}` |", cell(name));
+        writeln!(md, "| {f} | `{}` |", cell(name)).expect("write to String");
     }
     md
 }
@@ -2194,7 +2198,7 @@ start:
     fn reads_only_the_ir_of_the_compilations_reported() {
         let dir = repo::root().join("target/stack-ir-test");
         let out = dir.join("out");
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&out).unwrap();
         for f in [
             "libaldis_tc-new.rlib",
@@ -2224,7 +2228,7 @@ start:
                 "aldis_tc-new.ll"
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     // req: VER-011

@@ -20,7 +20,7 @@
     reason = "test-only harness: the storage is the 64 KB a C caller declares (RS-018)"
 )]
 
-use std::num::NonZeroU16;
+use core::num::NonZeroU16;
 
 use aldis::core::{ErrorKind, FieldId};
 use aldis_ffi::aldis_error_detail_t;

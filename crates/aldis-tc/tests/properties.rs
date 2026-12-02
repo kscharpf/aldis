@@ -127,6 +127,7 @@ proptest! {
             prop_assert!(!item.is_empty() && item.octets() == &rest[..item.len()]);
             if let Delimited::Frame(f) = item {
                 // Version 00 and the length its Frame Length field declares (232.0 §4.1.2.7).
+                assert!(f.len() >= 4);
                 prop_assert_eq!(f[0] >> 6, 0);
                 prop_assert_eq!(usize::from(u16::from_be_bytes([f[2] & 3, f[3]])) + 1, f.len());
             }

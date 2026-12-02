@@ -567,7 +567,11 @@ fn sdls_header_vectors_and_edge_cases() {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "exhaustive error and branch matrix")]
+#[expect(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "exhaustive error and branch matrix"
+)]
 fn sdls_exhaustive_error_and_branch_coverage() {
     // req: API-070, API-071, API-073, API-074
     use aldis_sdls::header::decode_spi;
@@ -943,7 +947,7 @@ fn sdls_exhaustive_error_and_branch_coverage() {
     // SdlsEngine edge cases: unknown ctx, unknown SPI, wrong ctx, layout mismatch, ClearMode
     // with separate SN and with neither IV nor SN, provider(), sequence_number(unknown)
     let mut eng: SdlsEngine<NoOpProvider, 3> = SdlsEngine::new(NoOpProvider);
-    let _ = eng.provider();
+    let _provider = eng.provider();
     assert_eq!(eng.sequence_number(spi), None);
     let mut f = [0_u8; 40];
     assert_eq!(

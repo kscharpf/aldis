@@ -279,19 +279,26 @@ pub unsafe extern "C" fn aldis_sync_attach(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // that `out` overlaps no input.
-    unsafe {
-        abi::call(err, || {
-            let config = config(&abi::read(cfg)?)?;
-            let input = abi::bytes(frame, frame_len)?;
-            let mut area = abi::bytes_uninit(out, cap, &[(frame, frame_len)])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[(frame, frame_len), (out.cast_const(), cap)])?;
-            out_len.set(attach_asm(&config, input, &mut area)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let config = config(&cfg)?;
+        // SAFETY: `frame` is valid for reads of `frame_len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let input = unsafe { abi::bytes(frame, frame_len) }?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap with `frame`.
+        let mut area = unsafe { abi::bytes_uninit(out, cap, &[(frame, frame_len)]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len =
+            unsafe { abi::out_disjoint(out_len, &[(frame, frame_len), (out.cast_const(), cap)]) }?;
+        out_len.set(attach_asm(&config, input, &mut area)?);
+        Ok(())
+    })
 }
 
 /// Exclusive-ORs the `len` octets at `data` in place with a pseudo-random sequence (131.0 §10;
@@ -321,14 +328,16 @@ pub unsafe extern "C" fn aldis_sync_randomize(
     len: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and the range.
-    unsafe {
-        abi::call(err, || {
-            let sequence = RandomizerSequence::from_period(sequence)?;
-            randomize(sequence, abi::bytes_mut(data, len, &[])?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        let sequence = RandomizerSequence::from_period(sequence)?;
+        // SAFETY: `data` is valid for reads and writes of `len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes_mut` checks NULL and range.
+        let buf = unsafe { abi::bytes_mut(data, len, &[]) }?;
+        randomize(sequence, buf);
+        Ok(())
+    })
 }
 
 #[expect(
@@ -395,13 +404,17 @@ pub unsafe extern "C" fn aldis_sync_search_init(
     cfg: *const aldis_sync_search_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let head = Engine::new_head(config(&abi::read(cfg)?)?)?;
-            handle::init_engine(storage, head)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let head = Engine::new_head(config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
+    })
 }
 
 /// The engine behind `h`.
@@ -497,24 +510,26 @@ pub unsafe extern "C" fn aldis_sync_search_status(
     status: *mut aldis_sync_search_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(Engine::status);
-            status.set(aldis_sync_search_status_t {
-                units_returned: s.units_returned(),
-                skipped_bits_total: s.skipped_bits_total(),
-                state: match s.state() {
-                    SearchState::Searching => ALDIS_SYNC_SEARCH_STATE_SEARCHING,
-                    SearchState::Collecting => ALDIS_SYNC_SEARCH_STATE_COLLECTING,
-                },
-                partial_octets: s.partial_octets(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(Engine::status);
+        status.set(aldis_sync_search_status_t {
+            units_returned: s.units_returned(),
+            skipped_bits_total: s.skipped_bits_total(),
+            state: match s.state() {
+                SearchState::Searching => ALDIS_SYNC_SEARCH_STATE_SEARCHING,
+                SearchState::Collecting => ALDIS_SYNC_SEARCH_STATE_COLLECTING,
+            },
+            partial_octets: s.partial_octets(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

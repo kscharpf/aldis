@@ -297,7 +297,8 @@ pub fn run(args: &[&str]) -> Result<usize, String> {
         total += calls.len();
         failures.extend(crate_problems(krate)?);
         for c in &calls {
-            let _ = writeln!(out, "crates/{krate}/src/{}:{}\t{}", c.file, c.line, c.op);
+            writeln!(out, "crates/{krate}/src/{}:{}\t{}", c.file, c.line, c.op)
+                .expect("write to String");
         }
     }
     if list {

@@ -1043,6 +1043,7 @@ mod tests {
         let n = done.len();
         assert_eq!(n, reserved - 4);
         let o = done.octets();
+        assert!(o.len() >= 8);
         assert_eq!(&o[..3], &[0, u8::try_from(n).unwrap(), 0]);
         assert_eq!(&o[4..6], &[1, 2]);
         assert_eq!(&o[6..8], &[8, 9]);

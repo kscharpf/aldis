@@ -176,86 +176,83 @@ fn the_segmenter_storage_is_checked_and_tagged() {
     let mut s = sg_storage();
     let mut status = aldis_map_segmenter_status_t::default();
     let (mut armed, mut at) = (9_u8, 9_u64);
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: NULL storage is rejected before any write; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_map_segmenter_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: misaligned storage is rejected before any write; `cfg` is a live local.
+    let rc = unsafe { aldis_map_segmenter_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL config is rejected before any read; `s` is live storage.
+    let rc = unsafe { aldis_map_segmenter_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is zero-initialized storage; `status` is a live local.
+    let rc = unsafe { aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `s` is zero-initialized storage; `armed` and `at` are live locals.
+    let rc = unsafe {
+        aldis_map_segmenter_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut())
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL handle is rejected before any read; `status` is a live local.
+    let rc = unsafe { aldis_map_segmenter_status(null_mut(), &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_map_segmenter_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is an initialized handle and `status` is a live local.
+    let rc = unsafe { aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_map_segmenter_status_t::default());
+    // SAFETY: `s` is an initialized handle; `armed` and `at` are live locals.
+    let rc = unsafe {
+        aldis_map_segmenter_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut())
+    };
+    assert_eq!(rc, 0);
+    assert_eq!((armed, at), (0, 0));
+    // A copy of live storage is foreign: the tag holds its own address.
+    let mut copy = sg_storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct, non-overlapping allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_map_segmenter_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_map_segmenter_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_map_segmenter_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_map_segmenter_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_map_segmenter_status(null_mut(), &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_map_segmenter_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_map_segmenter_status_t::default());
-        assert_eq!(
-            aldis_map_segmenter_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut()),
-            0
-        );
-        assert_eq!((armed, at), (0, 0));
-        // A copy of live storage is foreign: the tag holds its own address.
-        let mut copy = sg_storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_map_segmenter_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Storage of another engine: the magic differs.
-        let foreign = (&raw mut *s).cast::<aldis_map_reassembler_t>();
-        let mut rx = aldis_map_reassembler_status_t::default();
-        assert_eq!(
-            aldis_map_reassembler_status(foreign, &raw mut rx, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // The status output must not overlap the storage.
-        let inside = (&raw mut *s).cast::<aldis_map_segmenter_status_t>();
-        assert_eq!(
-            aldis_map_segmenter_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_map_segmenter_deinit(&raw mut *s);
-        aldis_map_segmenter_deinit(&raw mut *s);
-        aldis_map_segmenter_deinit(null_mut());
-        assert_eq!(
-            aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` holds an initialized tag copied from `s`; address mismatch is rejected.
+    let rc = unsafe { aldis_map_segmenter_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Storage of another engine: the magic differs.
+    let foreign = (&raw mut *s).cast::<aldis_map_reassembler_t>();
+    let mut rx = aldis_map_reassembler_status_t::default();
+    // SAFETY: `foreign` has an initialized tag with another engine's magic; rejected before read.
+    let rc = unsafe { aldis_map_reassembler_status(foreign, &raw mut rx, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // The status output must not overlap the storage.
+    let inside = (&raw mut *s).cast::<aldis_map_segmenter_status_t>();
+    // SAFETY: overlapping output is rejected before any write.
+    let rc = unsafe { aldis_map_segmenter_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_map_segmenter_deinit(&raw mut *s) };
+    // SAFETY: `deinit` ignores already-deinitialized storage.
+    unsafe { aldis_map_segmenter_deinit(&raw mut *s) };
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_map_segmenter_deinit(null_mut()) };
+    // SAFETY: `s` has been deinitialized; dead tag is rejected.
+    let rc = unsafe { aldis_map_segmenter_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sequential test assertions for segmenter protocol configuration checks"
+)]
 fn the_segmenter_protocol_is_chosen_in_the_configuration() {
     // req: LNK-001, CABI-040, LNK-040, LNK-078, API-040
     type SgSet = fn(&mut aldis_map_segmenter_config_t);
@@ -379,6 +376,10 @@ fn the_segmenter_protocol_is_chosen_in_the_configuration() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sequential test assertions for segmenter steps and reconfiguration"
+)]
 fn the_segmenter_steps_and_reconfigures() {
     // req: CABI-040, LNK-003, LNK-040, LNK-041, LNK-043, LNK-075, API-058
     let mut s = sg_storage();
@@ -738,59 +739,51 @@ fn the_reassembler_storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = ra_storage();
     let mut status = aldis_map_reassembler_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: NULL storage is rejected before any write; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_map_reassembler_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: misaligned storage is rejected before any write; `cfg` is a live local.
+    let rc = unsafe { aldis_map_reassembler_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL config is rejected before any read; `s` is live storage.
+    let rc = unsafe { aldis_map_reassembler_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is zero-initialized storage; `status` is a live local.
+    let rc = unsafe { aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_map_reassembler_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is an initialized handle and `status` is a live local.
+    let rc = unsafe { aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_map_reassembler_status_t::default());
+    let mut copy = ra_storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct, non-overlapping allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_map_reassembler_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_map_reassembler_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_map_reassembler_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_map_reassembler_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_map_reassembler_status_t::default());
-        let mut copy = ra_storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_map_reassembler_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        let inside = (&raw mut *s).cast::<aldis_map_reassembler_status_t>();
-        assert_eq!(
-            aldis_map_reassembler_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_map_reassembler_deinit(&raw mut *s);
-        aldis_map_reassembler_deinit(null_mut());
-        assert_eq!(
-            aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` holds an initialized tag copied from `s`; address mismatch is rejected.
+    let rc = unsafe { aldis_map_reassembler_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    let inside = (&raw mut *s).cast::<aldis_map_reassembler_status_t>();
+    // SAFETY: overlapping output is rejected before any write.
+    let rc = unsafe { aldis_map_reassembler_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_map_reassembler_deinit(&raw mut *s) };
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_map_reassembler_deinit(null_mut()) };
+    // SAFETY: `s` has been deinitialized; dead tag is rejected.
+    let rc = unsafe { aldis_map_reassembler_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
@@ -855,6 +848,10 @@ fn the_reassembler_configuration_is_checked() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sequential test assertions for TC reassembler steps and reconfiguration"
+)]
 fn the_reassembler_steps_and_reconfigures_on_tc() {
     // req: CABI-040, LNK-003, LNK-070, LNK-073, LNK-075, API-058
     let mut s = ra_storage();

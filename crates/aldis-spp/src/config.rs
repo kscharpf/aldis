@@ -87,8 +87,8 @@ impl SppConfig {
         user_data: &'a [u8],
     ) -> Result<PacketData<'a>> {
         let data_len = secondary_header.len().saturating_add(user_data.len());
-        let _ = check_parts(fields, secondary_header.len(), data_len)?;
-        let _ = self.check_len(data_len.saturating_add(PRIMARY_HEADER_LEN))?;
+        let _parts = check_parts(fields, secondary_header.len(), data_len)?;
+        let _len_proof = self.check_len(data_len.saturating_add(PRIMARY_HEADER_LEN))?;
         Ok(PacketData {
             fields,
             secondary_header,

@@ -280,14 +280,17 @@ pub unsafe extern "C" fn aldis_bitstream_generator_init(
     cfg: *const aldis_bitstream_generator_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let head = BitstreamGenerator::<Aos, Q>::new_head(bg_config(&cfg)?);
-            handle::init_engine(storage, head)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let head = BitstreamGenerator::<Aos, Q>::new_head(bg_config(&cfg)?);
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
+    })
 }
 
 handle::step_io!(

@@ -857,20 +857,23 @@ pub unsafe extern "C" fn aldis_time_decode(
     out: *mut aldis_time_decoded_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (d, anomalies) = mode.dispatch(
-                || decode_with_pfield(bytes_slice),
-                || decode_with_pfield_lenient(bytes_slice),
-            )?;
-            out.set(decoded(&d, anomalies));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        let (d, anomalies) = mode.dispatch(
+            || decode_with_pfield(bytes_slice),
+            || decode_with_pfield_lenient(bytes_slice),
+        )?;
+        out.set(decoded(&d, anomalies));
+        Ok(())
+    })
 }
 
 /// Decodes the T-field of a time code whose format is implicit (301.0 §3.1; TIME-003).
@@ -894,21 +897,27 @@ pub unsafe extern "C" fn aldis_time_decode_implicit(
     out: *mut aldis_time_decoded_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let format = time_format(&abi::read(format)?)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (d, anomalies) = mode.dispatch(
-                || decode_implicit(bytes_slice, &format),
-                || decode_implicit_lenient(bytes_slice, &format),
-            )?;
-            out.set(decoded(&d, anomalies));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        // SAFETY: `format` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let format_val = unsafe { abi::read(format) }?;
+        let format = time_format(&format_val)?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        let (d, anomalies) = mode.dispatch(
+            || decode_implicit(bytes_slice, &format),
+            || decode_implicit_lenient(bytes_slice, &format),
+        )?;
+        out.set(decoded(&d, anomalies));
+        Ok(())
+    })
 }
 
 /// Encodes a time code, with its P-field when `include_pfield` (301.0 §3; TIME-001…033,
@@ -937,19 +946,27 @@ pub unsafe extern "C" fn aldis_time_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let format = time_format(&abi::read(format)?)?;
-            let value = abi::read(value)?;
-            let include_pfield = abi::flag(include_pfield)?;
-            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
-            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
-            let code = code_in(format, &value)?;
-            out_len.set(code.encode(include_pfield, &mut out_buf)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `format` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let format_val = unsafe { abi::read(format) }?;
+        let format = time_format(&format_val)?;
+        // SAFETY: `value` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let value = unsafe { abi::read(value) }?;
+        let include_pfield = abi::flag(include_pfield)?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL and range.
+        let mut out_buf = unsafe { abi::bytes_uninit(out, cap, &[]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe { abi::out_disjoint(out_len, &[(out.cast_const(), cap)]) }?;
+        let code = code_in(format, &value)?;
+        out_len.set(code.encode(include_pfield, &mut out_buf)?);
+        Ok(())
+    })
 }
 
 /// Parses the P-field that `bytes` begins with (301.0 §3.1.1; TIME-001, TIME-005).
@@ -972,22 +989,25 @@ pub unsafe extern "C" fn aldis_time_pfield_parse(
     out: *mut aldis_time_pfield_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let p = PField::parse(bytes_slice)?;
-            let (octets, len) = pfield_octets(&p);
-            out.set(aldis_time_pfield_t {
-                octets,
-                len,
-                time_code_id: p.id().bits(),
-                reserved: p.id().is_reserved(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        let p = PField::parse(bytes_slice)?;
+        let (octets, len) = pfield_octets(&p);
+        out.set(aldis_time_pfield_t {
+            octets,
+            len,
+            time_code_id: p.id().bits(),
+            reserved: p.id().is_reserved(),
+        });
+        Ok(())
+    })
 }
 
 /// The P-field octets of a format (301.0 §3.1.1; TIME-001, TIME-005).
@@ -1010,20 +1030,26 @@ pub unsafe extern "C" fn aldis_time_format_pfield(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let format = time_format(&abi::read(format)?)?;
-            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
-            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
-            let (octets, n) = pfield_octets(&format.pfield());
-            write_octets(
-                octets.get(..usize::from(n)).unwrap_or_default(),
-                &mut out_buf,
-                out_len,
-            )
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `format` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let format_val = unsafe { abi::read(format) }?;
+        let format = time_format(&format_val)?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL and range.
+        let mut out_buf = unsafe { abi::bytes_uninit(out, cap, &[]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe { abi::out_disjoint(out_len, &[(out.cast_const(), cap)]) }?;
+        let (octets, n) = pfield_octets(&format.pfield());
+        write_octets(
+            octets.get(..usize::from(n)).unwrap_or_default(),
+            &mut out_buf,
+            out_len,
+        )
+    })
 }
 
 /// The T-field length of a format in octets (301.0 §3; TIME-003).
@@ -1044,14 +1070,18 @@ pub unsafe extern "C" fn aldis_time_format_t_len(
     t_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let format = time_format(&abi::read(format)?)?;
-            abi::out(t_len)?.set(format.t_len());
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `format` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let format_val = unsafe { abi::read(format) }?;
+        let format = time_format(&format_val)?;
+        // SAFETY: `t_len` is valid for one write as `# Safety` states; `abi::out` checks NULL and
+        // alignment.
+        unsafe { abi::out(t_len) }?.set(format.t_len());
+        Ok(())
+    })
 }
 
 /// CUC time as seconds and nanoseconds, the fraction truncated (301.0 §3.2; TIME-011). Only
@@ -1077,18 +1107,24 @@ pub unsafe extern "C" fn aldis_time_cuc_to_ns(
     nanoseconds: *mut u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let value = abi::read(value)?;
-            let seconds = abi::out(seconds)?;
-            let nanoseconds = abi::out_disjoint(nanoseconds, &[abi::ptr_range(seconds.as_ptr())])?;
-            let (s, ns) = CucValue::new(value.coarse, fine_in(&value)?).to_seconds_nanos();
-            seconds.set(s);
-            nanoseconds.set(ns);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `value` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let value = unsafe { abi::read(value) }?;
+        // SAFETY: `seconds` is valid for one write as `# Safety` states; `abi::out` checks NULL
+        // and alignment.
+        let seconds = unsafe { abi::out(seconds) }?;
+        // SAFETY: `nanoseconds` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let nanoseconds =
+            unsafe { abi::out_disjoint(nanoseconds, &[abi::ptr_range(seconds.as_ptr())]) }?;
+        let (s, ns) = CucValue::new(value.coarse, fine_in(&value)?).to_seconds_nanos();
+        seconds.set(s);
+        nanoseconds.set(ns);
+        Ok(())
+    })
 }
 
 /// CUC time of a CUC format for seconds and nanoseconds, the fraction rounded down to the
@@ -1117,18 +1153,22 @@ pub unsafe extern "C" fn aldis_time_cuc_from_ns(
     out: *mut aldis_time_value_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let TimeFormat::Cuc(format) = time_format(&abi::read(format)?)? else {
-                return Err(invalid_argument());
-            };
-            let out = abi::out(out)?;
-            let cuc = Cuc::from_seconds_nanos(format, seconds, nanoseconds)?;
-            out.set(value_out(&TimeCode::Cuc(cuc)));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `format` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let format_val = unsafe { abi::read(format) }?;
+        let TimeFormat::Cuc(format) = time_format(&format_val)? else {
+            return Err(invalid_argument());
+        };
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out` checks NULL and
+        // alignment.
+        let out = unsafe { abi::out(out) }?;
+        let cuc = Cuc::from_seconds_nanos(format, seconds, nanoseconds)?;
+        out.set(value_out(&TimeCode::Cuc(cuc)));
+        Ok(())
+    })
 }
 
 /// Parses a complete ASCII code A or B; `text` must be exactly the code, without a NUL
@@ -1155,16 +1195,22 @@ pub unsafe extern "C" fn aldis_time_ascii_parse(
     out: *mut aldis_time_ascii_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let text_bytes = abi::bytes(text, len)?;
-            let options = self::options(abi::read(options)?)?;
-            let out = abi::out_disjoint(out, &[(text, len)])?;
-            out.set(ascii_out(&AsciiTime::parse(text_bytes, &options)?));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `text` is valid for reads of `len` octets (or NULL with 0) as `# Safety` states;
+        // `abi::bytes` checks NULL and range.
+        let text_bytes = unsafe { abi::bytes(text, len) }?;
+        // SAFETY: `options` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let options_val = unsafe { abi::read(options) }?;
+        let options = self::options(options_val)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(text, len)]) }?;
+        out.set(ascii_out(&AsciiTime::parse(text_bytes, &options)?));
+        Ok(())
+    })
 }
 
 /// Writes a complete ASCII code A or B, without a NUL (301.0 §3.5.1; TIME-031, API-022).
@@ -1189,16 +1235,22 @@ pub unsafe extern "C" fn aldis_time_ascii_format(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let time = ascii_in(&abi::read(time)?)?;
-            let mut out_buf = abi::bytes_uninit(out, cap, &[])?;
-            let out_len = abi::out_disjoint(out_len, &[(out.cast_const(), cap)])?;
-            out_len.set(time.encode(&mut out_buf)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `time` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let time_val = unsafe { abi::read(time) }?;
+        let time = ascii_in(&time_val)?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL and range.
+        let mut out_buf = unsafe { abi::bytes_uninit(out, cap, &[]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe { abi::out_disjoint(out_len, &[(out.cast_const(), cap)]) }?;
+        out_len.set(time.encode(&mut out_buf)?);
+        Ok(())
+    })
 }
 
 /// The length in octets that [`aldis_time_ascii_format`] writes for `time`, at most
@@ -1220,14 +1272,18 @@ pub unsafe extern "C" fn aldis_time_ascii_encoded_len(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let time = ascii_in(&abi::read(time)?)?;
-            abi::out(out_len)?.set(time.encoded_len());
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `time` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let time_val = unsafe { abi::read(time) }?;
+        let time = ascii_in(&time_val)?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out` checks NULL
+        // and alignment.
+        unsafe { abi::out(out_len) }?.set(time.encoded_len());
+        Ok(())
+    })
 }
 
 /// Parses a complete ASCII code or any subset of 301.0 §3.5.1.3; `text` must be exactly the
@@ -1253,16 +1309,22 @@ pub unsafe extern "C" fn aldis_time_ascii_subset_parse(
     out: *mut aldis_time_ascii_subset_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let text_bytes = abi::bytes(text, len)?;
-            let options = self::options(abi::read(options)?)?;
-            let out = abi::out_disjoint(out, &[(text, len)])?;
-            out.set(subset_out(&AsciiSubset::parse(text_bytes, &options)?));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `text` is valid for reads of `len` octets (or NULL with 0) as `# Safety` states;
+        // `abi::bytes` checks NULL and range.
+        let text_bytes = unsafe { abi::bytes(text, len) }?;
+        // SAFETY: `options` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let options_val = unsafe { abi::read(options) }?;
+        let options = self::options(options_val)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(text, len)]) }?;
+        out.set(subset_out(&AsciiSubset::parse(text_bytes, &options)?));
+        Ok(())
+    })
 }
 
 /// Converts a CDS, CCS, or ASCII time to another of the three through UTC, exactly where the
@@ -1288,16 +1350,21 @@ pub unsafe extern "C" fn aldis_time_convert(
     out: *mut aldis_time_instant_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let from = abi::read(from)?;
-            let cfg = abi::read(cfg)?;
-            let out = abi::out(out)?;
-            out.set(convert(&from, &cfg)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `from` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let from = unsafe { abi::read(from) }?;
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out` checks NULL and
+        // alignment.
+        let out = unsafe { abi::out(out) }?;
+        out.set(convert(&from, &cfg)?);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
