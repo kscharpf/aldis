@@ -646,6 +646,17 @@ mod tests {
         type Scid = Field<6, 2, 10>;
         type Wide = Field<9, 3, 64>;
         type Bit = Field<2, 15, 1>;
+        fn check_round<const OFFSET: usize, const WIDTH: u8>() {
+            for value in [0_u64, 1, 0x2A5, 0xFFFF_FFFF_FFFF] {
+                let value = value & (u64::MAX >> (64 - WIDTH));
+                let mut got = [0xA5_u8, 0x5A, 0xFF, 0x00, 0x81, 0x7E];
+                let mut want = got;
+                Field::<6, OFFSET, WIDTH>::put(&mut got, value);
+                set(&mut want, OFFSET, WIDTH, value).unwrap();
+                assert_eq!(got, want);
+                assert_eq!(Field::<6, OFFSET, WIDTH>::get(&got), value);
+            }
+        }
         let header = [0x1B, 0xCD, 0xE5, 0x07, 0xFF, 0x81];
         assert_eq!(Scid::get(&header), get(&header, 2, 10).unwrap());
         assert_eq!(u64::from(Scid::get_u16(&header)), Scid::get(&header));
@@ -664,38 +675,12 @@ mod tests {
         let mut five = [0_u8; 5];
         Field::<5, 4, 32>::put_u32(&mut five, 0x0102_0304);
         assert_eq!(five, [0x00, 0x10, 0x20, 0x30, 0x40]);
-        macro_rules! round {
-            ($offset:literal, $width:literal) => {
-                type F = Field<6, $offset, $width>;
-                for value in [0_u64, 1, 0x2A5, 0xFFFF_FFFF_FFFF] {
-                    let value = value & (u64::MAX >> (64 - $width));
-                    let mut got = [0xA5_u8, 0x5A, 0xFF, 0x00, 0x81, 0x7E];
-                    let mut want = got;
-                    F::put(&mut got, value);
-                    set(&mut want, $offset, $width, value).unwrap();
-                    assert_eq!(got, want);
-                    assert_eq!(F::get(&got), value);
-                }
-            };
-        }
-        {
-            round!(0, 1);
-        }
-        {
-            round!(3, 7);
-        }
-        {
-            round!(5, 11);
-        }
-        {
-            round!(8, 16);
-        }
-        {
-            round!(13, 3);
-        }
-        {
-            round!(0, 48);
-        }
+        check_round::<0, 1>();
+        check_round::<3, 7>();
+        check_round::<5, 11>();
+        check_round::<8, 16>();
+        check_round::<13, 3>();
+        check_round::<0, 48>();
         assert_eq!(super::be_uint(&[]), 0);
         assert_eq!(super::be_uint(&[1, 2, 3]), 0x01_02_03);
         assert_eq!(

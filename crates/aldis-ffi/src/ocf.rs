@@ -90,14 +90,17 @@ pub unsafe extern "C" fn aldis_ocf_classify(
     report: *mut u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let octets = octets(ocf, ocf_len)?;
-            abi::out_disjoint(report, &[(ocf, ocf_len)])?.set(self::report(Ocf::decode(octets)));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `ocf` is valid for reads of `ocf_len` octets as `# Safety` states.
+        let octets = unsafe { octets(ocf, ocf_len) }?;
+        // SAFETY: `report` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        unsafe { abi::out_disjoint(report, &[(ocf, ocf_len)]) }?
+            .set(self::report(Ocf::decode(octets)));
+        Ok(())
+    })
 }
 
 /// Checks that the four OCF octets at `ocf` hold the report `report` (CMN-010).
@@ -124,19 +127,19 @@ pub unsafe extern "C" fn aldis_ocf_check(
     report: u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let octets = octets(ocf, ocf_len)?;
-            match parse::<aldis_ocf_report>(report)? {
-                aldis_ocf_report::ALDIS_OCF_CLCW => Type1Report::try_from(octets).map(drop),
-                aldis_ocf_report::ALDIS_OCF_PROJECT_SPECIFIC => {
-                    ProjectSpecificReport::try_from(octets).map(drop)
-                }
-                aldis_ocf_report::ALDIS_OCF_SDLS_FSR => FsrReport::try_from(octets).map(drop),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `ocf` is valid for reads of `ocf_len` octets as `# Safety` states.
+        let octets = unsafe { octets(ocf, ocf_len) }?;
+        match parse::<aldis_ocf_report>(report)? {
+            aldis_ocf_report::ALDIS_OCF_CLCW => Type1Report::try_from(octets).map(drop),
+            aldis_ocf_report::ALDIS_OCF_PROJECT_SPECIFIC => {
+                ProjectSpecificReport::try_from(octets).map(drop)
             }
-        })
-    }
+            aldis_ocf_report::ALDIS_OCF_SDLS_FSR => FsrReport::try_from(octets).map(drop),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -196,18 +199,13 @@ mod tests {
         let (status, d) = check(&[0; 3], ALDIS_OCF_CLCW);
         assert_eq!((status, d.field), (ALDIS_ERR_INVALID_FIELD, 0));
         let mut r = 0;
-        // SAFETY: NULL with a length, and a NULL output, are rejected before any access.
-        unsafe {
-            let null = core::ptr::null_mut();
-            assert_eq!(
-                aldis_ocf_classify(core::ptr::null(), 4, &raw mut r, null),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert_eq!(
-                aldis_ocf_classify([0_u8; 4].as_ptr(), 4, null.cast(), null),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
+        let null = core::ptr::null_mut();
+        // SAFETY: NULL input with non-zero length is rejected before any read.
+        let s = unsafe { aldis_ocf_classify(core::ptr::null(), 4, &raw mut r, null) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
+        // SAFETY: NULL output pointer is rejected before any write.
+        let s = unsafe { aldis_ocf_classify([0_u8; 4].as_ptr(), 4, null.cast(), null) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
     }
 
     #[test]

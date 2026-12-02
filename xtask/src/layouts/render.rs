@@ -48,7 +48,7 @@ fn table(layout: &Layout, out: &mut String) {
     for (i, f) in layout.fields.iter().enumerate() {
         let code =
             f.id.map_or_else(|| "–".to_owned(), |(c, n)| format!("{c} `{n}`"));
-        let _ = writeln!(
+        writeln!(
             out,
             "| {} | {} | {} | {} | {} | {} |",
             key(i),
@@ -57,7 +57,8 @@ fn table(layout: &Layout, out: &mut String) {
             f.bits.len(),
             code,
             f.clause
-        );
+        )
+        .expect("write to String");
     }
 }
 
@@ -77,7 +78,8 @@ fn grid(layout: &Layout, out: &mut String) {
         let cells: Vec<String> = (0..8)
             .map(|j| owner(&layout.fields, octet * 8 + j).to_string())
             .collect();
-        let _ = writeln!(out, "{octet:>5}  {:>3}  {}", octet * 8, cells.join(" "));
+        writeln!(out, "{octet:>5}  {:>3}  {}", octet * 8, cells.join(" "))
+            .expect("write to String");
     }
     out.push_str("```\n");
 }
@@ -114,14 +116,14 @@ defined by the agency or by the code), and the ASCII time codes, to which `aldis
     );
     out.push_str("## Contents\n\n");
     for l in layouts {
-        let _ = writeln!(out, "- [{}](#{})", l.title, github_slug(l.title));
+        writeln!(out, "- [{}](#{})", l.title, github_slug(l.title)).expect("write to String");
     }
     out.push('\n');
     for l in layouts {
-        let _ = writeln!(out, "## {}\n", l.title);
+        writeln!(out, "## {}\n", l.title).expect("write to String");
         let octets = l.bits.div_ceil(8);
         let unit = if octets == 1 { "octet" } else { "octets" };
-        let _ = writeln!(out, "{}. {} bits, {octets} {unit}.\n", l.note, l.bits);
+        writeln!(out, "{}. {} bits, {octets} {unit}.\n", l.note, l.bits).expect("write to String");
         table(l, &mut out);
         out.push('\n');
         grid(l, &mut out);

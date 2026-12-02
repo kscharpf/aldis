@@ -329,11 +329,13 @@ fn apis_containers_security(tally: &mut Tally) {
         *first = bb(10);
     }
     let mut other: FixedVec<u8, 2> = FixedVec::default();
-    let _ = other.push(bb(10));
-    let _ = other.push(bb(99));
-    let _ = other.pop();
     let mut diff: FixedVec<u8, 2> = FixedVec::default();
-    let _ = diff.push(bb(11));
+    tally.check(
+        other.push(bb(10)).is_ok()
+            && other.push(bb(99)).is_ok()
+            && other.pop() == Some(99)
+            && diff.push(bb(11)).is_ok(),
+    );
     tally.check(vec == other && vec != diff && vec.pop() == Some(10));
     vec.clear();
 

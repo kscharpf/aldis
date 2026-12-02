@@ -820,14 +820,17 @@ pub unsafe extern "C" fn aldis_fop1_init(
     cfg: *const aldis_fop1_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let head = Head::new(config(&cfg)?)?;
-            handle::init_engine(storage, head)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let head = Head::new(config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
+    })
 }
 
 /// The engine behind `h`.
@@ -862,20 +865,21 @@ impl handle::TimedStep for aldis_fop1_t {
         // Written in place: the struct is 1.7 KB, too much for the stack budget twice
         // (CABI-040). Items from `count` on are zero.
         let dest = actions.as_ptr();
-        // SAFETY: `abi::out_disjoint` checked that `dest` is non-null, aligned, and not
-        // overlapping any buffer of the call; the caller made it valid for a write of one
-        // `aldis_fop1_actions_t`. Only raw field pointers are used, and each item is written
-        // once, within the array, so no reference to uninitialized memory is made.
-        unsafe {
-            (&raw mut (*dest).count).write(list.len());
-            let items = (&raw mut (*dest).items).cast::<aldis_fop1_action_t>();
-            // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
-            for i in 0..ALDIS_FOP1_MAX_ACTIONS {
-                items.add(i).write(
-                    list.get(i)
-                        .map_or_else(aldis_fop1_action_t::default, action),
-                );
-            }
+        // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+        let count_ptr = unsafe { &raw mut (*dest).count };
+        // SAFETY: `count_ptr` is aligned and valid for writes of `usize`.
+        unsafe { count_ptr.write(list.len()) };
+        // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+        let items = unsafe { &raw mut (*dest).items }.cast::<aldis_fop1_action_t>();
+        // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
+        for i in 0..ALDIS_FOP1_MAX_ACTIONS {
+            // SAFETY: `i < ALDIS_FOP1_MAX_ACTIONS`, so `items.add(i)` stays within the `items` array.
+            let item_ptr = unsafe { items.add(i) };
+            let value = list
+                .get(i)
+                .map_or_else(aldis_fop1_action_t::default, action);
+            // SAFETY: `item_ptr` is aligned and valid for writes of `aldis_fop1_action_t`.
+            unsafe { item_ptr.write(value) };
         }
         Ok(())
     }
@@ -943,20 +947,24 @@ pub unsafe extern "C" fn aldis_fop1_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = engine(h)?;
-            let range = h.range();
-            let armed = abi::out_disjoint(armed, &[range])?;
-            let deadline_us =
-                abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())])?;
-            let deadline = h.read(Engine::next_deadline);
-            armed.set(u8::from(deadline.is_some()));
-            deadline_us.set(deadline.map_or(0, Instant::as_micros));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { engine(h) }?;
+        let range = h.range();
+        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let armed = unsafe { abi::out_disjoint(armed, &[range]) }?;
+        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let deadline_us =
+            unsafe { abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())]) }?;
+        let deadline = h.read(Engine::next_deadline);
+        armed.set(u8::from(deadline.is_some()));
+        deadline_us.set(deadline.map_or(0, Instant::as_micros));
+        Ok(())
+    })
 }
 
 /// Reads the state of FOP-1 (232.1 §5.1; API-056, CABI-040). It changes nothing.
@@ -976,34 +984,36 @@ pub unsafe extern "C" fn aldis_fop1_status(
     status: *mut aldis_fop1_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let snapshot = h.read(|engine| aldis_fop1_status_t {
-                state: state_number(engine.state()),
-                v_s: engine.v_s().get(),
-                nn_r: engine.nn_r().get(),
-                sliding_window_k: engine.sliding_window_k().get(),
-                transmission_limit: engine.transmission_limit().get(),
-                transmission_count: engine.transmission_count(),
-                suspend_state: suspend_number(engine.suspend_state()),
-                ad_out_ready: u8::from(engine.out_flag_ready(FrameKind::Ad)),
-                bc_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bc)),
-                bd_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bd)),
-                wait_queue_occupied: u8::from(engine.wait_queue_occupied()),
-                timeout_type: match engine.timeout_type() {
-                    TimeoutType::Tt0 => ALDIS_FOP1_TIMEOUT_TT0,
-                    TimeoutType::Tt1 => ALDIS_FOP1_TIMEOUT_TT1,
-                },
-                sent_queue_len: engine.sent_queue_len(),
-                t1_initial_us: engine.t1_initial().as_micros(),
-            });
-            status.set(snapshot);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let snapshot = h.read(|engine| aldis_fop1_status_t {
+            state: state_number(engine.state()),
+            v_s: engine.v_s().get(),
+            nn_r: engine.nn_r().get(),
+            sliding_window_k: engine.sliding_window_k().get(),
+            transmission_limit: engine.transmission_limit().get(),
+            transmission_count: engine.transmission_count(),
+            suspend_state: suspend_number(engine.suspend_state()),
+            ad_out_ready: u8::from(engine.out_flag_ready(FrameKind::Ad)),
+            bc_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bc)),
+            bd_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bd)),
+            wait_queue_occupied: u8::from(engine.wait_queue_occupied()),
+            timeout_type: match engine.timeout_type() {
+                TimeoutType::Tt0 => ALDIS_FOP1_TIMEOUT_TT0,
+                TimeoutType::Tt1 => ALDIS_FOP1_TIMEOUT_TT1,
+            },
+            sent_queue_len: engine.sent_queue_len(),
+            t1_initial_us: engine.t1_initial().as_micros(),
+        });
+        status.set(snapshot);
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032; no

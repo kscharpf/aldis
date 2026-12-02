@@ -199,7 +199,7 @@ fn time_stamps_decode_with_implicit_and_explicit_p_fields() {
         &secondary,
         &[0; 8],
     );
-    let recs = deliver(&mut n, std::slice::from_ref(&unit));
+    let recs = deliver(&mut n, core::slice::from_ref(&unit));
     assert_eq!(recs, [Rec::PacketIn(EVENTS, unit)]);
     let stamp = n.last_time_stamp().unwrap();
     assert_eq!(

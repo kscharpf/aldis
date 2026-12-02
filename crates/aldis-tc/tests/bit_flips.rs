@@ -278,6 +278,7 @@ fn every_double_bit_error_of_the_longest_frame_is_rejected() {
 
 /// The Frame Length field value of `bytes` (the length minus one, 232.0 §4.1.2.7.1).
 fn length_field(bytes: &[u8]) -> usize {
+    assert!(bytes.len() >= 4);
     (usize::from(bytes[2] & 0x03) << 8) | usize::from(bytes[3])
 }
 

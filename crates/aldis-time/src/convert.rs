@@ -363,8 +363,8 @@ mod tests {
             "2000-01-01T00:00:01",
         ]
         .map(|text| UtcInstant::from_ascii(&ascii(text)));
-        for pair in order.windows(2) {
-            assert!(pair[0] < pair[1], "{pair:?}");
+        for [earlier, later] in order.array_windows() {
+            assert!(earlier < later, "{earlier:?} < {later:?}");
         }
         let fmt = cds_fmt(CdsDayLen::Bits16, CdsSubMs::None, CdsEpoch::Ccsds1958);
         let early = UtcInstant::from_ascii(&ascii("1957-12-31T23:59:59")).to_cds(fmt, None);

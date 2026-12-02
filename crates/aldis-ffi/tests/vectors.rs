@@ -1296,11 +1296,10 @@ impl Oid {
 
 impl Drop for Oid {
     fn drop(&mut self) {
-        // SAFETY: `h` is the handle of the storage this struct owns, from `Box::into_raw`.
-        unsafe {
-            aldis_oid_generator_deinit(self.h);
-            drop(Box::from_raw(self.h));
-        }
+        // SAFETY: `h` is the handle of the live storage this struct owns.
+        unsafe { aldis_oid_generator_deinit(self.h) };
+        // SAFETY: `h` came from `Box::into_raw` in `Oid::new`.
+        drop(unsafe { Box::from_raw(self.h) });
     }
 }
 

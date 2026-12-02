@@ -101,7 +101,7 @@ mod tests {
     }
 
     fn drain(q: &mut TimeTagQueue, now: u64) -> std::vec::Vec<u16> {
-        std::iter::from_fn(|| q.pop_due(Instant::from_micros(now)))
+        core::iter::from_fn(|| q.pop_due(Instant::from_micros(now)))
             .map(|c| c.seq)
             .collect()
     }

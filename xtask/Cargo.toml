@@ -54,6 +54,8 @@ precedence_bits = "deny"
 unneeded_field_pattern = "deny"
 map_with_unused_argument_over_ranges = "deny"
 unnecessary_self_imports = "deny"
+cognitive_complexity = "deny"
+let_underscore_must_use = "deny"
 # Selected nursery lints (RS-019). The nursery group itself stays off.
 missing_const_for_fn = "deny"
 derive_partial_eq_without_eq = "deny"

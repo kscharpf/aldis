@@ -825,6 +825,7 @@ mod tests {
             .into_octets();
         assert_eq!(syndrome(octets).get(), 0);
         let f = AosFrame::decode(octets, &phy, &t).unwrap();
+        assert!(octets.len() >= 8);
         assert_eq!(
             f.header().fhec().map(u16::to_be_bytes),
             Some([octets[6], octets[7]])

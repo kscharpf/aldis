@@ -1819,7 +1819,7 @@ mod tests {
     fn inject(f: &Engine, event: Fop1Event, input: Fop1Input<'_>) -> Result<Engine, ErrorKind> {
         let mut out = [0u8; F];
         let mut next = f.clone();
-        let _ = next
+        let _actions = next
             .decide_event(event, input, Instant::from_micros(0), &mut out)
             .map_err(|e| e.kind())?
             .commit();
@@ -1881,7 +1881,7 @@ mod tests {
         };
         let before = f.clone();
         let mut out = [0u8; F];
-        let _ = f
+        let _decision = f
             .decide(request(0), Instant::from_micros(1), &mut out)
             .unwrap();
         assert_eq!(f, before);
@@ -2223,65 +2223,69 @@ mod tests {
             rule: TfdzRule::NoSegmentation,
             upid: Upid::OctetStream,
         };
-        let why = |physical, vc, maps: &[MapConfig]| {
-            Fop1Target::uslp(physical, vc, maps)
-                .map(|_| ())
-                .map_err(|e| e.field())
-        };
-        let sdls = SecurityLayout::new(6, 0).unwrap();
-        let fixed = PhysicalChannelConfig::new(TransferFrameType::Fixed, F, 0, true).unwrap();
-        let fixed_vc = vc(VcParams::new(TransferFrameType::Fixed));
-        let truncated = vc(VcParams {
-            truncated_frame_len: Some(TruncatedFrameLen::new(12).unwrap()),
-            ..params
-        });
-        let longer = |p: fn(&mut VcParams)| {
-            let mut q = params;
-            p(&mut q);
-            vc(q)
-        };
-        let per_map = vc(VcParams {
-            security: SecurityScope::PerMap,
-            ..params
-        });
         let (p64, v) = (physical(F, true), vc(params));
-        let bad = |f| Err(Some(f));
-        assert_eq!(why(fixed, v, &[map]), bad(field::TRANSFER_FRAME_TYPE));
-        assert_eq!(why(p64, fixed_vc, &[map]), bad(field::TRANSFER_FRAME_TYPE));
-        assert_eq!(why(p64, truncated, &[map]), bad(field::TRUNCATED_FRAME_LEN));
-        let two = longer(|p| p.vcf_count_len_sequence = VcfCountLen::new(2).unwrap());
-        let counted = longer(|p| p.vcf_count_len_expedited = VcfCountLen::new(1).unwrap());
-        assert_eq!(why(p64, two, &[map]), bad(field::VCF_COUNT_LEN));
-        assert_eq!(why(p64, counted, &[map]), bad(field::VCF_COUNT_LEN));
-        assert_eq!(why(p64, v, &[]), bad(field::MAP_ID));
-        assert_eq!(why(p64, v, &[map, map]), bad(field::MAP_ID));
-        let own = longer(|p| p.security = SecurityScope::Vc(SecurityLayout::new(6, 0).unwrap()));
-        assert_eq!(why(p64, own, &[map]), bad(field::SECURITY_HEADER_LEN));
-        let map_sdls = MapConfig::new(scid, vcid, map.map_id(), sdls);
-        assert_eq!(
-            why(p64, per_map, &[map_sdls]),
-            bad(field::SECURITY_HEADER_LEN)
-        );
-        assert_eq!(why(p64, per_map, &[map]), Ok(()));
-        assert_eq!(
-            why(physical(13, true), v, &[map]),
-            bad(field::MAX_FRAME_LEN)
-        );
-        assert_eq!(why(physical(12, false), v, &[map]), Ok(()));
-        let other_vc = MapConfig::new(
-            scid,
-            UslpVcId::new(6).unwrap(),
-            map.map_id(),
-            SecurityLayout::NONE,
-        );
-        assert_eq!(why(p64, v, &[other_vc]), bad(field::VC_ID));
-        let wrong_scid = MapConfig::new(
-            UslpSpacecraftId::new(0x156).unwrap(),
-            vcid,
-            map.map_id(),
-            SecurityLayout::NONE,
-        );
-        assert_eq!(why(p64, v, &[wrong_scid]), bad(field::SPACECRAFT_ID));
+        let check_config_rejections = || {
+            let why = |physical, vc, maps: &[MapConfig]| {
+                Fop1Target::uslp(physical, vc, maps)
+                    .map(|_| ())
+                    .map_err(|e| e.field())
+            };
+            let sdls = SecurityLayout::new(6, 0).unwrap();
+            let fixed = PhysicalChannelConfig::new(TransferFrameType::Fixed, F, 0, true).unwrap();
+            let fixed_vc = vc(VcParams::new(TransferFrameType::Fixed));
+            let truncated = vc(VcParams {
+                truncated_frame_len: Some(TruncatedFrameLen::new(12).unwrap()),
+                ..params
+            });
+            let longer = |p: fn(&mut VcParams)| {
+                let mut q = params;
+                p(&mut q);
+                vc(q)
+            };
+            let per_map = vc(VcParams {
+                security: SecurityScope::PerMap,
+                ..params
+            });
+            let bad = |f| Err(Some(f));
+            assert_eq!(why(fixed, v, &[map]), bad(field::TRANSFER_FRAME_TYPE));
+            assert_eq!(why(p64, fixed_vc, &[map]), bad(field::TRANSFER_FRAME_TYPE));
+            assert_eq!(why(p64, truncated, &[map]), bad(field::TRUNCATED_FRAME_LEN));
+            let two = longer(|p| p.vcf_count_len_sequence = VcfCountLen::new(2).unwrap());
+            let counted = longer(|p| p.vcf_count_len_expedited = VcfCountLen::new(1).unwrap());
+            assert_eq!(why(p64, two, &[map]), bad(field::VCF_COUNT_LEN));
+            assert_eq!(why(p64, counted, &[map]), bad(field::VCF_COUNT_LEN));
+            assert_eq!(why(p64, v, &[]), bad(field::MAP_ID));
+            assert_eq!(why(p64, v, &[map, map]), bad(field::MAP_ID));
+            let own =
+                longer(|p| p.security = SecurityScope::Vc(SecurityLayout::new(6, 0).unwrap()));
+            assert_eq!(why(p64, own, &[map]), bad(field::SECURITY_HEADER_LEN));
+            let map_sdls = MapConfig::new(scid, vcid, map.map_id(), sdls);
+            assert_eq!(
+                why(p64, per_map, &[map_sdls]),
+                bad(field::SECURITY_HEADER_LEN)
+            );
+            assert_eq!(why(p64, per_map, &[map]), Ok(()));
+            assert_eq!(
+                why(physical(13, true), v, &[map]),
+                bad(field::MAX_FRAME_LEN)
+            );
+            assert_eq!(why(physical(12, false), v, &[map]), Ok(()));
+            let other_vc = MapConfig::new(
+                scid,
+                UslpVcId::new(6).unwrap(),
+                map.map_id(),
+                SecurityLayout::NONE,
+            );
+            assert_eq!(why(p64, v, &[other_vc]), bad(field::VC_ID));
+            let wrong_scid = MapConfig::new(
+                UslpSpacecraftId::new(0x156).unwrap(),
+                vcid,
+                map.map_id(),
+                SecurityLayout::NONE,
+            );
+            assert_eq!(why(p64, v, &[wrong_scid]), bad(field::SPACECRAFT_ID));
+        };
+        check_config_rejections();
 
         // The frames: a Type-BC with Unlock, a Type-AD on MAP 2, a Type-BD on MAP 3, and
         // per-request validation of unknown MAP, fixed-length rules, and control UPIDs.
@@ -3226,7 +3230,7 @@ mod tests {
                 now,
                 &mut out,
             )?;
-            let _ = d.commit();
+            let _a1 = d.commit();
             let d2 = e.decide(
                 Fop1Input::RequestAd {
                     handle: 2,
@@ -3235,7 +3239,7 @@ mod tests {
                 now,
                 &mut out,
             )?;
-            let _ = d2.commit();
+            let _a2 = d2.commit();
             let d3 = e.decide(
                 Fop1Input::RequestAd {
                     handle: 3,
@@ -3244,7 +3248,7 @@ mod tests {
                 now,
                 &mut out,
             )?;
-            let _ = d3.commit();
+            let _a3 = d3.commit();
             Ok(())
         })
         .unwrap();
@@ -3426,7 +3430,7 @@ mod tests {
             rule: TfdzRule::NoSegmentation,
             upid: Upid::OctetStream,
         };
-        let _ = f
+        let _a1 = f
             .decide(
                 Fop1Input::Directive {
                     handle: 1,
@@ -3438,7 +3442,7 @@ mod tests {
             .unwrap()
             .commit();
         // First AD fills the out_flag; second AD sits in Wait_Queue with its UslpFduMeta.
-        let _ = f
+        let _a2 = f
             .decide(
                 Fop1Input::RequestAd {
                     handle: 2,
@@ -3449,7 +3453,7 @@ mod tests {
             )
             .unwrap()
             .commit();
-        let _ = f
+        let _a3 = f
             .decide(
                 Fop1Input::RequestAd {
                     handle: 3,

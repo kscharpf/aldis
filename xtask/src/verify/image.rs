@@ -141,7 +141,7 @@ impl Engine {
         let context = repo::root()
             .join("target/verify")
             .join(format!("image-{}", short(&inputs)));
-        let _ = std::fs::remove_dir_all(&context);
+        drop(std::fs::remove_dir_all(&context));
         for (path, bytes) in &files {
             let dest = context.join(path);
             if let Some(parent) = dest.parent() {

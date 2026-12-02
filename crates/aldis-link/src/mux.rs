@@ -1646,7 +1646,7 @@ mod tests {
     fn next(mux: &mut ChannelMux<Aos, 2, 32>) -> (u32, u8) {
         let mut out = [0_u8; 32];
         let field = [0_u8; 20];
-        let _ = mux
+        let _offer = mux
             .step(
                 MuxInput::Offer(Offer {
                     vc: VcId::<6>::from_const::<1>(),
@@ -1656,7 +1656,7 @@ mod tests {
                 &mut out,
             )
             .unwrap();
-        let _ = mux.step(MuxInput::Opportunity, &mut out).unwrap();
+        let _opp = mux.step(MuxInput::Opportunity, &mut out).unwrap();
         (u32::from_be_bytes([0, out[2], out[3], out[4]]), out[5])
     }
 
@@ -1777,7 +1777,7 @@ mod tests {
         let mut out = [0_u8; 32];
         // Reconfigure with VCs in reversed order: VC 1 moves from slot 0 to slot 1.
         let reordered = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc2, vc1]).unwrap();
-        let _ = m.step(MuxInput::Reconfigure(reordered), &mut out).unwrap();
+        let _r1 = m.step(MuxInput::Reconfigure(reordered), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 2);
         // Reconfigure introducing a brand-new VC (VC 3) that was not in the previous config.
         let vc3 = VcConfig::<Aos>::new(AosVc::new(
@@ -1789,7 +1789,7 @@ mod tests {
             .unwrap(),
         ));
         let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
-        let _ = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
+        let _r2 = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 3);
 
         // StateIntegrity / GuardedState check (GEN-015)
@@ -1797,7 +1797,7 @@ mod tests {
         let d0 = g.digest();
         g.try_update(|mux| {
             let field = [0_u8; 20];
-            let _ = mux.step(
+            let _offer = mux.step(
                 MuxInput::Offer(Offer {
                     vc: VcId::<6>::new(1).unwrap(),
                     field: &field,
@@ -1811,7 +1811,7 @@ mod tests {
         assert_ne!(g.digest(), d0);
         assert!(g.verify().is_ok());
         g.try_update(|mux| {
-            let _ = mux.step(MuxInput::Opportunity, &mut out)?;
+            let _opp = mux.step(MuxInput::Opportunity, &mut out)?;
             Ok(())
         })
         .unwrap();

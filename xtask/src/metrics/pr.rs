@@ -1007,27 +1007,7 @@ pub mod tests {
         )));
     }
 
-    // req: VER-063
-    #[test]
-    fn computes_cycle_size_verify_merges_review_and_follow_ups() {
-        let pr = compute(&fixture()).unwrap();
-        assert_eq!(pr.number, 70);
-        // Cycle: 11:57:07 -> 15:13:22, and the first commit 11:51:49 -> 15:13:22.
-        assert_eq!(pr.open_to_merge(), 3 * 3600 + 16 * 60 + 15);
-        assert_eq!(pr.commit_to_merge(), 3 * 3600 + 21 * 60 + 33);
-        // Size.
-        assert_eq!(
-            (pr.files, pr.additions, pr.deletions, pr.commits),
-            (3, 120, 20, 5)
-        );
-        assert_eq!(
-            pr.areas,
-            BTreeMap::from([
-                ("crates".to_owned(), 1),
-                ("docs".to_owned(), 1),
-                ("other".to_owned(), 1)
-            ])
-        );
+    fn assert_verify_metrics(pr: &Pr) {
         // Verify: two workflow runs (the record of run 900 is not counted again) and one local
         // record, oldest first.
         let kinds: Vec<(&str, &str, Option<i64>)> = pr
@@ -1056,6 +1036,9 @@ pub mod tests {
         assert_eq!(f.reused, ["clippy"]);
         assert_eq!(f.not_run, ["test-macos"]);
         assert_eq!(pr.carried(), Some(true));
+    }
+
+    fn assert_merges_review_and_json(pr: &Pr) {
         // Merges from main: b (clean) and d (conflicted in docs/plan.md).
         assert_eq!(pr.merges.len(), 2);
         assert_eq!(
@@ -1086,26 +1069,30 @@ pub mod tests {
 
     // req: VER-063
     #[test]
-    fn stages_approval_and_waits() {
-        let t = |s: &str| time::parse(s).unwrap();
-        let pr = compute(&decided()).unwrap();
-        let s = &pr.stages;
-        assert_eq!(s.first_commit, t("2026-10-21T11:51:49Z"));
-        assert_eq!(s.opened, t("2026-10-21T11:57:07Z"));
-        // The local record of c finished first; the GitHub record of the head e last.
-        assert_eq!(s.first_pass, Some(t("2026-10-21T12:10:00Z")));
-        assert_eq!(s.final_pass, Some(t("2026-10-21T15:09:00Z")));
-        // Reviews: the review and the inline finding.
-        assert_eq!(s.first_review, Some(t("2026-10-21T13:46:03Z")));
-        assert_eq!(s.last_review, Some(t("2026-10-21T13:47:00Z")));
-        // Decisions: the maintainer's comments (not the agent's reply or the inline finding).
-        assert_eq!(s.first_decision, Some(t("2026-10-21T13:52:00Z")));
-        assert_eq!(s.last_decision, Some(t("2026-10-21T13:54:12Z")));
-        // No commit was authored after the last decision: it is the approval.
+    fn computes_cycle_size_verify_merges_review_and_follow_ups() {
+        let pr = compute(&fixture()).unwrap();
+        assert_eq!(pr.number, 70);
+        // Cycle: 11:57:07 -> 15:13:22, and the first commit 11:51:49 -> 15:13:22.
+        assert_eq!(pr.open_to_merge(), 3 * 3600 + 16 * 60 + 15);
+        assert_eq!(pr.commit_to_merge(), 3 * 3600 + 21 * 60 + 33);
+        // Size.
         assert_eq!(
-            (s.approval.at, s.approval.kind),
-            (t("2026-10-21T13:54:12Z"), ApprovalKind::LastWord)
+            (pr.files, pr.additions, pr.deletions, pr.commits),
+            (3, 120, 20, 5)
         );
+        assert_eq!(
+            pr.areas,
+            BTreeMap::from([
+                ("crates".to_owned(), 1),
+                ("docs".to_owned(), 1),
+                ("other".to_owned(), 1)
+            ])
+        );
+        assert_verify_metrics(&pr);
+        assert_merges_review_and_json(&pr);
+    }
+
+    fn assert_waits_and_json(pr: &Pr) {
         // After it: the run of e (14:57:36, 15 min 17 s), no merge, no commit.
         let w = &pr.waits;
         assert_eq!(
@@ -1152,6 +1139,31 @@ pub mod tests {
         // No gating failure, or no checks: nothing to say.
         assert_eq!(after_first_failure(&json!({"checks": []})), None);
         assert_eq!(after_first_failure(&json!({})), None);
+    }
+
+    // req: VER-063
+    #[test]
+    fn stages_approval_and_waits() {
+        let t = |s: &str| time::parse(s).unwrap();
+        let pr = compute(&decided()).unwrap();
+        let s = &pr.stages;
+        assert_eq!(s.first_commit, t("2026-10-21T11:51:49Z"));
+        assert_eq!(s.opened, t("2026-10-21T11:57:07Z"));
+        // The local record of c finished first; the GitHub record of the head e last.
+        assert_eq!(s.first_pass, Some(t("2026-10-21T12:10:00Z")));
+        assert_eq!(s.final_pass, Some(t("2026-10-21T15:09:00Z")));
+        // Reviews: the review and the inline finding.
+        assert_eq!(s.first_review, Some(t("2026-10-21T13:46:03Z")));
+        assert_eq!(s.last_review, Some(t("2026-10-21T13:47:00Z")));
+        // Decisions: the maintainer's comments (not the agent's reply or the inline finding).
+        assert_eq!(s.first_decision, Some(t("2026-10-21T13:52:00Z")));
+        assert_eq!(s.last_decision, Some(t("2026-10-21T13:54:12Z")));
+        // No commit was authored after the last decision: it is the approval.
+        assert_eq!(
+            (s.approval.at, s.approval.kind),
+            (t("2026-10-21T13:54:12Z"), ApprovalKind::LastWord)
+        );
+        assert_waits_and_json(&pr);
     }
 
     // req: VER-063

@@ -467,38 +467,43 @@ pub unsafe extern "C" fn aldis_packet_extractor_init(
     cfg: *const aldis_packet_extractor_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tm")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => handle::init_variant::<_, Pe<Tm>>(
-                    storage,
-                    Pe::new_head(pe_config(&cfg, TmParams)?)?,
-                ),
-                #[cfg(not(feature = "tm"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-                #[cfg(feature = "aos")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => handle::init_variant::<_, Pe<Aos>>(
-                    storage,
-                    Pe::new_head(pe_config(&cfg, aos_params(&cfg.channel)?)?)?,
-                ),
-                #[cfg(not(feature = "aos"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-                #[cfg(all(feature = "uslp", feature = "epp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                    handle::init_variant::<_, Pe<Uslp>>(
-                        storage,
-                        Pe::new_head(pe_config(&cfg, uslp_params(&cfg.channel)?)?)?,
-                    )
-                }
-                #[cfg(not(all(feature = "uslp", feature = "epp")))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tm")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
+                let head = Pe::new_head(pe_config(&cfg, TmParams)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Tm>>(storage, head) }
             }
-        })
-    }
+            #[cfg(not(feature = "tm"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
+            #[cfg(feature = "aos")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+                let head = Pe::new_head(pe_config(&cfg, aos_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Aos>>(storage, head) }
+            }
+            #[cfg(not(feature = "aos"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                let head = Pe::new_head(pe_config(&cfg, uslp_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pe<Uslp>>(storage, head) }
+            }
+            #[cfg(not(all(feature = "uslp", feature = "epp")))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+        }
+    })
 }
 
 /// The engine behind `h`.
@@ -595,27 +600,29 @@ pub unsafe extern "C" fn aldis_packet_extractor_status(
     status: *mut aldis_packet_extractor_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = pe_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(PacketExtractorState::status);
-            status.set(aldis_packet_extractor_status_t {
-                fields_in: s.fields_in.get(),
-                packets_out: s.packets_out.get(),
-                incomplete_out: s.incomplete_out.get(),
-                idle_packets: s.idle_packets.get(),
-                discarded_octets: s.discarded_octets.get(),
-                gaps: s.gaps.get(),
-                packet_too_long: s.packet_too_long.get(),
-                invalid_pvn: s.invalid_pvn.get(),
-                length_inconsistent: s.length_inconsistent.get(),
-                assembly: s.assembly.into(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { pe_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(PacketExtractorState::status);
+        status.set(aldis_packet_extractor_status_t {
+            fields_in: s.fields_in.get(),
+            packets_out: s.packets_out.get(),
+            incomplete_out: s.incomplete_out.get(),
+            idle_packets: s.idle_packets.get(),
+            discarded_octets: s.discarded_octets.get(),
+            gaps: s.gaps.get(),
+            packet_too_long: s.packet_too_long.get(),
+            invalid_pvn: s.invalid_pvn.get(),
+            length_inconsistent: s.length_inconsistent.get(),
+            assembly: s.assembly.into(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

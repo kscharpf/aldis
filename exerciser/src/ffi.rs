@@ -219,7 +219,11 @@ fn absent_layout() -> aldis_spp_secondary_layout_t {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 fn spp(t: &mut Tally) {
     let (cfg, fields, mut det) = (spp_cfg(), spp_fields(), detail());
     let packet = bb(PACKET);
@@ -324,6 +328,7 @@ const fn oid_storage() -> aldis_oid_generator_t {
 
 #[expect(
     unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
     reason = "calls the C ABI with valid pointers and storage"
 )]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
@@ -439,7 +444,11 @@ fn spp_state(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
 fn time(t: &mut Tally) {
     let mut det = detail();
@@ -602,7 +611,11 @@ fn time(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 fn epp(t: &mut Tally) {
     let mut det = detail();
     let cfg = aldis_epp_config_t {
@@ -701,7 +714,11 @@ fn epp(t: &mut Tally) {
 
 /// The C ABI of `aldis-core`: the CRC-16, the OCF, and the OID generator in caller storage
 /// (CMN-001, CMN-010, CMN-020…023; M2 plan D14).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 fn core(t: &mut Tally) {
     let mut det = detail();
     let check_string = bb(*b"123456789");
@@ -777,7 +794,11 @@ const fn aos_channels() -> (aldis_aos_mc_config_t, [aldis_aos_vc_config_t; 2]) {
 }
 
 /// The C ABI of `aldis-aos` (AOS-001…AOS-019; M2 plan D14).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
 fn aos(t: &mut Tally) {
     let (mc, vcs) = aos_channels();
@@ -1008,7 +1029,11 @@ const fn tm_channels() -> (aldis_tm_mc_config_t, [aldis_tm_vc_config_t; 2]) {
 }
 
 /// The C ABI of `aldis-tm` (TM-001…TM-011; M2 plan D14).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
 fn tm(t: &mut Tally) {
     let (mc, vcs) = tm_channels();
@@ -1235,7 +1260,11 @@ const fn tc_channels() -> (
 }
 
 /// The C ABI of `aldis-tc` and the CLCW (TC-001…TC-031; M2 plan D14).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
 fn tc(t: &mut Tally) {
     use aldis_ffi::error::ALDIS_ERR_RESERVED_VALUE;
@@ -1506,7 +1535,11 @@ fn uslp_channels() -> (
 }
 
 /// The C ABI of `aldis-uslp` (USLP-001…USLP-016; M2 plan D14).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(clippy::too_many_lines, reason = "one call per exported function")]
 fn uslp(t: &mut Tally) {
     let (pc, vc, map, fixed, oid_vc) = uslp_channels();
@@ -1706,7 +1739,11 @@ const fn farm1_frame_in(wire: &[u8]) -> aldis_farm1_input_t {
 
 /// The FARM-1 handle (M3 WP-6): init, a step that delivers an FDU, a step that refuses, the
 /// read-only status, and deinit.
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 fn farm1_handle(t: &mut Tally) {
     let mut det = detail();
     let mut storage = aldis_farm1_t {
@@ -1810,7 +1847,11 @@ fn farm1_handle(t: &mut Tally) {
 
 /// The FOP-1 handle (M3 WP-6): init, directive, request, transmit response, timeout, the
 /// read-only deadline and status, and deinit.
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::large_stack_arrays,
     reason = "a C caller declares the 18 KB storage of the handle as a local too (CABI-031); \
@@ -1904,7 +1945,11 @@ fn fop1_handle(t: &mut Tally) {
 }
 
 /// The generation engine handles of the link engines (M4 WP-7a; CABI-030…032, CABI-040).
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "one call sequence per engine, as the other handle groups"
@@ -2098,7 +2143,11 @@ fn link_generation_handles(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "one call sequence per engine, as the other handle groups"
@@ -2227,7 +2276,11 @@ fn link_receiving_handles(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::large_stack_arrays,
     reason = "the storage of the handle is 21 KB, within the 256 KB of the exerciser targets"
@@ -2307,7 +2360,11 @@ fn link_mux_handle(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::large_stack_arrays,
     reason = "the storages of the handles are 9 KB and 33 KB, within the 256 KB of the exerciser targets"
@@ -2466,7 +2523,11 @@ fn link_map_handles(t: &mut Tally) {
     }
 }
 
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 fn link_cltu_handle(t: &mut Tally) {
     let mut det = detail();
     let mut out = [0_u8; 128];
@@ -2546,7 +2607,11 @@ fn link_cltu_handle(t: &mut Tally) {
 
 /// The sync codec functions and the ASM search handle (M5 WP-4; SYNC-001…SYNC-020): the CADU of a
 /// frame, the randomizer in both directions, and a search over the CADU split into two chunks.
-#[expect(unsafe_code, reason = "calls the C ABI with valid pointers")]
+#[expect(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "calls the C ABI with valid pointers"
+)]
 #[expect(
     clippy::large_stack_arrays,
     reason = "a C caller declares the 64 KB storage of the handle as a local too (CABI-031); \

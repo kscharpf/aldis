@@ -207,7 +207,7 @@ fn the_farm_b_counter_wraps_modulo_four() {
     let frame = bd_frame(0, SequenceFlags::Unsegmented, 0, &noop(0));
     let words: Vec<u32> = (0..5)
         .map(|i| {
-            run.deliver(1_000_000 + i * 250_000, std::slice::from_ref(&frame));
+            run.deliver(1_000_000 + i * 250_000, core::slice::from_ref(&frame));
             run.ocf_word()
         })
         .collect();
@@ -262,7 +262,7 @@ fn a_table_upload_in_three_segments_is_stored() {
     for (i, frame) in frames.iter().enumerate() {
         run.deliver(
             2_010_000 + 250_000 * u64::try_from(i).unwrap(),
-            std::slice::from_ref(frame),
+            core::slice::from_ref(frame),
         );
         let expected = if i == 2 {
             std::vec![(TABLE_RECEIVED, std::vec![1, 300])]

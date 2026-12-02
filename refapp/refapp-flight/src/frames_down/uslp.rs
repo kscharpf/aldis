@@ -182,6 +182,7 @@ mod tests {
 
     /// The VCID of a frame: 6 bits over the octets 2 and 3.
     fn vcid(frame: &[u8]) -> u8 {
+        assert!(frame.len() > 3);
         ((frame[2] & 0x07) << 3) | (frame[3] >> 5)
     }
 
@@ -282,6 +283,7 @@ mod tests {
         let mut down = FrameDownlink::<Uslp>::new().unwrap();
         let frame = data_frame(&mut down, 20);
         let zone = zone(&frame);
+        assert!(zone.len() > 21);
         assert_eq!(zone[..20], packet(20));
         // The Idle Packet of the remainder (186 octets): a 2-octet header whose first octet is PVN
         // `111`, Protocol ID `000` (idle), Length of Length `01` (133.1-B-3 4.1.2.3.3, 4.1.3.1.3).

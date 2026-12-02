@@ -95,7 +95,7 @@ proptest! {
             Ok(l) => {
                 let r = l.ranges();
                 prop_assert_eq!(r[0].start, 0);
-                for w in r.windows(2) { prop_assert_eq!(w[0].end, w[1].start); }
+                for [a, b] in r.array_windows() { prop_assert_eq!(a.end, b.start); }
                 prop_assert_eq!(r[6].end, frame_len);
                 prop_assert_eq!(l.data().len(), frame_len - fixed);
                 prop_assert_eq!(l.frame_len(), frame_len);

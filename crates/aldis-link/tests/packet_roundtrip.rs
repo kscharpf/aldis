@@ -173,7 +173,7 @@ fn flush<P: common::Proto>(
     let mut area = vec![0u8; D];
     *now += 100;
     let at = Instant::from_micros(*now);
-    let _ = generator
+    let _timeout = generator
         .step(GeneratorInput::Timeout, at, area.as_mut_slice())
         .unwrap();
     let actions = generator

@@ -278,35 +278,38 @@ pub unsafe extern "C" fn aldis_spp_tracker_init(
     cfg: *const aldis_spp_tracker_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            let limit = usize::try_from(cfg.capacity).map_err(|_| invalid_argument())?;
-            let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-            if limit == 0 {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_detail(
-                    ErrorDetail::Expected {
-                        expected: 1,
-                        found: 0,
-                    },
-                ));
-            }
-            if limit > ALDIS_SPP_TRACKER_MAX_APIDS {
-                return Err(Error::new(ErrorKind::CapacityExceeded).with_detail(
-                    ErrorDetail::Expected {
-                        expected: wide(ALDIS_SPP_TRACKER_MAX_APIDS),
-                        found: wide(limit),
-                    },
-                ));
-            }
-            let state = TrackerState {
-                limit,
-                tracker: SequenceTracker::new(),
-            };
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let limit = usize::try_from(cfg.capacity).map_err(|_| invalid_argument())?;
+        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        if limit == 0 {
+            return Err(
+                Error::new(ErrorKind::InvalidConfig).with_detail(ErrorDetail::Expected {
+                    expected: 1,
+                    found: 0,
+                }),
+            );
+        }
+        if limit > ALDIS_SPP_TRACKER_MAX_APIDS {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_detail(
+                ErrorDetail::Expected {
+                    expected: wide(ALDIS_SPP_TRACKER_MAX_APIDS),
+                    found: wide(limit),
+                },
+            ));
+        }
+        let state = TrackerState {
+            limit,
+            tracker: SequenceTracker::new(),
+        };
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 /// The tracker behind `h`.
@@ -342,20 +345,22 @@ pub unsafe extern "C" fn aldis_spp_tracker_track(
     out: *mut aldis_spp_tracked_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = tracker(h)?;
-            let out = abi::out_disjoint(out, &[h.range()])?;
-            let apid = Apid::try_from(apid)?;
-            let count = SeqCount::try_from(count)?;
-            // `track` returns `Err` only before it changes the state, so `?` after an in-place
-            // `update` leaves the state as the by-value form did (API-058).
-            let tracked = h.update(|state| state.track(apid, count))?;
-            out.set(continuity(tracked));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { tracker(h) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let out = unsafe { abi::out_disjoint(out, &[h.range()]) }?;
+        let apid = Apid::try_from(apid)?;
+        let count = SeqCount::try_from(count)?;
+        // `track` returns `Err` only before it changes the state, so `?` after an in-place
+        // `update` leaves the state as the by-value form did (API-058).
+        let tracked = h.update(|state| state.track(apid, count))?;
+        out.set(continuity(tracked));
+        Ok(())
+    })
 }
 
 /// Stops tracking `apid`; `forgot` says whether it was tracked (SPP-011).
@@ -376,17 +381,19 @@ pub unsafe extern "C" fn aldis_spp_tracker_forget(
     forgot: *mut bool,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = tracker(h)?;
-            let forgot = abi::out_disjoint(forgot, &[h.range()])?;
-            let apid = Apid::try_from(apid)?;
-            let was = h.update(|state| state.tracker.forget(apid));
-            forgot.set(was);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { tracker(h) }?;
+        // SAFETY: `forgot` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let forgot = unsafe { abi::out_disjoint(forgot, &[h.range()]) }?;
+        let apid = Apid::try_from(apid)?;
+        let was = h.update(|state| state.tracker.forget(apid));
+        forgot.set(was);
+        Ok(())
+    })
 }
 
 /// The last count tracked for `apid`: `known` is false when it is not tracked (SPP-011).
@@ -408,19 +415,24 @@ pub unsafe extern "C" fn aldis_spp_tracker_last(
     count: *mut u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = tracker(h)?;
-            let known = abi::out_disjoint(known, &[h.range()])?;
-            let count = abi::out_disjoint(count, &[h.range(), abi::ptr_range(known.as_ptr())])?;
-            let apid = Apid::try_from(apid)?;
-            let last = h.read(|state| state.tracker.last(apid));
-            known.set(last.is_some());
-            count.set(last.map_or(0, SeqCount::get));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { tracker(h) }?;
+        // SAFETY: `known` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let known = unsafe { abi::out_disjoint(known, &[h.range()]) }?;
+        // SAFETY: `count` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let count =
+            unsafe { abi::out_disjoint(count, &[h.range(), abi::ptr_range(known.as_ptr())]) }?;
+        let apid = Apid::try_from(apid)?;
+        let last = h.read(|state| state.tracker.last(apid));
+        known.set(last.is_some());
+        count.set(last.map_or(0, SeqCount::get));
+        Ok(())
+    })
 }
 
 /// The number of APIDs tracked (SPP-011).
@@ -440,14 +452,16 @@ pub unsafe extern "C" fn aldis_spp_tracker_len(
     len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = tracker(h)?;
-            abi::out_disjoint(len, &[h.range()])?.set(h.read(|state| state.tracker.len()));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { tracker(h) }?;
+        // SAFETY: `len` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        unsafe { abi::out_disjoint(len, &[h.range()]) }?.set(h.read(|state| state.tracker.len()));
+        Ok(())
+    })
 }
 
 /// Releases a tracker: later calls with `h` fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032).
@@ -493,20 +507,28 @@ pub unsafe extern "C" fn aldis_spp_segmenter_init(
     sdu_len: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let spp = config(abi::read(spp)?)?;
-            let cfg = abi::read(cfg)?;
-            let sdu = abi::bytes(sdu, sdu_len)?;
-            let packet_type = packet_type(cfg.packet_type)?;
-            let apid = Apid::try_from(cfg.apid)?;
-            // `suspend` keeps only the SDU's length and position, so nothing borrows `sdu` when
-            // `init` writes the storage, even if the caller put the SDU inside it (API-060).
-            let state = Segmenter::new(&spp, packet_type, apid, sdu, cfg.max_user_len)?.suspend();
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `spp` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let spp_val = unsafe { abi::read(spp) }?;
+        let spp = config(spp_val)?;
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        // SAFETY: `sdu` is valid for reads of `sdu_len` octets as `# Safety` states; `abi::bytes`
+        // checks NULL and range.
+        let sdu = unsafe { abi::bytes(sdu, sdu_len) }?;
+        let packet_type = packet_type(cfg.packet_type)?;
+        let apid = Apid::try_from(cfg.apid)?;
+        // `suspend` keeps only the SDU's length and position, so nothing borrows `sdu` when
+        // `init` writes the storage, even if the caller put the SDU inside it (API-060).
+        let state = Segmenter::new(&spp, packet_type, apid, sdu, cfg.max_user_len)?.suspend();
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 /// The segmenter behind `h`.
@@ -553,18 +575,30 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
     next_count: *mut u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = segmenter(h)?;
-            let sdu_bytes = abi::bytes(sdu, sdu_len)?;
-            let sec = abi::bytes(secondary, secondary_len)?;
-            let mut out_buf = abi::bytes_uninit(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { segmenter(h) }?;
+        // SAFETY: `sdu` is valid for reads of `sdu_len` octets as `# Safety` states; `abi::bytes`
+        // checks NULL and range.
+        let sdu_bytes = unsafe { abi::bytes(sdu, sdu_len) }?;
+        // SAFETY: `secondary` is valid for reads of `secondary_len` octets as `# Safety` states;
+        // `abi::bytes` checks NULL and range.
+        let sec = unsafe { abi::bytes(secondary, secondary_len) }?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf = unsafe {
+            abi::bytes_uninit(
                 out,
                 cap,
                 &[(sdu, sdu_len), (secondary, secondary_len), h.range()],
-            )?;
-            let out_len = abi::out_disjoint(
+            )
+        }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(
                 out_len,
                 &[
                     h.range(),
@@ -572,8 +606,12 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
                     (secondary, secondary_len),
                     (out.cast_const(), cap),
                 ],
-            )?;
-            let next_count = abi::out_disjoint(
+            )
+        }?;
+        // SAFETY: `next_count` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let next_count = unsafe {
+            abi::out_disjoint(
                 next_count,
                 &[
                     h.range(),
@@ -582,16 +620,16 @@ pub unsafe extern "C" fn aldis_spp_segmenter_next(
                     (out.cast_const(), cap),
                     abi::ptr_range(out_len.as_ptr()),
                 ],
-            )?;
-            let mut counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
-            let mut seg = h.load().resume(sdu_bytes)?;
-            let written = seg.next_packet(&mut counter, sec, &mut out_buf)?;
-            h.store(seg.suspend());
-            out_len.set(written.unwrap_or(0));
-            next_count.set(counter.peek().get());
-            Ok(())
-        })
-    }
+            )
+        }?;
+        let mut counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
+        let mut seg = h.load().resume(sdu_bytes)?;
+        let written = seg.next_packet(&mut counter, sec, &mut out_buf)?;
+        h.store(seg.suspend());
+        out_len.set(written.unwrap_or(0));
+        next_count.set(counter.peek().get());
+        Ok(())
+    })
 }
 
 /// SDU octets not yet written (133.0 §4.1.3.4.2; SPP-013).
@@ -611,14 +649,17 @@ pub unsafe extern "C" fn aldis_spp_segmenter_remaining(
     remaining: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = segmenter(h)?;
-            abi::out_disjoint(remaining, &[h.range()])?.set(h.read(SegmenterState::remaining));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { segmenter(h) }?;
+        // SAFETY: `remaining` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap with storage.
+        unsafe { abi::out_disjoint(remaining, &[h.range()]) }?
+            .set(h.read(SegmenterState::remaining));
+        Ok(())
+    })
 }
 
 /// Releases a segmenter (CABI-032); an invalid handle is ignored.
@@ -656,13 +697,14 @@ pub unsafe extern "C" fn aldis_spp_reassembler_init(
     apid: u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let state = ReassemblerState::new(Apid::try_from(apid)?);
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        let state = ReassemblerState::new(Apid::try_from(apid)?);
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 /// The reassembler behind `h`.
@@ -706,41 +748,52 @@ pub unsafe extern "C" fn aldis_spp_reassembler_push(
     out: *mut aldis_spp_reassembly_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = reassembler(h)?;
-            let bytes = abi::bytes(packet, packet_len)?;
-            let layout = secondary_layout(&abi::read(layout)?)?;
-            let mut buf_uninit =
-                abi::bytes_uninit(buf, buf_len, &[(packet, packet_len), h.range()])?;
-            let out = abi::out_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { reassembler(h) }?;
+        // SAFETY: `packet` is valid for reads of `packet_len` octets as `# Safety` states;
+        // `abi::bytes` checks NULL and range.
+        let bytes = unsafe { abi::bytes(packet, packet_len) }?;
+        // SAFETY: `layout` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let layout_val = unsafe { abi::read(layout) }?;
+        let layout = secondary_layout(&layout_val)?;
+        // SAFETY: `buf` is valid for writes of `buf_len` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut buf_uninit =
+            unsafe { abi::bytes_uninit(buf, buf_len, &[(packet, packet_len), h.range()]) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe {
+            abi::out_disjoint(
                 out,
                 &[h.range(), (packet, packet_len), (buf.cast_const(), buf_len)],
-            )?;
-            let mode = abi::mode(mode)?;
-            let (p, _) = crate::spp::packet(bytes, mode)?;
-            let user_data = crate::spp::split_by(&p, mode, layout)?.0.user_data();
-            let mut state = h.load();
-            let outcome = state.push_into(&p.header(), user_data, &mut buf_uninit)?;
-            h.store(state);
-            let (status, reason, sdu_len) = match outcome.status {
-                Status::InProgress => (ALDIS_SPP_REASSEMBLY_IN_PROGRESS, ALDIS_SPP_DISCARD_NONE, 0),
-                Status::Complete(n) => (ALDIS_SPP_REASSEMBLY_COMPLETE, ALDIS_SPP_DISCARD_NONE, n),
-                Status::Dropped(why) => (ALDIS_SPP_REASSEMBLY_DROPPED, discard(why), 0),
-            };
-            out.set(aldis_spp_reassembly_t {
-                discarded: outcome
-                    .discarded
-                    .map_or(ALDIS_SPP_DISCARD_NONE, |d| discard(d.reason)),
-                discarded_octets: outcome.discarded.map_or(0, |d| d.octets),
-                status,
-                reason,
-                sdu_len,
-            });
-            Ok(())
-        })
-    }
+            )
+        }?;
+        let mode = abi::mode(mode)?;
+        let (p, _) = crate::spp::packet(bytes, mode)?;
+        let user_data = crate::spp::split_by(&p, mode, layout)?.0.user_data();
+        let mut state = h.load();
+        let outcome = state.push_into(&p.header(), user_data, &mut buf_uninit)?;
+        h.store(state);
+        let (status, reason, sdu_len) = match outcome.status {
+            Status::InProgress => (ALDIS_SPP_REASSEMBLY_IN_PROGRESS, ALDIS_SPP_DISCARD_NONE, 0),
+            Status::Complete(n) => (ALDIS_SPP_REASSEMBLY_COMPLETE, ALDIS_SPP_DISCARD_NONE, n),
+            Status::Dropped(why) => (ALDIS_SPP_REASSEMBLY_DROPPED, discard(why), 0),
+        };
+        out.set(aldis_spp_reassembly_t {
+            discarded: outcome
+                .discarded
+                .map_or(ALDIS_SPP_DISCARD_NONE, |d| discard(d.reason)),
+            discarded_octets: outcome.discarded.map_or(0, |d| d.octets),
+            status,
+            reason,
+            sdu_len,
+        });
+        Ok(())
+    })
 }
 
 /// Discards any partial SDU and forgets the last count (133.0 §4.1.3.4.2; SPP-013).
@@ -759,16 +812,16 @@ pub unsafe extern "C" fn aldis_spp_reassembler_reset(
     h: *mut aldis_spp_reassembler_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = reassembler(h)?;
-            // The state is small, so the temporary is cheap; a large state needs an in-place
-            // re-initialization method instead of `*r = …` (CABI-040).
-            h.update(|r| *r = ReassemblerState::new(r.apid()));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { reassembler(h) }?;
+        // The state is small, so the temporary is cheap; a large state needs an in-place
+        // re-initialization method instead of `*r = …` (CABI-040).
+        h.update(|r| *r = ReassemblerState::new(r.apid()));
+        Ok(())
+    })
 }
 
 /// Whether a partial SDU is in progress (133.0 §4.1.3.4.2; SPP-013).
@@ -788,15 +841,17 @@ pub unsafe extern "C" fn aldis_spp_reassembler_is_assembling(
     assembling: *mut bool,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = reassembler(h)?;
-            abi::out_disjoint(assembling, &[h.range()])?
-                .set(h.read(ReassemblerState::is_assembling));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { reassembler(h) }?;
+        // SAFETY: `assembling` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap with storage.
+        unsafe { abi::out_disjoint(assembling, &[h.range()]) }?
+            .set(h.read(ReassemblerState::is_assembling));
+        Ok(())
+    })
 }
 
 /// Releases a reassembler (CABI-032); an invalid handle is ignored.

@@ -367,16 +367,17 @@ pub unsafe extern "C" fn aldis_spp_decode(
     out: *mut aldis_spp_packet_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            decode(
-                abi::bytes(bytes, len)?,
-                mode,
-                abi::out_disjoint(out, &[(bytes, len)])?,
-            )
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let input = unsafe { abi::bytes(bytes, len) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        decode(input, mode, out)
+    })
 }
 
 /// The total length of the Space Packet that `prefix` begins, from its Primary Header alone
@@ -400,15 +401,18 @@ pub unsafe extern "C" fn aldis_spp_peek_length(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
-            out_len.set(SpacePacket::peek_length(prefix_bytes)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `prefix` is valid for reads of `prefix_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let prefix_bytes = unsafe { abi::bytes(prefix, prefix_len) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe { abi::out_disjoint(out_len, &[(prefix, prefix_len)]) }?;
+        out_len.set(SpacePacket::peek_length(prefix_bytes)?);
+        Ok(())
+    })
 }
 
 /// Encodes a Space Packet from its fields, secondary header, and User Data Field in one call
@@ -441,29 +445,44 @@ pub unsafe extern "C" fn aldis_spp_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // that `out` overlaps no input.
-    unsafe {
-        abi::call(err, || {
-            let config = config(abi::read(cfg)?)?;
-            let fields = self::fields(abi::read(fields)?)?;
-            let sec = abi::bytes(secondary, secondary_len)?;
-            let user_data = abi::bytes(user, user_len)?;
-            let mut out_buf =
-                abi::bytes_uninit(out, cap, &[(secondary, secondary_len), (user, user_len)])?;
-            let out_len = abi::out_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let config = config(cfg)?;
+        // SAFETY: `fields` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let fields_val = unsafe { abi::read(fields) }?;
+        let fields = self::fields(fields_val)?;
+        // SAFETY: `secondary` is valid for reads of `secondary_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let sec = unsafe { abi::bytes(secondary, secondary_len) }?;
+        // SAFETY: `user` is valid for reads of `user_len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let user_data = unsafe { abi::bytes(user, user_len) }?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf = unsafe {
+            abi::bytes_uninit(out, cap, &[(secondary, secondary_len), (user, user_len)])
+        }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(
                 out_len,
                 &[
                     (secondary, secondary_len),
                     (user, user_len),
                     (out.cast_const(), cap),
                 ],
-            )?;
-            let packet = config.packet(fields, sec, user_data)?;
-            out_len.set(encode(&packet, &mut out_buf)?);
-            Ok(())
-        })
-    }
+            )
+        }?;
+        let packet = config.packet(fields, sec, user_data)?;
+        out_len.set(encode(&packet, &mut out_buf)?);
+        Ok(())
+    })
 }
 
 /// Builds an Idle Packet of `total_len` octets: APID 2047, Sequence Flags `11`, and the data
@@ -494,22 +513,30 @@ pub unsafe extern "C" fn aldis_spp_idle(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // overlap.
-    unsafe {
-        abi::call(err, || {
-            let config = config(abi::read(cfg)?)?;
-            let pattern_bytes = abi::bytes(pattern, pattern_len)?;
-            let mut out_buf = abi::bytes_uninit(out, cap, &[(pattern, pattern_len)])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[(pattern, pattern_len), (out.cast_const(), cap)])?;
-            let idle = IdlePacket::new(&config, total_len)?
-                .with_sequence_count(SeqCount::try_from(sequence_count)?)
-                .with_pattern(pattern_bytes);
-            out_len.set(idle.encode(&mut out_buf)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let config = config(cfg)?;
+        // SAFETY: `pattern` is valid for reads of `pattern_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let pattern_bytes = unsafe { abi::bytes(pattern, pattern_len) }?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf = unsafe { abi::bytes_uninit(out, cap, &[(pattern, pattern_len)]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(out_len, &[(pattern, pattern_len), (out.cast_const(), cap)])
+        }?;
+        let idle = IdlePacket::new(&config, total_len)?
+            .with_sequence_count(SeqCount::try_from(sequence_count)?)
+            .with_pattern(pattern_bytes);
+        out_len.set(idle.encode(&mut out_buf)?);
+        Ok(())
+    })
 }
 
 /// Encodes one octet string as a packet of the Octet String service (133.0 §3.4, §4.2.2;
@@ -546,33 +573,45 @@ pub unsafe extern "C" fn aldis_spp_octet_string_encode(
     next_count: *mut u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // overlap.
-    unsafe {
-        abi::call(err, || {
-            let config = config(abi::read(cfg)?)?;
-            let packet_type = self::packet_type(packet_type)?;
-            let apid = Apid::try_from(apid)?;
-            let counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
-            let secondary_header_indicator = abi::flag(secondary_header_indicator)?;
-            let data = abi::bytes(octets, octets_len)?;
-            let mut out_buf = abi::bytes_uninit(out, cap, &[(octets, octets_len)])?;
-            let out_len =
-                abi::out_disjoint(out_len, &[(octets, octets_len), (out.cast_const(), cap)])?;
-            let next_count = abi::out_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let config = config(cfg)?;
+        let packet_type = self::packet_type(packet_type)?;
+        let apid = Apid::try_from(apid)?;
+        let counter = SequenceCounter::new(SeqCount::try_from(sequence_count)?);
+        let secondary_header_indicator = abi::flag(secondary_header_indicator)?;
+        // SAFETY: `octets` is valid for reads of `octets_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let data = unsafe { abi::bytes(octets, octets_len) }?;
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf = unsafe { abi::bytes_uninit(out, cap, &[(octets, octets_len)]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(out_len, &[(octets, octets_len), (out.cast_const(), cap)])
+        }?;
+        // SAFETY: `next_count` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let next_count = unsafe {
+            abi::out_disjoint(
                 next_count,
                 &[
                     (octets, octets_len),
                     (out.cast_const(), cap),
                     abi::ptr_range(out_len.as_ptr()),
                 ],
-            )?;
-            let mut enc = OctetStringEncoder::new(&config, packet_type, apid, counter)?;
-            out_len.set(enc.encode(secondary_header_indicator, data, &mut out_buf)?);
-            next_count.set(enc.counter().peek().get());
-            Ok(())
-        })
-    }
+            )
+        }?;
+        let mut enc = OctetStringEncoder::new(&config, packet_type, apid, counter)?;
+        out_len.set(enc.encode(secondary_header_indicator, data, &mut out_buf)?);
+        next_count.set(enc.counter().peek().get());
+        Ok(())
+    })
 }
 
 /// The Packet Sequence Count after `count`, modulo 16384 (133.0 §4.1.3.4.3.3; SPP-011).
@@ -592,16 +631,17 @@ pub unsafe extern "C" fn aldis_spp_sequence_count_next(
     next: *mut u16,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let next = abi::out(next)?;
-            let mut counter = SequenceCounter::new(SeqCount::try_from(count)?);
-            counter.advance();
-            next.set(counter.peek().get());
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `next` is valid for one write as `# Safety` states; `abi::out` checks NULL and
+        // alignment.
+        let next = unsafe { abi::out(next) }?;
+        let mut counter = SequenceCounter::new(SeqCount::try_from(count)?);
+        counter.advance();
+        next.set(counter.peek().get());
+        Ok(())
+    })
 }
 
 /// Checks a configuration: the Maximum Packet Length is 7 to 65 542 octets (133.0 §5.2
@@ -621,8 +661,14 @@ pub unsafe extern "C" fn aldis_spp_config_check(
     cfg: *const aldis_spp_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe { abi::call(err, || config(abi::read(cfg)?).map(|_| ())) }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        config(cfg).map(|_| ())
+    })
 }
 
 /// Decodes one Space Packet and splits its data field by the APID's secondary header layout
@@ -654,19 +700,20 @@ pub unsafe extern "C" fn aldis_spp_split(
     out: *mut aldis_spp_split_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let layout = abi::read(layout)?;
-            split(
-                bytes_slice,
-                mode,
-                &layout,
-                abi::out_disjoint(out, &[(bytes, len)])?,
-            )
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        // SAFETY: `layout` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let layout = unsafe { abi::read(layout) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        split(bytes_slice, mode, &layout, out)
+    })
 }
 
 #[cfg(test)]

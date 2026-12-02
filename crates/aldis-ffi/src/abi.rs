@@ -264,10 +264,12 @@ impl<T: Copy> Configs<'_, T> {
             return Err(invalid_argument());
         }
         // SAFETY: `configs` checked that the `len × size_of::<T>()` octets at `ptr` form one
-        // range that neither wraps nor exceeds `isize::MAX`, and that `ptr` is aligned for `T`;
-        // its caller made them valid for reads of initialized `T`. With `i < len`, the element
-        // lies inside that range and is aligned.
-        Ok(unsafe { self.ptr.add(i).read() })
+        // range that neither wraps nor exceeds `isize::MAX`. With `i < len`, the offset lies
+        // inside that range.
+        let elem = unsafe { self.ptr.add(i) };
+        // SAFETY: `ptr` is aligned for `T` (checked by `configs`), and the caller guaranteed
+        // the `len` elements are valid for reads of initialized `T`.
+        Ok(unsafe { elem.read() })
     }
 }
 
@@ -447,13 +449,12 @@ impl OutputBuffer for UninitBuf<'_> {
         let slice = self.0.get_mut(start..end)?;
         let len = slice.len();
         let ptr = slice.as_mut_ptr().cast::<u8>();
-        // SAFETY: `slice` is a valid, exclusive `&mut [MaybeUninit<u8>]` of length `len`;
-        // `write_bytes` initializes every byte in `0..len` to 0, after which `from_raw_parts_mut`
-        // over the same non-null pointer and length is sound.
-        unsafe {
-            core::ptr::write_bytes(ptr, 0, len);
-            Some(core::slice::from_raw_parts_mut(ptr, len))
-        }
+        // SAFETY: `slice` is a valid, exclusive `&mut [MaybeUninit<u8>]` of length `len`, so
+        // writing `len` zero bytes to `ptr` is in bounds and exclusive.
+        unsafe { core::ptr::write_bytes(ptr, 0, len) };
+        // SAFETY: `write_bytes` initialized every byte in `0..len` to 0, so `from_raw_parts_mut`
+        // over the same non-null, exclusive pointer and length is sound.
+        Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
     }
 }
 
@@ -500,42 +501,59 @@ pub(crate) unsafe fn bytes_uninit<'a>(
     }))
 }
 
-/// Runs `f` and reports its result: [`ALDIS_OK`], or the catalogue code with the
-/// detail written to `detail` when it is not `NULL` (CABI-020, CABI-021).
-///
-/// A misaligned or wrapping `detail` is rejected before `f` runs, with `ALDIS_ERR_INVALID_FIELD`;
-/// the detail is then not written.
+/// A checked optional error-detail slot for [`ErrorSlot::call`] (CABI-020, CABI-021, CABI-022).
+pub(crate) enum ErrorSlot<'a> {
+    /// `NULL` or a non-null, aligned, non-wrapping detail pointer.
+    Valid(Option<Out<'a, aldis_error_detail_t>>),
+    /// A misaligned or wrapping detail pointer; [`ErrorSlot::call`] rejects it before running `f`.
+    Invalid,
+}
+
+impl ErrorSlot<'_> {
+    /// Runs `f` and reports its result: [`ALDIS_OK`], or the catalogue code with the
+    /// detail written to the slot when it is not `NULL` (CABI-020, CABI-021).
+    ///
+    /// A misaligned or wrapping detail pointer is rejected before `f` runs, with
+    /// `ALDIS_ERR_INVALID_FIELD`; the detail is then not written.
+    pub(crate) fn call(self, f: impl FnOnce() -> Result<()>) -> u32 {
+        let target = match self {
+            Self::Valid(t) => t,
+            Self::Invalid => return ALDIS_ERR_INVALID_FIELD,
+        };
+        match f() {
+            Ok(()) => ALDIS_OK,
+            Err(e) => {
+                if let Some(d) = target {
+                    d.set(aldis_error_detail_t::from(e));
+                }
+                status(e)
+            }
+        }
+    }
+}
+
+/// Checks `detail` as an optional error-detail slot for [`ErrorSlot::call`] (CABI-020, CABI-021,
+/// CABI-022).
 ///
 /// # Safety
-/// A non-null, aligned `detail` must be valid for one write of `aldis_error_detail_t`.
+/// A non-null, aligned `detail` must be valid for one write of `aldis_error_detail_t` for `'a`.
 #[expect(
     unsafe_code,
     reason = "checked access to caller memory (CABI-022, GEN-071)"
 )]
-pub(crate) unsafe fn call(
-    detail: *mut aldis_error_detail_t,
-    f: impl FnOnce() -> Result<()>,
-) -> u32 {
-    let target = match NonNull::new(detail) {
-        None => None,
+pub(crate) unsafe fn err_slot<'a>(detail: *mut aldis_error_detail_t) -> ErrorSlot<'a> {
+    match NonNull::new(detail) {
+        None => ErrorSlot::Valid(None),
         Some(d)
             if d.as_ptr().is_aligned()
                 && range(d.as_ptr().cast::<u8>(), size_of::<aldis_error_detail_t>()).is_some() =>
         {
-            Some(d)
+            ErrorSlot::Valid(Some(Out {
+                ptr: d,
+                life: PhantomData,
+            }))
         }
-        Some(_) => return ALDIS_ERR_INVALID_FIELD,
-    };
-    match f() {
-        Ok(()) => ALDIS_OK,
-        Err(e) => {
-            if let Some(d) = target {
-                // SAFETY: `d` is NonNull and aligned, checked above; valid for one write by the
-                // caller's contract.
-                unsafe { d.as_ptr().write(aldis_error_detail_t::from(e)) };
-            }
-            status(e)
-        }
+        Some(_) => ErrorSlot::Invalid,
     }
 }
 
@@ -553,14 +571,19 @@ mod tests {
     fn buffers_are_checked() {
         // req: CABI-022, CABI-011
         let data = [1_u8, 2, 3];
-        // SAFETY: `data` is valid for 3 octets; the other pointers are rejected or unused.
-        unsafe {
-            assert_eq!(bytes(data.as_ptr(), 3), Ok(&data[..]));
-            assert_eq!(bytes(core::ptr::null(), 0), Ok(&[][..]));
-            assert_eq!(bytes(core::ptr::null(), 1), Err(invalid_argument()));
-            let wrap = core::ptr::without_provenance::<u8>(usize::MAX);
-            assert_eq!(bytes(wrap, 2), Err(invalid_argument()));
-        }
+        // SAFETY: `data` is valid for reads of 3 octets.
+        let r = unsafe { bytes(data.as_ptr(), 3) };
+        assert_eq!(r, Ok(&data[..]));
+        // SAFETY: NULL with length 0 is permitted by `bytes`.
+        let r = unsafe { bytes(core::ptr::null(), 0) };
+        assert_eq!(r, Ok(&[][..]));
+        // SAFETY: NULL with non-zero length is rejected before any dereference.
+        let r = unsafe { bytes(core::ptr::null(), 1) };
+        assert_eq!(r, Err(invalid_argument()));
+        let wrap = core::ptr::without_provenance::<u8>(usize::MAX);
+        // SAFETY: a wrapping range is rejected before any dereference.
+        let r = unsafe { bytes(wrap, 2) };
+        assert_eq!(r, Err(invalid_argument()));
     }
 
     #[test]
@@ -568,39 +591,36 @@ mod tests {
         // req: CABI-022
         let mut buf = [0_u8; 8];
         let base = buf.as_mut_ptr();
-        // SAFETY: every range lies in `buf`; overlapping ones are rejected before any slice
-        // is made.
-        unsafe {
-            let inside = base.add(4).cast_const();
-            assert!(bytes_mut(base, 4, &[(inside, 4)]).is_ok());
-            assert_eq!(
-                bytes_mut(base, 5, &[(inside, 4)]).map(|b| b.len()),
-                Err(invalid_argument())
-            );
-            assert_eq!(
-                bytes_mut(base.add(4), 4, &[(base.cast_const(), 5)]).map(|b| b.len()),
-                Err(invalid_argument())
-            );
-            assert!(bytes_mut(base, 8, &[(core::ptr::null(), 0)]).is_ok());
-            assert_eq!(
-                bytes_mut(core::ptr::null_mut(), 0, &[]).map(|b| b.len()),
-                Ok(0)
-            );
-            assert_eq!(
-                bytes_mut(core::ptr::null_mut(), 1, &[]).map(|b| b.len()),
-                Err(invalid_argument())
-            );
-            let wrap = core::ptr::without_provenance_mut::<u8>(usize::MAX);
-            assert_eq!(
-                bytes_mut(wrap, 2, &[]).map(|b| b.len()),
-                Err(invalid_argument())
-            );
-            let wrapped_input = core::ptr::without_provenance::<u8>(usize::MAX);
-            assert_eq!(
-                bytes_mut(base, 1, &[(wrapped_input, 2)]).map(|b| b.len()),
-                Err(invalid_argument())
-            );
-        }
+        // SAFETY: offset 4 is within the 8-byte `buf` allocation.
+        let inside = unsafe { base.add(4) }.cast_const();
+        // SAFETY: `base..base+4` is valid for writes and disjoint from `inside..inside+4`.
+        let r = unsafe { bytes_mut(base, 4, &[(inside, 4)]) };
+        assert!(r.is_ok());
+        // SAFETY: overlapping input/output ranges are rejected before any slice is created.
+        let r = unsafe { bytes_mut(base, 5, &[(inside, 4)]) }.map(|b| b.len());
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: offset 4 is within the 8-byte `buf` allocation.
+        let base_plus_4 = unsafe { base.add(4) };
+        // SAFETY: overlapping input/output ranges are rejected before any slice is created.
+        let r = unsafe { bytes_mut(base_plus_4, 4, &[(base.cast_const(), 5)]) }.map(|b| b.len());
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: `base..base+8` is valid for writes; empty NULL input does not overlap.
+        let r = unsafe { bytes_mut(base, 8, &[(core::ptr::null(), 0)]) };
+        assert!(r.is_ok());
+        // SAFETY: NULL with capacity 0 is permitted by `bytes_mut`.
+        let r = unsafe { bytes_mut(core::ptr::null_mut(), 0, &[]) }.map(|b| b.len());
+        assert_eq!(r, Ok(0));
+        // SAFETY: NULL with non-zero capacity is rejected before any dereference.
+        let r = unsafe { bytes_mut(core::ptr::null_mut(), 1, &[]) }.map(|b| b.len());
+        assert_eq!(r, Err(invalid_argument()));
+        let wrap = core::ptr::without_provenance_mut::<u8>(usize::MAX);
+        // SAFETY: wrapping output range is rejected before any dereference.
+        let r = unsafe { bytes_mut(wrap, 2, &[]) }.map(|b| b.len());
+        assert_eq!(r, Err(invalid_argument()));
+        let wrapped_input = core::ptr::without_provenance::<u8>(usize::MAX);
+        // SAFETY: wrapping input range is rejected before any slice is created.
+        let r = unsafe { bytes_mut(base, 1, &[(wrapped_input, 2)]) }.map(|b| b.len());
+        assert_eq!(r, Err(invalid_argument()));
     }
 
     #[repr(C)]
@@ -617,41 +637,43 @@ mod tests {
     fn configurations_are_read_by_value() {
         // req: CABI-022
         let ok = Cfg { value: 7 };
-        // SAFETY: each pointer is NULL or points to a live `Cfg`.
-        unsafe {
-            assert_eq!(read(&raw const ok), Ok(ok));
-            assert_eq!(read::<Cfg>(core::ptr::null()), Err(invalid_argument()));
-        }
+        // SAFETY: `&raw const ok` points to a live, aligned `Cfg`.
+        let r = unsafe { read(&raw const ok) };
+        assert_eq!(r, Ok(ok));
+        // SAFETY: NULL is rejected before any read.
+        let r = unsafe { read::<Cfg>(core::ptr::null()) };
+        assert_eq!(r, Err(invalid_argument()));
         let words = [0_u32; 4];
         let misaligned = words.as_ptr().cast::<u8>().wrapping_add(1).cast::<Cfg>();
-        // SAFETY: misaligned pointers are rejected before any access.
-        unsafe {
-            assert_eq!(read(misaligned), Err(invalid_argument()));
-            assert!(out(misaligned.cast_mut()).is_err());
-            assert!(out::<Cfg>(core::ptr::null_mut()).is_err());
-        }
+        // SAFETY: misaligned pointer is rejected before any read.
+        let r = unsafe { read(misaligned) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: misaligned pointer is rejected before any write.
+        let r = unsafe { out(misaligned.cast_mut()) };
+        assert!(r.is_err());
+        // SAFETY: NULL is rejected before any write.
+        let r = unsafe { out::<Cfg>(core::ptr::null_mut()) };
+        assert!(r.is_err());
     }
 
     #[test]
     fn configuration_arrays_are_c_arrays() {
         // req: CABI-022
         let cfgs = [Cfg { value: 1 }, Cfg { value: 2 }];
-        // SAFETY: each pointer is NULL with length 0 or points to `len` live `Cfg`s.
-        unsafe {
-            let array = configs(cfgs.as_ptr(), 2).unwrap();
-            assert_eq!(array.len(), 2);
-            assert_eq!(array.get(1), Ok(cfgs[1]));
-            assert_eq!(array.get(2), Err(invalid_argument()));
-            assert_eq!(configs::<Cfg>(core::ptr::null(), 0).map(|a| a.len()), Ok(0));
-            assert_eq!(
-                configs::<Cfg>(core::ptr::null(), 1).map(|a| a.len()),
-                Err(invalid_argument())
-            );
-            assert_eq!(
-                configs(&raw const cfgs[0], usize::MAX).map(|a| a.len()),
-                Err(invalid_argument())
-            );
-        }
+        // SAFETY: `cfgs` is valid for reads of 2 initialized `Cfg` values.
+        let array = unsafe { configs(cfgs.as_ptr(), 2) }.unwrap();
+        assert_eq!(array.len(), 2);
+        assert_eq!(array.get(1), Ok(cfgs[1]));
+        assert_eq!(array.get(2), Err(invalid_argument()));
+        // SAFETY: NULL with length 0 is permitted by `configs`.
+        let r = unsafe { configs::<Cfg>(core::ptr::null(), 0) }.map(|a| a.len());
+        assert_eq!(r, Ok(0));
+        // SAFETY: NULL with non-zero length is rejected before any read.
+        let r = unsafe { configs::<Cfg>(core::ptr::null(), 1) }.map(|a| a.len());
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: overflowing byte length is rejected before any read.
+        let r = unsafe { configs(&raw const cfgs[0], usize::MAX) }.map(|a| a.len());
+        assert_eq!(r, Err(invalid_argument()));
     }
 
     #[test]
@@ -672,38 +694,45 @@ mod tests {
     fn call_reports_status_and_detail() {
         // req: CABI-020, CABI-021
         let mut d = aldis_error_detail_t::default();
-        // SAFETY: `d` is a live, aligned detail; NULL is allowed.
-        unsafe {
-            assert_eq!(call(&raw mut d, || Ok(())), ALDIS_OK);
-            assert_eq!(d, aldis_error_detail_t::default());
-            assert_eq!(
-                call(&raw mut d, || Err(Error::incomplete(4))),
-                ALDIS_ERR_INCOMPLETE
-            );
-            assert_eq!((d.kind, d.needed), (2, 4));
-            assert_eq!(
-                call(core::ptr::null_mut(), || Err(invalid_argument())),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert_eq!(call(&raw mut d, || Err(invalid_argument())), 6);
-            assert_eq!((d.kind, d.field, d.detail), (6, 0, ALDIS_DETAIL_NONE));
-            let words = [0_u64; 8];
-            let misaligned = words
-                .as_ptr()
-                .cast::<u8>()
-                .wrapping_add(1)
-                .cast::<aldis_error_detail_t>()
-                .cast_mut();
-            let mut ran = false;
-            assert_eq!(
-                call(misaligned, || {
-                    ran = true;
-                    Ok(())
-                }),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert!(!ran);
-        }
+        // SAFETY: `d` is a live, aligned detail struct.
+        let slot = unsafe { err_slot(&raw mut d) };
+        assert_eq!(slot.call(|| Ok(())), ALDIS_OK);
+        assert_eq!(d, aldis_error_detail_t::default());
+        // SAFETY: `d` is a live, aligned detail struct.
+        let slot = unsafe { err_slot(&raw mut d) };
+        assert_eq!(
+            slot.call(|| Err(Error::incomplete(4))),
+            ALDIS_ERR_INCOMPLETE
+        );
+        assert_eq!((d.kind, d.needed), (2, 4));
+        // SAFETY: NULL detail pointer is permitted.
+        let slot = unsafe { err_slot(core::ptr::null_mut()) };
+        assert_eq!(
+            slot.call(|| Err(invalid_argument())),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // SAFETY: `d` is a live, aligned detail struct.
+        let slot = unsafe { err_slot(&raw mut d) };
+        assert_eq!(slot.call(|| Err(invalid_argument())), 6);
+        assert_eq!((d.kind, d.field, d.detail), (6, 0, ALDIS_DETAIL_NONE));
+        let words = [0_u64; 8];
+        let misaligned = words
+            .as_ptr()
+            .cast::<u8>()
+            .wrapping_add(1)
+            .cast::<aldis_error_detail_t>()
+            .cast_mut();
+        let mut ran = false;
+        // SAFETY: misaligned detail pointer is rejected before any write.
+        let slot = unsafe { err_slot(misaligned) };
+        assert_eq!(
+            slot.call(|| {
+                ran = true;
+                Ok(())
+            }),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert!(!ran);
     }
 
     #[test]
@@ -711,26 +740,27 @@ mod tests {
         // req: CABI-022, GEN-071
         let cfg_wrap = usize::MAX & !(align_of::<Cfg>() - 1);
         let detail_wrap = usize::MAX & !(align_of::<aldis_error_detail_t>() - 1);
-        // SAFETY: wrapping pointers are rejected before any read or write.
-        unsafe {
-            assert_eq!(
-                read(core::ptr::without_provenance::<Cfg>(cfg_wrap)),
-                Err(invalid_argument())
-            );
-            assert!(out(core::ptr::without_provenance_mut::<Cfg>(cfg_wrap)).is_err());
-            let mut ran = false;
-            assert_eq!(
-                call(
-                    core::ptr::without_provenance_mut::<aldis_error_detail_t>(detail_wrap),
-                    || {
-                        ran = true;
-                        Ok(())
-                    }
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            assert!(!ran);
-        }
+        // SAFETY: wrapping pointer is rejected before any read.
+        let r = unsafe { read(core::ptr::without_provenance::<Cfg>(cfg_wrap)) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: wrapping pointer is rejected before any write.
+        let r = unsafe { out(core::ptr::without_provenance_mut::<Cfg>(cfg_wrap)) };
+        assert!(r.is_err());
+        let mut ran = false;
+        // SAFETY: wrapping detail pointer is rejected before any write.
+        let slot = unsafe {
+            err_slot(core::ptr::without_provenance_mut::<aldis_error_detail_t>(
+                detail_wrap,
+            ))
+        };
+        assert_eq!(
+            slot.call(|| {
+                ran = true;
+                Ok(())
+            }),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert!(!ran);
     }
 
     #[test]
@@ -738,13 +768,14 @@ mod tests {
         // req: CABI-022, GEN-071
         let mut pair = [Cfg { value: 1 }, Cfg { value: 2 }];
         let base = pair.as_mut_ptr();
-        // SAFETY: both pointers lie inside `pair`; overlapping ranges are rejected before write.
-        unsafe {
-            assert!(out_disjoint(base, &[ptr_range(base.cast_const())]).is_err());
-            let second = base.add(1);
-            let checked = out_disjoint(second, &[ptr_range(base.cast_const())]).unwrap();
-            checked.set(Cfg { value: 9 });
-        }
+        // SAFETY: overlapping pointer is rejected before any write.
+        let r = unsafe { out_disjoint(base, &[ptr_range(base.cast_const())]) };
+        assert!(r.is_err());
+        // SAFETY: offset 1 is within the 2-element `pair` array.
+        let second = unsafe { base.add(1) };
+        // SAFETY: `second` is valid for one write and disjoint from `base`.
+        let checked = unsafe { out_disjoint(second, &[ptr_range(base.cast_const())]) }.unwrap();
+        checked.set(Cfg { value: 9 });
         assert_eq!(pair[1], Cfg { value: 9 });
     }
 
@@ -755,26 +786,22 @@ mod tests {
         let base = pair.as_ptr();
         let misaligned = base.wrapping_byte_add(1);
         let cfg_wrap = usize::MAX & !(align_of::<Cfg>() - 1);
-        // SAFETY: invalid pointers are rejected before any read; valid pointers lie inside `pair`.
-        unsafe {
-            assert_eq!(
-                as_ref_disjoint(core::ptr::null::<Cfg>(), &[]),
-                Err(invalid_argument())
-            );
-            assert_eq!(as_ref_disjoint(misaligned, &[]), Err(invalid_argument()));
-            assert_eq!(
-                as_ref_disjoint(core::ptr::without_provenance::<Cfg>(cfg_wrap), &[]),
-                Err(invalid_argument())
-            );
-            assert_eq!(
-                as_ref_disjoint(base, &[ptr_range(base)]),
-                Err(invalid_argument())
-            );
-            let second = base.add(1);
-            assert_eq!(
-                as_ref_disjoint(second, &[ptr_range(base)]),
-                Ok(&Cfg { value: 22 })
-            );
-        }
+        // SAFETY: NULL is rejected before any read.
+        let r = unsafe { as_ref_disjoint(core::ptr::null::<Cfg>(), &[]) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: misaligned pointer is rejected before any read.
+        let r = unsafe { as_ref_disjoint(misaligned, &[]) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: wrapping pointer is rejected before any read.
+        let r = unsafe { as_ref_disjoint(core::ptr::without_provenance::<Cfg>(cfg_wrap), &[]) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: overlapping pointer is rejected before any read.
+        let r = unsafe { as_ref_disjoint(base, &[ptr_range(base)]) };
+        assert_eq!(r, Err(invalid_argument()));
+        // SAFETY: offset 1 is within the 2-element `pair` array.
+        let second = unsafe { base.add(1) };
+        // SAFETY: `second` is valid for reads and disjoint from `base`.
+        let r = unsafe { as_ref_disjoint(second, &[ptr_range(base)]) };
+        assert_eq!(r, Ok(&Cfg { value: 22 }));
     }
 }

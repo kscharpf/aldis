@@ -101,20 +101,17 @@ pub unsafe extern "C" fn aldis_oid_generator_init(
     form: u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let state = match parse::<aldis_oid_form>(form)? {
-                aldis_oid_form::ALDIS_OID_FIBONACCI => {
-                    GeneratorState::Fibonacci(OidGenerator::new())
-                }
-                aldis_oid_form::ALDIS_OID_GALOIS => {
-                    GeneratorState::Galois(OidGeneratorGalois::new())
-                }
-            };
-            handle::init(storage, state)
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        let state = match parse::<aldis_oid_form>(form)? {
+            aldis_oid_form::ALDIS_OID_FIBONACCI => GeneratorState::Fibonacci(OidGenerator::new()),
+            aldis_oid_form::ALDIS_OID_GALOIS => GeneratorState::Galois(OidGeneratorGalois::new()),
+        };
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
+        // and alignment.
+        unsafe { handle::init(storage, state) }
+    })
 }
 
 /// The generator behind `h`; also used by the OID frame writers of the frame codecs
@@ -154,15 +151,17 @@ pub unsafe extern "C" fn aldis_oid_generator_fill(
     len: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let mut h = generator(h)?;
-            let mut out = abi::bytes_uninit(out, len, &[h.range()])?;
-            h.update(|state| state.fill(&mut out));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { generator(h) }?;
+        // SAFETY: `out` is valid for writes of `len` octets (or NULL with `len` 0) as `# Safety`
+        // states; `abi::bytes_uninit` checks NULL, range, and overlap with storage.
+        let mut out = unsafe { abi::bytes_uninit(out, len, &[h.range()]) }?;
+        h.update(|state| state.fill(&mut out));
+        Ok(())
+    })
 }
 
 /// Releases an OID generator: later calls with `h` fail with `ALDIS_ERR_INVALID_HANDLE`
@@ -214,21 +213,15 @@ mod tests {
             assert_eq!(init(&mut g, form), ALDIS_OK);
             let h = &raw mut g;
             let (mut a, mut b) = ([0_u8; 7], [0_u8; 13]);
-            // SAFETY: `h` is the handle of `g`; the buffers are live locals; NULL with 0.
-            unsafe {
-                assert_eq!(
-                    aldis_oid_generator_fill(h, a.as_mut_ptr(), 7, null_mut()),
-                    ALDIS_OK
-                );
-                assert_eq!(
-                    aldis_oid_generator_fill(h, null_mut(), 0, null_mut()),
-                    ALDIS_OK
-                );
-                assert_eq!(
-                    aldis_oid_generator_fill(h, b.as_mut_ptr(), 13, null_mut()),
-                    ALDIS_OK
-                );
-            }
+            // SAFETY: `h` is the handle of `g` and `a` is a live 7-byte buffer.
+            let status = unsafe { aldis_oid_generator_fill(h, a.as_mut_ptr(), 7, null_mut()) };
+            assert_eq!(status, ALDIS_OK);
+            // SAFETY: `h` is the handle of `g` and NULL with length 0 is permitted.
+            let status = unsafe { aldis_oid_generator_fill(h, null_mut(), 0, null_mut()) };
+            assert_eq!(status, ALDIS_OK);
+            // SAFETY: `h` is the handle of `g` and `b` is a live 13-byte buffer.
+            let status = unsafe { aldis_oid_generator_fill(h, b.as_mut_ptr(), 13, null_mut()) };
+            assert_eq!(status, ALDIS_OK);
             assert_eq!((&a[..], &b[..]), (&ANNEX_D[..7], &ANNEX_D[7..]));
         }
     }
@@ -251,24 +244,19 @@ mod tests {
         assert_eq!(init(&mut g, ALDIS_OID_GALOIS), ALDIS_OK);
         let h = &raw mut g;
         let mut buf = [0_u8; 4];
-        // SAFETY: `h` is the handle of `g`; the buffers are live locals or rejected.
-        unsafe {
-            assert_eq!(
-                aldis_oid_generator_fill(h, null_mut(), 1, null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            // Derived from the handle, so that `h` stays valid (no new borrow of `g`).
-            let inside = h.cast::<u8>();
-            assert_eq!(
-                aldis_oid_generator_fill(h, inside, 4, null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-            aldis_oid_generator_deinit(h);
-            assert_eq!(
-                aldis_oid_generator_fill(h, buf.as_mut_ptr(), 4, null_mut()),
-                ALDIS_ERR_INVALID_HANDLE
-            );
-            assert_eq!(buf, [0; 4]);
-        }
+        // SAFETY: NULL output with non-zero length is rejected before any write.
+        let s = unsafe { aldis_oid_generator_fill(h, null_mut(), 1, null_mut()) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
+        // Derived from the handle, so that `h` stays valid (no new borrow of `g`).
+        let inside = h.cast::<u8>();
+        // SAFETY: output overlapping the handle storage is rejected before any write.
+        let s = unsafe { aldis_oid_generator_fill(h, inside, 4, null_mut()) };
+        assert_eq!(s, ALDIS_ERR_INVALID_FIELD);
+        // SAFETY: `h` is a valid handle whose storage is still live.
+        unsafe { aldis_oid_generator_deinit(h) };
+        // SAFETY: `h` is a deinitialized handle; the invalid tag is rejected before any write.
+        let s = unsafe { aldis_oid_generator_fill(h, buf.as_mut_ptr(), 4, null_mut()) };
+        assert_eq!(s, ALDIS_ERR_INVALID_HANDLE);
+        assert_eq!(buf, [0; 4]);
     }
 }

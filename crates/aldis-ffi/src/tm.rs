@@ -429,8 +429,10 @@ unsafe fn build_table_into(
     vc_count: usize,
     dst: *mut TmMasterChannelConfig,
 ) -> Result<()> {
-    // SAFETY: forwarded from the caller.
-    let (mc, vcs) = unsafe { (abi::read(mc)?, abi::configs(vcs, vc_count)?) };
+    // SAFETY: forwarded from the caller; `abi::read` checks NULL and alignment.
+    let mc = unsafe { abi::read(mc) }?;
+    // SAFETY: forwarded from the caller; `abi::configs` checks NULL, alignment, and range.
+    let vcs = unsafe { abi::configs(vcs, vc_count) }?;
     let config = master_channel(&mc, &vcs)?;
     // SAFETY: `dst` is valid for writes of one `TmMasterChannelConfig` by the caller's contract.
     unsafe { dst.write(config) };
@@ -639,8 +641,14 @@ pub unsafe extern "C" fn aldis_tm_config_check(
     pc: *const aldis_tm_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe { abi::call(err, || physical(&abi::read(pc)?).map(drop)) }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `pc` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let pc = unsafe { abi::read(pc) }?;
+        physical(&pc).map(drop)
+    })
 }
 
 /// Validates a TM master channel table and initializes `storage` (132.0 §5; TM-011, VER-011).
@@ -671,12 +679,18 @@ pub unsafe extern "C" fn aldis_tm_table_init(
     vc_count: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            handle::init_try(storage, |dst| build_table_into(mc, vcs, vc_count, dst))
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        let build = |dst: *mut TmMasterChannelConfig| {
+            // SAFETY: `mc` and `vcs` are valid as `# Safety` states; `init_try` provides aligned,
+            // writable `dst`.
+            unsafe { build_table_into(mc, vcs, vc_count, dst) }
+        };
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_try` checks
+        // NULL and alignment.
+        unsafe { handle::init_try(storage, build) }
+    })
 }
 
 /// Releases a TM master channel table handle (CABI-032).
@@ -718,16 +732,22 @@ pub unsafe extern "C" fn aldis_tm_peek_length(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let pc = physical(&abi::read(cfg)?)?;
-            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
-            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
-            out_len.set(TmFrame::peek_length(prefix_bytes, &pc)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg_val = unsafe { abi::read(cfg) }?;
+        let pc = physical(&cfg_val)?;
+        // SAFETY: `prefix` is valid for reads of `prefix_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let prefix_bytes = unsafe { abi::bytes(prefix, prefix_len) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe { abi::out_disjoint(out_len, &[(prefix, prefix_len)]) }?;
+        out_len.set(TmFrame::peek_length(prefix_bytes, &pc)?);
+        Ok(())
+    })
 }
 
 /// Decodes the Primary Header that `prefix` begins (132.0 §4.1.2; TM-002, API-014).
@@ -754,15 +774,18 @@ pub unsafe extern "C" fn aldis_tm_header_decode(
     out: *mut aldis_tm_header_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
-            let out = abi::out_disjoint(out, &[(prefix, prefix_len)])?;
-            out.set(header(&TmPrimaryHeader::decode(prefix_bytes)?));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `prefix` is valid for reads of `prefix_len` octets (or NULL with 0) as
+        // `# Safety` states; `abi::bytes` checks NULL and range.
+        let prefix_bytes = unsafe { abi::bytes(prefix, prefix_len) }?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(prefix, prefix_len)]) }?;
+        out.set(header(&TmPrimaryHeader::decode(prefix_bytes)?));
+        Ok(())
+    })
 }
 
 /// Decodes one frame of a physical channel on which no virtual channel uses SDLS (132.0 §4.1;
@@ -799,21 +822,27 @@ pub unsafe extern "C" fn aldis_tm_decode(
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let pc = physical(&abi::read(cfg)?)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode(bytes_slice, &pc),
-                || TmFrame::decode_lenient(bytes_slice, &pc),
-            )?;
-            out.set(view(frame, anomalies)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg_val = unsafe { abi::read(cfg) }?;
+        let pc = physical(&cfg_val)?;
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        let (frame, anomalies) = mode.dispatch(
+            || TmFrame::decode(bytes_slice, &pc),
+            || TmFrame::decode_lenient(bytes_slice, &pc),
+        )?;
+        out.set(view(frame, anomalies)?);
+        Ok(())
+    })
 }
 
 /// Decodes one frame with the security layout of its virtual channel in `table` (132.0 §4.1,
@@ -846,23 +875,28 @@ pub unsafe extern "C" fn aldis_tm_decode_with(
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
-    unsafe {
-        abi::call(err, || {
-            let h = handle::get_const(table)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
-            h.read(|mc| {
-                let (frame, anomalies) = mode.dispatch(
-                    || TmFrame::decode_with(bytes_slice, mc.pc(), mc),
-                    || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc),
-                )?;
-                out.set(view(frame, anomalies)?);
-                Ok(())
-            })
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
+        // `handle::get_const` checks NULL, alignment, and tag.
+        let h = unsafe { handle::get_const(table) }?;
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len), h.range()]) }?;
+        h.read(|mc| {
+            let (frame, anomalies) = mode.dispatch(
+                || TmFrame::decode_with(bytes_slice, mc.pc(), mc),
+                || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc),
+            )?;
+            out.set(view(frame, anomalies)?);
+            Ok(())
         })
-    }
+    })
 }
 
 /// Decodes one frame as [`aldis_tm_decode`] does, but without checking the FECF: for
@@ -887,21 +921,27 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked(
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe {
-        abi::call(err, || {
-            let pc = physical(&abi::read(cfg)?)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len)])?;
-            let (frame, anomalies) = mode.dispatch(
-                || TmFrame::decode_unchecked(bytes_slice, &pc, &NoSdls),
-                || TmFrame::decode_unchecked_lenient(bytes_slice, &pc, &NoSdls),
-            )?;
-            out.set(view(frame, anomalies)?);
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg_val = unsafe { abi::read(cfg) }?;
+        let pc = physical(&cfg_val)?;
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len)]) }?;
+        let (frame, anomalies) = mode.dispatch(
+            || TmFrame::decode_unchecked(bytes_slice, &pc, &NoSdls),
+            || TmFrame::decode_unchecked_lenient(bytes_slice, &pc, &NoSdls),
+        )?;
+        out.set(view(frame, anomalies)?);
+        Ok(())
+    })
 }
 
 /// Decodes one frame as [`aldis_tm_decode_with`] does, but without checking the FECF (TM-005),
@@ -925,23 +965,28 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked_with(
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
-    unsafe {
-        abi::call(err, || {
-            let h = handle::get_const(table)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let mode = abi::mode(mode)?;
-            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
-            h.read(|mc| {
-                let (frame, anomalies) = mode.dispatch(
-                    || TmFrame::decode_unchecked(bytes_slice, mc.pc(), mc),
-                    || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), mc),
-                )?;
-                out.set(view(frame, anomalies)?);
-                Ok(())
-            })
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
+        // `handle::get_const` checks NULL, alignment, and tag.
+        let h = unsafe { handle::get_const(table) }?;
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        let mode = abi::mode(mode)?;
+        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[(bytes, len), h.range()]) }?;
+        h.read(|mc| {
+            let (frame, anomalies) = mode.dispatch(
+                || TmFrame::decode_unchecked(bytes_slice, mc.pc(), mc),
+                || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), mc),
+            )?;
+            out.set(view(frame, anomalies)?);
+            Ok(())
         })
-    }
+    })
 }
 
 /// Checks a frame against the managed parameters of a master channel (132.0 §5 Tables 5-1 to
@@ -974,29 +1019,34 @@ pub unsafe extern "C" fn aldis_tm_validate(
     anomalies: *mut u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
-    unsafe {
-        abi::call(err, || {
-            let h = handle::get_const(table)?;
-            let bytes_slice = abi::bytes(bytes, len)?;
-            let anomalies = abi::out_disjoint(anomalies, &[(bytes, len), h.range()])?;
-            let mode = abi::mode(mode)?;
-            h.read(|mc| {
-                let (_, found) = mode.dispatch(
-                    || {
-                        TmFrame::decode_with(bytes_slice, mc.pc(), mc)
-                            .and_then(|f| f.check(mc).map_err(Error::from))
-                    },
-                    || {
-                        TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc)
-                            .and_then(|l| l.try_map(|f| f.check(mc).map_err(Error::from)))
-                    },
-                )?;
-                anomalies.set(found.bits());
-                Ok(())
-            })
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
+        // `handle::get_const` checks NULL, alignment, and tag.
+        let h = unsafe { handle::get_const(table) }?;
+        // SAFETY: `bytes` is valid for reads of `len` octets (or NULL with 0) as `# Safety`
+        // states; `abi::bytes` checks NULL and range.
+        let bytes_slice = unsafe { abi::bytes(bytes, len) }?;
+        // SAFETY: `anomalies` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let anomalies = unsafe { abi::out_disjoint(anomalies, &[(bytes, len), h.range()]) }?;
+        let mode = abi::mode(mode)?;
+        h.read(|mc| {
+            let (_, found) = mode.dispatch(
+                || {
+                    TmFrame::decode_with(bytes_slice, mc.pc(), mc)
+                        .and_then(|f| f.check(mc).map_err(Error::from))
+                },
+                || {
+                    TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc)
+                        .and_then(|l| l.try_map(|f| f.check(mc).map_err(Error::from)))
+                },
+            )?;
+            anomalies.set(found.bits());
+            Ok(())
         })
-    }
+    })
 }
 
 /// Encodes one frame of `fields->vcid` into the start of `out` in one call (132.0 §4.1, §6.3;
@@ -1037,32 +1087,62 @@ pub unsafe extern "C" fn aldis_tm_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and
-    // overlap.
-    unsafe {
-        abi::call(err, || {
-            let h = handle::get_const(table)?;
-            let fields = self::fields(abi::read(fields)?)?;
-            let c = abi::read(content)?;
-            let content = TmFrameContent {
-                secondary_header_data: abi::bytes(c.fsh_data, c.fsh_data_len)?,
-                security_header: abi::bytes(c.security_header, c.security_header_len)?,
-                data: abi::bytes(c.data, c.data_len)?,
-                security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
-                ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
-            };
-            let [fsh, sh, data, st, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc, h.range()])?;
-            let out_len = abi::out_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
+        // `handle::get_const` checks NULL, alignment, and tag.
+        let h = unsafe { handle::get_const(table) }?;
+        // SAFETY: `fields` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let fields_val = unsafe { abi::read(fields) }?;
+        let fields = self::fields(fields_val)?;
+        // SAFETY: `content` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let c = unsafe { abi::read(content) }?;
+        // SAFETY: `c.fsh_data` is valid for `c.fsh_data_len` octets (or NULL with 0).
+        let secondary_header_data = unsafe { abi::bytes(c.fsh_data, c.fsh_data_len) }?;
+        // SAFETY: `c.security_header` is valid for `c.security_header_len` octets (or NULL with 0).
+        let security_header = unsafe { abi::bytes(c.security_header, c.security_header_len) }?;
+        // SAFETY: `c.data` is valid for `c.data_len` octets (or NULL with 0).
+        let data = unsafe { abi::bytes(c.data, c.data_len) }?;
+        // SAFETY: `c.security_trailer` is valid for `c.security_trailer_len` octets (or NULL with 0).
+        let security_trailer = unsafe { abi::bytes(c.security_trailer, c.security_trailer_len) }?;
+        // SAFETY: `c.ocf` is valid for `c.ocf_len` octets (or NULL with 0).
+        let ocf_bytes = unsafe { abi::bytes(c.ocf, c.ocf_len) }?;
+        let content = TmFrameContent {
+            secondary_header_data,
+            security_header,
+            data,
+            security_trailer,
+            ocf: self::ocf(ocf_bytes)?,
+        };
+        let [fsh, sh, data_buf, st, oc] = c.buffers();
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf =
+            unsafe { abi::bytes_uninit(out, cap, &[fsh, sh, data_buf, st, oc, h.range()]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(
                 out_len,
-                &[fsh, sh, data, st, oc, h.range(), (out.cast_const(), cap)],
-            )?;
-            h.read(|mc| {
-                out_len.set(encode(mc, fields.checked(mc)?, &content, &mut out_buf)?);
-                Ok(())
-            })
+                &[
+                    fsh,
+                    sh,
+                    data_buf,
+                    st,
+                    oc,
+                    h.range(),
+                    (out.cast_const(), cap),
+                ],
+            )
+        }?;
+        h.read(|mc| {
+            out_len.set(encode(mc, fields.checked(mc)?, &content, &mut out_buf)?);
+            Ok(())
         })
-    }
+    })
 }
 
 /// Encodes an Only Idle Data frame on `vcid` in one call (132.0 §4.1.4.6; TM-010, CMN-020…022,
@@ -1109,42 +1189,54 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let th = handle::get_const(table)?;
-            let fields = TmFrameFields::oid(
-                VcId::try_from(vcid)?,
-                McFrameCount::new(mc_frame_count),
-                VcFrameCount::new(vc_frame_count),
-            );
-            let c = abi::read(content)?;
-            empty(c.data_len)?;
-            empty(c.security_header_len)?;
-            empty(c.security_trailer_len)?;
-            let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
-            let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-            let mut h = generator(oid)?;
-            let [fsh, _, _, _, oc] = c.buffers();
-            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range(), th.range()])?;
-            let out_len = abi::out_disjoint(
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
+        // `handle::get_const` checks NULL, alignment, and tag.
+        let th = unsafe { handle::get_const(table) }?;
+        let fields = TmFrameFields::oid(
+            VcId::try_from(vcid)?,
+            McFrameCount::new(mc_frame_count),
+            VcFrameCount::new(vc_frame_count),
+        );
+        // SAFETY: `content` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let c = unsafe { abi::read(content) }?;
+        empty(c.data_len)?;
+        empty(c.security_header_len)?;
+        empty(c.security_trailer_len)?;
+        // SAFETY: `c.fsh_data` is valid for `c.fsh_data_len` octets (or NULL with 0).
+        let fsh_data = unsafe { abi::bytes(c.fsh_data, c.fsh_data_len) }?;
+        // SAFETY: `c.ocf` is valid for `c.ocf_len` octets (or NULL with 0).
+        let ocf_bytes = unsafe { abi::bytes(c.ocf, c.ocf_len) }?;
+        let ocf = self::ocf(ocf_bytes)?;
+        // SAFETY: `oid` is a valid or detectably invalid handle as `# Safety` states.
+        let mut h = unsafe { generator(oid) }?;
+        let [fsh, _, _, _, oc] = c.buffers();
+        // SAFETY: `out` is valid for writes of `cap` octets as `# Safety` states;
+        // `abi::bytes_uninit` checks NULL, range, and overlap.
+        let mut out_buf =
+            unsafe { abi::bytes_uninit(out, cap, &[fsh, oc, h.range(), th.range()]) }?;
+        // SAFETY: `out_len` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let out_len = unsafe {
+            abi::out_disjoint(
                 out_len,
                 &[fsh, oc, h.range(), th.range(), (out.cast_const(), cap)],
-            )?;
-            let mut state = h.load();
-            let n = th.read(|mc| match &mut state {
-                GeneratorState::Fibonacci(g) => {
-                    encode_oid(mc, &fields, fsh_data, ocf, g, &mut out_buf)
-                }
-                GeneratorState::Galois(g) => {
-                    encode_oid_galois(mc, &fields, fsh_data, ocf, g, &mut out_buf)
-                }
-            })?;
-            h.store(state);
-            out_len.set(n);
-            Ok(())
-        })
-    }
+            )
+        }?;
+        let mut state = h.load();
+        let n = th.read(|mc| match &mut state {
+            GeneratorState::Fibonacci(g) => encode_oid(mc, &fields, fsh_data, ocf, g, &mut out_buf),
+            GeneratorState::Galois(g) => {
+                encode_oid_galois(mc, &fields, fsh_data, ocf, g, &mut out_buf)
+            }
+        })?;
+        h.store(state);
+        out_len.set(n);
+        Ok(())
+    })
 }
 
 #[cfg(test)]

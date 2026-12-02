@@ -586,24 +586,33 @@ pub unsafe extern "C" fn aldis_map_segmenter_init(
     cfg: *const aldis_map_segmenter_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tc")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => sg_init::<Tc>(storage, &cfg),
-                #[cfg(not(feature = "tc"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-                #[cfg(feature = "uslp")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => sg_init::<Uslp>(storage, &cfg),
-                #[cfg(not(feature = "uslp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-                | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
+                // NULL and alignment.
+                unsafe { sg_init::<Tc>(storage, &cfg) }
             }
-        })
-    }
+            #[cfg(not(feature = "tc"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
+                // NULL and alignment.
+                unsafe { sg_init::<Uslp>(storage, &cfg) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+        }
+    })
 }
 
 /// The engine behind `h`.
@@ -699,19 +708,24 @@ pub unsafe extern "C" fn aldis_map_segmenter_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = sg_engine(h)?;
-            let armed = abi::out_disjoint(armed, &[h.range()])?;
-            let deadline_us =
-                abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])?;
-            let deadline = h.read(MapSegmenterState::next_deadline);
-            armed.set(u8::from(deadline.is_some()));
-            deadline_us.set(deadline.map_or(0, Instant::as_micros));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { sg_engine(h) }?;
+        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let armed = unsafe { abi::out_disjoint(armed, &[h.range()]) }?;
+        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let deadline_us = unsafe {
+            abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])
+        }?;
+        let deadline = h.read(MapSegmenterState::next_deadline);
+        armed.set(u8::from(deadline.is_some()));
+        deadline_us.set(deadline.map_or(0, Instant::as_micros));
+        Ok(())
+    })
 }
 
 /// Reads the counters and the occupancy of the `MapSegmenter` (API-056, LNK-002). It changes
@@ -732,23 +746,25 @@ pub unsafe extern "C" fn aldis_map_segmenter_status(
     status: *mut aldis_map_segmenter_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = sg_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(MapSegmenterState::status);
-            status.set(aldis_map_segmenter_status_t {
-                submitted: s.submitted.get(),
-                fdus_out: s.fdus_out.get(),
-                refused: s.refused.get(),
-                would_block: s.would_block.get(),
-                discarded_octets: s.discarded_octets.get(),
-                queue: s.queue.into(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { sg_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(MapSegmenterState::status);
+        status.set(aldis_map_segmenter_status_t {
+            submitted: s.submitted.get(),
+            fdus_out: s.fdus_out.get(),
+            refused: s.refused.get(),
+            would_block: s.would_block.get(),
+            discarded_octets: s.discarded_octets.get(),
+            queue: s.queue.into(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

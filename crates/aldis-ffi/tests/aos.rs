@@ -115,13 +115,12 @@ fn check_mc(
     };
     // SAFETY: `storage` and `mc` are live; `vcs` is NULL or points to `vc_count` live structs;
     // `err` is NULL or points to a live detail struct.
-    unsafe {
-        let status = aldis_aos_table_init(&raw mut storage, mc, vcs, vc_count, err);
-        if status == ALDIS_OK {
-            aldis_aos_table_deinit(&raw mut storage);
-        }
-        status
+    let status = unsafe { aldis_aos_table_init(&raw mut storage, mc, vcs, vc_count, err) };
+    if status == ALDIS_OK {
+        // SAFETY: `storage` was just initialized by `aldis_aos_table_init`.
+        unsafe { aldis_aos_table_deinit(&raw mut storage) };
     }
+    status
 }
 
 /// A frame of VC 0: Insert Zone `11…`, Security Header `A5…`, Packet Zone `D0…`, Security
@@ -269,6 +268,10 @@ fn a_master_channel_holds_vcids_0_to_62() {
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one check per lookup rule")]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sequential test assertions covering AOS decoder lookup rules"
+)]
 fn the_decoder_takes_the_master_channels_vcs() {
     // req: AOS-010, AOS-014, AOS-016, AOS-017, API-070, API-072, CABI-012
     let (mc, vcs) = (mc(), vcs());
@@ -280,24 +283,27 @@ fn the_decoder_takes_the_master_channels_vcs() {
             let mut storage = aldis_aos_table_t {
                 words: [0; ALDIS_AOS_TABLE_WORDS],
             };
-            // SAFETY: every pointer is to a live local or slice.
-            unsafe {
-                let init =
-                    aldis_aos_table_init(&raw mut storage, mc, vcs.as_ptr(), vcs.len(), &raw mut d);
-                if init != ALDIS_OK {
-                    return (init, d.field, view);
-                }
-                let status = aldis_aos_decode(
+            // SAFETY: `storage`, `mc`, `vcs`, and `d` are live locals or slices.
+            let init = unsafe {
+                aldis_aos_table_init(&raw mut storage, mc, vcs.as_ptr(), vcs.len(), &raw mut d)
+            };
+            if init != ALDIS_OK {
+                return (init, d.field, view);
+            }
+            // SAFETY: `bytes`, `storage`, `view`, and `d` are live locals or slices.
+            let status = unsafe {
+                aldis_aos_decode(
                     bytes.as_ptr(),
                     bytes.len(),
                     &raw const storage,
                     mode,
                     &raw mut view,
                     &raw mut d,
-                );
-                aldis_aos_table_deinit(&raw mut storage);
-                (status, d.field, view)
-            }
+                )
+            };
+            // SAFETY: `storage` was initialized by `aldis_aos_table_init`.
+            unsafe { aldis_aos_table_deinit(&raw mut storage) };
+            (status, d.field, view)
         };
     let (status, _, view) = decode(&frame, &mc, &vcs, ALDIS_MODE_STRICT);
     assert_eq!(status, ALDIS_OK);
@@ -391,28 +397,26 @@ fn the_decoder_takes_the_master_channels_vcs() {
         ..aldis_aos_content_t::default()
     };
     let oid_table = AosTable::new(&mc, &vcs);
-    // SAFETY: every pointer is to a live local or table.
-    unsafe {
-        assert_eq!(
-            aldis_oid_generator_init(generator, ALDIS_OID_FIBONACCI, null_mut()),
-            ALDIS_OK
-        );
-        let mut n = 0;
-        assert_eq!(
-            aldis_aos_encode_oid(
-                oid_table.as_ptr(),
-                &raw const oid_fields,
-                &raw const content,
-                generator,
-                oid.as_mut_ptr(),
-                40,
-                &raw mut n,
-                null_mut()
-            ),
-            ALDIS_OK
-        );
-        aldis_oid_generator_deinit(generator);
-    }
+    // SAFETY: `generator` points to live storage.
+    let rc = unsafe { aldis_oid_generator_init(generator, ALDIS_OID_FIBONACCI, null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    let mut n = 0;
+    // SAFETY: `oid_table`, `oid_fields`, `content`, `generator`, `oid`, and `n` are live locals.
+    let rc = unsafe {
+        aldis_aos_encode_oid(
+            oid_table.as_ptr(),
+            &raw const oid_fields,
+            &raw const content,
+            generator,
+            oid.as_mut_ptr(),
+            40,
+            &raw mut n,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    // SAFETY: `generator` is a valid handle.
+    unsafe { aldis_oid_generator_deinit(generator) };
     let (status, _, again) = decode(&oid, &mc, &vcs, ALDIS_MODE_STRICT);
     assert_eq!(status, ALDIS_OK);
     assert_eq!(
@@ -444,45 +448,47 @@ fn the_header_decodes_alone() {
     let (mc, frame) = (mc(), sdls_frame());
     let mut h = aldis_aos_header_t::default();
     let mut d = detail();
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_aos_header_decode(frame.as_ptr(), 7, &raw const mc.pc, &raw mut h, &raw mut d),
-            ALDIS_ERR_INCOMPLETE
-        );
-        assert_eq!(d.needed, 8, "the header with its FHEC");
-        assert_eq!(
-            aldis_aos_header_decode(frame.as_ptr(), 8, &raw const mc.pc, &raw mut h, &raw mut d),
-            ALDIS_OK
-        );
-        assert_eq!(
-            (h.scid, h.vcid, &h.octets[..], h.has_fhec),
-            (0x0AB, 0, &frame[..8], true)
-        );
-        let mut n = 0;
-        assert_eq!(
-            aldis_aos_peek_length(frame.as_ptr(), 1, &raw const mc.pc, &raw mut n, null_mut()),
-            ALDIS_OK
-        );
-        assert_eq!(n, 40);
-        // Three symbols hit: beyond what the FHEC corrects (AOS-014).
-        let mut bad = frame.clone();
-        bad[0] ^= 0x01;
-        bad[1] ^= 0x10;
-        bad[5] ^= 0x01;
-        assert_eq!(
-            aldis_aos_header_decode(bad.as_ptr(), 8, &raw const mc.pc, &raw mut h, null_mut()),
-            ALDIS_ERR_HEADER_UNCORRECTABLE
-        );
-        assert_eq!(
-            aldis_aos_peek_length(bad.as_ptr(), 8, &raw const mc.pc, &raw mut n, null_mut()),
-            ALDIS_ERR_HEADER_UNCORRECTABLE
-        );
-        assert_eq!(
-            aldis_aos_header_decode(frame.as_ptr(), 8, &raw const mc.pc, null_mut(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `frame`, `mc.pc`, `h`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_aos_header_decode(frame.as_ptr(), 7, &raw const mc.pc, &raw mut h, &raw mut d)
+    };
+    assert_eq!(rc, ALDIS_ERR_INCOMPLETE);
+    assert_eq!(d.needed, 8, "the header with its FHEC");
+    // SAFETY: `frame`, `mc.pc`, `h`, and `d` are live locals.
+    let rc = unsafe {
+        aldis_aos_header_decode(frame.as_ptr(), 8, &raw const mc.pc, &raw mut h, &raw mut d)
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(
+        (h.scid, h.vcid, &h.octets[..], h.has_fhec),
+        (0x0AB, 0, &frame[..8], true)
+    );
+    let mut n = 0;
+    // SAFETY: `frame`, `mc.pc`, and `n` are live locals.
+    let rc = unsafe {
+        aldis_aos_peek_length(frame.as_ptr(), 1, &raw const mc.pc, &raw mut n, null_mut())
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(n, 40);
+    // Three symbols hit: beyond what the FHEC corrects (AOS-014).
+    let mut bad = frame.clone();
+    bad[0] ^= 0x01;
+    bad[1] ^= 0x10;
+    bad[5] ^= 0x01;
+    // SAFETY: `bad`, `mc.pc`, and `h` are live locals.
+    let rc = unsafe {
+        aldis_aos_header_decode(bad.as_ptr(), 8, &raw const mc.pc, &raw mut h, null_mut())
+    };
+    assert_eq!(rc, ALDIS_ERR_HEADER_UNCORRECTABLE);
+    // SAFETY: `bad`, `mc.pc`, and `n` are live locals.
+    let rc =
+        unsafe { aldis_aos_peek_length(bad.as_ptr(), 8, &raw const mc.pc, &raw mut n, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_HEADER_UNCORRECTABLE);
+    // SAFETY: NULL output pointer is rejected before any write.
+    let rc = unsafe {
+        aldis_aos_header_decode(frame.as_ptr(), 8, &raw const mc.pc, null_mut(), null_mut())
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]
@@ -491,39 +497,31 @@ fn the_fhec_takes_whole_headers() {
     let frame = sdls_frame();
     let mut fhec = 0_u16;
     let mut c = aldis_aos_corrected_header_t::default();
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_aos_fhec_encode(frame.as_ptr(), 6, &raw mut fhec, null_mut()),
-            ALDIS_OK
-        );
-        assert_eq!(fhec.to_be_bytes(), [frame[6], frame[7]]);
-        for len in [5, 8] {
-            assert_eq!(
-                aldis_aos_fhec_encode(frame.as_ptr(), len, &raw mut fhec, null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        let mut hit = frame[..8].to_vec();
-        hit[5] ^= 0x80;
-        hit[7] ^= 0x01;
-        assert_eq!(
-            aldis_aos_fhec_decode(hit.as_ptr(), 8, &raw mut c, null_mut()),
-            ALDIS_OK
-        );
-        assert_eq!((&c.octets[..], c.corrected_symbols), (&frame[..8], 2));
-        assert_eq!(hit[5], frame[5] ^ 0x80, "the input is not changed");
-        for len in [6, 9] {
-            assert_eq!(
-                aldis_aos_fhec_decode(frame.as_ptr(), len, &raw mut c, null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        assert_eq!(
-            aldis_aos_fhec_decode(null(), 0, &raw mut c, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
+    // SAFETY: `frame` and `fhec` are live locals.
+    let rc = unsafe { aldis_aos_fhec_encode(frame.as_ptr(), 6, &raw mut fhec, null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(fhec.to_be_bytes(), [frame[6], frame[7]]);
+    for len in [5, 8] {
+        // SAFETY: `frame` and `fhec` are live locals; wrong length is rejected.
+        let rc = unsafe { aldis_aos_fhec_encode(frame.as_ptr(), len, &raw mut fhec, null_mut()) };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    let mut hit = frame[..8].to_vec();
+    hit[5] ^= 0x80;
+    hit[7] ^= 0x01;
+    // SAFETY: `hit` and `c` are live locals.
+    let rc = unsafe { aldis_aos_fhec_decode(hit.as_ptr(), 8, &raw mut c, null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!((&c.octets[..], c.corrected_symbols), (&frame[..8], 2));
+    assert_eq!(hit[5], frame[5] ^ 0x80, "the input is not changed");
+    for len in [6, 9] {
+        // SAFETY: `frame` and `c` are live locals; wrong length is rejected.
+        let rc = unsafe { aldis_aos_fhec_decode(frame.as_ptr(), len, &raw mut c, null_mut()) };
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    }
+    // SAFETY: NULL with length 0 is rejected as wrong length before any read.
+    let rc = unsafe { aldis_aos_fhec_decode(null(), 0, &raw mut c, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]
@@ -531,13 +529,16 @@ fn the_data_units_decode_alone() {
     // req: AOS-003, AOS-017, API-032, GEN-043, CABI-012
     let mut p = aldis_aos_pdu_t::default();
     let run = |field: &[u8], edition: Option<u8>, mode: u32, p: &mut aldis_aos_pdu_t| {
-        // SAFETY: every pointer is to a live local or slice.
-        unsafe {
-            match edition {
-                Some(e) => {
+        match edition {
+            Some(e) => {
+                // SAFETY: `field` and `p` are live slice/local.
+                unsafe {
                     aldis_aos_mpdu_decode(field.as_ptr(), field.len(), e, mode, p, null_mut())
                 }
-                None => aldis_aos_bpdu_decode(field.as_ptr(), field.len(), mode, p, null_mut()),
+            }
+            None => {
+                // SAFETY: `field` and `p` are live slice/local.
+                unsafe { aldis_aos_bpdu_decode(field.as_ptr(), field.len(), mode, p, null_mut()) }
             }
         }
     };
@@ -1000,11 +1001,10 @@ fn encode_oid_forms_give_the_same_frame() {
         assert_ne!(frames[0][12..38], previous[12..38], "the sequence goes on");
         previous = frames[0];
     }
-    // SAFETY: both handles are live.
-    unsafe {
-        aldis_oid_generator_deinit(handles[0]);
-        aldis_oid_generator_deinit(handles[1]);
-    }
+    // SAFETY: `handles[0]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[0]) };
+    // SAFETY: `handles[1]` is a valid handle whose storage is live.
+    unsafe { aldis_oid_generator_deinit(handles[1]) };
 }
 
 #[test]
@@ -1088,102 +1088,108 @@ fn table_handle_lifecycle_and_overlap() {
         },
     ];
     let h = pair.as_mut_ptr();
-    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
-    unsafe {
-        for bad in [null_mut(), h.wrapping_byte_add(4)] {
-            assert_eq!(
-                aldis_aos_table_init(bad, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
-        assert_eq!(
-            aldis_aos_decode(
-                frame.as_ptr(),
-                frame.len(),
-                null(),
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_aos_decode(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_aos_table_init(h, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()),
-            ALDIS_OK
-        );
-        // Copied storage is foreign.
-        let moved = h.add(1);
-        core::ptr::copy_nonoverlapping(h, moved, 1);
-        assert_eq!(
-            aldis_aos_decode(
-                frame.as_ptr(),
-                frame.len(),
-                moved,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Output overlapping the table storage is rejected.
-        let (iz, sh, zone, st, ocf) = (
-            [0x11_u8; 4],
-            [0xA5_u8; 2],
-            [0xD0_u8; 17],
-            [0x5A_u8; 1],
-            [0x01_u8, 0, 0, 0],
-        );
-        let content = aldis_aos_content_t {
-            insert_zone: iz.as_ptr(),
-            insert_zone_len: 4,
-            security_header: sh.as_ptr(),
-            security_header_len: 2,
-            zone: zone.as_ptr(),
-            zone_len: 17,
-            security_trailer: st.as_ptr(),
-            security_trailer_len: 1,
-            ocf: ocf.as_ptr(),
-            ocf_len: 4,
+    for bad in [null_mut(), h.wrapping_byte_add(4)] {
+        // SAFETY: NULL or misaligned storage is rejected before any write.
+        let rc = unsafe {
+            aldis_aos_table_init(bad, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut())
         };
-        let f = fields(0, ALDIS_AOS_POINTER_STARTS_AT, 3);
-        let mut n = 0_usize;
-        assert_eq!(
-            aldis_aos_encode(
-                h,
-                &raw const f,
-                &raw const content,
-                h.cast::<u8>(),
-                40,
-                &raw mut n,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
-        aldis_aos_table_deinit(h);
-        assert_eq!(
-            aldis_aos_decode(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        aldis_aos_table_deinit(null_mut());
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+    // SAFETY: NULL handle is rejected before any read; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_aos_decode(
+            frame.as_ptr(),
+            frame.len(),
+            null(),
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `h` is zero-initialized storage; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_aos_decode(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `h`, `mc`, and `vcs` are live and valid.
+    let rc = unsafe { aldis_aos_table_init(h, &raw const mc, vcs.as_ptr(), vcs.len(), null_mut()) };
+    assert_eq!(rc, ALDIS_OK);
+    // Copied storage is foreign.
+    // SAFETY: offset 1 is within the 2-element `pair` array.
+    let moved = unsafe { h.add(1) };
+    // SAFETY: `h` and `moved` are non-overlapping elements of `pair`.
+    unsafe { core::ptr::copy_nonoverlapping(h, moved, 1) };
+    // SAFETY: `moved` has an initialized tag copied from `h`; address mismatch is rejected.
+    let rc = unsafe {
+        aldis_aos_decode(
+            frame.as_ptr(),
+            frame.len(),
+            moved,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Output overlapping the table storage is rejected.
+    let (iz, sh, zone, st, ocf) = (
+        [0x11_u8; 4],
+        [0xA5_u8; 2],
+        [0xD0_u8; 17],
+        [0x5A_u8; 1],
+        [0x01_u8, 0, 0, 0],
+    );
+    let content = aldis_aos_content_t {
+        insert_zone: iz.as_ptr(),
+        insert_zone_len: 4,
+        security_header: sh.as_ptr(),
+        security_header_len: 2,
+        zone: zone.as_ptr(),
+        zone_len: 17,
+        security_trailer: st.as_ptr(),
+        security_trailer_len: 1,
+        ocf: ocf.as_ptr(),
+        ocf_len: 4,
+    };
+    let f = fields(0, ALDIS_AOS_POINTER_STARTS_AT, 3);
+    let mut n = 0_usize;
+    // SAFETY: output overlapping `h` is rejected before any write.
+    let rc = unsafe {
+        aldis_aos_encode(
+            h,
+            &raw const f,
+            &raw const content,
+            h.cast::<u8>(),
+            40,
+            &raw mut n,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+    // SAFETY: `h` is a valid handle.
+    unsafe { aldis_aos_table_deinit(h) };
+    // SAFETY: `h` has been deinitialized; dead tag is rejected.
+    let rc = unsafe {
+        aldis_aos_decode(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_aos_table_deinit(null_mut()) };
 }

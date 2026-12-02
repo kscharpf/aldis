@@ -555,32 +555,35 @@ pub unsafe extern "C" fn aldis_map_reassembler_init(
     cfg: *const aldis_map_reassembler_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tc")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => handle::init_variant::<_, Ra<Tc>>(
-                    storage,
-                    Ra::new_head(ra_config::<Tc>(&cfg)?)?,
-                ),
-                #[cfg(not(feature = "tc"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-                #[cfg(feature = "uslp")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                    handle::init_variant::<_, Ra<Uslp>>(
-                        storage,
-                        Ra::new_head(ra_config::<Uslp>(&cfg)?)?,
-                    )
-                }
-                #[cfg(not(feature = "uslp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-                | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
+                let head = Ra::new_head(ra_config::<Tc>(&cfg)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Ra<Tc>>(storage, head) }
             }
-        })
-    }
+            #[cfg(not(feature = "tc"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                let head = Ra::new_head(ra_config::<Uslp>(&cfg)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Ra<Uslp>>(storage, head) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+        }
+    })
 }
 
 /// The engine behind `h`.
@@ -671,26 +674,28 @@ pub unsafe extern "C" fn aldis_map_reassembler_status(
     status: *mut aldis_map_reassembler_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = ra_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(MapReassemblerState::status);
-            status.set(aldis_map_reassembler_status_t {
-                fdus_in: s.fdus_in.get(),
-                delivered: s.delivered.get(),
-                refused: s.refused.get(),
-                gap_discards: s.gap_discards.get(),
-                sequence_violations: s.sequence_violations.get(),
-                unknown_maps: s.unknown_maps.get(),
-                sdus_too_long: s.sdus_too_long.get(),
-                discarded_octets: s.discarded_octets.get(),
-                assembly: s.assembly.into(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { ra_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(MapReassemblerState::status);
+        status.set(aldis_map_reassembler_status_t {
+            fdus_in: s.fdus_in.get(),
+            delivered: s.delivered.get(),
+            refused: s.refused.get(),
+            gap_discards: s.gap_discards.get(),
+            sequence_violations: s.sequence_violations.get(),
+            unknown_maps: s.unknown_maps.get(),
+            sdus_too_long: s.sdus_too_long.get(),
+            discarded_octets: s.discarded_octets.get(),
+            assembly: s.assembly.into(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

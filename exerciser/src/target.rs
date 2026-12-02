@@ -348,13 +348,20 @@ mod leon3 {
         let data = core::ptr::with_exposed_provenance_mut::<u32>(UART_DATA);
         let status = core::ptr::with_exposed_provenance::<u32>(UART_STATUS);
         for &octet in text.iter().take_while(|&&b| b != 0) {
-            #[expect(unsafe_code, reason = "memory-mapped UART registers")]
-            // SAFETY: both addresses are the APBUART's registers on `leon3_generic`; the
-            // accesses are aligned 32-bit device accesses that touch no Rust object.
-            unsafe {
-                while core::ptr::read_volatile(status) & UART_TE == 0 {
-                    core::hint::spin_loop();
+            loop {
+                #[expect(unsafe_code, reason = "memory-mapped UART status register")]
+                // SAFETY: `status` is the APBUART status register on `leon3_generic`; this is an
+                // aligned 32-bit device read that touches no Rust object.
+                let ready = unsafe { core::ptr::read_volatile(status) } & UART_TE != 0;
+                if ready {
+                    break;
                 }
+                core::hint::spin_loop();
+            }
+            #[expect(unsafe_code, reason = "memory-mapped UART data register")]
+            // SAFETY: `data` is the APBUART data register on `leon3_generic`; this is an aligned
+            // 32-bit device write that touches no Rust object.
+            unsafe {
                 core::ptr::write_volatile(data, u32::from(octet));
             }
         }

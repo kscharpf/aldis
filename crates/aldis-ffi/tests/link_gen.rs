@@ -131,74 +131,65 @@ fn storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = pg_storage();
     let mut status = aldis_packet_generator_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: NULL storage is rejected before any write; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_packet_generator_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: misaligned storage is rejected before any write; `cfg` is a live local.
+    let rc = unsafe { aldis_packet_generator_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL config is rejected before any read; `s` is live storage.
+    let rc = unsafe { aldis_packet_generator_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is zero-initialized storage; `status` is a live local.
+    let rc = unsafe { aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL handle is rejected before any read; `status` is a live local.
+    let rc = unsafe { aldis_packet_generator_status(null_mut(), &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is an initialized handle and `status` is a live local.
+    let rc = unsafe { aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_packet_generator_status_t::default());
+    // A copy of live storage is foreign: the tag holds its own address.
+    let mut copy = pg_storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct, non-overlapping allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_packet_generator_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_packet_generator_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_generator_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_packet_generator_status(null_mut(), &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_packet_generator_status_t::default());
-        // A copy of live storage is foreign: the tag holds its own address.
-        let mut copy = pg_storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_packet_generator_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Storage of another engine: the magic differs.
-        let foreign = (&raw mut *s).cast::<aldis_access_generator_t>();
-        let mut access = aldis_access_generator_status_t::default();
-        assert_eq!(
-            aldis_access_generator_status(foreign, &raw mut access, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // The status output must not overlap the storage.
-        let inside = (&raw mut *s).cast::<aldis_packet_generator_status_t>();
-        assert_eq!(
-            aldis_packet_generator_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_packet_generator_deinit(&raw mut *s);
-        aldis_packet_generator_deinit(&raw mut *s);
-        aldis_packet_generator_deinit(null_mut());
-        assert_eq!(
-            aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` holds an initialized tag copied from `s`; address mismatch is rejected.
+    let rc = unsafe { aldis_packet_generator_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Storage of another engine: the magic differs.
+    let foreign = (&raw mut *s).cast::<aldis_access_generator_t>();
+    let mut access = aldis_access_generator_status_t::default();
+    // SAFETY: `foreign` has an initialized tag with another engine's magic; rejected before read.
+    let rc = unsafe { aldis_access_generator_status(foreign, &raw mut access, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // The status output must not overlap the storage.
+    let inside = (&raw mut *s).cast::<aldis_packet_generator_status_t>();
+    // SAFETY: overlapping output is rejected before any write.
+    let rc = unsafe { aldis_packet_generator_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_packet_generator_deinit(&raw mut *s) };
+    // SAFETY: `deinit` ignores already-deinitialized storage.
+    unsafe { aldis_packet_generator_deinit(&raw mut *s) };
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_packet_generator_deinit(null_mut()) };
+    // SAFETY: `s` has been deinitialized; dead tag is rejected.
+    let rc = unsafe { aldis_packet_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
@@ -211,87 +202,85 @@ fn the_protocol_is_chosen_in_the_configuration() {
         f(&mut c);
         c
     };
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        for (cfg, kind, field) in [
-            (
-                pg_config(ALDIS_LINK_PROTOCOL_TC, 16),
-                ALDIS_ERR_INVALID_CONFIG,
-                ALDIS_FIELD_LINK_PROTOCOL,
-            ),
-            (pg_config(9, 16), ALDIS_ERR_INVALID_FIELD, 0),
-            (
-                {
-                    let mut c = pg_config(ALDIS_LINK_PROTOCOL_TM, 16);
-                    c.channel.vc_id = 8;
-                    c
-                },
-                ALDIS_ERR_OUT_OF_RANGE,
-                ALDIS_FIELD_VC_ID,
-            ),
-            (
-                {
-                    let mut c = pg_config(ALDIS_LINK_PROTOCOL_TM, 16);
-                    c.space_packets = 2;
-                    c
-                },
-                ALDIS_ERR_INVALID_FIELD,
-                0,
-            ),
-            (
-                uslp(|c| c.channel.uslp_upid = 32),
-                ALDIS_ERR_OUT_OF_RANGE,
-                0,
-            ),
-            (
-                uslp(|c| c.channel.uslp_upid = 31),
-                ALDIS_ERR_INVALID_CONFIG,
-                0,
-            ),
-            (uslp(|c| c.channel.uslp_map = 16), ALDIS_ERR_OUT_OF_RANGE, 0),
-            (uslp(|c| c.channel.uslp_qos = 2), ALDIS_ERR_INVALID_FIELD, 0),
-            (
-                {
-                    let mut c = pg_config(ALDIS_LINK_PROTOCOL_AOS, 16);
-                    c.channel.aos_edition = 2;
-                    c
-                },
-                ALDIS_ERR_INVALID_FIELD,
-                0,
-            ),
-            (uslp(|c| c.idle_policy = 2), ALDIS_ERR_INVALID_FIELD, 0),
-            (uslp(|c| c.idle_packet_kind = 2), ALDIS_ERR_INVALID_FIELD, 0),
-            (uslp(|c| c.max_packet_len = 0), ALDIS_ERR_INVALID_CONFIG, 0),
-            (
-                uslp(|c| c.field_len = ALDIS_LINK_MAX_FRAME_OCTETS + 1),
-                ALDIS_ERR_CAPACITY_EXCEEDED,
-                0,
-            ),
-        ] {
-            d = detail();
-            let status = aldis_packet_generator_init(&raw mut *s, &raw const cfg, &raw mut d);
-            assert_eq!((status, d.kind), (kind, kind), "{cfg:?}");
-            if field != 0 {
-                assert_eq!(d.field, field, "{cfg:?}");
-            }
-        }
-        // Every protocol the engine serves, and AOS in both editions.
-        for cfg in [
-            pg_config(ALDIS_LINK_PROTOCOL_TM, 16),
-            pg_config(ALDIS_LINK_PROTOCOL_AOS, 16),
+    for (cfg, kind, field) in [
+        (
+            pg_config(ALDIS_LINK_PROTOCOL_TC, 16),
+            ALDIS_ERR_INVALID_CONFIG,
+            ALDIS_FIELD_LINK_PROTOCOL,
+        ),
+        (pg_config(9, 16), ALDIS_ERR_INVALID_FIELD, 0),
+        (
             {
-                let mut c = pg_config(ALDIS_LINK_PROTOCOL_AOS, 16);
-                c.channel.aos_edition = 1;
+                let mut c = pg_config(ALDIS_LINK_PROTOCOL_TM, 16);
+                c.channel.vc_id = 8;
                 c
             },
-            pg_config(ALDIS_LINK_PROTOCOL_USLP, 27),
-        ] {
-            assert_eq!(
-                aldis_packet_generator_init(&raw mut *s, &raw const cfg, &raw mut d),
-                0,
-                "{cfg:?}"
-            );
+            ALDIS_ERR_OUT_OF_RANGE,
+            ALDIS_FIELD_VC_ID,
+        ),
+        (
+            {
+                let mut c = pg_config(ALDIS_LINK_PROTOCOL_TM, 16);
+                c.space_packets = 2;
+                c
+            },
+            ALDIS_ERR_INVALID_FIELD,
+            0,
+        ),
+        (
+            uslp(|c| c.channel.uslp_upid = 32),
+            ALDIS_ERR_OUT_OF_RANGE,
+            0,
+        ),
+        (
+            uslp(|c| c.channel.uslp_upid = 31),
+            ALDIS_ERR_INVALID_CONFIG,
+            0,
+        ),
+        (uslp(|c| c.channel.uslp_map = 16), ALDIS_ERR_OUT_OF_RANGE, 0),
+        (uslp(|c| c.channel.uslp_qos = 2), ALDIS_ERR_INVALID_FIELD, 0),
+        (
+            {
+                let mut c = pg_config(ALDIS_LINK_PROTOCOL_AOS, 16);
+                c.channel.aos_edition = 2;
+                c
+            },
+            ALDIS_ERR_INVALID_FIELD,
+            0,
+        ),
+        (uslp(|c| c.idle_policy = 2), ALDIS_ERR_INVALID_FIELD, 0),
+        (uslp(|c| c.idle_packet_kind = 2), ALDIS_ERR_INVALID_FIELD, 0),
+        (uslp(|c| c.max_packet_len = 0), ALDIS_ERR_INVALID_CONFIG, 0),
+        (
+            uslp(|c| c.field_len = ALDIS_LINK_MAX_FRAME_OCTETS + 1),
+            ALDIS_ERR_CAPACITY_EXCEEDED,
+            0,
+        ),
+    ] {
+        d = detail();
+        // SAFETY: `s`, `cfg`, and `d` are live locals.
+        let status =
+            unsafe { aldis_packet_generator_init(&raw mut *s, &raw const cfg, &raw mut d) };
+        assert_eq!((status, d.kind), (kind, kind), "{cfg:?}");
+        if field != 0 {
+            assert_eq!(d.field, field, "{cfg:?}");
         }
+    }
+    // Every protocol the engine serves, and AOS in both editions.
+    for cfg in [
+        pg_config(ALDIS_LINK_PROTOCOL_TM, 16),
+        pg_config(ALDIS_LINK_PROTOCOL_AOS, 16),
+        {
+            let mut c = pg_config(ALDIS_LINK_PROTOCOL_AOS, 16);
+            c.channel.aos_edition = 1;
+            c
+        },
+        pg_config(ALDIS_LINK_PROTOCOL_USLP, 27),
+    ] {
+        // SAFETY: `s`, `cfg`, and `d` are live locals.
+        let status =
+            unsafe { aldis_packet_generator_init(&raw mut *s, &raw const cfg, &raw mut d) };
+        assert_eq!(status, 0, "{cfg:?}");
     }
 }
 
@@ -438,70 +427,70 @@ fn buffers_must_not_overlap_the_storage() {
     let cfg = pg_config(ALDIS_LINK_PROTOCOL_TM, 16);
     let mut d = detail();
     let mut actions = aldis_packet_generator_actions_t::default();
-    // SAFETY: every pointer is to a live local, or into the storage, which the call refuses
-    // before it reads or writes.
-    unsafe {
-        assert_eq!(
-            aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        let inside = (&raw mut *s).cast::<u8>().add(64);
-        let release = pg_input(ALDIS_PACKET_GENERATOR_INPUT_RELEASE);
-        assert_eq!(
-            aldis_packet_generator_step(
-                &raw mut *s,
-                &raw const release,
-                0,
-                inside,
-                16,
-                &raw mut actions,
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        let submit = aldis_packet_generator_input_t {
-            kind: ALDIS_PACKET_GENERATOR_INPUT_SUBMIT_PACKET,
-            data: inside.cast_const(),
-            data_len: 16,
-            ..pg_input(0)
-        };
-        assert_eq!(
-            aldis_packet_generator_step(
-                &raw mut *s,
-                &raw const submit,
-                0,
-                null_mut(),
-                0,
-                &raw mut actions,
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_generator_step(
-                &raw mut *s,
-                &raw const release,
-                0,
-                null_mut(),
-                0,
-                null_mut(),
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_generator_step(
-                &raw mut *s,
-                null(),
-                0,
-                null_mut(),
-                0,
-                &raw mut actions,
-                &raw mut d
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: offset 64 is within the `aldis_packet_generator_t` allocation.
+    let inside = unsafe { (&raw mut *s).cast::<u8>().add(64) };
+    let release = pg_input(ALDIS_PACKET_GENERATOR_INPUT_RELEASE);
+    // SAFETY: output overlapping storage is rejected before any write.
+    let rc = unsafe {
+        aldis_packet_generator_step(
+            &raw mut *s,
+            &raw const release,
+            0,
+            inside,
+            16,
+            &raw mut actions,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    let submit = aldis_packet_generator_input_t {
+        kind: ALDIS_PACKET_GENERATOR_INPUT_SUBMIT_PACKET,
+        data: inside.cast_const(),
+        data_len: 16,
+        ..pg_input(0)
+    };
+    // SAFETY: input data overlapping storage is rejected before any read.
+    let rc = unsafe {
+        aldis_packet_generator_step(
+            &raw mut *s,
+            &raw const submit,
+            0,
+            null_mut(),
+            0,
+            &raw mut actions,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL actions pointer is rejected before any write.
+    let rc = unsafe {
+        aldis_packet_generator_step(
+            &raw mut *s,
+            &raw const release,
+            0,
+            null_mut(),
+            0,
+            null_mut(),
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL input pointer is rejected before any read.
+    let rc = unsafe {
+        aldis_packet_generator_step(
+            &raw mut *s,
+            null(),
+            0,
+            null_mut(),
+            0,
+            &raw mut actions,
+            &raw mut d,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]
@@ -587,23 +576,15 @@ fn the_release_deadline_is_a_read_only_query() {
     let mut out = [0_u8; 64];
     let mut actions = aldis_packet_generator_actions_t::default();
     let (mut armed, mut at) = (9_u8, 9_u64);
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_packet_generator_next_deadline(
-                &raw mut *s,
-                &raw mut armed,
-                &raw mut at,
-                null_mut()
-            ),
-            0
-        );
-        assert_eq!((armed, at), (0, 0));
-    }
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_packet_generator_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s`, `armed`, and `at` are live locals.
+    let rc = unsafe {
+        aldis_packet_generator_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut())
+    };
+    assert_eq!(rc, 0);
+    assert_eq!((armed, at), (0, 0));
     let pkt = packet(10);
     let submit = aldis_packet_generator_input_t {
         kind: ALDIS_PACKET_GENERATOR_INPUT_SUBMIT_PACKET,
@@ -612,24 +593,19 @@ fn the_release_deadline_is_a_read_only_query() {
         ..pg_input(0)
     };
     assert_eq!(pg_step(&mut s, &submit, &mut out, &mut actions, &mut d), 0);
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_packet_generator_next_deadline(
-                &raw mut *s,
-                &raw mut armed,
-                &raw mut at,
-                null_mut()
-            ),
-            0
-        );
-        assert_eq!((armed, at), (1, 510));
-        let inside = (&raw mut *s).cast::<u64>().add(8);
-        assert_eq!(
-            aldis_packet_generator_next_deadline(&raw mut *s, &raw mut armed, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `s`, `armed`, and `at` are live locals.
+    let rc = unsafe {
+        aldis_packet_generator_next_deadline(&raw mut *s, &raw mut armed, &raw mut at, null_mut())
+    };
+    assert_eq!(rc, 0);
+    assert_eq!((armed, at), (1, 510));
+    // SAFETY: offset 8 u64s is within the `aldis_packet_generator_t` allocation.
+    let inside = unsafe { (&raw mut *s).cast::<u64>().add(8) };
+    // SAFETY: output overlapping storage is rejected before any write.
+    let rc = unsafe {
+        aldis_packet_generator_next_deadline(&raw mut *s, &raw mut armed, inside, null_mut())
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 const fn ag_config(protocol: u32, field_len: usize) -> aldis_access_generator_config_t {
@@ -734,49 +710,42 @@ fn the_access_generator_checks_its_input_and_configuration() {
     let mut d = detail();
     let mut out = [0_u8; 32];
     let mut actions = aldis_access_generator_actions_t::default();
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        for (cfg, kind) in [
-            (
-                ag_config(ALDIS_LINK_PROTOCOL_TC, 8),
-                ALDIS_ERR_INVALID_CONFIG,
-            ),
-            (
-                ag_config(ALDIS_LINK_PROTOCOL_TM, 0),
-                ALDIS_ERR_INVALID_CONFIG,
-            ),
-            (
-                aldis_access_generator_config_t {
-                    max_sdu_len: 3,
-                    ..ag_config(ALDIS_LINK_PROTOCOL_TM, 8)
-                },
-                ALDIS_ERR_INVALID_CONFIG,
-            ),
-            (
-                ag_config(ALDIS_LINK_PROTOCOL_USLP, ALDIS_LINK_PACKET_QUEUE_OCTETS + 8),
-                ALDIS_ERR_CAPACITY_EXCEEDED,
-            ),
-        ] {
-            assert_eq!(
-                aldis_access_generator_init(&raw mut *s, &raw const cfg, &raw mut d),
-                kind,
-                "{cfg:?}"
-            );
-        }
-        let spanning = aldis_access_generator_config_t {
-            max_sdu_len: 20,
-            ..ag_config(ALDIS_LINK_PROTOCOL_USLP, 11)
-        };
-        assert_eq!(
-            aldis_access_generator_init(&raw mut *s, &raw const spanning, &raw mut d),
-            0
-        );
-        let cfg = ag_config(ALDIS_LINK_PROTOCOL_TM, 8);
-        assert_eq!(
-            aldis_access_generator_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
+    for (cfg, kind) in [
+        (
+            ag_config(ALDIS_LINK_PROTOCOL_TC, 8),
+            ALDIS_ERR_INVALID_CONFIG,
+        ),
+        (
+            ag_config(ALDIS_LINK_PROTOCOL_TM, 0),
+            ALDIS_ERR_INVALID_CONFIG,
+        ),
+        (
+            aldis_access_generator_config_t {
+                max_sdu_len: 3,
+                ..ag_config(ALDIS_LINK_PROTOCOL_TM, 8)
+            },
+            ALDIS_ERR_INVALID_CONFIG,
+        ),
+        (
+            ag_config(ALDIS_LINK_PROTOCOL_USLP, ALDIS_LINK_PACKET_QUEUE_OCTETS + 8),
+            ALDIS_ERR_CAPACITY_EXCEEDED,
+        ),
+    ] {
+        // SAFETY: `s`, `cfg`, and `d` are live locals.
+        let rc = unsafe { aldis_access_generator_init(&raw mut *s, &raw const cfg, &raw mut d) };
+        assert_eq!(rc, kind, "{cfg:?}");
     }
+    let spanning = aldis_access_generator_config_t {
+        max_sdu_len: 20,
+        ..ag_config(ALDIS_LINK_PROTOCOL_USLP, 11)
+    };
+    // SAFETY: `s`, `spanning`, and `d` are live locals.
+    let rc = unsafe { aldis_access_generator_init(&raw mut *s, &raw const spanning, &raw mut d) };
+    assert_eq!(rc, 0);
+    let cfg = ag_config(ALDIS_LINK_PROTOCOL_TM, 8);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_access_generator_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
     let sdu = [0_u8; 7];
     let submit = aldis_access_generator_input_t {
         kind: ALDIS_ACCESS_GENERATOR_INPUT_SUBMIT_SDU,
@@ -843,15 +812,12 @@ fn the_access_generator_checks_its_input_and_configuration() {
         ag_step(&mut s, &r, &mut out, &mut actions, &mut d),
         ALDIS_ERR_INVALID_FIELD
     );
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        aldis_access_generator_deinit(&raw mut *s);
-        let mut status = aldis_access_generator_status_t::default();
-        assert_eq!(
-            aldis_access_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-    }
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_access_generator_deinit(&raw mut *s) };
+    let mut status = aldis_access_generator_status_t::default();
+    // SAFETY: `s` has been deinitialized; dead tag is rejected.
+    let rc = unsafe { aldis_access_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 const fn bg_config(field_len: usize) -> aldis_bitstream_generator_config_t {
@@ -891,44 +857,38 @@ fn the_bitstream_generator_builds_b_pdus() {
     let mut out = [0_u8; 16];
     let mut actions = aldis_bitstream_generator_actions_t::default();
     let mut status = aldis_bitstream_generator_status_t::default();
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        for (cfg, kind) in [
-            (bg_config(2), ALDIS_ERR_INVALID_CONFIG),
-            (
-                aldis_bitstream_generator_config_t {
-                    channel: channel(ALDIS_LINK_PROTOCOL_TM, 3),
-                    ..bg_config(6)
-                },
-                ALDIS_ERR_INVALID_CONFIG,
-            ),
-            (
-                aldis_bitstream_generator_config_t {
-                    channel: channel(9, 3),
-                    ..bg_config(6)
-                },
-                ALDIS_ERR_INVALID_FIELD,
-            ),
-            (
-                aldis_bitstream_generator_config_t {
-                    channel: channel(ALDIS_LINK_PROTOCOL_AOS, 64),
-                    ..bg_config(6)
-                },
-                ALDIS_ERR_OUT_OF_RANGE,
-            ),
-        ] {
-            assert_eq!(
-                aldis_bitstream_generator_init(&raw mut *s, &raw const cfg, &raw mut d),
-                kind,
-                "{cfg:?}"
-            );
-        }
-        let cfg = bg_config(6);
-        assert_eq!(
-            aldis_bitstream_generator_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
+    for (cfg, kind) in [
+        (bg_config(2), ALDIS_ERR_INVALID_CONFIG),
+        (
+            aldis_bitstream_generator_config_t {
+                channel: channel(ALDIS_LINK_PROTOCOL_TM, 3),
+                ..bg_config(6)
+            },
+            ALDIS_ERR_INVALID_CONFIG,
+        ),
+        (
+            aldis_bitstream_generator_config_t {
+                channel: channel(9, 3),
+                ..bg_config(6)
+            },
+            ALDIS_ERR_INVALID_FIELD,
+        ),
+        (
+            aldis_bitstream_generator_config_t {
+                channel: channel(ALDIS_LINK_PROTOCOL_AOS, 64),
+                ..bg_config(6)
+            },
+            ALDIS_ERR_OUT_OF_RANGE,
+        ),
+    ] {
+        // SAFETY: `s`, `cfg`, and `d` are live locals.
+        let rc = unsafe { aldis_bitstream_generator_init(&raw mut *s, &raw const cfg, &raw mut d) };
+        assert_eq!(rc, kind, "{cfg:?}");
     }
+    let cfg = bg_config(6);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_bitstream_generator_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
     // An idle B_PDU: no bit queued (732.0 §4.1.4.3.3.4).
     let release = bg_input(ALDIS_BITSTREAM_GENERATOR_INPUT_RELEASE);
     assert_eq!(bg_step(&mut s, &release, &mut out, &mut actions, &mut d), 0);
@@ -980,27 +940,23 @@ fn the_bitstream_generator_builds_b_pdus() {
         bg_step(&mut s, &r, &mut out, &mut actions, &mut d),
         ALDIS_ERR_INVALID_CONFIG
     );
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_bitstream_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(
-            (
-                status.submissions,
-                status.fields_out,
-                status.idle_fields,
-                status.refused
-            ),
-            (1, 2, 1, 1)
-        );
-        aldis_bitstream_generator_deinit(&raw mut *s);
-        assert_eq!(
-            aldis_bitstream_generator_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-    }
+    // SAFETY: `s` is an initialized handle and `status` is a live local.
+    let rc = unsafe { aldis_bitstream_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(
+        (
+            status.submissions,
+            status.fields_out,
+            status.idle_fields,
+            status.refused
+        ),
+        (1, 2, 1, 1)
+    );
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_bitstream_generator_deinit(&raw mut *s) };
+    // SAFETY: `s` has been deinitialized; dead tag is rejected.
+    let rc = unsafe { aldis_bitstream_generator_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]

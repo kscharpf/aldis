@@ -147,13 +147,13 @@ fn check_mc(
     };
     // SAFETY: `storage`, `mc`, and `err` are live; `vcs` and `maps` are NULL or point to their
     // counts of live structs.
-    unsafe {
-        let status = aldis_tc_table_init(&raw mut storage, mc, vcs, vc_count, maps, map_count, err);
-        if status == ALDIS_OK {
-            aldis_tc_table_deinit(&raw mut storage);
-        }
-        status
+    let status =
+        unsafe { aldis_tc_table_init(&raw mut storage, mc, vcs, vc_count, maps, map_count, err) };
+    if status == ALDIS_OK {
+        // SAFETY: `storage` was just initialized by `aldis_tc_table_init`.
+        unsafe { aldis_tc_table_deinit(&raw mut storage) };
     }
+    status
 }
 
 fn decode(bytes: &[u8], mode: u32, out: &mut aldis_tc_frame_t) -> u32 {
@@ -338,26 +338,19 @@ fn the_header_and_length_peek_alone() {
     let mut h = aldis_tc_header_t::default();
     let mut n = 0_usize;
     let mut e = detail();
-    // SAFETY: every pointer is to a live local, with its length.
-    unsafe {
-        assert_eq!(
-            aldis_tc_header_decode(frame.as_ptr(), 6, &raw mut h, &raw mut e),
-            ALDIS_OK
-        );
-        assert_eq!(
-            aldis_tc_peek_length(frame.as_ptr(), 5, &raw mut n, &raw mut e),
-            ALDIS_OK
-        );
-        assert_eq!(
-            aldis_tc_header_decode(frame.as_ptr(), 4, &raw mut h, &raw mut e),
-            ALDIS_ERR_INCOMPLETE
-        );
-        assert_eq!((e.detail, e.needed), (ALDIS_DETAIL_NEEDED, 5));
-        assert_eq!(
-            aldis_tc_header_decode(frame.as_ptr(), 6, null_mut(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: `frame`, `h`, and `e` are live locals.
+    let rc = unsafe { aldis_tc_header_decode(frame.as_ptr(), 6, &raw mut h, &raw mut e) };
+    assert_eq!(rc, ALDIS_OK);
+    // SAFETY: `frame`, `n`, and `e` are live locals.
+    let rc = unsafe { aldis_tc_peek_length(frame.as_ptr(), 5, &raw mut n, &raw mut e) };
+    assert_eq!(rc, ALDIS_OK);
+    // SAFETY: `frame` is valid for 4 octets; `h` and `e` are live locals.
+    let rc = unsafe { aldis_tc_header_decode(frame.as_ptr(), 4, &raw mut h, &raw mut e) };
+    assert_eq!(rc, ALDIS_ERR_INCOMPLETE);
+    assert_eq!((e.detail, e.needed), (ALDIS_DETAIL_NEEDED, 5));
+    // SAFETY: NULL output pointer is rejected before any write.
+    let rc = unsafe { aldis_tc_header_decode(frame.as_ptr(), 6, null_mut(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     assert_eq!(
         (h.frame_type, h.scid, h.vcid, h.sequence_number, h.frame_len),
         (ALDIS_TC_FRAME_BD, 0x2AA, 2, 3, 6)
@@ -564,52 +557,51 @@ fn control_commands() {
         command: ALDIS_TC_CONTROL_SET_VR,
         set_vr_value: 0x2A,
     };
-    // SAFETY: every pointer is to a live local, with its length.
-    unsafe {
-        assert_eq!(
-            aldis_tc_control_decode([0x82, 0, 0x2A].as_ptr(), 3, &raw mut c, &raw mut e),
-            ALDIS_OK
-        );
-        assert_eq!(c, set_vr);
-        assert_eq!(
-            aldis_tc_control_decode([0x82, 0].as_ptr(), 2, &raw mut c, &raw mut e),
-            ALDIS_ERR_RESERVED_VALUE
-        );
-        assert_eq!(e.field, ALDIS_FIELD_CONTROL_COMMAND);
-        assert_eq!(
-            aldis_tc_control_encode(
-                &raw const set_vr,
-                octets.as_mut_ptr(),
-                2,
-                &raw mut n,
-                &raw mut e
-            ),
-            ALDIS_ERR_BUFFER_TOO_SMALL
-        );
-        assert_eq!((e.needed, octets), (3, [0xEE; 3]));
-        assert_eq!(
-            aldis_tc_control_encode(
-                &raw const set_vr,
-                octets.as_mut_ptr(),
-                3,
-                &raw mut n,
-                &raw mut e
-            ),
-            ALDIS_OK
-        );
-        assert_eq!((n, octets), (3, [0x82, 0, 0x2A]));
-        let none = aldis_tc_control_t::default();
-        assert_eq!(
-            aldis_tc_control_encode(
-                &raw const none,
-                octets.as_mut_ptr(),
-                3,
-                &raw mut n,
-                &raw mut e
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-    }
+    // SAFETY: input slice, `c`, and `e` are live locals.
+    let rc =
+        unsafe { aldis_tc_control_decode([0x82, 0, 0x2A].as_ptr(), 3, &raw mut c, &raw mut e) };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(c, set_vr);
+    // SAFETY: input slice, `c`, and `e` are live locals.
+    let rc = unsafe { aldis_tc_control_decode([0x82, 0].as_ptr(), 2, &raw mut c, &raw mut e) };
+    assert_eq!(rc, ALDIS_ERR_RESERVED_VALUE);
+    assert_eq!(e.field, ALDIS_FIELD_CONTROL_COMMAND);
+    // SAFETY: `set_vr`, `octets`, `n`, and `e` are live locals.
+    let rc = unsafe {
+        aldis_tc_control_encode(
+            &raw const set_vr,
+            octets.as_mut_ptr(),
+            2,
+            &raw mut n,
+            &raw mut e,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_BUFFER_TOO_SMALL);
+    assert_eq!((e.needed, octets), (3, [0xEE; 3]));
+    // SAFETY: `set_vr`, `octets`, `n`, and `e` are live locals.
+    let rc = unsafe {
+        aldis_tc_control_encode(
+            &raw const set_vr,
+            octets.as_mut_ptr(),
+            3,
+            &raw mut n,
+            &raw mut e,
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!((n, octets), (3, [0x82, 0, 0x2A]));
+    let none = aldis_tc_control_t::default();
+    // SAFETY: `none`, `octets`, `n`, and `e` are live locals.
+    let rc = unsafe {
+        aldis_tc_control_encode(
+            &raw const none,
+            octets.as_mut_ptr(),
+            3,
+            &raw mut n,
+            &raw mut e,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 }
 
 #[test]
@@ -628,66 +620,69 @@ fn the_clcw_crosses_as_a_word() {
     let mut word = 0_u32;
     let mut back = aldis_clcw_t::default();
     let mut anomalies = u32::MAX;
-    // SAFETY: every pointer is to a live local.
-    unsafe {
-        assert_eq!(
-            aldis_clcw_encode(&raw const clcw, &raw mut word, &raw mut e),
-            ALDIS_OK
-        );
-        assert_eq!(word, 0x0114_0C2A);
-        let decoded = aldis_clcw_decode(
+    // SAFETY: `clcw`, `word`, and `e` are live locals.
+    let rc = unsafe { aldis_clcw_encode(&raw const clcw, &raw mut word, &raw mut e) };
+    assert_eq!(rc, ALDIS_OK);
+    assert_eq!(word, 0x0114_0C2A);
+    // SAFETY: `back`, `anomalies`, and `e` are live locals.
+    let decoded = unsafe {
+        aldis_clcw_decode(
             word,
             ALDIS_MODE_STRICT,
             &raw mut back,
             &raw mut anomalies,
             &raw mut e,
-        );
-        assert_eq!((decoded, back, anomalies), (ALDIS_OK, clcw, 0));
-        let spare = aldis_clcw_decode(
+        )
+    };
+    assert_eq!((decoded, back, anomalies), (ALDIS_OK, clcw, 0));
+    // SAFETY: `back`, `anomalies`, and `e` are live locals.
+    let spare = unsafe {
+        aldis_clcw_decode(
             word | 0x0100,
             ALDIS_MODE_STRICT,
             &raw mut back,
             &raw mut anomalies,
             &raw mut e,
-        );
-        assert_eq!(spare, ALDIS_ERR_RESERVED_VALUE);
-        let lenient = aldis_clcw_decode(
+        )
+    };
+    assert_eq!(spare, ALDIS_ERR_RESERVED_VALUE);
+    // SAFETY: `back`, `anomalies`, and `e` are live locals.
+    let lenient = unsafe {
+        aldis_clcw_decode(
             word | 0x0100,
             ALDIS_MODE_LENIENT,
             &raw mut back,
             &raw mut anomalies,
             &raw mut e,
-        );
-        assert_eq!(
-            (lenient, anomalies),
-            (ALDIS_OK, ALDIS_TC_ANOMALY_CLCW_SPARE_SET)
-        );
-        assert_eq!(
-            aldis_clcw_decode(word, 2, &raw mut back, &raw mut anomalies, &raw mut e),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_clcw_decode(
-                word,
-                ALDIS_MODE_STRICT,
-                &raw mut back,
-                null_mut(),
-                &raw mut e
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        let flag = aldis_clcw_t { lockout: 2, ..clcw };
-        assert_eq!(
-            aldis_clcw_encode(&raw const flag, &raw mut word, &raw mut e),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        let vcid = aldis_clcw_t { vcid: 64, ..clcw };
-        assert_eq!(
-            aldis_clcw_encode(&raw const vcid, &raw mut word, &raw mut e),
-            ALDIS_ERR_OUT_OF_RANGE
-        );
-        assert_eq!(e.field, ALDIS_FIELD_VC_ID);
-    }
+        )
+    };
+    assert_eq!(
+        (lenient, anomalies),
+        (ALDIS_OK, ALDIS_TC_ANOMALY_CLCW_SPARE_SET)
+    );
+    // SAFETY: `back`, `anomalies`, and `e` are live locals; invalid mode is rejected.
+    let rc = unsafe { aldis_clcw_decode(word, 2, &raw mut back, &raw mut anomalies, &raw mut e) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL anomalies pointer is rejected before any write.
+    let rc = unsafe {
+        aldis_clcw_decode(
+            word,
+            ALDIS_MODE_STRICT,
+            &raw mut back,
+            null_mut(),
+            &raw mut e,
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    let flag = aldis_clcw_t { lockout: 2, ..clcw };
+    // SAFETY: `flag`, `word`, and `e` are live locals.
+    let rc = unsafe { aldis_clcw_encode(&raw const flag, &raw mut word, &raw mut e) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    let vcid = aldis_clcw_t { vcid: 64, ..clcw };
+    // SAFETY: `vcid`, `word`, and `e` are live locals.
+    let rc = unsafe { aldis_clcw_encode(&raw const vcid, &raw mut word, &raw mut e) };
+    assert_eq!(rc, ALDIS_ERR_OUT_OF_RANGE);
+    assert_eq!(e.field, ALDIS_FIELD_VC_ID);
 }
 
 #[test]
@@ -928,106 +923,114 @@ fn table_handle_lifecycle_and_overlap() {
         },
     ];
     let h = pair.as_mut_ptr();
-    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
-    unsafe {
-        // NULL and misaligned storage rejected by init.
-        for bad in [null_mut(), h.wrapping_byte_add(4)] {
-            assert_eq!(
-                aldis_tc_table_init(
-                    bad,
-                    &raw const mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
-                    maps.as_ptr(),
-                    maps.len(),
-                    null_mut(),
-                ),
-                ALDIS_ERR_INVALID_FIELD
-            );
-        }
-        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
-        assert_eq!(
-            aldis_tc_decode(
-                frame.as_ptr(),
-                frame.len(),
-                null(),
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_tc_decode(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
+    // NULL and misaligned storage rejected by init.
+    for bad in [null_mut(), h.wrapping_byte_add(4)] {
+        // SAFETY: NULL or misaligned storage is rejected before any write.
+        let rc = unsafe {
             aldis_tc_table_init(
-                h,
+                bad,
                 &raw const mc,
                 vcs.as_ptr(),
                 vcs.len(),
                 maps.as_ptr(),
                 maps.len(),
                 null_mut(),
-            ),
-            ALDIS_OK
-        );
-        // Copied storage is foreign.
-        let moved = h.add(1);
-        core::ptr::copy_nonoverlapping(h, moved, 1);
-        assert_eq!(
-            aldis_tc_decode(
-                frame.as_ptr(),
-                frame.len(),
-                moved,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Output overlapping the table storage is rejected.
-        let user = [1_u8, 2];
-        let content = aldis_tc_content_t {
-            user_data: user.as_ptr(),
-            user_data_len: user.len(),
-            control: aldis_tc_control_t::default(),
+            )
         };
-        let f = ad(1, None);
-        let mut n = 0_usize;
-        assert_eq!(
-            aldis_tc_encode(
-                h,
-                &raw const f,
-                &raw const content,
-                h.cast::<u8>(),
-                64,
-                &raw mut n,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
-        aldis_tc_table_deinit(h);
-        assert_eq!(
-            aldis_tc_decode(
-                frame.as_ptr(),
-                frame.len(),
-                h,
-                ALDIS_MODE_STRICT,
-                &raw mut view,
-                null_mut(),
-            ),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        aldis_tc_table_deinit(null_mut());
+        assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
     }
+    // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+    // SAFETY: NULL handle is rejected before any read; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_tc_decode(
+            frame.as_ptr(),
+            frame.len(),
+            null(),
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `h` is zero-initialized storage; `frame` and `view` are live locals.
+    let rc = unsafe {
+        aldis_tc_decode(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `h`, `mc`, `vcs`, and `maps` are live and valid.
+    let rc = unsafe {
+        aldis_tc_table_init(
+            h,
+            &raw const mc,
+            vcs.as_ptr(),
+            vcs.len(),
+            maps.as_ptr(),
+            maps.len(),
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_OK);
+    // Copied storage is foreign.
+    // SAFETY: offset 1 is within the 2-element `pair` array.
+    let moved = unsafe { h.add(1) };
+    // SAFETY: `h` and `moved` are non-overlapping elements of `pair`.
+    unsafe { core::ptr::copy_nonoverlapping(h, moved, 1) };
+    // SAFETY: `moved` has an initialized tag copied from `h`; address mismatch is rejected.
+    let rc = unsafe {
+        aldis_tc_decode(
+            frame.as_ptr(),
+            frame.len(),
+            moved,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Output overlapping the table storage is rejected.
+    let user = [1_u8, 2];
+    let content = aldis_tc_content_t {
+        user_data: user.as_ptr(),
+        user_data_len: user.len(),
+        control: aldis_tc_control_t::default(),
+    };
+    let f = ad(1, None);
+    let mut n = 0_usize;
+    // SAFETY: output overlapping `h` is rejected before any write.
+    let rc = unsafe {
+        aldis_tc_encode(
+            h,
+            &raw const f,
+            &raw const content,
+            h.cast::<u8>(),
+            64,
+            &raw mut n,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+    // SAFETY: `h` is a valid handle.
+    unsafe { aldis_tc_table_deinit(h) };
+    // SAFETY: `h` has been deinitialized; dead tag is rejected.
+    let rc = unsafe {
+        aldis_tc_decode(
+            frame.as_ptr(),
+            frame.len(),
+            h,
+            ALDIS_MODE_STRICT,
+            &raw mut view,
+            null_mut(),
+        )
+    };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_tc_table_deinit(null_mut()) };
 }

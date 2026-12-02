@@ -163,6 +163,10 @@ fn next<P: aldis_link::segmenter::SegmenterProtocol, const M: usize, const Q: us
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat configuration validation assertion matrix"
+)]
 fn configurations_are_checked() {
     // req: LNK-078, LNK-040, API-040
     let header = TcSegmenterParams::with_segment_header(tc_physical(true));
