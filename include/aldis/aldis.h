@@ -1813,21 +1813,9 @@
 #define ALDIS_USLP_UPID_MISSION_SPECIFIC_INFORMATION_1 5
 
 /**
- * UPID "Proximity-1 Pseudo Packet Identifier 1 for Segmentation", from the SANA snapshot
- * (USLP-007).
- */
-#define ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_1 6
-
-/**
  * UPID "Proximity-1 SPDUs", from the SANA snapshot (USLP-007).
  */
 #define ALDIS_USLP_UPID_PROXIMITY1_SPDUS 7
-
-/**
- * UPID "Proximity-1 Pseudo Packet Identifier 2 for Segmentation", from the SANA snapshot
- * (USLP-007).
- */
-#define ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_2 8
 
 /**
  * UPID "Only Idle Data", from the SANA snapshot (USLP-007, USLP-009).
