@@ -207,12 +207,11 @@ impl<P: DownlinkProtocol> FrameDownlink<P> {
         for action in actions.iter() {
             match *action {
                 ReceiverOutput::FrameGap { scope, missing } => {
-                    let (scope, vcid) = scope_args(scope);
+                    let [scope, vcid] = scope_args(scope);
                     out.app_event(FRAME_GAP, &[scope, vcid, missing]);
                 }
                 ReceiverOutput::CountDiscontinuity { scope } => {
-                    let (scope, vcid) = scope_args(scope);
-                    out.app_event(FRAME_DISCONTINUITY, &[scope, vcid]);
+                    out.app_event(FRAME_DISCONTINUITY, &scope_args(scope));
                 }
                 ReceiverOutput::Ocf { ocf, .. } => {
                     let word = self.observe(ocf, out);
@@ -381,10 +380,10 @@ fn caller_discard(kind: ErrorKind) -> Option<CallerDiscardReason> {
 
 /// The scope and VCID arguments of `frame_gap` and `frame_discontinuity`. A scope of the master
 /// channel comes from TM only: AOS and USLP have no master-channel count (APP-138, D10).
-fn scope_args<V: Into<u8>>(scope: ChannelScope<V>) -> (u64, u64) {
+fn scope_args<V: Into<u8>>(scope: ChannelScope<V>) -> [u64; 2] {
     match scope {
-        ChannelScope::MasterChannel => (SCOPE_MC, 0),
-        ChannelScope::VirtualChannel(vc) => (SCOPE_VC, u64::from(vc.into())),
+        ChannelScope::MasterChannel => [SCOPE_MC, 0],
+        ChannelScope::VirtualChannel(vc) => [SCOPE_VC, u64::from(vc.into())],
     }
 }
 

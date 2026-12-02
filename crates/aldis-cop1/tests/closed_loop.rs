@@ -43,8 +43,8 @@ use aldis_tc::{
     Clcw, ClcwStatus, PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig,
     VcTable, check_frame,
 };
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
-use aldis_testkit::strategies::{self};
 use core::num::NonZeroU8;
 
 /// Failing cases are saved here and replayed first.

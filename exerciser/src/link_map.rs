@@ -447,7 +447,7 @@ fn uslp(t: &mut Tally) {
         ReassemblerMap::<Uslp>::sdu(vc, m1, bb(S)),
         ReassemblerMap::<Uslp>::packets(vc, m2, bb(S)),
     ];
-    let (Ok(rm1), Ok(rm2)) = (rmaps[0], rmaps[1]) else {
+    let [Ok(rm1), Ok(rm2)] = rmaps else {
         t.check(false);
         return;
     };
@@ -518,7 +518,7 @@ fn uslp(t: &mut Tally) {
     // A gap discards the SDUs in progress of the VC; a fixed-length SDU ends at its pointer.
     let tfdf = |rule: u8, rest: &[u8]| {
         let mut f = [0u8; 8];
-        for (d, s) in f.iter_mut().zip([rule << 5 | 5].iter().chain(rest)) {
+        for (d, s) in f.iter_mut().zip([(rule << 5) | 5].iter().chain(rest)) {
             *d = *s;
         }
         f

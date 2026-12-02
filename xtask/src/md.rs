@@ -46,7 +46,8 @@ pub fn tables(text: &str) -> Vec<Table> {
     let mut out = Vec::new();
     let mut i = 0;
     while i + 1 < lines.len() {
-        let (Some(header), Some(sep)) = (split_row(lines[i]), split_row(lines[i + 1])) else {
+        let pair = (split_row(lines[i]), split_row(lines[i + 1]));
+        let (Some(header), Some(sep)) = pair else {
             i += 1;
             continue;
         };

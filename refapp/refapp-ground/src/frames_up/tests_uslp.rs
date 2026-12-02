@@ -183,7 +183,7 @@ fn the_commands_released_together_share_one_tfdz_while_they_fit() {
     let (mut uplink, mut out) = active();
     // Six commands of 100 octets: five fill the 501-octet TFDZ except one octet, the sixth goes
     // in the next frame (APP-182).
-    let packets: Vec<Vec<u8>> = (0..6).map(|_| command(100)).collect();
+    let packets: Vec<Vec<u8>> = core::iter::repeat_with(|| command(100)).take(6).collect();
     for packet in &packets {
         uplink.submit(commands_apid(), packet, at(0), &mut out);
     }

@@ -15,9 +15,7 @@ use aldis_ffi::tm::*;
 use aldis_ffi::{ALDIS_MODE_LENIENT, ALDIS_MODE_STRICT, aldis_error_detail_t};
 
 fn detail() -> aldis_error_detail_t {
-    aldis_error_detail_t {
-        ..aldis_error_detail_t::default()
-    }
+    aldis_error_detail_t::default()
 }
 
 /// 40-octet frames with an FECF on SCID 677.

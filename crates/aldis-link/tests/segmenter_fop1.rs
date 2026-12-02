@@ -256,7 +256,7 @@ fn uslp_tfdfs_of_whole_sdus_are_the_requests_of_fop1() {
         let (f, tfdf) = next(&mut seg, handle, qos);
         assert_eq!((f.framing, f.map.map(u8::from)), (Framing::Whole, Some(2)));
         // Rule 111 and the UPID of the MAP: the header FOP-1 writes for its target.
-        assert_eq!(tfdf[0], 0b111 << 5 | Upid::OctetStream.bits());
+        assert_eq!(tfdf[0], (0b111 << 5) | Upid::OctetStream.bits());
         let ufdu = UslpFdu::from_tfdf(mapid, &tfdf).unwrap();
         assert_eq!(ufdu.tfdf, header);
         let (sent, frame) = link.request(&f, ufdu);

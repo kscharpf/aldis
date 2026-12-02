@@ -18,9 +18,7 @@ use aldis_ffi::oid::*;
 use aldis_ffi::{ALDIS_MODE_LENIENT, ALDIS_MODE_STRICT, aldis_error_detail_t};
 
 fn detail() -> aldis_error_detail_t {
-    aldis_error_detail_t {
-        ..aldis_error_detail_t::default()
-    }
+    aldis_error_detail_t::default()
 }
 
 /// 40-octet frames with the FHEC, a 4-octet Insert Zone, and an FECF, on SCID 0x0AB.

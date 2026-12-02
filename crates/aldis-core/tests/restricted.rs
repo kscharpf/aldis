@@ -31,13 +31,13 @@ use aldis_core::layout::{FrameLayout, FramedBytes};
 use aldis_core::ocf::{FsrReport, Ocf, ProjectSpecificReport, Type1Report};
 use aldis_core::security::{SecuredFields, SecurityLayout};
 use aldis_core::stream::Cut;
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::common::{
     apid, apid_out_of_range, layout_spec, map_id, mod_counter, mod_counter_out_of_range,
     ocf_octets, packet_version, packet_version_out_of_range, secured_ranges, seq_count,
     seq_count_out_of_range, spacecraft_id, vc_id,
 };
 use aldis_testkit::strategies::proptest::prelude::*;
-use aldis_testkit::strategies::{self};
 use aldis_testkit::vectors_dir;
 
 /// Failing cases are saved here and replayed first.

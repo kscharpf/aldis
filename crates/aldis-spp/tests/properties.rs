@@ -12,11 +12,11 @@ use aldis_spp::{
     Outcome, Reassembler, Segmenter, SequenceCounter, SequenceTracker, SpacePacket, SppConfig,
     Status, Tracked, encode,
 };
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_testkit::strategies::spp::{
     segmentation, space_packet, space_packet_decoder_input, tracker_events,
 };
-use aldis_testkit::strategies::{self};
 
 /// Failing cases are saved here and replayed first.
 const REGRESSIONS: &str = concat!(
