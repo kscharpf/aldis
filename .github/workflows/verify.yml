@@ -188,9 +188,10 @@ jobs:
           rm -f "$RUNNER_TEMP/image-pulled"
           # shellcheck disable=SC2016  # $IMAGE and $RUNNER_TEMP expand in the inner bash
           setsid bash -c 'docker pull "$IMAGE" > "$RUNNER_TEMP/pull.log" 2>&1; touch "$RUNNER_TEMP/image-pulled"' > /dev/null 2>&1 < /dev/null &
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The checkout keeps its credentials: `xtask verify part` runs `git fetch origin main` and
+      # fetches `refs/notes/verify`, which need them when the repository is private.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
-          persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
       - uses: ./.github/actions/get-xtask
