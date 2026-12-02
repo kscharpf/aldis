@@ -814,10 +814,8 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             }
             SegmenterInput::Timeout => {
                 for i in 0..M {
-                    if self.deadline_of(i).is_some_and(|due| now >= due)
-                        && let Some(timer) = self.head.streams.get_mut(i)
-                    {
-                        timer.due = true;
+                    if self.deadline_of(i).is_some_and(|due| now >= due) {
+                        mark_stream_due(&mut self.head.streams, i);
                     }
                 }
             }
@@ -844,10 +842,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         if at >= self.head.queue_len {
             return None;
         }
-        let head = self.bufs.queue.get(at..at.checked_add(PREFIX)?)?;
-        let [tag, map, hi, lo] = *head else {
-            return None;
-        };
+        let &[tag, map, hi, lo] = self.bufs.queue.get(at..)?.first_chunk::<PREFIX>()?;
         Some(Entry {
             at,
             kind: Kind::from_tag(tag)?,
@@ -1037,11 +1032,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     ) -> Result<Option<SegmentedFdu<P>>> {
         let l = self.head.config.max_fdu_len;
         let Some(head) = self.eligible() else {
-            return if self.head.queue_len == 0 || self.first_sdu().is_none() {
-                crate::common::check_empty_area(out.capacity(), l).map(|()| None)
-            } else {
-                Err(Error::new(ErrorKind::InternalError))
-            };
+            return crate::common::check_empty_area(out.capacity(), l).map(|()| None);
         };
         let map = *self
             .head
@@ -1156,7 +1147,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                     let e = self
                         .entry_at(at)
                         .ok_or(Error::new(ErrorKind::InternalError))?;
-                    written = self.copy_payload(&e, 0, e.len, zone, written)?;
+                    written = self.copy_payload(&e, 0, e.len, zone, written);
                     at = e.end();
                 }
                 self.remove_range(head.at, at.saturating_sub(head.at));
@@ -1164,7 +1155,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 Ok((Framing::Whole, total))
             }
             SduPlan::First => {
-                self.copy_payload(head, 0, capacity, zone, 0)?;
+                self.copy_payload(head, 0, capacity, zone, 0);
                 self.head.progress = Progress::Sending {
                     sent: capacity,
                     qos,
@@ -1173,14 +1164,14 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 Ok((Framing::First, capacity))
             }
             SduPlan::Last { sent, remaining } => {
-                self.copy_payload(head, sent, remaining, zone, 0)?;
+                self.copy_payload(head, sent, remaining, zone, 0);
                 self.remove_range(head.at, PREFIX.saturating_add(head.len));
                 self.head.progress = Progress::Idle;
                 self.head.octets = self.head.octets.saturating_sub(remaining);
                 Ok((Framing::Last, remaining))
             }
             SduPlan::Continuing { sent } => {
-                self.copy_payload(head, sent, capacity, zone, 0)?;
+                self.copy_payload(head, sent, capacity, zone, 0);
                 self.head.progress = Progress::Sending {
                     sent: sent.saturating_add(capacity),
                     qos,
@@ -1196,7 +1187,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     /// starts at `now` (LNK-012, LNK-042).
     fn stream_fdu(&mut self, head: &Entry, zone: &mut [u8], now: Instant) -> Result<usize> {
         let take = head.len.min(zone.len());
-        self.copy_payload(head, 0, take, zone, 0)?;
+        self.copy_payload(head, 0, take, zone, 0);
         let index = self
             .head
             .config
@@ -1213,9 +1204,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 due: false,
             }
         };
-        if let Some(slot) = self.head.streams.get_mut(index) {
-            *slot = timer;
-        }
+        set_stream_timer(&mut self.head.streams, index, timer);
         self.head.octets = self.head.octets.saturating_sub(take);
         Ok(take)
     }
@@ -1229,21 +1218,16 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         n: usize,
         zone: &mut [u8],
         to: usize,
-    ) -> Result<usize> {
-        let end = to.saturating_add(n);
+    ) -> usize {
         let start = entry.payload().saturating_add(from);
-        let dst = zone
-            .get_mut(to..end)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let src = self
-            .bufs
-            .queue
-            .get(start..start.saturating_add(n))
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in dst.iter_mut().zip(src) {
+        for (d, s) in zone
+            .iter_mut()
+            .skip(to)
+            .zip(self.bufs.queue.iter().skip(start).take(n))
+        {
             *d = *s;
         }
-        Ok(end)
+        to.saturating_add(n)
     }
 
     /// Writes the length of the entry at `at`.
@@ -1252,12 +1236,13 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             .ok()
             .ok_or(Error::new(ErrorKind::InternalError))?
             .to_be_bytes();
-        let slots = self
+        for (d, s) in self
             .bufs
             .queue
-            .get_mut(at.saturating_add(2)..at.saturating_add(PREFIX))
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in slots.iter_mut().zip([hi, lo]) {
+            .iter_mut()
+            .skip(at.saturating_add(2))
+            .zip([hi, lo])
+        {
             *d = s;
         }
         Ok(())
@@ -1266,38 +1251,29 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     /// Removes `n` octets from `at` of the queue and closes the gap, octet by octet (a slice
     /// method that moves a range could panic).
     fn remove_range(&mut self, at: usize, n: usize) {
-        let left = self.head.queue_len.saturating_sub(at.saturating_add(n));
-        for i in 0..left {
-            let from = at.saturating_add(n).saturating_add(i);
-            let octet = self.bufs.queue.get(from).copied();
-            if let (Some(octet), Some(dst)) = (octet, self.bufs.queue.get_mut(at.saturating_add(i)))
-            {
-                *dst = octet;
-            }
-        }
-        self.head.queue_len = at.saturating_add(left).min(self.head.queue_len);
+        self.head.queue_len =
+            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, at, n);
     }
 
     /// Inserts `data` at `at` of the queue, which has room for it, moving the octets after `at`
     /// up, last first, octet by octet.
     fn insert_at(&mut self, at: usize, data: &[u8]) {
-        let n = data.len();
-        let tail = self.head.queue_len.saturating_sub(at);
-        for i in (0..tail).rev() {
-            let octet = self.bufs.queue.get(at.saturating_add(i)).copied();
-            if let (Some(octet), Some(dst)) = (
-                octet,
-                self.bufs
-                    .queue
-                    .get_mut(at.saturating_add(i).saturating_add(n)),
-            ) {
-                *dst = octet;
-            }
-        }
-        for (d, s) in self.bufs.queue.iter_mut().skip(at).zip(data) {
-            *d = *s;
-        }
-        self.head.queue_len = self.head.queue_len.saturating_add(n).min(Q);
+        self.head.queue_len =
+            crate::common::insert_at(&mut self.bufs.queue, self.head.queue_len, at, data);
+    }
+}
+
+/// Marks stream timer `index` due, ignoring an out-of-range index (panic-free, GEN-020).
+fn mark_stream_due(streams: &mut [StreamTimer], index: usize) {
+    if let Some(timer) = streams.get_mut(index) {
+        timer.due = true;
+    }
+}
+
+/// Sets stream timer `index` to `timer`, ignoring an out-of-range index (panic-free, GEN-020).
+fn set_stream_timer(streams: &mut [StreamTimer], index: usize, timer: StreamTimer) {
+    if let Some(slot) = streams.get_mut(index) {
+        *slot = timer;
     }
 }
 
@@ -1773,3 +1749,44 @@ mod uslp_impl {
 
 #[cfg(feature = "uslp")]
 pub use uslp_impl::UslpSegmenterParams;
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::{Kind, StreamTimer, mark_stream_due, set_stream_timer};
+
+    #[test]
+    fn kind_from_tag_and_stream_timer_helpers() {
+        // req: GEN-020
+        assert_eq!(Kind::from_tag(99), None);
+        let mut streams = [StreamTimer::IDLE; 1];
+        mark_stream_due(&mut streams, 0);
+        assert!(streams[0].due);
+        mark_stream_due(&mut streams, 5);
+        set_stream_timer(&mut streams, 0, StreamTimer::IDLE);
+        assert!(!streams[0].due);
+        set_stream_timer(&mut streams, 5, StreamTimer::IDLE);
+    }
+
+    #[cfg(feature = "tc")]
+    #[test]
+    fn first_sdu_returns_none_on_empty_queue() {
+        // req: LNK-040
+        use super::{
+            MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterService, TcSegmenterParams,
+        };
+        use aldis_core::ids::{MapId, VcId};
+        use aldis_tc::{PhysicalChannelConfig, TcFormat};
+        let pc = PhysicalChannelConfig::new(64, true).unwrap();
+        let map = MapEntry::<TcFormat>::new(MapId::<6>::new(0).unwrap(), SegmenterService::Any, ());
+        let cfg = MapSegmenterConfig::<TcFormat, 1>::new(
+            VcId::new(1).unwrap(),
+            TcSegmenterParams::with_segment_header(pc),
+            32,
+            &[map],
+        )
+        .unwrap();
+        let seg = MapSegmenter::<TcFormat, 1, 64>::new(cfg).unwrap();
+        assert!(seg.first_sdu().is_none());
+    }
+}

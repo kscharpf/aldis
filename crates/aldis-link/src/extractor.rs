@@ -673,7 +673,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
             let (take, after) = rest
                 .split_at_checked(want.min(rest.len()))
                 .ok_or(Error::new(ErrorKind::InternalError))?;
-            self.push(take)?;
+            self.push(take);
             rest = after;
             match self.look() {
                 Look::More => {}
@@ -696,19 +696,13 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     }
 
     /// Appends octets to the packet in progress.
-    fn push(&mut self, octets: &[u8]) -> Result<()> {
+    fn push(&mut self, octets: &[u8]) {
         let end = self.head.fill.saturating_add(octets.len());
-        let dst = self
-            .bufs
-            .buf
-            .get_mut(self.head.fill..end)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in dst.iter_mut().zip(octets) {
+        for (d, s) in self.bufs.buf.iter_mut().skip(self.head.fill).zip(octets) {
             *d = *s;
         }
         self.head.fill = end;
         self.head.status.assembly.set(end);
-        Ok(())
     }
 
     /// What the octets of the packet in progress say: its PVN as soon as the first octet is
@@ -799,5 +793,50 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
             ExtractionError::LengthInconsistent => self.head.status.length_inconsistent.incr(),
         }
         cx.push(ExtractorOutput::Error(kind))
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::PacketRun;
+    use aldis_core::engine::OutRange;
+
+    #[test]
+    fn packet_run_stops_on_invalid_or_truncated_bytes() {
+        // req: GEN-020, LNK-060
+        fn run(b: &[u8]) -> Option<&[u8]> {
+            PacketRun::new(OutRange::new(0, b.len()), b)?.next()
+        }
+        // Invalid PVN (version 1): `kind_of` returns `None`.
+        assert_eq!(run(&[0x20]), None);
+        // Truncated SPP header (1 octet): `packet::length` returns `NeedMore`.
+        #[cfg(feature = "spp")]
+        assert_eq!(run(&[0x00]), None);
+        // SPP header claiming 12 octets with only 6 octets present: `split_at_checked` returns `None`.
+        #[cfg(feature = "spp")]
+        assert_eq!(run(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x05]), None);
+    }
+
+    #[cfg(all(feature = "tm", feature = "spp"))]
+    #[test]
+    fn empty_extractor_look_and_emit_are_no_ops() {
+        // req: GEN-020, LNK-062
+        use super::{Cx, ExtractorActions, Look, PacketExtractor, PacketExtractorConfig};
+        use crate::common::ValidPvns;
+        use crate::protocol::{Tm, TmParams};
+        let cfg = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::SPACE, 16).unwrap();
+        let mut ex = PacketExtractor::<Tm, 16, 16>::new(cfg).unwrap();
+        assert_eq!(ex.look(), Look::More);
+        let mut out = [0u8; 16];
+        let mut cx = Cx {
+            out: &mut out,
+            used: 0,
+            run_start: 0,
+            run_count: 0,
+            actions: ExtractorActions::new(),
+        };
+        assert_eq!(ex.emit(&mut cx), Ok(()));
+        assert!(cx.actions.is_empty());
     }
 }

@@ -973,13 +973,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
                     .queue
                     .get(..self.head.queue_len)
                     .ok_or(Error::new(ErrorKind::InternalError))?;
-                let kind = head
-                    .first()
-                    .and_then(|&b| packet::kind_of(b))
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                let Length::Total(total) = packet::length(kind, head) else {
-                    return Err(Error::new(ErrorKind::InternalError));
-                };
+                let total = head_packet_len(head)?;
                 let n = total.min(room);
                 self.head.first_start.get_or_insert(self.head.fill);
                 self.head.tail = total.saturating_sub(n);
@@ -1004,15 +998,45 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
             *d = *s;
         }
         self.head.fill = self.head.fill.saturating_add(moved);
-        let left = self.head.queue_len.saturating_sub(moved);
-        // Close the gap octet by octet: a slice method that moves a range could panic.
-        for i in 0..left {
-            let octet = self.bufs.queue.get(moved.saturating_add(i)).copied();
-            if let (Some(octet), Some(dst)) = (octet, self.bufs.queue.get_mut(i)) {
-                *dst = octet;
-            }
-        }
-        self.head.queue_len = left;
+        self.head.queue_len =
+            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, 0, moved);
+    }
+}
+
+/// Returns the total length of the complete packet at the head of `queue` (GEN-020).
+fn head_packet_len(queue: &[u8]) -> Result<usize> {
+    let kind = queue
+        .first()
+        .and_then(|&b| packet::kind_of(b))
+        .ok_or(Error::new(ErrorKind::InternalError))?;
+    let Length::Total(total) = packet::length(kind, queue) else {
+        return Err(Error::new(ErrorKind::InternalError));
+    };
+    Ok(total)
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod unit_tests {
+    use super::head_packet_len;
+    use aldis_core::ErrorKind;
+
+    #[test]
+    fn head_packet_len_rejects_empty_invalid_and_truncated_queues() {
+        // req: GEN-020
+        assert_eq!(
+            head_packet_len(&[]).unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
+        assert_eq!(
+            head_packet_len(&[0x20]).unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
+        #[cfg(feature = "spp")]
+        assert_eq!(
+            head_packet_len(&[0x00]).unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
     }
 }
 

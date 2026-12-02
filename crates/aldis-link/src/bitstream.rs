@@ -453,3 +453,22 @@ mod aos_impl {
         }
     }
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::set_bit;
+
+    #[test]
+    fn set_bit_ignores_indices_past_the_end() {
+        // req: GEN-020
+        let mut buf = [0u8; 1];
+        set_bit(&mut buf, 0, true);
+        assert_eq!(buf, [0x80]);
+        set_bit(&mut buf, 0, false);
+        assert_eq!(buf, [0x00]);
+        // Past-the-end bit index is a no-op (panic-free).
+        set_bit(&mut buf, 8, true);
+        assert_eq!(buf, [0x00]);
+    }
+}
