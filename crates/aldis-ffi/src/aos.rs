@@ -2,7 +2,7 @@
 //! 732.0-B-4; M2 plan D4, D14; CABI-010…012, CABI-020…022).
 //!
 //! Calls: the Frame Header Error Control, [`aldis_aos_fhec_encode`] and
-//! [`aldis_aos_fhec_decode`]; [`aldis_aos_config_check`] and [`aldis_aos_mc_config_check`];
+//! [`aldis_aos_fhec_decode`]; [`aldis_aos_config_check`] and [`aldis_aos_table_init`];
 //! [`aldis_aos_peek_length`] and [`aldis_aos_header_decode`]; the frame decoder
 //! [`aldis_aos_decode`] and its channel check [`aldis_aos_validate`]; the data unit decoders
 //! [`aldis_aos_mpdu_decode`] and [`aldis_aos_bpdu_decode`]; the one-shot [`aldis_aos_encode`], which takes the frame's variable
@@ -48,9 +48,30 @@ use aldis::core::security::SecurityLayout;
 use aldis::core::{AnomalySet, Error, ErrorKind, Result};
 
 use crate::abi::{self, Configs, invalid_argument};
+use crate::handle::{self, Storage};
 use crate::mirror::{mirror, parse};
 use crate::oid::{GeneratorState, aldis_oid_generator_t, generator};
 use crate::range::aldis_range_t;
+
+/// 64-bit words of caller storage for [`aldis_aos_table_t`] (CABI-031, VER-011).
+pub const ALDIS_AOS_TABLE_WORDS: usize = 89;
+
+/// Pre-validated AOS master channel table in caller storage (732.0 §5; CABI-031, VER-011).
+///
+/// The caller declares an object of this type, initializes it once with [`aldis_aos_table_init`],
+/// and passes `const` pointers to it into [`aldis_aos_decode`], [`aldis_aos_validate`],
+/// [`aldis_aos_encode`], and [`aldis_aos_encode_oid`] (CABI-032, OI-45). The words are the
+/// library's.
+#[repr(C)]
+pub struct aldis_aos_table_t {
+    /// The slot of [`handle`]: the tag, then the validated master channel table.
+    pub words: [u64; ALDIS_AOS_TABLE_WORDS],
+}
+
+impl Storage for aldis_aos_table_t {
+    type State = Master;
+    const MAGIC: u32 = 0x414C_414F; // "ALAO"
+}
 
 /// Length of the AOS Transfer Frame Primary Header without the FHEC, in octets (732.0
 /// §4.1.2.1).
@@ -487,7 +508,8 @@ const TABLE: usize = ALDIS_AOS_MAX_VCS + 1;
 
 /// A master channel parsed from C structs: its physical channel, its Spacecraft ID, and the
 /// table of its virtual channels (732.0 §5; GEN-060, API-040).
-struct Master {
+#[doc(hidden)]
+pub struct Master {
     pc: AosPhysicalChannelConfig,
     scid: SpacecraftId<10>,
     vcs: VcTable<TABLE>,
@@ -512,23 +534,27 @@ fn master_channel(
     Ok(Master { pc, scid, vcs })
 }
 
-/// Builds a master channel in place on its own stack frame and passes `&Master` to `f`, avoiding
-/// by-value `Master` returns (CABI-022, VER-011).
+/// Builds a master channel directly into `dst` (CABI-022, CABI-040, VER-011).
 ///
 /// # Safety
-/// As for `abi::read` and `abi::configs`.
-#[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
+/// As for `abi::read` and `abi::configs`; `dst` is valid for writes of one `Master`.
+#[expect(
+    unsafe_code,
+    reason = "checked access to caller memory and in-place table init (CABI-022, CABI-040)"
+)]
 #[inline(never)]
-unsafe fn with_master_channel<R>(
+unsafe fn build_table_into(
     mc: *const aldis_aos_mc_config_t,
     vcs: *const aldis_aos_vc_config_t,
     vc_count: usize,
-    f: impl FnOnce(&Master) -> Result<R>,
-) -> Result<R> {
+    dst: *mut Master,
+) -> Result<()> {
     // SAFETY: forwarded from the caller.
     let (mc, vcs) = unsafe { (abi::read(mc)?, abi::configs(vcs, vc_count)?) };
     let m = master_channel(&mc, &vcs)?;
-    f(&m)
+    // SAFETY: `dst` is valid for writes of one `Master` by the caller's contract.
+    unsafe { dst.write(m) };
+    Ok(())
 }
 
 /// The sender's fields of a C struct on master channel `scid`, each parsed into its type
@@ -816,40 +842,59 @@ pub unsafe extern "C" fn aldis_aos_config_check(
     unsafe { abi::call(err, || physical(&abi::read(pc)?).map(drop)) }
 }
 
-/// Checks a master channel configuration and its virtual channels (732.0 §5 Tables 5-1 to 5-3,
-/// §6.6 Table 6-1; AOS-002, AOS-018, API-040, API-070, CMN-041), as `VcTable::new` checks them.
+/// Validates an AOS master channel table and initializes `storage` (732.0 §5; AOS-018, VER-011).
 ///
-/// The physical channel is checked first, then the SCID, then each virtual channel in array
-/// order: its VCID, content, `VC_OCF` flag, and security layout; and then, in array order again,
-/// whether each fits the master channel.
+/// Checks Tables 5-1 to 5-3 and §6.6 Table 6-1 (AOS-002, API-040, API-070, CMN-041, CABI-031,
+/// CABI-032).
 ///
 /// # Errors
 /// The errors of [`aldis_aos_config_check`]; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`)
 /// for an SCID above 1023 or a VCID above 63; `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for VCID 63,
 /// which is reserved for OID frames, and (`security_header_len`) for a Security Header above 64
 /// octets; `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for `vc_count` 0 (AOS-020, OI-55); then, for
-/// the first virtual channel that fails: `ALDIS_ERR_INVALID_CONFIG` (`vc_id`)
-/// for a VCID given twice, (`spacecraft_id`) for an SCID above 255 in Issue 4, (`frame_data_field`)
-/// for a VC left no data octet or, for an `M_PDU` or `B_PDU`, no octet after its header, and
-/// for a VC that carries `B_PDUs` (`frame_len`) for frames longer than 2 048 octets in Issue 5
-/// and (`frame_data_field`) for a Bitstream Data Zone longer than 2 047 octets (AOS-018);
-/// CABI-022 violations.
+/// the first virtual channel that fails: `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for a VCID given
+/// twice, (`spacecraft_id`) for an SCID above 255 in Issue 4, (`frame_data_field`) for a VC left
+/// no data octet or, for an `M_PDU` or `B_PDU`, no octet after its header, and for a VC that
+/// carries `B_PDUs` (`frame_len`) for frames longer than 2 048 octets in Issue 5 and
+/// (`frame_data_field`) for a Bitstream Data Zone longer than 2 047 octets (AOS-018); CABI-022
+/// violations, including `NULL` or misaligned `storage`.
 ///
 /// # Safety
-/// `mc` is valid for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is `NULL` or valid for one write.
+/// `storage` is valid for writes of one `aldis_aos_table_t` and outlives its use; `mc` is valid
+/// for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is
+/// `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn aldis_aos_mc_config_check(
+pub unsafe extern "C" fn aldis_aos_table_init(
+    storage: *mut aldis_aos_table_t,
     mc: *const aldis_aos_mc_config_t,
     vcs: *const aldis_aos_vc_config_t,
     vc_count: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe { abi::call(err, || with_master_channel(mc, vcs, vc_count, |_| Ok(()))) }
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL and alignment.
+    unsafe {
+        abi::call(err, || {
+            handle::init_try(storage, |dst| build_table_into(mc, vcs, vc_count, dst))
+        })
+    }
+}
+
+/// Releases an AOS master channel table handle (CABI-032).
+///
+/// # Safety
+/// `h` is a handle initialized by [`aldis_aos_table_init`], zero-initialized storage, or `NULL`.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aldis_aos_table_deinit(h: *mut aldis_aos_table_t) {
+    // SAFETY: forwarded to `handle::deinit`.
+    unsafe { handle::deinit(h) }
 }
 
 /// The length of the frame that `prefix` begins: the configured frame length (732.0 §4.1.1.2;
@@ -932,20 +977,20 @@ pub unsafe extern "C" fn aldis_aos_header_decode(
     }
 }
 
-/// Decodes one frame of the master channel `mc`, with the parameters of its virtual channel
-/// from `vcs` (732.0 §4.1, §4.3.7, §6.3; AOS-010…AOS-017, API-010, API-012, API-070).
+/// Decodes one frame on the master channel in `table` (732.0 §4.1, §4.3.7, §6.3;
+/// AOS-010…AOS-017, API-010, API-012, API-070).
 ///
 /// It decodes as `AosFrame::decode` does with a `VcTable`.
 ///
 /// The header is corrected with the FHEC first and the FECF checked over the frame with the
-/// corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `mc`
+/// corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `table`
 /// with at least one virtual channel: it has no OCF and no SDLS fields (§4.1.4.1.5).
 ///
-/// A frame of a Spacecraft ID or VC that `vcs` does not hold is decoded, as opaque octets with no
+/// A frame of a Spacecraft ID or VC that `table` does not hold is decoded, as opaque octets with no
 /// OCF and no SDLS fields, and not rejected (API-017, RS-023): [`aldis_aos_validate`] rejects it.
 ///
 /// # Errors
-/// The errors of [`aldis_aos_mc_config_check`]; then, in this order:
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order:
 /// `ALDIS_ERR_LENGTH_MISMATCH` (`frame_len`) if `len` is not the frame length (API-012);
 /// `ALDIS_ERR_HEADER_UNCORRECTABLE` (AOS-014); `ALDIS_ERR_CRC_MISMATCH` for a wrong FECF;
 /// `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`) for a version other than `01` (AOS-011);
@@ -958,9 +1003,9 @@ pub unsafe extern "C" fn aldis_aos_header_decode(
 /// violations.
 ///
 /// # Safety
-/// `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
-/// [`aldis_aos_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
-/// write.
+/// `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_aos_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+/// valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -969,20 +1014,19 @@ pub unsafe extern "C" fn aldis_aos_header_decode(
 pub unsafe extern "C" fn aldis_aos_decode(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_aos_mc_config_t,
-    vcs: *const aldis_aos_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_aos_table_t,
     mode: u32,
     out: *mut aldis_aos_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |m| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
+            h.read(|m| {
                 let (frame, anomalies) = mode.dispatch(
                     || AosFrame::decode(bytes_slice, &m.pc, &m.vcs),
                     || AosFrame::decode_lenient(bytes_slice, &m.pc, &m.vcs),
@@ -1016,20 +1060,20 @@ pub unsafe extern "C" fn aldis_aos_decode(
 pub unsafe extern "C" fn aldis_aos_validate(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_aos_mc_config_t,
-    vcs: *const aldis_aos_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_aos_table_t,
     mode: u32,
     anomalies: *mut u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |m| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let anomalies = abi::out_disjoint(anomalies, &[(bytes, len)])?;
-                let (_, found) = abi::mode(mode)?.dispatch(
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let anomalies = abi::out_disjoint(anomalies, &[(bytes, len), h.range()])?;
+            let mode = abi::mode(mode)?;
+            h.read(|m| {
+                let (_, found) = mode.dispatch(
                     || {
                         AosFrame::decode(bytes_slice, &m.pc, &m.vcs)
                             .and_then(|f| f.check(m.vcs.slots()).map_err(Error::from))
@@ -1143,7 +1187,7 @@ pub unsafe extern "C" fn aldis_aos_bpdu_decode(
 /// `fields->pointer`, and the FECF (API-021).
 ///
 /// # Errors
-/// On error `out` is unchanged (API-022). The errors of [`aldis_aos_mc_config_check`]; then
+/// On error `out` is unchanged (API-022). The errors of [`aldis_aos_table_init`]; then
 /// `ALDIS_ERR_OUT_OF_RANGE` (`vc_id`, `vcf_count`, `vc_frame_count_cycle`,
 /// `first_header_pointer`, `bitstream_data_pointer`) for a value of `fields` outside its field:
 /// a packet offset above `0xFFFD`, or a count of valid bits of 0 or above
@@ -1160,7 +1204,7 @@ pub unsafe extern "C" fn aldis_aos_bpdu_decode(
 /// and `out` overlapping a buffer of `content`.
 ///
 /// # Safety
-/// `mc` and `vcs` as for [`aldis_aos_mc_config_check`]; `fields` and `content` are valid for a
+/// `mc` and `vcs` as for [`aldis_aos_table_init`]; `fields` and `content` are valid for a
 /// read; each buffer of `content` is valid for its length (or `NULL` with 0); `out` is valid for
 /// `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
@@ -1169,9 +1213,7 @@ pub unsafe extern "C" fn aldis_aos_bpdu_decode(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_aos_encode(
-    mc: *const aldis_aos_mc_config_t,
-    vcs: *const aldis_aos_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_aos_table_t,
     fields: *const aldis_aos_fields_t,
     content: *const aldis_aos_content_t,
     out: *mut u8,
@@ -1179,24 +1221,28 @@ pub unsafe extern "C" fn aldis_aos_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and
     // overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |m| {
-                let fields = self::fields(m.scid, abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                let content = AosFrameContent {
-                    insert_zone: abi::bytes(c.insert_zone, c.insert_zone_len)?,
-                    security_header: abi::bytes(c.security_header, c.security_header_len)?,
-                    zone: abi::bytes(c.zone, c.zone_len)?,
-                    security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
-                    ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
-                };
-                let [iz, sh, zone, st, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, sh, zone, st, oc])?;
-                let out_len =
-                    abi::out_disjoint(out_len, &[iz, sh, zone, st, oc, (out.cast_const(), cap)])?;
+            let h = handle::get_const(table)?;
+            let raw_fields = abi::read(fields)?;
+            let c = abi::read(content)?;
+            let content = AosFrameContent {
+                insert_zone: abi::bytes(c.insert_zone, c.insert_zone_len)?,
+                security_header: abi::bytes(c.security_header, c.security_header_len)?,
+                zone: abi::bytes(c.zone, c.zone_len)?,
+                security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
+                ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
+            };
+            let [iz, sh, zone, st, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, sh, zone, st, oc, h.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[iz, sh, zone, st, oc, h.range(), (out.cast_const(), cap)],
+            )?;
+            h.read(|m| {
+                let fields = self::fields(m.scid, raw_fields)?;
                 out_len.set(encode(&m.pc, &m.vcs, &fields, &content, &mut out_buf)?);
                 Ok(())
             })
@@ -1226,7 +1272,7 @@ const fn empty(len: usize) -> Result<()> {
 ///
 /// # Errors
 /// On error neither `out` nor the generator is changed (GEN-042). The errors of
-/// [`aldis_aos_mc_config_check`] and the `fields` errors of [`aldis_aos_encode`]; then
+/// [`aldis_aos_table_init`] and the `fields` errors of [`aldis_aos_encode`]; then
 /// `ALDIS_ERR_INVALID_FIELD` (`vc_id`) unless `fields->vcid` is 63, and (`data_field_content`)
 /// unless `fields->pointer` is `ALDIS_AOS_POINTER_NONE`; `ALDIS_ERR_UNKNOWN_CHANNEL`
 /// (`spacecraft_id`) if `vcs` is empty; `ALDIS_ERR_BUFFER_TOO_SMALL` (`needed` = frame length);
@@ -1245,9 +1291,7 @@ const fn empty(len: usize) -> Result<()> {
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_aos_encode_oid(
-    mc: *const aldis_aos_mc_config_t,
-    vcs: *const aldis_aos_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_aos_table_t,
     fields: *const aldis_aos_fields_t,
     content: *const aldis_aos_content_t,
     oid: *mut aldis_oid_generator_t,
@@ -1259,32 +1303,36 @@ pub unsafe extern "C" fn aldis_aos_encode_oid(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |m| {
-                let fields = self::fields(m.scid, abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                empty(c.zone_len)?;
-                empty(c.security_header_len)?;
-                empty(c.security_trailer_len)?;
-                empty(c.ocf_len)?;
-                let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
-                let mut h = generator(oid)?;
-                let [iz, _, _, _, _] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, h.range()])?;
-                let out_len =
-                    abi::out_disjoint(out_len, &[iz, h.range(), (out.cast_const(), cap)])?;
-                let mut state = h.load();
-                let n = match &mut state {
+            let th = handle::get_const(table)?;
+            let raw_fields = abi::read(fields)?;
+            let c = abi::read(content)?;
+            empty(c.zone_len)?;
+            empty(c.security_header_len)?;
+            empty(c.security_trailer_len)?;
+            empty(c.ocf_len)?;
+            let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
+            let mut h = generator(oid)?;
+            let [iz, _, _, _, _] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, h.range(), th.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[iz, h.range(), th.range(), (out.cast_const(), cap)],
+            )?;
+            let mut state = h.load();
+            let n = th.read(|m| {
+                let fields = self::fields(m.scid, raw_fields)?;
+                match &mut state {
                     GeneratorState::Fibonacci(g) => {
-                        encode_oid(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)?
+                        encode_oid(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)
                     }
                     GeneratorState::Galois(g) => {
-                        encode_oid_galois(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)?
+                        encode_oid_galois(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)
                     }
-                };
-                h.store(state);
-                out_len.set(n);
-                Ok(())
-            })
+                }
+            })?;
+            h.store(state);
+            out_len.set(n);
+            Ok(())
         })
     }
 }

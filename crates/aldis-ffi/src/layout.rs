@@ -44,7 +44,7 @@ use aldis::uslp::header::{
 };
 
 #[cfg(feature = "aos")]
-use crate::aos;
+use crate::aos::{self, ALDIS_AOS_TABLE_WORDS, aldis_aos_table_t};
 #[cfg(feature = "epp")]
 use crate::epp;
 #[cfg(all(feature = "cop1", feature = "tc"))]
@@ -117,13 +117,13 @@ use crate::spp_state::{
 #[cfg(feature = "sync")]
 use crate::sync::{ALDIS_SYNC_SEARCH_WORDS, aldis_sync_search_t};
 #[cfg(feature = "tc")]
-use crate::tc;
+use crate::tc::{self, ALDIS_TC_TABLE_WORDS, aldis_tc_table_t};
 #[cfg(feature = "time")]
 use crate::time;
 #[cfg(feature = "tm")]
-use crate::tm;
+use crate::tm::{self, ALDIS_TM_TABLE_WORDS, aldis_tm_table_t};
 #[cfg(feature = "uslp")]
-use crate::uslp;
+use crate::uslp::{self, ALDIS_USLP_TABLE_WORDS, aldis_uslp_table_t};
 
 /// How a literal relates to the value that the type or the codec gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +225,14 @@ pub const WORDS_SIZED: &[Row] = &words! { SIZED_FIT;
     ALDIS_MAP_SEGMENTER_WORDS: aldis_map_segmenter_t,
     #[cfg(feature = "sync")]
     ALDIS_SYNC_SEARCH_WORDS: aldis_sync_search_t,
+    #[cfg(feature = "tm")]
+    ALDIS_TM_TABLE_WORDS: aldis_tm_table_t,
+    #[cfg(feature = "tc")]
+    ALDIS_TC_TABLE_WORDS: aldis_tc_table_t,
+    #[cfg(feature = "aos")]
+    ALDIS_AOS_TABLE_WORDS: aldis_aos_table_t,
+    #[cfg(feature = "uslp")]
+    ALDIS_USLP_TABLE_WORDS: aldis_uslp_table_t,
 };
 
 /// The `ALDIS_*_WORDS` constants of the handles whose state is fixed or has room (see

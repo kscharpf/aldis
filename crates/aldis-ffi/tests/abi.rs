@@ -1390,15 +1390,26 @@ fn uninitialized_tm_encode_buffer_has_no_ub() {
             ocf: null(),
             ocf_len: 0,
         };
+        let mut tm_table = aldis_ffi::tm::aldis_tm_table_t {
+            words: [0; aldis_ffi::tm::ALDIS_TM_TABLE_WORDS],
+        };
         let mut tm_out = [MaybeUninit::<u8>::uninit(); 32];
         let mut tm_len = 0_usize;
-        // SAFETY: `tm_out` is valid for writes of 32 octets (uninitialized).
+        // SAFETY: `tm_table` is live; `tm_out` is valid for writes of 32 octets (uninitialized).
         unsafe {
             assert_eq!(
-                aldis_ffi::tm::aldis_tm_encode(
+                aldis_ffi::tm::aldis_tm_table_init(
+                    &raw mut tm_table,
                     &raw const mc,
                     &raw const vc,
                     1,
+                    null_mut(),
+                ),
+                ALDIS_OK
+            );
+            assert_eq!(
+                aldis_ffi::tm::aldis_tm_encode(
+                    &raw const tm_table,
                     &raw const tm_fields,
                     &raw const content,
                     tm_out.as_mut_ptr().cast::<u8>(),
@@ -1411,6 +1422,7 @@ fn uninitialized_tm_encode_buffer_has_no_ub() {
             assert_eq!(tm_len, 16);
             let written = core::slice::from_raw_parts(tm_out.as_ptr().cast::<u8>(), tm_len);
             assert_eq!(&written[6..14], &data);
+            aldis_ffi::tm::aldis_tm_table_deinit(&raw mut tm_table);
         }
     }
 }

@@ -1,22 +1,22 @@
 //! C ABI of the USLP Transfer Frame codec `aldis-uslp` (CCSDS 732.1-B-3; M2 plan D4, D12, D14,
 //! D17; CABI-010…012, CABI-020…022).
 //!
-//! Calls: [`aldis_uslp_config_check`] and [`aldis_uslp_vc_table_check`];
+//! Calls: [`aldis_uslp_config_check`], [`aldis_uslp_table_init`] and [`aldis_uslp_table_deinit`];
 //! [`aldis_uslp_peek_length`]; the decoder [`aldis_uslp_decode`]; the unified Frame Intake
 //! Stream [`aldis_uslp_stream_next`]; the one-shot [`aldis_uslp_encode`], which takes the frame's
 //! variable fields in an [`aldis_uslp_content_t`]; [`aldis_uslp_encode_truncated`];
 //! and the OID frame encoder [`aldis_uslp_encode_oid`], which takes an `aldis_oid_generator_t`.
 //!
 //! **Channels.** A physical channel is an [`aldis_uslp_config_t`] (732.1 §5 Table 5-1). The
-//! virtual channels and MAPs it carries are passed beside it as two arrays, of
-//! [`aldis_uslp_vc_config_t`] (Tables 5-3, 6-1) and [`aldis_uslp_map_config_t`] (Table 5-4),
-//! each with its count: the C form of `VcTable::new`, which takes the physical channel and
-//! the two lists, built and checked on every call into a `VcTable` of the build-time
-//! capacities `ALDIS_USLP_MAX_VCS` and `ALDIS_USLP_MAX_MAPS` (CABI-030). As in `aldis-uslp`,
-//! each virtual channel and MAP names its own SCID, so one table holds every master channel of
-//! the physical channel. Each array is a C array of the struct
-//! (`abi::configs`; c-abi.md §11). `aldis_uslp_peek_length` takes the
-//! virtual channels only (M2 plan D14), since only a VC's truncated frame length delimits a frame.
+//! virtual channels and MAPs it carries are passed beside it to [`aldis_uslp_table_init`] as two
+//! arrays, of [`aldis_uslp_vc_config_t`] (Tables 5-3, 6-1) and [`aldis_uslp_map_config_t`]
+//! (Table 5-4), each with its count: the C form of `VcTable::new`, built and checked once into
+//! caller-owned [`aldis_uslp_table_t`] storage of the build-time capacities `ALDIS_USLP_MAX_VCS`
+//! and `ALDIS_USLP_MAX_MAPS` (CABI-030, CABI-031; VER-011). As in `aldis-uslp`, each virtual
+//! channel and MAP names its own SCID, so one table holds every master channel of the physical
+//! channel. Each array is a C array of the struct (`abi::configs`; c-abi.md §11). The decode,
+//! stream, peek, and encode calls borrow the initialized handle as `const aldis_uslp_table_t *`
+//! without rebuilding the table on the stack.
 //!
 //! **Security layouts** (API-070, API-075; c-abi.md §11). Every call that takes the channels
 //! uses their layouts: a USLP frame cannot be decoded without its virtual channel's
@@ -49,6 +49,7 @@ use aldis::uslp::{
 
 use crate::abi::{self, invalid_argument};
 use crate::capacities::{ALDIS_USLP_MAX_MAPS, ALDIS_USLP_MAX_VCS};
+use crate::handle::{self, Storage};
 use crate::mirror::{mirror, parse};
 use crate::oid::{GeneratorState, aldis_oid_generator_t, generator};
 use crate::range::aldis_range_t;
@@ -679,24 +680,36 @@ const fn capacity(field: aldis::core::FieldId) -> Error {
     Error::new(ErrorKind::CapacityExceeded).with_field(field)
 }
 
-/// The channel table of C structs: the physical channel, then each virtual channel and each MAP
-/// in array order, then `VcTable::new` (Tables 5-1 to 5-4; API-040, GEN-060).
-/// Builds a USLP channel table in place on its own stack frame and passes `&Table` to `f`,
-/// avoiding intermediate staging arrays and by-value `Table` returns (732.1 §5; GEN-060,
-/// API-040, CABI-022, VER-011).
+/// 64-bit words of caller storage for [`aldis_uslp_table_t`] (CABI-031, VER-011).
+pub const ALDIS_USLP_TABLE_WORDS: usize = 125;
+
+/// Caller-owned storage for a validated USLP channel table (732.1 §5; CABI-031, VER-011).
 ///
-/// # Safety
-/// As for `abi::read` and `abi::configs`.
+/// Initialize with [`aldis_uslp_table_init`] and pass as `const` to [`aldis_uslp_peek_length`],
+/// [`aldis_uslp_decode`], [`aldis_uslp_stream_next`], [`aldis_uslp_encode`],
+/// [`aldis_uslp_encode_truncated`], and [`aldis_uslp_encode_oid`]. Do not copy or relocate an
+/// initialized handle (`handle.rs`, CABI-032).
+#[repr(C)]
+pub struct aldis_uslp_table_t {
+    /// Opaque storage; written only by `aldis_uslp_table_*`.
+    pub words: [u64; ALDIS_USLP_TABLE_WORDS],
+}
+
+impl Storage for aldis_uslp_table_t {
+    const MAGIC: u32 = 0x414C_5553;
+    type State = Table;
+}
+
 #[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
 #[inline(never)]
-unsafe fn with_table<R>(
+unsafe fn build_table_into(
     pc: *const aldis_uslp_config_t,
     vcs: *const aldis_uslp_vc_config_t,
     vc_count: usize,
     maps: *const aldis_uslp_map_config_t,
     map_count: usize,
-    f: impl FnOnce(&Table) -> Result<R>,
-) -> Result<R> {
+    dst: *mut Table,
+) -> Result<()> {
     // SAFETY: forwarded from the caller.
     let (pc, vcs, maps) = unsafe {
         (
@@ -725,7 +738,9 @@ unsafe fn with_table<R>(
         (0..vcs.len()).map(|i| virtual_channel(&vcs.get(i)?)),
         (0..maps.len()).map(|i| map_channel(&maps.get(i)?)),
     )?;
-    f(&table)
+    // SAFETY: `handle::init_try` passes a valid, aligned pointer to the uninitialized state slot.
+    unsafe { dst.write(table) };
+    Ok(())
 }
 
 /// The fields of the first four octets of a C struct (732.1 §4.1.2.2–5; RS-020).
@@ -913,13 +928,12 @@ pub unsafe extern "C" fn aldis_uslp_config_check(
     unsafe { abi::call(err, || physical(&abi::read(pc)?).map(drop)) }
 }
 
-/// Checks a channel table: a physical channel with its virtual channels and MAPs (732.1 §5
-/// Tables 5-1 to 5-4, §6.6, Annex D1.2; USLP-002, USLP-008, USLP-012, API-040, API-070,
-/// API-075, GEN-060).
+/// Validates a USLP channel table and initializes [`aldis_uslp_table_t`] storage (732.1 §5;
+/// USLP-002, USLP-008, USLP-012, API-040, API-070, API-075, GEN-060, CABI-031, VER-011).
 ///
 /// The physical channel is checked first, then the counts against `ALDIS_USLP_MAX_VCS` and
 /// `ALDIS_USLP_MAX_MAPS`, each virtual channel in array order, each MAP in array order, and the
-/// table as `VcTable::new` checks it.
+/// table as `VcTable::new` checks it. On error `storage` is not tagged as initialized.
 ///
 /// # Errors
 /// The errors of [`aldis_uslp_config_check`]; `ALDIS_ERR_CAPACITY_EXCEEDED` (`vc_id`, `map_id`)
@@ -927,18 +941,21 @@ pub unsafe extern "C" fn aldis_uslp_config_check(
 /// (`vcf_count_len`, `truncated_frame_len`, `security_header_len`, `security_trailer_len`,
 /// `ocf_flag`, `transfer_frame_type`, `vc_id`, `map_id`, `frame_data_field`) as `aldis-uslp`'s
 /// constructors return them (`docs/standards/uslp-frame.md` §2.1); CABI-022 violations,
-/// including an enumeration member that is no constant. `vc_count` 0 is `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) once
-/// the structs have parsed (USLP-017, OI-55).
+/// including an enumeration member that is no constant or a `NULL`/misaligned `storage`.
+/// `vc_count` 0 is `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) once the structs have parsed (USLP-017,
+/// OI-55).
 ///
 /// # Safety
-/// `pc` is valid for a read; `vcs` is valid for reads of `vc_count` structs, and `maps` of `map_count` (each `NULL` with 0); `err` is `NULL` or valid for
-/// one write.
+/// `storage` is valid for one write; `pc` is valid for a read; `vcs` is valid for reads of
+/// `vc_count` structs, and `maps` of `map_count` (each `NULL` with 0); `err` is `NULL` or valid
+/// for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn aldis_uslp_vc_table_check(
+pub unsafe extern "C" fn aldis_uslp_table_init(
+    storage: *mut aldis_uslp_table_t,
     pc: *const aldis_uslp_config_t,
     vcs: *const aldis_uslp_vc_config_t,
     vc_count: usize,
@@ -946,12 +963,30 @@ pub unsafe extern "C" fn aldis_uslp_vc_table_check(
     map_count: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |_| Ok(()))
+            handle::init_try(storage, |dst| {
+                build_table_into(pc, vcs, vc_count, maps, map_count, dst)
+            })
         })
     }
+}
+
+/// Invalidates an [`aldis_uslp_table_t`] handle (CABI-032).
+///
+/// Safe on `NULL`, unaligned, zeroed, or already-deinitialized storage.
+///
+/// # Safety
+/// A non-null, aligned `storage` is valid for a write.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aldis_uslp_table_deinit(storage: *mut aldis_uslp_table_t) {
+    // SAFETY: forwarded from the caller; `handle::deinit` checks NULL and alignment.
+    unsafe { handle::deinit(storage) };
 }
 
 /// The length of the frame that `prefix` begins (732.1 §4.1.2.7, Annex D1.3.2; API-013, M2 plan
@@ -961,18 +996,18 @@ pub unsafe extern "C" fn aldis_uslp_vc_table_check(
 /// fixed-length channel's frame length, or the Frame Length field plus one.
 ///
 /// # Errors
-/// `ALDIS_ERR_INCOMPLETE` (`needed` 4) for a shorter prefix; `ALDIS_ERR_UNSUPPORTED_VERSION`
-/// (`frame_version`); for a truncated header `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`,
-/// `vc_id`) or `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`) for a VC without
-/// a truncated frame length; for a non-truncated header on a configured VC with a truncated frame
-/// length, `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, OI-48); on a
-/// variable-length channel `ALDIS_ERR_INCOMPLETE` (`needed` 6); the errors of
-/// [`aldis_uslp_vc_table_check`] without MAPs; CABI-022 violations.
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; `ALDIS_ERR_INCOMPLETE` (`needed` 4) for a
+/// shorter prefix; `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`); for a truncated header
+/// `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`) or `ALDIS_ERR_INVALID_FIELD`
+/// (`end_of_frame_primary_header_flag`) for a VC without a truncated frame length; for a
+/// non-truncated header on a configured VC with a truncated frame length,
+/// `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, OI-48); on a variable-length
+/// channel `ALDIS_ERR_INCOMPLETE` (`needed` 6); CABI-022 violations.
 ///
 /// # Safety
-/// `prefix` is valid for `prefix_len` octets (or `NULL` with 0); `pc` and `vcs` as for
-/// [`aldis_uslp_vc_table_check`]; `out_len` is valid for one write; `err` is `NULL` or valid
-/// for one write.
+/// `prefix` is valid for `prefix_len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_uslp_table_init`] whose storage is still valid, or detectably invalid storage;
+/// `out_len` is valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -981,18 +1016,17 @@ pub unsafe extern "C" fn aldis_uslp_vc_table_check(
 pub unsafe extern "C" fn aldis_uslp_peek_length(
     prefix: *const u8,
     prefix_len: usize,
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_uslp_table_t,
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, core::ptr::null(), 0, |t| {
-                let prefix_bytes = abi::bytes(prefix, prefix_len)?;
-                let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len)])?;
+            let h = handle::get_const(table)?;
+            let prefix_bytes = abi::bytes(prefix, prefix_len)?;
+            let out_len = abi::out_disjoint(out_len, &[(prefix, prefix_len), h.range()])?;
+            h.read(|t| {
                 out_len.set(UslpFrame::peek_length(prefix_bytes, t)?);
                 Ok(())
             })
@@ -1013,19 +1047,19 @@ pub unsafe extern "C" fn aldis_uslp_peek_length(
 /// truncated frame needs its VC, so it fails with `ALDIS_ERR_UNKNOWN_CHANNEL`.
 ///
 /// # Errors
-/// The decoder errors of `docs/standards/uslp-frame.md` §3.1, in its order: among them
-/// `ALDIS_ERR_INCOMPLETE` (`needed`), `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`),
-/// `ALDIS_ERR_RESERVED_VALUE`
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then the decoder errors of
+/// `docs/standards/uslp-frame.md` §3.1, in its order: among them `ALDIS_ERR_INCOMPLETE`
+/// (`needed`), `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`), `ALDIS_ERR_RESERVED_VALUE`
 /// (`protocol_control_command_flag`, and `uslp_header_spare` in strict mode),
 /// `ALDIS_ERR_LENGTH_MISMATCH` (`vcf_count_len`, `frame_len`), `ALDIS_ERR_CRC_MISMATCH`,
 /// `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, `tfdz_construction_rule`,
 /// `frame_data_field`, and the OID header fields in strict mode), and `ALDIS_ERR_MALFORMED`
-/// (`fhp_lvo_pointer`); the errors of [`aldis_uslp_vc_table_check`]; CABI-022 violations.
+/// (`fhp_lvo_pointer`); CABI-022 violations.
 ///
 /// # Safety
-/// `bytes` is valid for `len` octets (or `NULL` with 0); `pc`, `vcs`, and `maps` as for
-/// [`aldis_uslp_vc_table_check`]; `out` is valid for one write; `err` is `NULL` or valid for
-/// one write.
+/// `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_uslp_table_init`] whose storage is still valid, or detectably invalid storage; `out`
+/// is valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -1034,22 +1068,19 @@ pub unsafe extern "C" fn aldis_uslp_peek_length(
 pub unsafe extern "C" fn aldis_uslp_decode(
     bytes: *const u8,
     len: usize,
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_uslp_map_config_t,
-    map_count: usize,
+    table: *const aldis_uslp_table_t,
     mode: u32,
     out: *mut aldis_uslp_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |t| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
+            h.read(|t| {
                 let (frame, anomalies) = mode.dispatch(
                     || UslpFrame::decode(bytes_slice, t),
                     || UslpFrame::decode_lenient(bytes_slice, t),
@@ -1078,13 +1109,13 @@ pub unsafe extern "C" fn aldis_uslp_decode(
 /// the Frame Data Field in `error_field`, the leftover item the Frame Length.
 ///
 /// # Errors
-/// The errors of [`aldis_uslp_vc_table_check`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
-/// CABI-022 violations.
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; `ALDIS_ERR_INVALID_ARGUMENT` if
+/// `*offset > unit_len`; CABI-022 violations.
 ///
 /// # Safety
 /// `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
-/// `pc`, `vcs`, and `maps` as for [`aldis_uslp_vc_table_check`]; `out` is valid for one write; `err`
-/// is `NULL` or valid for one write.
+/// `table` is a handle from [`aldis_uslp_table_init`] whose storage is still valid, or detectably
+/// invalid storage; `out` is valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -1098,32 +1129,29 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
     unit: *const u8,
     unit_len: usize,
     offset: *mut usize,
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_uslp_map_config_t,
-    map_count: usize,
+    table: *const aldis_uslp_table_t,
     max_fill: usize,
     mode: u32,
     out: *mut aldis_uslp_stream_item_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and overlap.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |t| {
-                let unit = abi::bytes(unit, unit_len)?;
-                let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
-                let current_offset = *offset_ref;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(
-                    out,
-                    &[
-                        (unit.as_ptr(), unit.len()),
-                        (offset.cast::<u8>(), core::mem::size_of::<usize>()),
-                    ],
-                )?;
-
+            let h = handle::get_const(table)?;
+            let unit = abi::bytes(unit, unit_len)?;
+            let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len()), h.range()])?;
+            let current_offset = *offset_ref;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(
+                out,
+                &[
+                    (unit.as_ptr(), unit.len()),
+                    (offset.cast::<u8>(), core::mem::size_of::<usize>()),
+                    h.range(),
+                ],
+            )?;
+            h.read(|t| {
                 if current_offset > unit_len {
                     return Err(invalid_argument());
                 }
@@ -1245,7 +1273,7 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
 /// Header and Trailer are zeros (API-072).
 ///
 /// # Errors
-/// On error `out` is unchanged (API-022). The errors of [`aldis_uslp_vc_table_check`]; then
+/// On error `out` is unchanged (API-022). `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then
 /// those of `docs/standards/uslp-frame.md` §3.3, in its order: `ALDIS_ERR_UNKNOWN_CHANNEL`
 /// (`spacecraft_id`, `vc_id`, `map_id`); `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for VCID 63, whose
 /// frames [`aldis_uslp_encode_oid`] writes; `ALDIS_ERR_INVALID_FIELD`
@@ -1256,24 +1284,21 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
 /// `fhp_lvo_pointer`); `ALDIS_ERR_BUFFER_TOO_SMALL` (`needed` = frame length);
 /// `ALDIS_ERR_OUT_OF_RANGE` (`vc_id`, `map_id`, `upid`) for a value of `fields` or `content`
 /// outside its field; CABI-022 violations, including an `ocf_len` other than 0 or
-/// `ALDIS_OCF_LEN`, a member that is no constant, and `out` overlapping a buffer of `content`.
+/// `ALDIS_OCF_LEN`, a member that is no constant, and `out` overlapping a buffer of `content` or
+/// `table`.
 ///
 /// # Safety
-/// `pc`, `vcs`, and `maps` as for [`aldis_uslp_vc_table_check`]; `fields` and `content` are
-/// valid for a read; each buffer of `content` is valid for its length (or `NULL` with 0); `out`
-/// is valid for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one
-/// write.
+/// `table` is a handle from [`aldis_uslp_table_init`] whose storage is still valid, or detectably
+/// invalid storage; `fields` and `content` are valid for a read; each buffer of `content` is
+/// valid for its length (or `NULL` with 0); `out` is valid for `cap` octets; `out_len` is valid
+/// for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_uslp_encode(
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_uslp_map_config_t,
-    map_count: usize,
+    table: *const aldis_uslp_table_t,
     fields: *const aldis_uslp_fields_t,
     content: *const aldis_uslp_content_t,
     out: *mut u8,
@@ -1281,18 +1306,19 @@ pub unsafe extern "C" fn aldis_uslp_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // overlap.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |t| {
-                let fields = self::fields(abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                let content = frame_content(&c)?;
-                let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-                let [iz, tz, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
-                let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+            let h = handle::get_const(table)?;
+            let fields = self::fields(abi::read(fields)?)?;
+            let c = abi::read(content)?;
+            let content = frame_content(&c)?;
+            let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
+            let [iz, tz, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range()])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
+            h.read(|t| {
                 out_len.set(encode(t, fields, content, tfdz, &mut out_buf)?);
                 Ok(())
             })
@@ -1309,7 +1335,7 @@ pub unsafe extern "C" fn aldis_uslp_encode(
 /// Header and 16-octet Security Trailer are written as zeros (Annex D1.2.3).
 ///
 /// # Errors
-/// On error `out` is unchanged (API-022). The errors of [`aldis_uslp_vc_table_check`]; then
+/// On error `out` is unchanged (API-022). `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then
 /// `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`); `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for
 /// VCID 63; `ALDIS_ERR_UNKNOWN_CHANNEL` (`map_id`); `ALDIS_ERR_INVALID_FIELD`
 /// (`end_of_frame_primary_header_flag`) for a VC without a truncated frame length,
@@ -1326,11 +1352,7 @@ pub unsafe extern "C" fn aldis_uslp_encode(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_uslp_encode_truncated(
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_uslp_map_config_t,
-    map_count: usize,
+    table: *const aldis_uslp_table_t,
     channel: *const aldis_uslp_channel_t,
     content: *const aldis_uslp_content_t,
     out: *mut u8,
@@ -1338,20 +1360,21 @@ pub unsafe extern "C" fn aldis_uslp_encode_truncated(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
-    // overlap.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |t| {
-                let channel = self::channel(abi::read(channel)?)?;
-                let c = abi::read(content)?;
-                empty(c.insert_zone_len)?;
-                empty(c.ocf_len)?;
-                let header = tfdf(c.tfdf)?;
-                let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
-                let [iz, tz, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc])?;
-                let out_len = abi::out_disjoint(out_len, &[iz, tz, oc, (out.cast_const(), cap)])?;
+            let h = handle::get_const(table)?;
+            let channel = self::channel(abi::read(channel)?)?;
+            let c = abi::read(content)?;
+            empty(c.insert_zone_len)?;
+            empty(c.ocf_len)?;
+            let header = tfdf(c.tfdf)?;
+            let tfdz = abi::bytes(c.tfdz, c.tfdz_len)?;
+            let [iz, tz, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range()])?;
+            let out_len =
+                abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
+            h.read(|t| {
                 out_len.set(encode_truncated(t, channel, header, tfdz, &mut out_buf)?);
                 Ok(())
             })
@@ -1375,9 +1398,9 @@ pub unsafe extern "C" fn aldis_uslp_encode_truncated(
 /// # Errors
 /// The errors of [`aldis_uslp_encode`], with `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for another
 /// VCID, (`map_id`) for a MAP ID other than 0, and (`protocol_control_command_flag`) for
-/// protocol control frames; `ALDIS_ERR_INVALID_HANDLE` for an invalid generator; CABI-022
-/// violations, including a non-empty `content->tfdz` and `out` overlapping the generator's
-/// storage. On error neither `out` nor the generator is changed (GEN-042).
+/// protocol control frames; `ALDIS_ERR_INVALID_HANDLE` for an invalid table or generator;
+/// CABI-022 violations, including a non-empty `content->tfdz` and `out` overlapping the
+/// generator's or table's storage. On error neither `out` nor the generator is changed (GEN-042).
 ///
 /// # Safety
 /// As [`aldis_uslp_encode`]; `oid` is a handle from `aldis_oid_generator_init` whose storage is
@@ -1388,11 +1411,7 @@ pub unsafe extern "C" fn aldis_uslp_encode_truncated(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_uslp_encode_oid(
-    pc: *const aldis_uslp_config_t,
-    vcs: *const aldis_uslp_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_uslp_map_config_t,
-    map_count: usize,
+    table: *const aldis_uslp_table_t,
     fields: *const aldis_uslp_fields_t,
     content: *const aldis_uslp_content_t,
     oid: *mut aldis_oid_generator_t,
@@ -1404,30 +1423,31 @@ pub unsafe extern "C" fn aldis_uslp_encode_oid(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            with_table(pc, vcs, vc_count, maps, map_count, |t| {
-                let fields = self::fields(abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                empty(c.tfdz_len)?;
-                let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
-                let ocf = ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-                let mut h = generator(oid)?;
-                let [iz, tz, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range()])?;
-                let out_len =
-                    abi::out_disjoint(out_len, &[iz, tz, oc, h.range(), (out.cast_const(), cap)])?;
-                let mut state = h.load();
-                let n = match &mut state {
-                    GeneratorState::Fibonacci(g) => {
-                        encode_oid(t, fields, insert_zone, ocf, g, &mut out_buf)?
-                    }
-                    GeneratorState::Galois(g) => {
-                        encode_oid_galois(t, fields, insert_zone, ocf, g, &mut out_buf)?
-                    }
-                };
-                h.store(state);
-                out_len.set(n);
-                Ok(())
-            })
+            let th = handle::get_const(table)?;
+            let fields = self::fields(abi::read(fields)?)?;
+            let c = abi::read(content)?;
+            empty(c.tfdz_len)?;
+            let insert_zone = abi::bytes(c.insert_zone, c.insert_zone_len)?;
+            let ocf = ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
+            let mut h = generator(oid)?;
+            let [iz, tz, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[iz, tz, oc, h.range(), th.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[iz, tz, oc, h.range(), th.range(), (out.cast_const(), cap)],
+            )?;
+            let mut state = h.load();
+            let n = th.read(|t| match &mut state {
+                GeneratorState::Fibonacci(g) => {
+                    encode_oid(t, fields, insert_zone, ocf, g, &mut out_buf)
+                }
+                GeneratorState::Galois(g) => {
+                    encode_oid_galois(t, fields, insert_zone, ocf, g, &mut out_buf)
+                }
+            })?;
+            h.store(state);
+            out_len.set(n);
+            Ok(())
         })
     }
 }

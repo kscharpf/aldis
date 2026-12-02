@@ -95,6 +95,45 @@ fn ad(vcid: u8, map: Option<u8>) -> aldis_tc_fields_t {
     }
 }
 
+struct TcTable(Box<aldis_tc_table_t>);
+
+impl TcTable {
+    fn new(
+        mc: &aldis_tc_mc_config_t,
+        vcs: &[aldis_tc_vc_config_t],
+        maps: &[aldis_tc_map_config_t],
+    ) -> Self {
+        let mut storage = Box::new(aldis_tc_table_t {
+            words: [0; ALDIS_TC_TABLE_WORDS],
+        });
+        // SAFETY: every pointer is to live storage or slices.
+        let status = unsafe {
+            aldis_tc_table_init(
+                &raw mut *storage,
+                mc,
+                vcs.as_ptr(),
+                vcs.len(),
+                maps.as_ptr(),
+                maps.len(),
+                null_mut(),
+            )
+        };
+        assert_eq!(status, ALDIS_OK);
+        Self(storage)
+    }
+
+    fn as_ptr(&self) -> *const aldis_tc_table_t {
+        &raw const *self.0
+    }
+}
+
+impl Drop for TcTable {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was initialized by `aldis_tc_table_init`.
+        unsafe { aldis_tc_table_deinit(&raw mut *self.0) };
+    }
+}
+
 fn check_mc(
     mc: &aldis_tc_mc_config_t,
     vcs: *const aldis_tc_vc_config_t,
@@ -103,23 +142,28 @@ fn check_mc(
     map_count: usize,
     err: &mut aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `mc` and `err` are live; `vcs` and `maps` are NULL or point to their counts of
-    // live structs.
-    unsafe { aldis_tc_mc_config_check(mc, vcs, vc_count, maps, map_count, err) }
+    let mut storage = aldis_tc_table_t {
+        words: [0; ALDIS_TC_TABLE_WORDS],
+    };
+    // SAFETY: `storage`, `mc`, and `err` are live; `vcs` and `maps` are NULL or point to their
+    // counts of live structs.
+    unsafe {
+        let status = aldis_tc_table_init(&raw mut storage, mc, vcs, vc_count, maps, map_count, err);
+        if status == ALDIS_OK {
+            aldis_tc_table_deinit(&raw mut storage);
+        }
+        status
+    }
 }
 
 fn decode(bytes: &[u8], mode: u32, out: &mut aldis_tc_frame_t) -> u32 {
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
-    // SAFETY: every pointer is to a live local, with its length.
+    let table = TcTable::new(&mc(), &vcs(), &maps());
+    // SAFETY: every pointer is to a live local or table, with its length.
     unsafe {
         aldis_tc_decode(
             bytes.as_ptr(),
             bytes.len(),
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             mode,
             out,
             null_mut(),
@@ -131,7 +175,7 @@ fn decode(bytes: &[u8], mode: u32, out: &mut aldis_tc_frame_t) -> u32 {
 /// the encoder) filled in place with `A5`, its Trailer with `5A`, and the FECF computed again
 /// as a security layer does (API-072); with its layout from the decoder.
 fn written(fields: &aldis_tc_fields_t, user: &[u8]) -> (Vec<u8>, aldis_tc_layout_t) {
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let table = TcTable::new(&mc(), &vcs(), &maps());
     let mut frame = vec![0xEE_u8; 64];
     let content = aldis_tc_content_t {
         user_data: user.as_ptr(),
@@ -139,14 +183,10 @@ fn written(fields: &aldis_tc_fields_t, user: &[u8]) -> (Vec<u8>, aldis_tc_layout
         control: aldis_tc_control_t::default(),
     };
     let mut n = 0_usize;
-    // SAFETY: every pointer is to a live local or vector, with its length.
+    // SAFETY: every pointer is to a live local, table, or vector, with its length.
     let encoded = unsafe {
         aldis_tc_encode(
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             fields,
             &raw const content,
             frame.as_mut_ptr(),
@@ -336,21 +376,17 @@ fn the_header_and_length_peek_alone() {
 fn stream_reports_the_discard_reason() {
     // req: TC-021, TC-022, TC-023, CABI-020, CABI-021
     let (mc, vcs, maps) = (mc(), vcs(), maps());
-    let step = |frame: &[u8], mc: &aldis_tc_mc_config_t| {
+    let step = |frame: &[u8], table: &TcTable| {
         let mut item = aldis_tc_stream_item_t::default();
         let mut offset = 0;
         let mut e = detail();
-        // SAFETY: every pointer is to a live local, with its length.
+        // SAFETY: every pointer is to a live local or table, with its length.
         let status = unsafe {
             aldis_tc_stream_next(
                 frame.as_ptr(),
                 frame.len(),
                 &raw mut offset,
-                mc,
-                vcs.as_ptr(),
-                vcs.len(),
-                maps.as_ptr(),
-                maps.len(),
+                table.as_ptr(),
                 usize::MAX,
                 ALDIS_MODE_STRICT,
                 &raw mut item,
@@ -359,8 +395,9 @@ fn stream_reports_the_discard_reason() {
         };
         (status, offset, item)
     };
+    let table = TcTable::new(&mc, &vcs, &maps);
     let (frame, _) = written(&ad(1, None), &[1, 2]);
-    let (status, offset, item) = step(&frame, &mc);
+    let (status, offset, item) = step(&frame, &table);
     assert_eq!(status, ALDIS_OK);
     assert_eq!(item.kind, ALDIS_TC_STREAM_ACCEPTED);
     assert_eq!(item.discard_reason, ALDIS_TC_DISCARD_NONE);
@@ -370,7 +407,8 @@ fn stream_reports_the_discard_reason() {
 
     // Another Spacecraft ID: check (b).
     let other = aldis_tc_mc_config_t { scid: 0x156, ..mc };
-    let (status, offset, item) = step(&frame, &other);
+    let other_table = TcTable::new(&other, &vcs, &maps);
+    let (status, offset, item) = step(&frame, &other_table);
     assert_eq!(status, ALDIS_OK);
     assert_eq!(item.kind, ALDIS_TC_STREAM_DISCARDED);
     assert_eq!(item.discard_reason, ALDIS_TC_DISCARD_UNEXPECTED_SPACECRAFT);
@@ -378,17 +416,27 @@ fn stream_reports_the_discard_reason() {
     assert_eq!(item.range.len, frame.len());
     assert_eq!(offset, frame.len());
 
-    // A configuration error fails the call with an error code and writes no item.
+    // A configuration error fails table initialization with an error code.
     let bad = aldis_tc_mc_config_t { scid: 0x400, ..mc };
-    let (status, _, _) = step(&frame, &bad);
-    assert_eq!(status, ALDIS_ERR_OUT_OF_RANGE);
+    let mut e = detail();
+    assert_eq!(
+        check_mc(
+            &bad,
+            vcs.as_ptr(),
+            vcs.len(),
+            maps.as_ptr(),
+            maps.len(),
+            &mut e
+        ),
+        ALDIS_ERR_OUT_OF_RANGE
+    );
 }
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "one check per argument rule")]
 fn encode_arguments_are_checked() {
     // req: CABI-022, CABI-011, API-022, TC-004, TC-005, TC-007
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let table = TcTable::new(&mc(), &vcs(), &maps());
     let mut frame = [0xEE_u8; 64];
     let user = [0xD0_u8; 4];
     let encode = |fields: &aldis_tc_fields_t,
@@ -397,15 +445,11 @@ fn encode_arguments_are_checked() {
                   cap: usize| {
         let mut n = 0_usize;
         let mut e = detail();
-        // SAFETY: every pointer is to a live local or into `frame`; `content` is NULL or points
-        // to a live struct whose buffer is live or into `frame`.
+        // SAFETY: every pointer is to a live local, table, or into `frame`; `content` is NULL or
+        // points to a live struct whose buffer is live or into `frame`.
         let status = unsafe {
             aldis_tc_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                vcs.len(),
-                maps.as_ptr(),
-                maps.len(),
+                table.as_ptr(),
                 fields,
                 content,
                 out,
@@ -647,13 +691,9 @@ fn the_clcw_crosses_as_a_word() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "straight-line intake stream scenario"
-)]
 fn the_stream_intake_pipeline() {
     // req: TC-020, TC-021, CABI-012, CABI-022
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let table = TcTable::new(&mc(), &vcs(), &maps());
     let (frame, _) = written(&ad(1, None), &[1, 2]);
     let mut unit = frame.clone();
     unit.extend_from_slice(&frame);
@@ -661,17 +701,13 @@ fn the_stream_intake_pipeline() {
 
     let mut offset = 0;
     let mut item = aldis_tc_stream_item_t::default();
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let status = unsafe {
         aldis_tc_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -690,17 +726,13 @@ fn the_stream_intake_pipeline() {
     );
     assert_eq!(item.frame.header.scid, 0x155);
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let status = unsafe {
         aldis_tc_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -718,17 +750,13 @@ fn the_stream_intake_pipeline() {
         )
     );
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let status = unsafe {
         aldis_tc_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -754,17 +782,13 @@ fn the_stream_intake_pipeline() {
         )
     );
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let status = unsafe {
         aldis_tc_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -780,7 +804,7 @@ fn the_stream_intake_pipeline() {
 #[test]
 fn stream_rejects_overlapping_pointers() {
     // req: CABI-022
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let table = TcTable::new(&mc(), &vcs(), &maps());
     let unit = [0x31_u8, 0x55, 0x04, 0x05, 0x00, 0x00];
     let mut item = aldis_tc_stream_item_t::default();
 
@@ -790,17 +814,13 @@ fn stream_rejects_overlapping_pointers() {
     // an earlier one (Stacked Borrows).
     let offset_ptr = buffer.as_mut_ptr();
     let unit_ptr = offset_ptr.cast::<u8>().cast_const();
-    // SAFETY: pointers point to valid aligned stack buffer
+    // SAFETY: pointers point to valid aligned stack buffer and table.
     let status = unsafe {
         aldis_tc_stream_next(
             unit_ptr,
             buffer.len().saturating_mul(core::mem::size_of::<usize>()),
             offset_ptr,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -810,17 +830,13 @@ fn stream_rejects_overlapping_pointers() {
     assert_eq!(status, ALDIS_ERR_INVALID_FIELD);
 
     // 2. out overlapping offset is rejected (e.g. &item.offset as offset and &item as out)
-    // SAFETY: pointers point to valid stack item
+    // SAFETY: pointers point to valid stack item and table.
     let status = unsafe {
         aldis_tc_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut item.range.offset,
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
-            maps.as_ptr(),
-            maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -837,7 +853,7 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
     // octets and ALDIS_TC_DISCARD_LEFTOVER_FILL above it; both take all of the rest, in both
     // modes. `usize::MAX` is no bound, and 0 reports every octet of fill as leftover. The two
     // items name different fields: Fill the Frame Data Field, LeftoverFill the Frame Length.
-    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let table = TcTable::new(&mc(), &vcs(), &maps());
     let (frame, _) = written(&ad(1, None), &[1, 2]);
     let mut unit = frame.clone();
     unit.extend_from_slice(&[0x55; 7]);
@@ -854,17 +870,13 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
         ] {
             let mut offset = frame.len();
             let mut item = aldis_tc_stream_item_t::default();
-            // SAFETY: pointers point to valid stack and slice buffers and counts match.
+            // SAFETY: pointers point to valid stack, table, and slice buffers.
             let status = unsafe {
                 aldis_tc_stream_next(
                     unit.as_ptr(),
                     unit.len(),
                     &raw mut offset,
-                    &raw const mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
-                    maps.as_ptr(),
-                    maps.len(),
+                    table.as_ptr(),
                     max_fill,
                     mode,
                     &raw mut item,
@@ -893,4 +905,129 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
         }
     }
     assert_eq!(ALDIS_TC_DISCARD_LEFTOVER_FILL, 22);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "straight-line table handle lifecycle and overlap checks"
+)]
+fn table_handle_lifecycle_and_overlap() {
+    // req: CABI-031, CABI-032, CABI-022
+    assert_eq!(size_of::<aldis_tc_table_t>(), 8 * ALDIS_TC_TABLE_WORDS);
+    assert_eq!(align_of::<aldis_tc_table_t>(), align_of::<u64>());
+    let (mc, vcs, maps) = (mc(), vcs(), maps());
+    let (frame, _) = written(&ad(1, None), &[1, 2]);
+    let mut view = aldis_tc_frame_t::default();
+    let mut pair = [
+        aldis_tc_table_t {
+            words: [0; ALDIS_TC_TABLE_WORDS],
+        },
+        aldis_tc_table_t {
+            words: [0; ALDIS_TC_TABLE_WORDS],
+        },
+    ];
+    let h = pair.as_mut_ptr();
+    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
+    unsafe {
+        // NULL and misaligned storage rejected by init.
+        for bad in [null_mut(), h.wrapping_byte_add(4)] {
+            assert_eq!(
+                aldis_tc_table_init(
+                    bad,
+                    &raw const mc,
+                    vcs.as_ptr(),
+                    vcs.len(),
+                    maps.as_ptr(),
+                    maps.len(),
+                    null_mut(),
+                ),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
+        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+        assert_eq!(
+            aldis_tc_decode(
+                frame.as_ptr(),
+                frame.len(),
+                null(),
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_tc_decode(
+                frame.as_ptr(),
+                frame.len(),
+                h,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        assert_eq!(
+            aldis_tc_table_init(
+                h,
+                &raw const mc,
+                vcs.as_ptr(),
+                vcs.len(),
+                maps.as_ptr(),
+                maps.len(),
+                null_mut(),
+            ),
+            ALDIS_OK
+        );
+        // Copied storage is foreign.
+        let moved = h.add(1);
+        core::ptr::copy_nonoverlapping(h, moved, 1);
+        assert_eq!(
+            aldis_tc_decode(
+                frame.as_ptr(),
+                frame.len(),
+                moved,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        // Output overlapping the table storage is rejected.
+        let user = [1_u8, 2];
+        let content = aldis_tc_content_t {
+            user_data: user.as_ptr(),
+            user_data_len: user.len(),
+            control: aldis_tc_control_t::default(),
+        };
+        let f = ad(1, None);
+        let mut n = 0_usize;
+        assert_eq!(
+            aldis_tc_encode(
+                h,
+                &raw const f,
+                &raw const content,
+                h.cast::<u8>(),
+                64,
+                &raw mut n,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+        aldis_tc_table_deinit(h);
+        assert_eq!(
+            aldis_tc_decode(
+                frame.as_ptr(),
+                frame.len(),
+                h,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        aldis_tc_table_deinit(null_mut());
+    }
 }

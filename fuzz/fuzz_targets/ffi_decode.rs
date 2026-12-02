@@ -40,11 +40,11 @@ use aldis_ffi::aos::{
     ALDIS_AOS_CONTENT_VCA_SDU, ALDIS_AOS_EDITION_ISSUE4, ALDIS_AOS_EDITION_ISSUE5,
     ALDIS_AOS_POINTER_ALL_VALID, ALDIS_AOS_POINTER_NO_PACKET_START, ALDIS_AOS_POINTER_NONE,
     ALDIS_AOS_POINTER_ONLY_IDLE, ALDIS_AOS_POINTER_ONLY_IDLE_DATA, ALDIS_AOS_POINTER_STARTS_AT,
-    ALDIS_AOS_POINTER_VALID_BITS, aldis_aos_bpdu_decode, aldis_aos_config_t,
+    ALDIS_AOS_POINTER_VALID_BITS, ALDIS_AOS_TABLE_WORDS, aldis_aos_bpdu_decode, aldis_aos_config_t,
     aldis_aos_corrected_header_t, aldis_aos_decode, aldis_aos_fhec_decode, aldis_aos_fhec_encode,
     aldis_aos_frame_t, aldis_aos_header_decode, aldis_aos_header_t, aldis_aos_mc_config_t,
-    aldis_aos_mpdu_decode, aldis_aos_pdu_t, aldis_aos_peek_length, aldis_aos_validate,
-    aldis_aos_vc_config_t,
+    aldis_aos_mpdu_decode, aldis_aos_pdu_t, aldis_aos_peek_length, aldis_aos_table_deinit,
+    aldis_aos_table_init, aldis_aos_table_t, aldis_aos_validate, aldis_aos_vc_config_t,
 };
 use aldis_ffi::crc::aldis_crc16;
 use aldis_ffi::epp::{aldis_epp_decode, aldis_epp_packet_t, aldis_epp_peek_length};
@@ -64,9 +64,10 @@ use aldis_ffi::time::{
 };
 use aldis_ffi::tm::{
     ALDIS_TM_CONTENT_PACKETS, ALDIS_TM_POINTER_NO_PACKET_START, ALDIS_TM_POINTER_NONE,
-    ALDIS_TM_POINTER_ONLY_IDLE_DATA, ALDIS_TM_POINTER_STARTS_AT, aldis_tm_config_t,
-    aldis_tm_decode, aldis_tm_decode_unchecked, aldis_tm_decode_with, aldis_tm_frame_t,
-    aldis_tm_header_decode, aldis_tm_header_t, aldis_tm_mc_config_t, aldis_tm_peek_length,
+    ALDIS_TM_POINTER_ONLY_IDLE_DATA, ALDIS_TM_POINTER_STARTS_AT, ALDIS_TM_TABLE_WORDS,
+    aldis_tm_config_t, aldis_tm_decode, aldis_tm_decode_unchecked, aldis_tm_decode_with,
+    aldis_tm_frame_t, aldis_tm_header_decode, aldis_tm_header_t, aldis_tm_mc_config_t,
+    aldis_tm_peek_length, aldis_tm_table_deinit, aldis_tm_table_init, aldis_tm_table_t,
     aldis_tm_validate, aldis_tm_vc_config_t,
 };
 use aldis_ffi::{ALDIS_MODE_LENIENT, ALDIS_MODE_STRICT, ALDIS_OK, aldis_error_detail_t};
@@ -83,9 +84,10 @@ use aldis_ffi::uslp::{
     ALDIS_USLP_KIND_PROTOCOL_CONTROL, ALDIS_USLP_KIND_SEQUENCE_CONTROLLED, ALDIS_USLP_OCF_ABSENT,
     ALDIS_USLP_OCF_ALLOWED, ALDIS_USLP_OCF_REQUIRED, ALDIS_USLP_SECURITY_PER_MAP,
     ALDIS_USLP_SECURITY_VC, ALDIS_USLP_STREAM_ACCEPTED, ALDIS_USLP_STREAM_DISCARDED,
-    ALDIS_USLP_STREAM_END, aldis_uslp_config_t, aldis_uslp_decode, aldis_uslp_frame_t,
-    aldis_uslp_map_config_t, aldis_uslp_peek_length, aldis_uslp_stream_item_t,
-    aldis_uslp_stream_next, aldis_uslp_vc_config_t, aldis_uslp_vc_table_check,
+    ALDIS_USLP_STREAM_END, ALDIS_USLP_TABLE_WORDS, aldis_uslp_config_t, aldis_uslp_decode,
+    aldis_uslp_frame_t, aldis_uslp_map_config_t, aldis_uslp_peek_length, aldis_uslp_stream_item_t,
+    aldis_uslp_stream_next, aldis_uslp_table_deinit, aldis_uslp_table_init, aldis_uslp_table_t,
+    aldis_uslp_vc_config_t,
 };
 use aldis_uslp::{
     FrameKind, FrameStream as UslpFrameStream, IntakeItem as UslpIntakeItem,
@@ -568,20 +570,33 @@ fn tm(data: &[u8], fecf: bool, mode: DecodeMode, c_mode: u32) {
         }
         Ok(m)
     });
-    let rust = rust_master.as_ref().map_err(|e| *e).and_then(|m| {
-        mode.dispatch(
-            || TmFrame::decode_with(data, m.pc(), m).map(UncheckedTmFrame::from),
-            || TmFrame::decode_with_lenient(data, m.pc(), m).map(|l| l.map(UncheckedTmFrame::from)),
-        )
-    });
+    let mut c_table = aldis_tm_table_t {
+        words: [0; ALDIS_TM_TABLE_WORDS],
+    };
     // SAFETY: as above; `vcs` holds 8 structs.
+    let status = unsafe {
+        aldis_tm_table_init(
+            &raw mut c_table,
+            &raw const mc,
+            vcs.as_ptr(),
+            vcs.len(),
+            &raw mut detail,
+        )
+    };
+    expect(&rust_master, status, &detail);
+    let Ok(m) = rust_master else {
+        return;
+    };
+    let rust = mode.dispatch(
+        || TmFrame::decode_with(data, m.pc(), &m).map(UncheckedTmFrame::from),
+        || TmFrame::decode_with_lenient(data, m.pc(), &m).map(|l| l.map(UncheckedTmFrame::from)),
+    );
+    // SAFETY: `c_table` was initialized by `aldis_tm_table_init`.
     let status = unsafe {
         aldis_tm_decode_with(
             data.as_ptr(),
             data.len(),
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            &raw const c_table,
             c_mode,
             &raw mut view,
             &raw mut detail,
@@ -591,28 +606,27 @@ fn tm(data: &[u8], fecf: bool, mode: DecodeMode, c_mode: u32) {
     if let Ok((f, a)) = &rust {
         tm_same(&view, f, *a);
     }
-    let rust = rust_master.and_then(|m| {
-        let (frame, _) = mode.dispatch(
+    let rust = mode
+        .dispatch(
             || TmFrame::decode_with(data, m.pc(), &m),
             || TmFrame::decode_with_lenient(data, m.pc(), &m),
-        )?;
-        frame.check(&m).map(drop).map_err(Error::from)
-    });
+        )
+        .and_then(|(frame, _)| frame.check(&m).map(drop).map_err(Error::from));
     let mut found = 0_u32;
     // SAFETY: as above.
     let status = unsafe {
         aldis_tm_validate(
             data.as_ptr(),
             data.len(),
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            &raw const c_table,
             c_mode,
             &raw mut found,
             &raw mut detail,
         )
     };
     expect(&rust, status, &detail);
+    // SAFETY: `c_table` was initialized by `aldis_tm_table_init`.
+    unsafe { aldis_tm_table_deinit(&raw mut c_table) };
 }
 
 // ---------------------------------------------------------------- TC (M2 WP-3 module 8)
@@ -631,11 +645,11 @@ mod tc_ffi {
     use aldis_ffi::tc::{
         ALDIS_TC_CONTROL_NONE, ALDIS_TC_CONTROL_SET_VR, ALDIS_TC_CONTROL_UNLOCK, ALDIS_TC_FRAME_AD,
         ALDIS_TC_FRAME_BC, ALDIS_TC_FRAME_BD, ALDIS_TC_STREAM_ACCEPTED, ALDIS_TC_STREAM_DISCARDED,
-        ALDIS_TC_STREAM_END, aldis_clcw_decode, aldis_clcw_t, aldis_tc_config_t,
-        aldis_tc_control_decode, aldis_tc_control_t, aldis_tc_decode, aldis_tc_frame_t,
-        aldis_tc_header_decode, aldis_tc_header_t, aldis_tc_map_config_t, aldis_tc_mc_config_check,
+        ALDIS_TC_STREAM_END, ALDIS_TC_TABLE_WORDS, aldis_clcw_decode, aldis_clcw_t,
+        aldis_tc_config_t, aldis_tc_control_decode, aldis_tc_control_t, aldis_tc_decode,
+        aldis_tc_frame_t, aldis_tc_header_decode, aldis_tc_header_t, aldis_tc_map_config_t,
         aldis_tc_mc_config_t, aldis_tc_peek_length, aldis_tc_stream_item_t, aldis_tc_stream_next,
-        aldis_tc_vc_config_t,
+        aldis_tc_table_deinit, aldis_tc_table_init, aldis_tc_table_t, aldis_tc_vc_config_t,
     };
     use aldis_ffi::{ALDIS_OK, aldis_error_detail_t};
     use aldis_tc::{
@@ -810,9 +824,13 @@ mod tc_ffi {
         let scid = rust.map_or(0x155, |h| h.spacecraft_id().get());
         let (mc, vcs, maps) = c_channels(scid, fecf);
         let table = rust_channels(scid, fecf);
+        let mut c_table = aldis_tc_table_t {
+            words: [0; ALDIS_TC_TABLE_WORDS],
+        };
         // SAFETY: every pointer is to a live local or vector, with its length.
         let status = unsafe {
-            aldis_tc_mc_config_check(
+            aldis_tc_table_init(
+                &raw mut c_table,
                 &raw const mc,
                 vcs.as_ptr(),
                 vcs.len(),
@@ -828,16 +846,12 @@ mod tc_ffi {
             || TcFrame::decode_lenient(data, &table),
         );
         let mut view = aldis_tc_frame_t::default();
-        // SAFETY: as above.
+        // SAFETY: as above; `c_table` was initialized by `aldis_tc_table_init`.
         let status = unsafe {
             aldis_tc_decode(
                 data.as_ptr(),
                 data.len(),
-                &raw const mc,
-                vcs.as_ptr(),
-                vcs.len(),
-                maps.as_ptr(),
-                maps.len(),
+                &raw const c_table,
                 c_mode,
                 &raw mut view,
                 &raw mut detail,
@@ -861,11 +875,7 @@ mod tc_ffi {
                     data.as_ptr(),
                     data.len(),
                     &raw mut stream_offset,
-                    &raw const mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
-                    maps.as_ptr(),
-                    maps.len(),
+                    &raw const c_table,
                     max_fill,
                     c_mode,
                     &raw mut item,
@@ -901,6 +911,8 @@ mod tc_ffi {
             }
         }
         assert_eq!(stream_offset, data.len());
+        // SAFETY: `c_table` was initialized by `aldis_tc_table_init`.
+        unsafe { aldis_tc_table_deinit(&raw mut c_table) };
         let rust = ControlCommand::parse(data);
         let mut control = aldis_tc_control_t::default();
         // SAFETY: as above.
@@ -1229,21 +1241,34 @@ fn aos(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
         })
     };
     let rust_table = table_for(h.scid());
-    let rust = rust_table.as_ref().map_err(|e| *e).and_then(|(p, t)| {
-        mode.dispatch(
-            || AosFrame::decode(data, p, t),
-            || AosFrame::decode_lenient(data, p, t),
-        )
-    });
-    let mut view = aldis_aos_frame_t::default();
+    let mut c_table = aldis_aos_table_t {
+        words: [0; ALDIS_AOS_TABLE_WORDS],
+    };
     // SAFETY: as above; `vcs` holds 63 structs.
+    let status = unsafe {
+        aldis_aos_table_init(
+            &raw mut c_table,
+            &raw const mc,
+            vcs.as_ptr(),
+            vcs.len(),
+            &raw mut detail,
+        )
+    };
+    expect(&rust_table, status, &detail);
+    let Ok((p, t)) = rust_table else {
+        return;
+    };
+    let rust = mode.dispatch(
+        || AosFrame::decode(data, &p, &t),
+        || AosFrame::decode_lenient(data, &p, &t),
+    );
+    let mut view = aldis_aos_frame_t::default();
+    // SAFETY: `c_table` was initialized by `aldis_aos_table_init`.
     let status = unsafe {
         aldis_aos_decode(
             data.as_ptr(),
             data.len(),
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            &raw const c_table,
             c_mode,
             &raw mut view,
             &raw mut detail,
@@ -1253,6 +1278,8 @@ fn aos(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
     if let Ok((f, a)) = &rust {
         aos_same(&view, f, *a);
     }
+    // SAFETY: `c_table` was initialized by `aldis_aos_table_init`.
+    unsafe { aldis_aos_table_deinit(&raw mut c_table) };
     // Validation sometimes runs on a master channel of another Spacecraft ID, so that the
     // `spacecraft_id` rejection is fuzzed too (AOS-010, API-017).
     let other = data.len().is_multiple_of(4);
@@ -1260,22 +1287,33 @@ fn aos(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
     let v_mc = aldis_aos_mc_config_t { scid: v_scid, pc };
     // Flipping bit 0 of a 10-bit value stays in range.
     let v_table = table_for(aldis_core::ids::SpacecraftId::<10>::new(v_scid).unwrap());
-    let rust_validated = v_table.as_ref().map_err(|e| *e).and_then(|(p, t)| {
-        let (frame, found) = mode.dispatch(
-            || AosFrame::decode(data, p, t),
-            || AosFrame::decode_lenient(data, p, t),
-        )?;
-        frame.check(t.slots()).map(|_| found).map_err(Error::from)
-    });
-    let mut found = u32::MAX;
     // SAFETY: as above.
+    let status = unsafe {
+        aldis_aos_table_init(
+            &raw mut c_table,
+            &raw const v_mc,
+            vcs.as_ptr(),
+            vcs.len(),
+            &raw mut detail,
+        )
+    };
+    expect(&v_table, status, &detail);
+    let Ok((vp, vt)) = v_table else {
+        return;
+    };
+    let rust_validated = mode
+        .dispatch(
+            || AosFrame::decode(data, &vp, &vt),
+            || AosFrame::decode_lenient(data, &vp, &vt),
+        )
+        .and_then(|(frame, found)| frame.check(vt.slots()).map(|_| found).map_err(Error::from));
+    let mut found = u32::MAX;
+    // SAFETY: `c_table` was initialized by `aldis_aos_table_init`.
     let status = unsafe {
         aldis_aos_validate(
             data.as_ptr(),
             data.len(),
-            &raw const v_mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            &raw const c_table,
             c_mode,
             &raw mut found,
             &raw mut detail,
@@ -1285,6 +1323,8 @@ fn aos(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
     if let Ok(a) = &rust_validated {
         assert_eq!(found, a.bits());
     }
+    // SAFETY: `c_table` was initialized by `aldis_aos_table_init`.
+    unsafe { aldis_aos_table_deinit(&raw mut c_table) };
 }
 
 // ---- USLP (M2 WP-5 module 9)
@@ -1524,9 +1564,13 @@ fn uslp(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
     let (pc, vc, maps) = uslp_channels(data, selector);
     let rust_table = uslp_table(&pc, &vc, &maps);
     let mut detail = aldis_error_detail_t::default();
+    let mut c_table = aldis_uslp_table_t {
+        words: [0; ALDIS_USLP_TABLE_WORDS],
+    };
     // SAFETY: every pointer is to a live local.
     let status = unsafe {
-        aldis_uslp_vc_table_check(
+        aldis_uslp_table_init(
+            &raw mut c_table,
             &raw const pc,
             &raw const vc,
             1,
@@ -1544,16 +1588,12 @@ fn uslp(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
         || UslpFrame::decode(data, &table),
         || UslpFrame::decode_lenient(data, &table),
     );
-    // SAFETY: as above.
+    // SAFETY: as above; `c_table` was initialized by `aldis_uslp_table_init`.
     let status = unsafe {
         aldis_uslp_decode(
             data.as_ptr(),
             data.len(),
-            &raw const pc,
-            &raw const vc,
-            1,
-            maps.as_ptr(),
-            maps.len(),
+            &raw const c_table,
             c_mode,
             &raw mut view,
             &raw mut detail,
@@ -1570,9 +1610,7 @@ fn uslp(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
         aldis_uslp_peek_length(
             data.as_ptr(),
             data.len(),
-            &raw const pc,
-            &raw const vc,
-            1,
+            &raw const c_table,
             &raw mut len,
             &raw mut detail,
         )
@@ -1593,11 +1631,7 @@ fn uslp(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
                 data.as_ptr(),
                 data.len(),
                 &raw mut stream_at,
-                &raw const pc,
-                &raw const vc,
-                1,
-                maps.as_ptr(),
-                maps.len(),
+                &raw const c_table,
                 max_fill,
                 c_mode,
                 &raw mut item,
@@ -1633,6 +1667,8 @@ fn uslp(data: &[u8], selector: u8, mode: DecodeMode, c_mode: u32) {
         }
     }
     assert_eq!(stream_at, data.len());
+    // SAFETY: `c_table` was initialized by `aldis_uslp_table_init`.
+    unsafe { aldis_uslp_table_deinit(&raw mut c_table) };
 }
 
 // ---- end USLP

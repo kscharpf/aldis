@@ -15,7 +15,7 @@
 /**
  * ABI minor version (CABI-060).
  */
-#define ALDIS_ABI_VERSION_MINOR 15
+#define ALDIS_ABI_VERSION_MINOR 16
 
 /**
  * ABI patch version (CABI-060).
@@ -29,6 +29,11 @@
  * `aldis_abi_version` returns for the library the header was generated for.
  */
 #define ALDIS_ABI_VERSION (((ALDIS_ABI_VERSION_MAJOR << 16) | (ALDIS_ABI_VERSION_MINOR << 8)) | ALDIS_ABI_VERSION_PATCH)
+
+/**
+ * 64-bit words of caller storage for [`aldis_aos_table_t`] (CABI-031, VER-011).
+ */
+#define ALDIS_AOS_TABLE_WORDS 89
 
 /**
  * Length of the AOS Transfer Frame Primary Header without the FHEC, in octets (732.0
@@ -1556,6 +1561,11 @@
 #define ALDIS_SYNC_SEARCH_WORDS 8201
 
 /**
+ * 64-bit words of caller storage for [`aldis_tc_table_t`] (CABI-031, VER-011).
+ */
+#define ALDIS_TC_TABLE_WORDS 276
+
+/**
  * Length of the TC Transfer Frame Primary Header in octets (232.0 §4.1.2).
  */
 #define ALDIS_TC_PRIMARY_HEADER_LEN 5
@@ -1688,6 +1698,11 @@
  * [`aldis_time_ascii_subset_t::present`]: `fraction` and `fraction_digits` are present.
  */
 #define ALDIS_TIME_SUBSET_FRACTION (1 << 8)
+
+/**
+ * 64-bit words of caller storage for [`aldis_tm_table_t`] (CABI-031, VER-011).
+ */
+#define ALDIS_TM_TABLE_WORDS 141
 
 /**
  * Length of the TM Transfer Frame Primary Header in octets (132.0 §4.1.2.1).
@@ -1842,6 +1857,11 @@
  * Discard reason: non-truncated header on a VC that carries only truncated frames (732.1 OI-48; USLP-015).
  */
 #define ALDIS_USLP_DISCARD_NON_TRUNCATED_NOT_ALLOWED ALDIS_USLP_DISCARD_NON_TRUNCATED_FRAME_NOT_ALLOWED
+
+/**
+ * 64-bit words of caller storage for [`aldis_uslp_table_t`] (CABI-031, VER-011).
+ */
+#define ALDIS_USLP_TABLE_WORDS 125
 
 /**
  * The kind of an `aldis_access_generator_action_t` (API-057).
@@ -4892,6 +4912,21 @@ typedef struct {
    */
   size_t insert_zone_len;
 } aldis_aos_config_t;
+
+/**
+ * Pre-validated AOS master channel table in caller storage (732.0 §5; CABI-031, VER-011).
+ *
+ * The caller declares an object of this type, initializes it once with [`aldis_aos_table_init`],
+ * and passes `const` pointers to it into [`aldis_aos_decode`], [`aldis_aos_validate`],
+ * [`aldis_aos_encode`], and [`aldis_aos_encode_oid`] (CABI-032, OI-45). The words are the
+ * library's.
+ */
+typedef struct {
+  /**
+   * The slot of [`handle`]: the tag, then the validated master channel table.
+   */
+  uint64_t words[ALDIS_AOS_TABLE_WORDS];
+} aldis_aos_table_t;
 
 /**
  * A master channel: the Spacecraft ID of the virtual channels passed beside it, and its
@@ -8148,6 +8183,20 @@ typedef struct {
 } aldis_tc_config_t;
 
 /**
+ * Pre-validated TC master channel table in caller storage (232.0 §5; CABI-031, VER-011).
+ *
+ * The caller declares an object of this type, initializes it once with [`aldis_tc_table_init`],
+ * and passes `const` pointers to it into [`aldis_tc_decode`], [`aldis_tc_stream_next`], and
+ * [`aldis_tc_encode`] (CABI-032, OI-45). The words are the library's.
+ */
+typedef struct {
+  /**
+   * The slot of [`handle`]: the tag, then the validated `VcTable`.
+   */
+  uint64_t words[ALDIS_TC_TABLE_WORDS];
+} aldis_tc_table_t;
+
+/**
  * Managed parameters of a master channel (232.0 §5.2 Table 5-2; GEN-060).
  *
  * Its virtual channels and MAPs are passed beside it, each as an array and its count (M2 plan
@@ -8727,6 +8776,21 @@ typedef struct {
 } aldis_tm_config_t;
 
 /**
+ * Pre-validated TM master channel table in caller storage (132.0 §5; CABI-031, VER-011).
+ *
+ * The caller declares an object of this type, initializes it once with [`aldis_tm_table_init`],
+ * and passes `const` pointers to it into [`aldis_tm_decode_with`],
+ * [`aldis_tm_decode_unchecked_with`], [`aldis_tm_validate`], [`aldis_tm_encode`], and
+ * [`aldis_tm_encode_oid`] (CABI-032, OI-45). The words are the library's.
+ */
+typedef struct {
+  /**
+   * The slot of [`handle`]: the tag, then the validated `TmMasterChannelConfig`.
+   */
+  uint64_t words[ALDIS_TM_TABLE_WORDS];
+} aldis_tm_table_t;
+
+/**
  * Managed parameters of a master channel (132.0 §5.2 Table 5-2; TM-011, API-040).
  *
  * Its virtual channels are passed beside it, as an array of [`aldis_tm_vc_config_t`] and its
@@ -9036,6 +9100,21 @@ typedef struct {
    */
   size_t insert_zone_len;
 } aldis_uslp_config_t;
+
+/**
+ * Caller-owned storage for a validated USLP channel table (732.1 §5; CABI-031, VER-011).
+ *
+ * Initialize with [`aldis_uslp_table_init`] and pass as `const` to [`aldis_uslp_peek_length`],
+ * [`aldis_uslp_decode`], [`aldis_uslp_stream_next`], [`aldis_uslp_encode`],
+ * [`aldis_uslp_encode_truncated`], and [`aldis_uslp_encode_oid`]. Do not copy or relocate an
+ * initialized handle (`handle.rs`, CABI-032).
+ */
+typedef struct {
+  /**
+   * Opaque storage; written only by `aldis_uslp_table_*`.
+   */
+  uint64_t words[ALDIS_USLP_TABLE_WORDS];
+} aldis_uslp_table_t;
 
 /**
  * Managed parameters of a virtual channel (732.1 §5 Table 5-3, §6.6 Table 6-1, Annex D1.2;
@@ -9431,32 +9510,41 @@ uint32_t aldis_aos_fhec_decode(const uint8_t *received,
 uint32_t aldis_aos_config_check(const aldis_aos_config_t *pc, aldis_error_detail_t *err);
 
 /**
- * Checks a master channel configuration and its virtual channels (732.0 §5 Tables 5-1 to 5-3,
- * §6.6 Table 6-1; AOS-002, AOS-018, API-040, API-070, CMN-041), as `VcTable::new` checks them.
+ * Validates an AOS master channel table and initializes `storage` (732.0 §5; AOS-018, VER-011).
  *
- * The physical channel is checked first, then the SCID, then each virtual channel in array
- * order: its VCID, content, `VC_OCF` flag, and security layout; and then, in array order again,
- * whether each fits the master channel.
+ * Checks Tables 5-1 to 5-3 and §6.6 Table 6-1 (AOS-002, API-040, API-070, CMN-041, CABI-031,
+ * CABI-032).
  *
  * # Errors
  * The errors of [`aldis_aos_config_check`]; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`)
  * for an SCID above 1023 or a VCID above 63; `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for VCID 63,
  * which is reserved for OID frames, and (`security_header_len`) for a Security Header above 64
  * octets; `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for `vc_count` 0 (AOS-020, OI-55); then, for
- * the first virtual channel that fails: `ALDIS_ERR_INVALID_CONFIG` (`vc_id`)
- * for a VCID given twice, (`spacecraft_id`) for an SCID above 255 in Issue 4, (`frame_data_field`)
- * for a VC left no data octet or, for an `M_PDU` or `B_PDU`, no octet after its header, and
- * for a VC that carries `B_PDUs` (`frame_len`) for frames longer than 2 048 octets in Issue 5
- * and (`frame_data_field`) for a Bitstream Data Zone longer than 2 047 octets (AOS-018);
- * CABI-022 violations.
+ * the first virtual channel that fails: `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) for a VCID given
+ * twice, (`spacecraft_id`) for an SCID above 255 in Issue 4, (`frame_data_field`) for a VC left
+ * no data octet or, for an `M_PDU` or `B_PDU`, no octet after its header, and for a VC that
+ * carries `B_PDUs` (`frame_len`) for frames longer than 2 048 octets in Issue 5 and
+ * (`frame_data_field`) for a Bitstream Data Zone longer than 2 047 octets (AOS-018); CABI-022
+ * violations, including `NULL` or misaligned `storage`.
  *
  * # Safety
- * `mc` is valid for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is `NULL` or valid for one write.
+ * `storage` is valid for writes of one `aldis_aos_table_t` and outlives its use; `mc` is valid
+ * for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is
+ * `NULL` or valid for one write.
  */
-uint32_t aldis_aos_mc_config_check(const aldis_aos_mc_config_t *mc,
-                                   const aldis_aos_vc_config_t *vcs,
-                                   size_t vc_count,
-                                   aldis_error_detail_t *err);
+uint32_t aldis_aos_table_init(aldis_aos_table_t *storage,
+                              const aldis_aos_mc_config_t *mc,
+                              const aldis_aos_vc_config_t *vcs,
+                              size_t vc_count,
+                              aldis_error_detail_t *err);
+
+/**
+ * Releases an AOS master channel table handle (CABI-032).
+ *
+ * # Safety
+ * `h` is a handle initialized by [`aldis_aos_table_init`], zero-initialized storage, or `NULL`.
+ */
+void aldis_aos_table_deinit(aldis_aos_table_t *h);
 
 /**
  * The length of the frame that `prefix` begins: the configured frame length (732.0 §4.1.1.2;
@@ -9507,20 +9595,20 @@ uint32_t aldis_aos_header_decode(const uint8_t *prefix,
                                  aldis_error_detail_t *err);
 
 /**
- * Decodes one frame of the master channel `mc`, with the parameters of its virtual channel
- * from `vcs` (732.0 §4.1, §4.3.7, §6.3; AOS-010…AOS-017, API-010, API-012, API-070).
+ * Decodes one frame on the master channel in `table` (732.0 §4.1, §4.3.7, §6.3;
+ * AOS-010…AOS-017, API-010, API-012, API-070).
  *
  * It decodes as `AosFrame::decode` does with a `VcTable`.
  *
  * The header is corrected with the FHEC first and the FECF checked over the frame with the
- * corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `mc`
+ * corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `table`
  * with at least one virtual channel: it has no OCF and no SDLS fields (§4.1.4.1.5).
  *
- * A frame of a Spacecraft ID or VC that `vcs` does not hold is decoded, as opaque octets with no
+ * A frame of a Spacecraft ID or VC that `table` does not hold is decoded, as opaque octets with no
  * OCF and no SDLS fields, and not rejected (API-017, RS-023): [`aldis_aos_validate`] rejects it.
  *
  * # Errors
- * The errors of [`aldis_aos_mc_config_check`]; then, in this order:
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order:
  * `ALDIS_ERR_LENGTH_MISMATCH` (`frame_len`) if `len` is not the frame length (API-012);
  * `ALDIS_ERR_HEADER_UNCORRECTABLE` (AOS-014); `ALDIS_ERR_CRC_MISMATCH` for a wrong FECF;
  * `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`) for a version other than `01` (AOS-011);
@@ -9533,15 +9621,13 @@ uint32_t aldis_aos_header_decode(const uint8_t *prefix,
  * violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
- * [`aldis_aos_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_aos_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_aos_decode(const uint8_t *bytes,
                           size_t len,
-                          const aldis_aos_mc_config_t *mc,
-                          const aldis_aos_vc_config_t *vcs,
-                          size_t vc_count,
+                          const aldis_aos_table_t *table,
                           uint32_t mode,
                           aldis_aos_frame_t *out,
                           aldis_error_detail_t *err);
@@ -9564,9 +9650,7 @@ uint32_t aldis_aos_decode(const uint8_t *bytes,
  */
 uint32_t aldis_aos_validate(const uint8_t *bytes,
                             size_t len,
-                            const aldis_aos_mc_config_t *mc,
-                            const aldis_aos_vc_config_t *vcs,
-                            size_t vc_count,
+                            const aldis_aos_table_t *table,
                             uint32_t mode,
                             uint32_t *anomalies,
                             aldis_error_detail_t *err);
@@ -9627,7 +9711,7 @@ uint32_t aldis_aos_bpdu_decode(const uint8_t *field,
  * `fields->pointer`, and the FECF (API-021).
  *
  * # Errors
- * On error `out` is unchanged (API-022). The errors of [`aldis_aos_mc_config_check`]; then
+ * On error `out` is unchanged (API-022). The errors of [`aldis_aos_table_init`]; then
  * `ALDIS_ERR_OUT_OF_RANGE` (`vc_id`, `vcf_count`, `vc_frame_count_cycle`,
  * `first_header_pointer`, `bitstream_data_pointer`) for a value of `fields` outside its field:
  * a packet offset above `0xFFFD`, or a count of valid bits of 0 or above
@@ -9644,13 +9728,11 @@ uint32_t aldis_aos_bpdu_decode(const uint8_t *field,
  * and `out` overlapping a buffer of `content`.
  *
  * # Safety
- * `mc` and `vcs` as for [`aldis_aos_mc_config_check`]; `fields` and `content` are valid for a
+ * `mc` and `vcs` as for [`aldis_aos_table_init`]; `fields` and `content` are valid for a
  * read; each buffer of `content` is valid for its length (or `NULL` with 0); `out` is valid for
  * `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one write.
  */
-uint32_t aldis_aos_encode(const aldis_aos_mc_config_t *mc,
-                          const aldis_aos_vc_config_t *vcs,
-                          size_t vc_count,
+uint32_t aldis_aos_encode(const aldis_aos_table_t *table,
                           const aldis_aos_fields_t *fields,
                           const aldis_aos_content_t *content,
                           uint8_t *out,
@@ -9672,7 +9754,7 @@ uint32_t aldis_aos_encode(const aldis_aos_mc_config_t *mc,
  *
  * # Errors
  * On error neither `out` nor the generator is changed (GEN-042). The errors of
- * [`aldis_aos_mc_config_check`] and the `fields` errors of [`aldis_aos_encode`]; then
+ * [`aldis_aos_table_init`] and the `fields` errors of [`aldis_aos_encode`]; then
  * `ALDIS_ERR_INVALID_FIELD` (`vc_id`) unless `fields->vcid` is 63, and (`data_field_content`)
  * unless `fields->pointer` is `ALDIS_AOS_POINTER_NONE`; `ALDIS_ERR_UNKNOWN_CHANNEL`
  * (`spacecraft_id`) if `vcs` is empty; `ALDIS_ERR_BUFFER_TOO_SMALL` (`needed` = frame length);
@@ -9686,9 +9768,7 @@ uint32_t aldis_aos_encode(const aldis_aos_mc_config_t *mc,
  * As [`aldis_aos_encode`]; `oid` is a handle from `aldis_oid_generator_init` whose storage is
  * still valid, or detectably invalid storage.
  */
-uint32_t aldis_aos_encode_oid(const aldis_aos_mc_config_t *mc,
-                              const aldis_aos_vc_config_t *vcs,
-                              size_t vc_count,
+uint32_t aldis_aos_encode_oid(const aldis_aos_table_t *table,
                               const aldis_aos_fields_t *fields,
                               const aldis_aos_content_t *content,
                               aldis_oid_generator_t *oid,
@@ -11359,8 +11439,10 @@ void aldis_sync_search_deinit(aldis_sync_search_t *h);
 uint32_t aldis_tc_config_check(const aldis_tc_config_t *pc, aldis_error_detail_t *err);
 
 /**
- * Checks a master channel configuration with its virtual channels and MAPs (232.0 §5 Tables
- * 5-1 to 5-4, §6.6 Tables 6-2, 6-3; GEN-060, API-040, API-070, CMN-041).
+ * Validates a TC master channel table and initializes `storage` (232.0 §5; GEN-060, VER-011).
+ *
+ * Checks Tables 5-1 to 5-4 and §6.6 Tables 6-2, 6-3 (API-040, API-070, CMN-041, CABI-031,
+ * CABI-032).
  *
  * The physical channel is checked first, then the Spacecraft ID, each virtual channel in array
  * order (its VCID, Segment Header flag, security layout, and maximum frame length), each MAP
@@ -11373,22 +11455,31 @@ uint32_t aldis_tc_config_check(const aldis_tc_config_t *pc, aldis_error_detail_t
  * channels and (`map_id`) for more than `ALDIS_TC_MAX_MAPS` MAPs, before any of them is read
  * (CABI-030); `ALDIS_ERR_INVALID_CONFIG` (`security_header_len`) for a Security Header above 64
  * octets, (`max_frame_len`) for a VC maximum outside 6 to 1024 octets, (`vc_id`) for
- * `vc_count` 0 (OI-55) or a VCID given twice, (`map_id`) for a MAP given twice or on a VC that is not given or has no Segment
- * Header, and (`frame_data_field`) for a VC or MAP whose fields leave no data octet; CABI-022
- * violations, including a VC
+ * `vc_count` 0 (OI-55) or a VCID given twice, (`map_id`) for a MAP given twice or on a VC that
+ * is not given or has no Segment Header, and (`frame_data_field`) for a VC or MAP whose fields
+ * leave no data octet; CABI-022 violations, including `NULL`/misaligned `storage` or a VC
  * with Segment Headers whose security lengths are not 0.
  *
  * # Safety
- * `mc` is valid for a read; `vcs` and `maps` are valid for reads of `vc_count` and
- * `map_count` structs (or `NULL` with 0); `err` is `NULL`
- * or valid for one write.
+ * `storage` is valid for writes of one `aldis_tc_table_t` and outlives its use; `mc` is valid
+ * for a read; `vcs` and `maps` are valid for reads of `vc_count` and `map_count` structs (or
+ * `NULL` with 0); `err` is `NULL` or valid for one write.
  */
-uint32_t aldis_tc_mc_config_check(const aldis_tc_mc_config_t *mc,
-                                  const aldis_tc_vc_config_t *vcs,
-                                  size_t vc_count,
-                                  const aldis_tc_map_config_t *maps,
-                                  size_t map_count,
-                                  aldis_error_detail_t *err);
+uint32_t aldis_tc_table_init(aldis_tc_table_t *storage,
+                             const aldis_tc_mc_config_t *mc,
+                             const aldis_tc_vc_config_t *vcs,
+                             size_t vc_count,
+                             const aldis_tc_map_config_t *maps,
+                             size_t map_count,
+                             aldis_error_detail_t *err);
+
+/**
+ * Releases a TC master channel table handle (CABI-032).
+ *
+ * # Safety
+ * `h` is a handle initialized by [`aldis_tc_table_init`], zero-initialized storage, or `NULL`.
+ */
+void aldis_tc_table_deinit(aldis_tc_table_t *h);
 
 /**
  * The length of the frame that `prefix` begins, from its Frame Length field (232.0
@@ -11429,7 +11520,7 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
                                 aldis_error_detail_t *err);
 
 /**
- * Decodes the frame that `bytes` begins, on the master channel `mc` (232.0 §4.1, §6.3;
+ * Decodes the frame that `bytes` begins, on the master channel in `table` (232.0 §4.1, §6.3;
  * TC-001…TC-006, API-010…API-014, API-070), as `TcFrame::decode` does.
  *
  * The frame takes as many octets as its Frame Length declares (`out->layout.frame_len`); the
@@ -11440,7 +11531,7 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
  * Physical Channel allows, and not rejected (API-017, RS-023); `aldis_tc_stream_next` rejects it.
  *
  * # Errors
- * The errors of [`aldis_tc_mc_config_check`]; then, in this order: `ALDIS_ERR_INCOMPLETE`
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order: `ALDIS_ERR_INCOMPLETE`
  * (`needed`) for fewer octets than the Primary Header or the frame; `ALDIS_ERR_UNSUPPORTED_VERSION`
  * (`frame_version`); `ALDIS_ERR_RESERVED_VALUE` (`control_command_flag`) (TC-002) and, in strict mode,
  * (`tc_header_spare`) (TC-003); `ALDIS_ERR_OUT_OF_RANGE`
@@ -11450,17 +11541,13 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
  * is neither command (TC-005); CABI-022 violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc`, `vcs`, and `maps` as for
- * [`aldis_tc_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_tc_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_tc_decode(const uint8_t *bytes,
                          size_t len,
-                         const aldis_tc_mc_config_t *mc,
-                         const aldis_tc_vc_config_t *vcs,
-                         size_t vc_count,
-                         const aldis_tc_map_config_t *maps,
-                         size_t map_count,
+                         const aldis_tc_table_t *table,
                          uint32_t mode,
                          aldis_tc_frame_t *out,
                          aldis_error_detail_t *err);
@@ -11483,22 +11570,18 @@ uint32_t aldis_tc_decode(const uint8_t *bytes,
  * the leftover item the Frame Length.
  *
  * # Errors
- * The errors of [`aldis_tc_mc_config_check`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
+ * The errors of [`aldis_tc_table_init`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
  * CABI-022 violations.
  *
  * # Safety
  * `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
- * `mc`, `vcs`, and `maps` as for [`aldis_tc_mc_config_check`]; `out` is valid for one write; `err`
+ * `mc`, `vcs`, and `maps` as for [`aldis_tc_table_init`]; `out` is valid for one write; `err`
  * is `NULL` or valid for one write.
  */
 uint32_t aldis_tc_stream_next(const uint8_t *unit,
                               size_t unit_len,
                               size_t *offset,
-                              const aldis_tc_mc_config_t *mc,
-                              const aldis_tc_vc_config_t *vcs,
-                              size_t vc_count,
-                              const aldis_tc_map_config_t *maps,
-                              size_t map_count,
+                              const aldis_tc_table_t *table,
                               size_t max_fill,
                               uint32_t mode,
                               aldis_tc_stream_item_t *out,
@@ -11512,7 +11595,7 @@ uint32_t aldis_tc_stream_next(const uint8_t *unit,
  * and Trailer, and the FECF (API-021).
  *
  * # Errors
- * On error `out` is unchanged (API-022). The errors of [`aldis_tc_mc_config_check`]; then
+ * On error `out` is unchanged (API-022). The errors of [`aldis_tc_table_init`]; then
  * `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`, `map_id`) for a value of `fields`
  * outside its field; `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`, `map_id`) for a
  * channel the master channel does not have; `ALDIS_ERR_INVALID_FIELD` (`control_command_flag`)
@@ -11523,16 +11606,12 @@ uint32_t aldis_tc_stream_next(const uint8_t *unit,
  * Data or a Segment Header with a Control Command, and `out` overlapping `user_data`.
  *
  * # Safety
- * `mc`, `vcs`, and `maps` as for [`aldis_tc_mc_config_check`]; `fields` and `content` are
+ * `mc`, `vcs`, and `maps` as for [`aldis_tc_table_init`]; `fields` and `content` are
  * valid for a read; `content->user_data` is valid for its length (or `NULL` with 0); `out` is
  * valid for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one
  * write.
  */
-uint32_t aldis_tc_encode(const aldis_tc_mc_config_t *mc,
-                         const aldis_tc_vc_config_t *vcs,
-                         size_t vc_count,
-                         const aldis_tc_map_config_t *maps,
-                         size_t map_count,
+uint32_t aldis_tc_encode(const aldis_tc_table_t *table,
                          const aldis_tc_fields_t *fields,
                          const aldis_tc_content_t *content,
                          uint8_t *out,
@@ -11867,28 +11946,36 @@ uint32_t aldis_time_convert(const aldis_time_instant_t *from,
 uint32_t aldis_tm_config_check(const aldis_tm_config_t *pc, aldis_error_detail_t *err);
 
 /**
- * Checks a master channel configuration and its virtual channels (132.0 §5 Tables 5-1 to 5-3,
- * §6.6 Table 6-1; TM-011, API-040, API-070, CMN-041).
+ * Validates a TM master channel table and initializes `storage` (132.0 §5; TM-011, VER-011).
  *
- * The physical channel is checked first, then the SCID, the `MC_FSH`, the `MC_OCF` flag, and
- * each virtual channel in array order: its VCID, content, `VC_FSH`, `VC_OCF` flag, and
- * security layout, and then whether it fits the master channel.
+ * Checks Tables 5-1 to 5-3 and §6.6 Table 6-1 (API-040, API-070, CMN-041, CABI-031, CABI-032).
  *
  * # Errors
  * The errors of [`aldis_tm_config_check`]; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`,
  * `fsh_len`); `ALDIS_ERR_INVALID_CONFIG` (`security_header_len`) for a Security Header above 64
  * octets, and (`fsh_len`, `ocf_flag`, `frame_data_field`, `vc_id`) for a Secondary Header or an
  * OCF on both the master and the virtual channel, a frame with no data octet left, or a VCID
- * configured twice (132.0 §4.1.3.1.4, §4.1.5.2); CABI-022 violations.
+ * configured twice (132.0 §4.1.3.1.4, §4.1.5.2); CABI-022 violations, including `NULL` or
+ * misaligned `storage`.
  *
  * # Safety
- * `mc` is valid for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0);
- * `err` is `NULL` or valid for one write.
+ * `storage` is valid for writes of one `aldis_tm_table_t` and outlives its use; `mc` is valid
+ * for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is
+ * `NULL` or valid for one write.
  */
-uint32_t aldis_tm_mc_config_check(const aldis_tm_mc_config_t *mc,
-                                  const aldis_tm_vc_config_t *vcs,
-                                  size_t vc_count,
-                                  aldis_error_detail_t *err);
+uint32_t aldis_tm_table_init(aldis_tm_table_t *storage,
+                             const aldis_tm_mc_config_t *mc,
+                             const aldis_tm_vc_config_t *vcs,
+                             size_t vc_count,
+                             aldis_error_detail_t *err);
+
+/**
+ * Releases a TM master channel table handle (CABI-032).
+ *
+ * # Safety
+ * `h` is a handle initialized by [`aldis_tm_table_init`], zero-initialized storage, or `NULL`.
+ */
+void aldis_tm_table_deinit(aldis_tm_table_t *h);
 
 /**
  * The length of the frame that `prefix` begins: the configured frame length (132.0 §4.1.1.2;
@@ -11962,29 +12049,27 @@ uint32_t aldis_tm_decode(const uint8_t *bytes,
                          aldis_error_detail_t *err);
 
 /**
- * Decodes one frame of the master channel `mc` with the security layout of its virtual
- * channel (132.0 §4.1, §6.3; TM-001…TM-008, API-012, API-070).
+ * Decodes one frame with the security layout of its virtual channel in `table` (132.0 §4.1,
+ * §6.3; TM-001…TM-008, API-012, API-070).
  *
- * The Security Header and Trailer lengths come from `vcs`, as `TmFrame::decode_with` takes
- * them from a `TmMasterChannelConfig`. The frame length and FECF are those of `mc.pc`.
+ * The frame length, FECF, and per-VC Security Header and Trailer lengths come from `table`, as
+ * `TmFrame::decode_with` takes them from a `TmMasterChannelConfig`.
  *
  * # Errors
- * As [`aldis_tm_decode`], with, after the version check, `ALDIS_ERR_UNKNOWN_CHANNEL`
- * (`spacecraft_id`, with the configured and found SCID, or `vc_id`) for a channel `mc` does not
- * configure; in strict mode, `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on
- * an SDLS VC (OI-54); the errors of [`aldis_tm_mc_config_check`]; `ALDIS_ERR_INTERNAL_ERROR`
- * as for [`aldis_tm_decode`].
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then as [`aldis_tm_decode`], with, after
+ * the version check, `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, with the configured and found
+ * SCID, or `vc_id`) for a channel `table` does not configure; in strict mode,
+ * `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on an SDLS VC (OI-54);
+ * `ALDIS_ERR_INTERNAL_ERROR` as for [`aldis_tm_decode`]; CABI-022 violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
- * [`aldis_tm_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_tm_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_tm_decode_with(const uint8_t *bytes,
                               size_t len,
-                              const aldis_tm_mc_config_t *mc,
-                              const aldis_tm_vc_config_t *vcs,
-                              size_t vc_count,
+                              const aldis_tm_table_t *table,
                               uint32_t mode,
                               aldis_tm_frame_t *out,
                               aldis_error_detail_t *err);
@@ -12019,9 +12104,7 @@ uint32_t aldis_tm_decode_unchecked(const uint8_t *bytes,
  */
 uint32_t aldis_tm_decode_unchecked_with(const uint8_t *bytes,
                                         size_t len,
-                                        const aldis_tm_mc_config_t *mc,
-                                        const aldis_tm_vc_config_t *vcs,
-                                        size_t vc_count,
+                                        const aldis_tm_table_t *table,
                                         uint32_t mode,
                                         aldis_tm_frame_t *out,
                                         aldis_error_detail_t *err);
@@ -12047,9 +12130,7 @@ uint32_t aldis_tm_decode_unchecked_with(const uint8_t *bytes,
  */
 uint32_t aldis_tm_validate(const uint8_t *bytes,
                            size_t len,
-                           const aldis_tm_mc_config_t *mc,
-                           const aldis_tm_vc_config_t *vcs,
-                           size_t vc_count,
+                           const aldis_tm_table_t *table,
                            uint32_t mode,
                            uint32_t *anomalies,
                            aldis_error_detail_t *err);
@@ -12063,7 +12144,7 @@ uint32_t aldis_tm_validate(const uint8_t *bytes,
  * FECF (API-021).
  *
  * # Errors
- * On error `out` is unchanged (API-022). The errors of [`aldis_tm_mc_config_check`]; then
+ * On error `out` is unchanged (API-022). The errors of [`aldis_tm_table_init`]; then
  * `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`); `ALDIS_ERR_INVALID_FIELD` (`sync_flag`) for a status
  * that does not match the VC's content; `ALDIS_ERR_OUT_OF_RANGE` (`first_header_pointer`) for
  * a packet offset outside the data field or above `0x7FD`; `ALDIS_ERR_LENGTH_MISMATCH`
@@ -12076,13 +12157,11 @@ uint32_t aldis_tm_validate(const uint8_t *bytes,
  * `content`.
  *
  * # Safety
- * `mc` and `vcs` as for [`aldis_tm_mc_config_check`]; `fields` and `content` are valid for a
+ * `mc` and `vcs` as for [`aldis_tm_table_init`]; `fields` and `content` are valid for a
  * read; each buffer of `content` is valid for its length (or `NULL` with 0); `out` is valid
  * for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one write.
  */
-uint32_t aldis_tm_encode(const aldis_tm_mc_config_t *mc,
-                         const aldis_tm_vc_config_t *vcs,
-                         size_t vc_count,
+uint32_t aldis_tm_encode(const aldis_tm_table_t *table,
                          const aldis_tm_fields_t *fields,
                          const aldis_tm_content_t *content,
                          uint8_t *out,
@@ -12104,7 +12183,7 @@ uint32_t aldis_tm_encode(const aldis_tm_mc_config_t *mc,
  *
  * # Errors
  * On error neither `out` nor the generator is changed (GEN-042). The errors of
- * [`aldis_tm_mc_config_check`]; then `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`);
+ * [`aldis_tm_table_init`]; then `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`);
  * `ALDIS_ERR_INVALID_FIELD` (`sync_flag`) if the VC carries `VCA_SDUs` (132.0 §4.1.4.6.3),
  * then (`vc_id`) if the VC uses SDLS (132.0 §6.4.6.2; TM-010); `ALDIS_ERR_LENGTH_MISMATCH`
  * (`fsh_len`) for a Secondary Header Data Field of another length than the configured one;
@@ -12119,9 +12198,7 @@ uint32_t aldis_tm_encode(const aldis_tm_mc_config_t *mc,
  * As [`aldis_tm_encode`] without `fields`; `oid` is a handle from `aldis_oid_generator_init`
  * whose storage is still valid, or detectably invalid storage.
  */
-uint32_t aldis_tm_encode_oid(const aldis_tm_mc_config_t *mc,
-                             const aldis_tm_vc_config_t *vcs,
-                             size_t vc_count,
+uint32_t aldis_tm_encode_oid(const aldis_tm_table_t *table,
                              uint8_t vcid,
                              uint8_t mc_frame_count,
                              uint8_t vc_frame_count,
@@ -12147,13 +12224,12 @@ uint32_t aldis_tm_encode_oid(const aldis_tm_mc_config_t *mc,
 uint32_t aldis_uslp_config_check(const aldis_uslp_config_t *pc, aldis_error_detail_t *err);
 
 /**
- * Checks a channel table: a physical channel with its virtual channels and MAPs (732.1 §5
- * Tables 5-1 to 5-4, §6.6, Annex D1.2; USLP-002, USLP-008, USLP-012, API-040, API-070,
- * API-075, GEN-060).
+ * Validates a USLP channel table and initializes [`aldis_uslp_table_t`] storage (732.1 §5;
+ * USLP-002, USLP-008, USLP-012, API-040, API-070, API-075, GEN-060, CABI-031, VER-011).
  *
  * The physical channel is checked first, then the counts against `ALDIS_USLP_MAX_VCS` and
  * `ALDIS_USLP_MAX_MAPS`, each virtual channel in array order, each MAP in array order, and the
- * table as `VcTable::new` checks it.
+ * table as `VcTable::new` checks it. On error `storage` is not tagged as initialized.
  *
  * # Errors
  * The errors of [`aldis_uslp_config_check`]; `ALDIS_ERR_CAPACITY_EXCEEDED` (`vc_id`, `map_id`)
@@ -12161,19 +12237,32 @@ uint32_t aldis_uslp_config_check(const aldis_uslp_config_t *pc, aldis_error_deta
  * (`vcf_count_len`, `truncated_frame_len`, `security_header_len`, `security_trailer_len`,
  * `ocf_flag`, `transfer_frame_type`, `vc_id`, `map_id`, `frame_data_field`) as `aldis-uslp`'s
  * constructors return them (`docs/standards/uslp-frame.md` §2.1); CABI-022 violations,
- * including an enumeration member that is no constant. `vc_count` 0 is `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) once
- * the structs have parsed (USLP-017, OI-55).
+ * including an enumeration member that is no constant or a `NULL`/misaligned `storage`.
+ * `vc_count` 0 is `ALDIS_ERR_INVALID_CONFIG` (`vc_id`) once the structs have parsed (USLP-017,
+ * OI-55).
  *
  * # Safety
- * `pc` is valid for a read; `vcs` is valid for reads of `vc_count` structs, and `maps` of `map_count` (each `NULL` with 0); `err` is `NULL` or valid for
- * one write.
+ * `storage` is valid for one write; `pc` is valid for a read; `vcs` is valid for reads of
+ * `vc_count` structs, and `maps` of `map_count` (each `NULL` with 0); `err` is `NULL` or valid
+ * for one write.
  */
-uint32_t aldis_uslp_vc_table_check(const aldis_uslp_config_t *pc,
-                                   const aldis_uslp_vc_config_t *vcs,
-                                   size_t vc_count,
-                                   const aldis_uslp_map_config_t *maps,
-                                   size_t map_count,
-                                   aldis_error_detail_t *err);
+uint32_t aldis_uslp_table_init(aldis_uslp_table_t *storage,
+                               const aldis_uslp_config_t *pc,
+                               const aldis_uslp_vc_config_t *vcs,
+                               size_t vc_count,
+                               const aldis_uslp_map_config_t *maps,
+                               size_t map_count,
+                               aldis_error_detail_t *err);
+
+/**
+ * Invalidates an [`aldis_uslp_table_t`] handle (CABI-032).
+ *
+ * Safe on `NULL`, unaligned, zeroed, or already-deinitialized storage.
+ *
+ * # Safety
+ * A non-null, aligned `storage` is valid for a write.
+ */
+void aldis_uslp_table_deinit(aldis_uslp_table_t *storage);
 
 /**
  * The length of the frame that `prefix` begins (732.1 §4.1.2.7, Annex D1.3.2; API-013, M2 plan
@@ -12183,24 +12272,22 @@ uint32_t aldis_uslp_vc_table_check(const aldis_uslp_config_t *pc,
  * fixed-length channel's frame length, or the Frame Length field plus one.
  *
  * # Errors
- * `ALDIS_ERR_INCOMPLETE` (`needed` 4) for a shorter prefix; `ALDIS_ERR_UNSUPPORTED_VERSION`
- * (`frame_version`); for a truncated header `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`,
- * `vc_id`) or `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`) for a VC without
- * a truncated frame length; for a non-truncated header on a configured VC with a truncated frame
- * length, `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, OI-48); on a
- * variable-length channel `ALDIS_ERR_INCOMPLETE` (`needed` 6); the errors of
- * [`aldis_uslp_vc_table_check`] without MAPs; CABI-022 violations.
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; `ALDIS_ERR_INCOMPLETE` (`needed` 4) for a
+ * shorter prefix; `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`); for a truncated header
+ * `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`) or `ALDIS_ERR_INVALID_FIELD`
+ * (`end_of_frame_primary_header_flag`) for a VC without a truncated frame length; for a
+ * non-truncated header on a configured VC with a truncated frame length,
+ * `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, OI-48); on a variable-length
+ * channel `ALDIS_ERR_INCOMPLETE` (`needed` 6); CABI-022 violations.
  *
  * # Safety
- * `prefix` is valid for `prefix_len` octets (or `NULL` with 0); `pc` and `vcs` as for
- * [`aldis_uslp_vc_table_check`]; `out_len` is valid for one write; `err` is `NULL` or valid
- * for one write.
+ * `prefix` is valid for `prefix_len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_uslp_table_init`] whose storage is still valid, or detectably invalid storage;
+ * `out_len` is valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_uslp_peek_length(const uint8_t *prefix,
                                 size_t prefix_len,
-                                const aldis_uslp_config_t *pc,
-                                const aldis_uslp_vc_config_t *vcs,
-                                size_t vc_count,
+                                const aldis_uslp_table_t *table,
                                 size_t *out_len,
                                 aldis_error_detail_t *err);
 
@@ -12218,27 +12305,23 @@ uint32_t aldis_uslp_peek_length(const uint8_t *prefix,
  * truncated frame needs its VC, so it fails with `ALDIS_ERR_UNKNOWN_CHANNEL`.
  *
  * # Errors
- * The decoder errors of `docs/standards/uslp-frame.md` §3.1, in its order: among them
- * `ALDIS_ERR_INCOMPLETE` (`needed`), `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`),
- * `ALDIS_ERR_RESERVED_VALUE`
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then the decoder errors of
+ * `docs/standards/uslp-frame.md` §3.1, in its order: among them `ALDIS_ERR_INCOMPLETE`
+ * (`needed`), `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`), `ALDIS_ERR_RESERVED_VALUE`
  * (`protocol_control_command_flag`, and `uslp_header_spare` in strict mode),
  * `ALDIS_ERR_LENGTH_MISMATCH` (`vcf_count_len`, `frame_len`), `ALDIS_ERR_CRC_MISMATCH`,
  * `ALDIS_ERR_INVALID_FIELD` (`end_of_frame_primary_header_flag`, `tfdz_construction_rule`,
  * `frame_data_field`, and the OID header fields in strict mode), and `ALDIS_ERR_MALFORMED`
- * (`fhp_lvo_pointer`); the errors of [`aldis_uslp_vc_table_check`]; CABI-022 violations.
+ * (`fhp_lvo_pointer`); CABI-022 violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `pc`, `vcs`, and `maps` as for
- * [`aldis_uslp_vc_table_check`]; `out` is valid for one write; `err` is `NULL` or valid for
- * one write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_uslp_table_init`] whose storage is still valid, or detectably invalid storage; `out`
+ * is valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_uslp_decode(const uint8_t *bytes,
                            size_t len,
-                           const aldis_uslp_config_t *pc,
-                           const aldis_uslp_vc_config_t *vcs,
-                           size_t vc_count,
-                           const aldis_uslp_map_config_t *maps,
-                           size_t map_count,
+                           const aldis_uslp_table_t *table,
                            uint32_t mode,
                            aldis_uslp_frame_t *out,
                            aldis_error_detail_t *err);
@@ -12261,22 +12344,18 @@ uint32_t aldis_uslp_decode(const uint8_t *bytes,
  * the Frame Data Field in `error_field`, the leftover item the Frame Length.
  *
  * # Errors
- * The errors of [`aldis_uslp_vc_table_check`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
- * CABI-022 violations.
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; `ALDIS_ERR_INVALID_ARGUMENT` if
+ * `*offset > unit_len`; CABI-022 violations.
  *
  * # Safety
  * `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
- * `pc`, `vcs`, and `maps` as for [`aldis_uslp_vc_table_check`]; `out` is valid for one write; `err`
- * is `NULL` or valid for one write.
+ * `table` is a handle from [`aldis_uslp_table_init`] whose storage is still valid, or detectably
+ * invalid storage; `out` is valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_uslp_stream_next(const uint8_t *unit,
                                 size_t unit_len,
                                 size_t *offset,
-                                const aldis_uslp_config_t *pc,
-                                const aldis_uslp_vc_config_t *vcs,
-                                size_t vc_count,
-                                const aldis_uslp_map_config_t *maps,
-                                size_t map_count,
+                                const aldis_uslp_table_t *table,
                                 size_t max_fill,
                                 uint32_t mode,
                                 aldis_uslp_stream_item_t *out,
@@ -12291,7 +12370,7 @@ uint32_t aldis_uslp_stream_next(const uint8_t *unit,
  * Header and Trailer are zeros (API-072).
  *
  * # Errors
- * On error `out` is unchanged (API-022). The errors of [`aldis_uslp_vc_table_check`]; then
+ * On error `out` is unchanged (API-022). `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then
  * those of `docs/standards/uslp-frame.md` §3.3, in its order: `ALDIS_ERR_UNKNOWN_CHANNEL`
  * (`spacecraft_id`, `vc_id`, `map_id`); `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for VCID 63, whose
  * frames [`aldis_uslp_encode_oid`] writes; `ALDIS_ERR_INVALID_FIELD`
@@ -12302,19 +12381,16 @@ uint32_t aldis_uslp_stream_next(const uint8_t *unit,
  * `fhp_lvo_pointer`); `ALDIS_ERR_BUFFER_TOO_SMALL` (`needed` = frame length);
  * `ALDIS_ERR_OUT_OF_RANGE` (`vc_id`, `map_id`, `upid`) for a value of `fields` or `content`
  * outside its field; CABI-022 violations, including an `ocf_len` other than 0 or
- * `ALDIS_OCF_LEN`, a member that is no constant, and `out` overlapping a buffer of `content`.
+ * `ALDIS_OCF_LEN`, a member that is no constant, and `out` overlapping a buffer of `content` or
+ * `table`.
  *
  * # Safety
- * `pc`, `vcs`, and `maps` as for [`aldis_uslp_vc_table_check`]; `fields` and `content` are
- * valid for a read; each buffer of `content` is valid for its length (or `NULL` with 0); `out`
- * is valid for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `table` is a handle from [`aldis_uslp_table_init`] whose storage is still valid, or detectably
+ * invalid storage; `fields` and `content` are valid for a read; each buffer of `content` is
+ * valid for its length (or `NULL` with 0); `out` is valid for `cap` octets; `out_len` is valid
+ * for one write; `err` is `NULL` or valid for one write.
  */
-uint32_t aldis_uslp_encode(const aldis_uslp_config_t *pc,
-                           const aldis_uslp_vc_config_t *vcs,
-                           size_t vc_count,
-                           const aldis_uslp_map_config_t *maps,
-                           size_t map_count,
+uint32_t aldis_uslp_encode(const aldis_uslp_table_t *table,
                            const aldis_uslp_fields_t *fields,
                            const aldis_uslp_content_t *content,
                            uint8_t *out,
@@ -12332,7 +12408,7 @@ uint32_t aldis_uslp_encode(const aldis_uslp_config_t *pc,
  * Header and 16-octet Security Trailer are written as zeros (Annex D1.2.3).
  *
  * # Errors
- * On error `out` is unchanged (API-022). The errors of [`aldis_uslp_vc_table_check`]; then
+ * On error `out` is unchanged (API-022). `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then
  * `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`); `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for
  * VCID 63; `ALDIS_ERR_UNKNOWN_CHANNEL` (`map_id`); `ALDIS_ERR_INVALID_FIELD`
  * (`end_of_frame_primary_header_flag`) for a VC without a truncated frame length,
@@ -12344,11 +12420,7 @@ uint32_t aldis_uslp_encode(const aldis_uslp_config_t *pc,
  * # Safety
  * As [`aldis_uslp_encode`], with `channel` in place of `fields`.
  */
-uint32_t aldis_uslp_encode_truncated(const aldis_uslp_config_t *pc,
-                                     const aldis_uslp_vc_config_t *vcs,
-                                     size_t vc_count,
-                                     const aldis_uslp_map_config_t *maps,
-                                     size_t map_count,
+uint32_t aldis_uslp_encode_truncated(const aldis_uslp_table_t *table,
                                      const aldis_uslp_channel_t *channel,
                                      const aldis_uslp_content_t *content,
                                      uint8_t *out,
@@ -12373,19 +12445,15 @@ uint32_t aldis_uslp_encode_truncated(const aldis_uslp_config_t *pc,
  * # Errors
  * The errors of [`aldis_uslp_encode`], with `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for another
  * VCID, (`map_id`) for a MAP ID other than 0, and (`protocol_control_command_flag`) for
- * protocol control frames; `ALDIS_ERR_INVALID_HANDLE` for an invalid generator; CABI-022
- * violations, including a non-empty `content->tfdz` and `out` overlapping the generator's
- * storage. On error neither `out` nor the generator is changed (GEN-042).
+ * protocol control frames; `ALDIS_ERR_INVALID_HANDLE` for an invalid table or generator;
+ * CABI-022 violations, including a non-empty `content->tfdz` and `out` overlapping the
+ * generator's or table's storage. On error neither `out` nor the generator is changed (GEN-042).
  *
  * # Safety
  * As [`aldis_uslp_encode`]; `oid` is a handle from `aldis_oid_generator_init` whose storage is
  * still valid, or detectably invalid storage.
  */
-uint32_t aldis_uslp_encode_oid(const aldis_uslp_config_t *pc,
-                               const aldis_uslp_vc_config_t *vcs,
-                               size_t vc_count,
-                               const aldis_uslp_map_config_t *maps,
-                               size_t map_count,
+uint32_t aldis_uslp_encode_oid(const aldis_uslp_table_t *table,
                                const aldis_uslp_fields_t *fields,
                                const aldis_uslp_content_t *content,
                                aldis_oid_generator_t *oid,
