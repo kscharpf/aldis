@@ -33,7 +33,8 @@ static void aos_smoke(void) {
     memset(&vc, 0, sizeof vc);
     vc.vcid = 1;
     vc.content = ALDIS_AOS_CONTENT_MPDU;
-    check(aldis_aos_mc_config_check(&mc, &vc, 1, &err) == ALDIS_OK, "aldis_aos_mc_config_check");
+    aldis_aos_table_t table;
+    check(aldis_aos_table_init(&table, &mc, &vc, 1, &err) == ALDIS_OK, "aldis_aos_table_init");
     aldis_aos_fields_t fields;
     memset(&fields, 0, sizeof fields);
     fields.vcid = 1;
@@ -47,7 +48,7 @@ static void aos_smoke(void) {
     content.zone = zone;
     content.zone_len = sizeof zone;
     size_t len = 0;
-    check(aldis_aos_encode(&mc, &vc, 1, &fields, &content, frame, sizeof frame, &len, &err) ==
+    check(aldis_aos_encode(&table, &fields, &content, frame, sizeof frame, &len, &err) ==
                   ALDIS_OK &&
               len == 16 && frame[10] == 0x5A,
           "aldis_aos_encode");
@@ -57,16 +58,17 @@ static void aos_smoke(void) {
           "aldis_aos_fhec_encode");
     frame[1] ^= 0x01; /* a bit of the VCID, which the FHEC corrects (AOS-014) */
     aldis_aos_frame_t view;
-    check(aldis_aos_decode(frame, len, &mc, &vc, 1, ALDIS_MODE_STRICT, &view, NULL) == ALDIS_OK,
+    check(aldis_aos_decode(frame, len, &table, ALDIS_MODE_STRICT, &view, NULL) == ALDIS_OK,
           "aldis_aos_decode");
     uint32_t found = 1;
-    check(aldis_aos_validate(frame, len, &mc, &vc, 1, ALDIS_MODE_STRICT, &found, NULL) == ALDIS_OK &&
+    check(aldis_aos_validate(frame, len, &table, ALDIS_MODE_STRICT, &found, NULL) == ALDIS_OK &&
               found == 0,
           "aldis_aos_validate");
     check(view.header.scid == 0x2A5 && view.header.vcid == 1 &&
               view.header.corrected_symbols == 1 && view.pdu.pointer == ALDIS_AOS_POINTER_STARTS_AT &&
               view.pdu.pointer_value == 0 && frame[view.layout.zone.offset] == 0x5A,
           "decoded AOS frame (CABI-012)");
+    aldis_aos_table_deinit(&table);
 }
 
 int main(void) {
@@ -169,6 +171,8 @@ int main(void) {
     memset(&vc, 0, sizeof vc);
     vc.vcid = 5;
     vc.content = ALDIS_TM_CONTENT_PACKETS;
+    aldis_tm_table_t tm_table;
+    check(aldis_tm_table_init(&tm_table, &mc, &vc, 1, &err) == ALDIS_OK, "aldis_tm_table_init");
     aldis_tm_fields_t tm;
     memset(&tm, 0, sizeof tm);
     tm.vcid = 5;
@@ -182,7 +186,7 @@ int main(void) {
     memset(&content, 0, sizeof content);
     content.data = tm_data;
     content.data_len = sizeof tm_data;
-    check(aldis_tm_encode(&mc, &vc, 1, &tm, &content, frame, sizeof frame, &len, &err) ==
+    check(aldis_tm_encode(&tm_table, &tm, &content, frame, sizeof frame, &len, &err) ==
                   ALDIS_OK &&
               len == 16,
           "aldis_tm_encode");
@@ -194,7 +198,7 @@ int main(void) {
               tm_view.layout.data.len == 10 && frame[tm_view.layout.data.offset] == 0xD0,
           "decoded TM frame (CABI-012)");
     uint32_t found = 0;
-    check(aldis_tm_validate(frame, len, &mc, &vc, 1, ALDIS_MODE_STRICT, &found, NULL) == ALDIS_OK,
+    check(aldis_tm_validate(frame, len, &tm_table, ALDIS_MODE_STRICT, &found, NULL) == ALDIS_OK,
           "aldis_tm_validate");
     /* An Only Idle Data frame in one call, its data field from the OID generator. */
     aldis_oid_generator_t tm_oid_storage;
@@ -202,11 +206,12 @@ int main(void) {
     aldis_tm_content_t no_content;
     memset(&no_content, 0, sizeof no_content);
     check(aldis_oid_generator_init(tm_oid, ALDIS_OID_FIBONACCI, &err) == ALDIS_OK &&
-              aldis_tm_encode_oid(&mc, &vc, 1, 5, 0, 0, &no_content, tm_oid, frame, sizeof frame,
+              aldis_tm_encode_oid(&tm_table, 5, 0, 0, &no_content, tm_oid, frame, sizeof frame,
                                   &len, &err) == ALDIS_OK &&
               len == 16 && frame[6] == 0xFF && frame[7] == 0xFF,
           "aldis_tm_encode_oid");
     aldis_oid_generator_deinit(tm_oid);
+    aldis_tm_table_deinit(&tm_table);
 
     /* --- TC (M2 WP-3 module 8) ---
      * A Type-AD frame of VC 1 on SCID 0x155 through the one-shot encoder, followed by fill in
@@ -221,6 +226,9 @@ int main(void) {
     memset(&tc_vc, 0, sizeof tc_vc);
     tc_vc.vcid = 1;
     tc_vc.max_frame_len = 64;
+    aldis_tc_table_t tc_table;
+    check(aldis_tc_table_init(&tc_table, &tc_mc, &tc_vc, 1, NULL, 0, &err) == ALDIS_OK,
+          "aldis_tc_table_init");
     aldis_tc_fields_t tc;
     memset(&tc, 0, sizeof tc);
     tc.frame_type = ALDIS_TC_FRAME_AD;
@@ -234,8 +242,7 @@ int main(void) {
     memset(&tc_content, 0, sizeof tc_content);
     tc_content.user_data = tc_data;
     tc_content.user_data_len = sizeof tc_data;
-    check(aldis_tc_encode(&tc_mc, &tc_vc, 1, NULL, 0, &tc, &tc_content, unit, sizeof unit, &len,
-                          &err) == ALDIS_OK &&
+    check(aldis_tc_encode(&tc_table, &tc, &tc_content, unit, sizeof unit, &len, &err) == ALDIS_OK &&
               len == 10,
           "aldis_tc_encode");
     const uint8_t tc_frame[10] = {0x01, 0x55, 0x04, 0x09, 0x04, 0x01, 0x02, 0x03, 0xE0, 0xC0};
@@ -244,7 +251,7 @@ int main(void) {
     int stream_frames = 0;
     int stream_fill = 0;
     aldis_tc_stream_item_t s_item;
-    while (aldis_tc_stream_next(unit, sizeof unit, &stream_offset, &tc_mc, &tc_vc, 1, NULL, 0, 6,
+    while (aldis_tc_stream_next(unit, sizeof unit, &stream_offset, &tc_table, 6,
                                 ALDIS_MODE_STRICT, &s_item, &err) == ALDIS_OK &&
            s_item.kind != ALDIS_TC_STREAM_END) {
         if (s_item.kind == ALDIS_TC_STREAM_ACCEPTED) {
@@ -259,6 +266,7 @@ int main(void) {
         }
     }
     check(stream_frames == 1 && stream_fill == 1 && stream_offset == sizeof unit, "aldis_tc_stream_next");
+    aldis_tc_table_deinit(&tc_table);
     aldis_clcw_t clcw;
     uint32_t clcw_anomalies = 99;
     check(aldis_clcw_decode(0x01140C2Au, ALDIS_MODE_STRICT, &clcw, &clcw_anomalies, &err) ==
@@ -289,8 +297,9 @@ int main(void) {
     memset(&umap, 0, sizeof umap);
     umap.scid = 0x155;
     umap.vcid = 4;
-    check(aldis_uslp_vc_table_check(&upc, &uvc, 1, &umap, 1, &err) == ALDIS_OK,
-          "aldis_uslp_vc_table_check");
+    aldis_uslp_table_t uslp_table;
+    check(aldis_uslp_table_init(&uslp_table, &upc, &uvc, 1, &umap, 1, &err) == ALDIS_OK,
+          "aldis_uslp_table_init");
     aldis_uslp_fields_t ufields;
     memset(&ufields, 0, sizeof ufields);
     ufields.channel.scid = 0x155;
@@ -307,12 +316,12 @@ int main(void) {
     ucontent.tfdz = utfdz;
     ucontent.tfdz_len = sizeof utfdz;
     size_t ulen = 0;
-    check(aldis_uslp_encode(&upc, &uvc, 1, &umap, 1, &ufields, &ucontent, uframe, sizeof uframe,
+    check(aldis_uslp_encode(&uslp_table, &ufields, &ucontent, uframe, sizeof uframe,
                             &ulen, &err) == ALDIS_OK &&
               ulen == 14,
           "aldis_uslp_encode");
     aldis_uslp_frame_t uview;
-    check(aldis_uslp_decode(uframe, ulen, &upc, &uvc, 1, &umap, 1, ALDIS_MODE_STRICT, &uview,
+    check(aldis_uslp_decode(uframe, ulen, &uslp_table, ALDIS_MODE_STRICT, &uview,
                             NULL) == ALDIS_OK,
           "aldis_uslp_decode");
     check(!uview.truncated && uview.channel.scid == 0x155 && uview.channel.vcid == 4 &&
@@ -322,7 +331,7 @@ int main(void) {
     uframe[ulen - 1] ^= 1;
     size_t ustream_offset = 0;
     aldis_uslp_stream_item_t us_item;
-    check(aldis_uslp_stream_next(uframe, ulen, &ustream_offset, &upc, &uvc, 1, &umap, 1, 6,
+    check(aldis_uslp_stream_next(uframe, ulen, &ustream_offset, &uslp_table, 6,
                                  ALDIS_MODE_STRICT, &us_item, NULL) == ALDIS_OK &&
               us_item.kind == ALDIS_USLP_STREAM_DISCARDED &&
               us_item.discard_reason == ALDIS_USLP_DISCARD_FECF_MISMATCH &&
@@ -331,12 +340,13 @@ int main(void) {
           "aldis_uslp_stream_next discards frame with bad FECF (USLP-014)");
     uframe[ulen - 1] ^= 1;
     ustream_offset = 0;
-    check(aldis_uslp_stream_next(uframe, ulen, &ustream_offset, &upc, &uvc, 1, &umap, 1, 6,
+    check(aldis_uslp_stream_next(uframe, ulen, &ustream_offset, &uslp_table, 6,
                                  ALDIS_MODE_STRICT, &us_item, NULL) == ALDIS_OK &&
               us_item.kind == ALDIS_USLP_STREAM_ACCEPTED &&
               us_item.range.len == ulen &&
               ustream_offset == ulen,
           "aldis_uslp_stream_next accepts valid frame");
+    aldis_uslp_table_deinit(&uslp_table);
     check(ALDIS_USLP_MAX_VCS > 0 && ALDIS_USLP_MAX_MAPS > 0,
           "USLP channel table capacities");
     /* ---- end USLP ---- */

@@ -164,3 +164,27 @@ storage!(
     aldis_ffi::link::receiver::ALDIS_FRAME_RECEIVER_WORDS,
     aldis_ffi::link::receiver::aldis_frame_receiver_t
 );
+#[cfg(feature = "tm")]
+storage!(
+    tm_table,
+    aldis_ffi::tm::ALDIS_TM_TABLE_WORDS,
+    aldis_ffi::tm::aldis_tm_table_t
+);
+#[cfg(feature = "tc")]
+storage!(
+    tc_table,
+    aldis_ffi::tc::ALDIS_TC_TABLE_WORDS,
+    aldis_ffi::tc::aldis_tc_table_t
+);
+#[cfg(feature = "aos")]
+storage!(
+    aos_table,
+    aldis_ffi::aos::ALDIS_AOS_TABLE_WORDS,
+    aldis_ffi::aos::aldis_aos_table_t
+);
+#[cfg(feature = "uslp")]
+storage!(
+    uslp_table,
+    aldis_ffi::uslp::ALDIS_USLP_TABLE_WORDS,
+    aldis_ffi::uslp::aldis_uslp_table_t
+);

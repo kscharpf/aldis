@@ -1642,10 +1642,43 @@ fn aos_octets(p: &Value, name: &str) -> Vec<u8> {
         .map_or_default(|v| hex::decode(v.as_str().unwrap()).unwrap())
 }
 
+/// An initialized `aldis_aos_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct AosTable {
+    storage: Box<aldis_aos_table_t>,
+}
+
+impl AosTable {
+    fn new(mc: &aldis_aos_mc_config_t, vcs: &[aldis_aos_vc_config_t]) -> R<Self> {
+        let mut storage = Box::new(aldis_aos_table_t {
+            words: [0; ALDIS_AOS_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `mc` and `vcs` are live.
+        call(|e| unsafe { aldis_aos_table_init(&raw mut *storage, mc, vcs_ptr, vcs.len(), e) })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const aldis_aos_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for AosTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `aldis_aos_table_init`.
+        unsafe { aldis_aos_table_deinit(&raw mut *self.storage) };
+    }
+}
+
 /// Encodes one frame with `aldis_aos_encode` (API-020).
 fn aos_encode(case: &CodecCase, ch: &AosChannels) -> R<Value> {
     let par = params(case);
     let (mc, vcs) = ch.mc_for_frame(u16_of(&par, "scid"))?;
+    let table = AosTable::new(&mc, &vcs)?;
     let fields = aos_fields(&par);
     let (iz, sh, zone, st, ocf) = (
         aos_octets(&par, "insert_zone_hex"),
@@ -1674,9 +1707,7 @@ fn aos_encode(case: &CodecCase, ch: &AosChannels) -> R<Value> {
     // SAFETY: every pointer is to a live local or vector, with its length.
     let result = call(|e| unsafe {
         aldis_aos_encode(
-            &raw const mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            table.as_ptr(),
             &raw const fields,
             &raw const content,
             out.as_mut_ptr(),
@@ -1696,6 +1727,7 @@ fn aos_encode(case: &CodecCase, ch: &AosChannels) -> R<Value> {
 fn aos_oid_frames(case: &CodecCase, ch: &AosChannels, form: u32) -> R<Vec<String>> {
     let p = params(case);
     let (mc, vcs) = ch.mc_for_frame(u16_of(&p, "scid"))?;
+    let table = AosTable::new(&mc, &vcs)?;
     let oid = Oid::new(form);
     let mut frames = Vec::new();
     for f in get(&p, "frames").as_array().unwrap() {
@@ -1714,9 +1746,7 @@ fn aos_oid_frames(case: &CodecCase, ch: &AosChannels, form: u32) -> R<Vec<String
         // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
         call(|e| unsafe {
             aldis_aos_encode_oid(
-                &raw const mc,
-                vcs.as_ptr(),
-                vcs.len(),
+                table.as_ptr(),
                 &raw const fields,
                 &raw const content,
                 oid.h,
@@ -1771,15 +1801,13 @@ fn aos_run(case: &CodecCase) -> R<Value> {
     // SAFETY: every pointer is to a live local or vector.
     call(|e| unsafe { aldis_aos_config_check(&raw const ch.pc, e) })?;
     for (mc, vcs) in &ch.mcs {
-        // SAFETY: as above.
-        call(|e| unsafe { aldis_aos_mc_config_check(mc, vcs.as_ptr(), vcs.len(), e) })?;
+        let _table = AosTable::new(mc, vcs)?;
     }
     if ch.mcs.is_empty() {
         // A configuration without a virtual channel names no master channel; its SCID is the
         // caller's to give, and the check rejects it whatever it is (AOS-020, OI-55).
         let mc = aos_mc(1, ch.pc);
-        // SAFETY: as above.
-        call(|e| unsafe { aldis_aos_mc_config_check(&raw const mc, core::ptr::null(), 0, e) })?;
+        let _table = AosTable::new(&mc, &[])?;
     }
     let bytes = input(case);
     match case.operation.as_str() {
@@ -1822,15 +1850,14 @@ fn aos_run(case: &CodecCase) -> R<Value> {
             })
             .map_or(0, |()| h.scid);
             let (mc, vcs) = ch.mc(scid);
+            let table = AosTable::new(&mc, &vcs)?;
             let mut view = aldis_aos_frame_t::default();
             // SAFETY: as above.
             call(|e| unsafe {
                 aldis_aos_decode(
                     bytes.as_ptr(),
                     bytes.len(),
-                    &raw const mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
+                    table.as_ptr(),
                     mode(case),
                     &raw mut view,
                     e,
@@ -2019,9 +2046,42 @@ fn tm_ocf(p: &Value) -> Vec<u8> {
         .map_or_default(|v| hex::decode(v.as_str().unwrap()).unwrap())
 }
 
+/// An initialized `aldis_tm_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct TmTable {
+    storage: Box<aldis_tm_table_t>,
+}
+
+impl TmTable {
+    fn new(mc: &aldis_tm_mc_config_t, vcs: &[aldis_tm_vc_config_t]) -> R<Self> {
+        let mut storage = Box::new(aldis_tm_table_t {
+            words: [0; ALDIS_TM_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `mc` and `vcs` are live.
+        call(|e| unsafe { aldis_tm_table_init(&raw mut *storage, mc, vcs_ptr, vcs.len(), e) })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const aldis_tm_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for TmTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `aldis_tm_table_init`.
+        unsafe { aldis_tm_table_deinit(&raw mut *self.storage) };
+    }
+}
+
 /// Encodes one frame with `aldis_tm_encode` (API-020).
 fn tm_encode(case: &CodecCase, ch: &TmChannels) -> R<Value> {
     let (mc, vcs) = ch.mc(case);
+    let table = TmTable::new(mc, vcs)?;
     let par = params(case);
     let fields = tm_fields(&par);
     let (fsh, sh, data, st, ocf) = (
@@ -2051,9 +2111,7 @@ fn tm_encode(case: &CodecCase, ch: &TmChannels) -> R<Value> {
     // SAFETY: every pointer is to a live local or vector, with its length.
     let result = call(|e| unsafe {
         aldis_tm_encode(
-            mc,
-            vcs.as_ptr(),
-            vcs.len(),
+            table.as_ptr(),
             &raw const fields,
             &raw const content,
             out.as_mut_ptr(),
@@ -2072,6 +2130,7 @@ fn tm_encode(case: &CodecCase, ch: &TmChannels) -> R<Value> {
 /// Consecutive OID frames from one generator of `form` (TM-012, TM-010, CMN-021).
 fn tm_oid_frames(case: &CodecCase, ch: &TmChannels, form: u32) -> R<Vec<String>> {
     let (mc, vcs) = ch.mc(case);
+    let table = TmTable::new(mc, vcs)?;
     let p = params(case);
     let vcid = u8_of(&p, "vcid");
     let oid = Oid::new(form);
@@ -2094,9 +2153,7 @@ fn tm_oid_frames(case: &CodecCase, ch: &TmChannels, form: u32) -> R<Vec<String>>
         // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
         call(|e| unsafe {
             aldis_tm_encode_oid(
-                mc,
-                vcs.as_ptr(),
-                vcs.len(),
+                table.as_ptr(),
                 vcid,
                 mcc,
                 vcc,
@@ -2118,10 +2175,10 @@ fn tm_run(case: &CodecCase) -> R<Value> {
     // The configuration is checked first, as the Rust runner builds it (API-040).
     // SAFETY: every pointer is to a live local or vector.
     call(|e| unsafe { aldis_tm_config_check(&raw const ch.pc, e) })?;
-    if let Some((mc, vcs)) = &ch.mc {
-        // SAFETY: as above.
-        call(|e| unsafe { aldis_tm_mc_config_check(mc, vcs.as_ptr(), vcs.len(), e) })?;
-    }
+    let table = match &ch.mc {
+        Some((mc, vcs)) => Some(TmTable::new(mc, vcs)?),
+        None => None,
+    };
     let bytes = input(case);
     let mut view = aldis_tm_frame_t::default();
     match case.operation.as_str() {
@@ -2163,15 +2220,15 @@ fn tm_run(case: &CodecCase) -> R<Value> {
             tm_json(&view, &bytes)
         }
         "decode_with" => {
-            let (mc, vcs) = ch.mc(case);
+            let table = table
+                .as_ref()
+                .unwrap_or_else(|| panic!("{}: no master channel", case.id));
             // SAFETY: as above.
             call(|e| unsafe {
                 aldis_tm_decode_with(
                     bytes.as_ptr(),
                     bytes.len(),
-                    mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
+                    table.as_ptr(),
                     mode(case),
                     &raw mut view,
                     e,
@@ -2180,16 +2237,16 @@ fn tm_run(case: &CodecCase) -> R<Value> {
             tm_json(&view, &bytes)
         }
         "validate" => {
-            let (mc, vcs) = ch.mc(case);
+            let table = table
+                .as_ref()
+                .unwrap_or_else(|| panic!("{}: no master channel", case.id));
             let mut found = 0_u32;
             // SAFETY: as above.
             call(|e| unsafe {
                 aldis_tm_validate(
                     bytes.as_ptr(),
                     bytes.len(),
-                    mc,
-                    vcs.as_ptr(),
-                    vcs.len(),
+                    table.as_ptr(),
                     mode(case),
                     &raw mut found,
                     e,
@@ -2420,8 +2477,59 @@ fn uslp_json(v: &aldis_uslp_frame_t, bytes: &[u8]) -> Value {
     out
 }
 
+/// An initialized `aldis_uslp_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct UslpTable {
+    storage: Box<aldis_uslp_table_t>,
+}
+
+impl UslpTable {
+    fn new(
+        pc: &aldis_uslp_config_t,
+        vcs: &[aldis_uslp_vc_config_t],
+        maps: &[aldis_uslp_map_config_t],
+    ) -> R<Self> {
+        let mut storage = Box::new(aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        let maps_ptr = if maps.is_empty() {
+            core::ptr::null()
+        } else {
+            maps.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `pc`, `vcs`, and `maps` are live.
+        call(|e| unsafe {
+            aldis_uslp_table_init(
+                &raw mut *storage,
+                pc,
+                vcs_ptr,
+                vcs.len(),
+                maps_ptr,
+                maps.len(),
+                e,
+            )
+        })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const aldis_uslp_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for UslpTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `aldis_uslp_table_init`.
+        unsafe { aldis_uslp_table_deinit(&raw mut *self.storage) };
+    }
+}
+
 /// Encodes one frame with `aldis_uslp_encode` (API-020).
-fn uslp_encode(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
+fn uslp_encode(case: &CodecCase, table: &UslpTable) -> R<Value> {
     let p = params(case);
     let fields = uslp_fields(&p);
     let (iz, tfdz, ocf) = (
@@ -2443,11 +2551,7 @@ fn uslp_encode(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
     // SAFETY: every pointer is to a live local or vector, with its length.
     let result = call(|e| unsafe {
         aldis_uslp_encode(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             &raw const fields,
             &raw const content,
             out.as_mut_ptr(),
@@ -2463,7 +2567,7 @@ fn uslp_encode(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
     Ok(json!({ "output_hex": hex::encode(&out[..written]) }))
 }
 
-fn uslp_encode_truncated(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
+fn uslp_encode_truncated(case: &CodecCase, table: &UslpTable) -> R<Value> {
     let p = params(case);
     let channel = uslp_channel(&p);
     let tfdz = hex_of(&p, "tfdz_hex");
@@ -2478,11 +2582,7 @@ fn uslp_encode_truncated(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
     // SAFETY: every pointer is to a live local or vector, with its length.
     call(|e| unsafe {
         aldis_uslp_encode_truncated(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             &raw const channel,
             &raw const content,
             out.as_mut_ptr(),
@@ -2496,7 +2596,7 @@ fn uslp_encode_truncated(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
 
 /// One OID frame from a generator of `form`, advanced by the case's `oid_skip_octets`
 /// (USLP-009, CMN-021).
-fn uslp_oid_frame(case: &CodecCase, ch: &UslpChannels, form: u32) -> R<String> {
+fn uslp_oid_frame(case: &CodecCase, table: &UslpTable, form: u32) -> R<String> {
     let p = params(case);
     let oid = Oid::new(form);
     let _ = oid.fill(usize_of(&p, "oid_skip_octets"));
@@ -2514,11 +2614,7 @@ fn uslp_oid_frame(case: &CodecCase, ch: &UslpChannels, form: u32) -> R<String> {
     // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
     call(|e| unsafe {
         aldis_uslp_encode_oid(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             &raw const fields,
             &raw const content,
             oid.h,
@@ -2531,7 +2627,7 @@ fn uslp_oid_frame(case: &CodecCase, ch: &UslpChannels, form: u32) -> R<String> {
     Ok(hex::encode(&out[..n]))
 }
 
-fn uslp_validate(case: &CodecCase, ch: &UslpChannels) -> Value {
+fn uslp_validate(case: &CodecCase, table: &UslpTable) -> Value {
     let bytes = input(case);
     let mut item = aldis_uslp_stream_item_t::default();
     let mut offset = 0_usize;
@@ -2544,11 +2640,7 @@ fn uslp_validate(case: &CodecCase, ch: &UslpChannels) -> Value {
             bytes.as_ptr(),
             bytes.len(),
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             mode(case),
             &raw mut item,
@@ -2620,7 +2712,7 @@ fn uslp_validate(case: &CodecCase, ch: &UslpChannels) -> Value {
     }
 }
 
-fn uslp_delimit(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
+fn uslp_delimit(case: &CodecCase, table: &UslpTable) -> R<Value> {
     let unit = input(case);
     let mut items = Vec::new();
     let mut at = 0_usize;
@@ -2633,11 +2725,7 @@ fn uslp_delimit(case: &CodecCase, ch: &UslpChannels) -> R<Value> {
                 unit.as_ptr(),
                 unit.len(),
                 &raw mut offset,
-                &raw const ch.pc,
-                ch.vcs.as_ptr(),
-                ch.vcs.len(),
-                ch.maps.as_ptr(),
-                ch.maps.len(),
+                table.as_ptr(),
                 usize::MAX,
                 mode(case),
                 &raw mut item,
@@ -2683,17 +2771,7 @@ fn uslp_run(case: &CodecCase) -> R<Value> {
     // The configuration is checked first, as the Rust runner builds it (API-040).
     // SAFETY: every pointer is to a live local or vector.
     call(|e| unsafe { aldis_uslp_config_check(&raw const ch.pc, e) })?;
-    // SAFETY: as above.
-    call(|e| unsafe {
-        aldis_uslp_vc_table_check(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
-            e,
-        )
-    })?;
+    let table = UslpTable::new(&ch.pc, &ch.vcs, &ch.maps)?;
     let bytes = input(case);
     match case.operation.as_str() {
         "config" => Ok(json!({ "vcs": ch.vcs.len(), "maps": ch.maps.len() })),
@@ -2701,15 +2779,7 @@ fn uslp_run(case: &CodecCase) -> R<Value> {
             let mut n = 0_usize;
             // SAFETY: every pointer is to a live local or vector.
             call(|e| unsafe {
-                aldis_uslp_peek_length(
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    &raw const ch.pc,
-                    ch.vcs.as_ptr(),
-                    ch.vcs.len(),
-                    &raw mut n,
-                    e,
-                )
+                aldis_uslp_peek_length(bytes.as_ptr(), bytes.len(), table.as_ptr(), &raw mut n, e)
             })?;
             Ok(json!({ "frame_len": n }))
         }
@@ -2720,11 +2790,7 @@ fn uslp_run(case: &CodecCase) -> R<Value> {
                 aldis_uslp_decode(
                     bytes.as_ptr(),
                     bytes.len(),
-                    &raw const ch.pc,
-                    ch.vcs.as_ptr(),
-                    ch.vcs.len(),
-                    ch.maps.as_ptr(),
-                    ch.maps.len(),
+                    table.as_ptr(),
                     mode(case),
                     &raw mut view,
                     e,
@@ -2732,17 +2798,17 @@ fn uslp_run(case: &CodecCase) -> R<Value> {
             })?;
             Ok(uslp_json(&view, &bytes))
         }
-        "encode" => uslp_encode(case, &ch),
-        "encode_truncated" => uslp_encode_truncated(case, &ch),
+        "encode" => uslp_encode(case, &table),
+        "encode_truncated" => uslp_encode_truncated(case, &table),
         "encode_oid" => {
-            let frame = uslp_oid_frame(case, &ch, ALDIS_OID_FIBONACCI)?;
+            let frame = uslp_oid_frame(case, &table, ALDIS_OID_FIBONACCI)?;
             // The Galois form writes the same frame (CMN-022).
-            let galois = uslp_oid_frame(case, &ch, ALDIS_OID_GALOIS)?;
+            let galois = uslp_oid_frame(case, &table, ALDIS_OID_GALOIS)?;
             assert_eq!(frame, galois, "{}: the Galois form differs", case.id);
             Ok(json!({ "output_hex": frame }))
         }
-        "validate" => Ok(uslp_validate(case, &ch)),
-        "delimit" => uslp_delimit(case, &ch),
+        "validate" => Ok(uslp_validate(case, &table)),
+        "delimit" => uslp_delimit(case, &table),
         op => panic!("{}: unsupported operation {op}", case.id),
     }
 }
@@ -3035,10 +3101,62 @@ mod tc {
         }
     }
 
+    /// An initialized `aldis_tc_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+    struct TcTable {
+        storage: Box<aldis_tc_table_t>,
+    }
+
+    impl TcTable {
+        fn new(
+            mc: &aldis_tc_mc_config_t,
+            vcs: &[aldis_tc_vc_config_t],
+            maps: &[aldis_tc_map_config_t],
+        ) -> R<Self> {
+            let mut storage = Box::new(aldis_tc_table_t {
+                words: [0; ALDIS_TC_TABLE_WORDS],
+            });
+            let vcs_ptr = if vcs.is_empty() {
+                core::ptr::null()
+            } else {
+                vcs.as_ptr()
+            };
+            let maps_ptr = if maps.is_empty() {
+                core::ptr::null()
+            } else {
+                maps.as_ptr()
+            };
+            // SAFETY: `storage` is a live allocation; `mc`, `vcs`, and `maps` are live.
+            call(|e| unsafe {
+                aldis_tc_table_init(
+                    &raw mut *storage,
+                    mc,
+                    vcs_ptr,
+                    vcs.len(),
+                    maps_ptr,
+                    maps.len(),
+                    e,
+                )
+            })?;
+            Ok(Self { storage })
+        }
+
+        fn as_ptr(&self) -> *const aldis_tc_table_t {
+            &raw const *self.storage
+        }
+    }
+
+    impl Drop for TcTable {
+        fn drop(&mut self) {
+            // SAFETY: `storage` was initialized by `aldis_tc_table_init`.
+            unsafe { aldis_tc_table_deinit(&raw mut *self.storage) };
+        }
+    }
+
     /// Encodes one frame with `aldis_tc_encode`; checks that the two-phase writer agrees on a
     /// Type-D frame (API-020, API-023) and `aldis_tc_control_encode` on a Type-C one (TC-005).
     fn encode(case: &CodecCase, ch: &Channels) -> R<Value> {
         let (mc, vcs, maps) = ch.mc(case);
+        let table = TcTable::new(mc, vcs, maps)?;
         let p = params(case);
         let fields = fields_of(&p);
         let control = match p.get("control_command").and_then(Value::as_str) {
@@ -3068,11 +3186,7 @@ mod tc {
         // SAFETY: every pointer is to a live local or vector, with its length.
         let result = call(|e| unsafe {
             aldis_tc_encode(
-                mc,
-                vcs.as_ptr(),
-                vcs.len(),
-                maps.as_ptr(),
-                maps.len(),
+                table.as_ptr(),
                 &raw const fields,
                 &raw const content,
                 out.as_mut_ptr(),
@@ -3108,6 +3222,7 @@ mod tc {
     /// error of the failed check (TC-021, TC-022).
     fn validate(case: &CodecCase, ch: &Channels, bytes: &[u8]) -> R<Value> {
         let (mc, vcs, maps) = ch.mc(case);
+        let table = TcTable::new(mc, vcs, maps)?;
         let mut item = aldis_tc_stream_item_t::default();
         let mut offset = 0_usize;
         let mut det = aldis_error_detail_t {
@@ -3119,11 +3234,7 @@ mod tc {
                 bytes.as_ptr(),
                 bytes.len(),
                 &raw mut offset,
-                mc,
-                vcs.as_ptr(),
-                vcs.len(),
-                maps.as_ptr(),
-                maps.len(),
+                table.as_ptr(),
                 usize::MAX,
                 mode(case),
                 &raw mut item,
@@ -3207,22 +3318,19 @@ mod tc {
             security_trailer_len: 0,
             max_frame_len: 1024,
         };
+        let table = TcTable::new(&mc, &[vc], &[])?;
         let mut items = Vec::new();
         let mut offset = 0;
         loop {
             let mut item = aldis_tc_stream_item_t::default();
             let mut next_offset = offset;
-            // SAFETY: unit and item are live; mc and vc pointers are valid.
+            // SAFETY: unit and item are live; `table` is an initialized handle.
             call(|e| unsafe {
                 aldis_tc_stream_next(
                     unit.as_ptr(),
                     unit.len(),
                     &raw mut next_offset,
-                    &raw const mc,
-                    &raw const vc,
-                    1,
-                    core::ptr::null(),
-                    0,
+                    table.as_ptr(),
                     usize::MAX,
                     ALDIS_MODE_LENIENT,
                     &raw mut item,
@@ -3301,17 +3409,7 @@ mod tc {
             // SAFETY: every pointer is to a live local or vector.
             call(|e| unsafe { aldis_tc_config_check(&raw const ch.pc, e) })?;
             for (mc, vcs, maps) in &ch.mcs {
-                // SAFETY: as above.
-                call(|e| unsafe {
-                    aldis_tc_mc_config_check(
-                        mc,
-                        vcs.as_ptr(),
-                        vcs.len(),
-                        maps.as_ptr(),
-                        maps.len(),
-                        e,
-                    )
-                })?;
+                let _table = TcTable::new(mc, vcs, maps)?;
             }
         }
         let need = || {
@@ -3329,17 +3427,14 @@ mod tc {
             }
             "decode" => {
                 let (mc, vcs, maps) = need().mc(case);
+                let table = TcTable::new(mc, vcs, maps)?;
                 let mut view = aldis_tc_frame_t::default();
                 // SAFETY: every pointer is to a live local or vector.
                 call(|e| unsafe {
                     aldis_tc_decode(
                         bytes.as_ptr(),
                         bytes.len(),
-                        mc,
-                        vcs.as_ptr(),
-                        vcs.len(),
-                        maps.as_ptr(),
-                        maps.len(),
+                        table.as_ptr(),
                         mode(case),
                         &raw mut view,
                         e,
