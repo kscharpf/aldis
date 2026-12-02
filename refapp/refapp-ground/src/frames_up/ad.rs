@@ -129,9 +129,13 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
                 // The request counts as unanswered unless the engine refuses it with an error
                 // (APP-145); a notification inside `drive` clears the flag again.
                 ad.unanswered = true;
-                if !self.drive(Fop1Input::RequestAd { handle, fdu: &fdu }, now, out)
-                    && let Some(ad) = &mut self.ad
-                {
+                let sent = if let Some(req) = P::request_fdu(&fdu) {
+                    self.drive(Fop1Input::RequestAd { handle, fdu: req }, now, out)
+                } else {
+                    self.refuse(out, STAGE_FOP1, Error::new(ErrorKind::InvalidConfig), 0);
+                    false
+                };
+                if !sent && let Some(ad) = &mut self.ad {
                     // Refused: the FDU taken is lost, reported by `uplink_refused` and not
                     // retried (APP-143); the next slot requests the next FDU.
                     ad.unanswered = false;
@@ -170,7 +174,12 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
 
     /// One FOP-1 input: the engine decides, the node commits, and raises the events of the actions in their order, `fop1_state` of a change last (§7.4).
     /// Returns `false` if the engine refused the input with an error (`uplink_refused`).
-    fn drive(&mut self, input: Fop1Input<'_>, now: Instant, out: &mut dyn Output) -> bool {
+    fn drive<'a>(
+        &mut self,
+        input: Fop1Input<'a, P::Fdu<'a>>,
+        now: Instant,
+        out: &mut dyn Output,
+    ) -> bool {
         let before = self.fop.state();
         let mut area = [0_u8; F];
         let decision = match self.fop.decide(input, now, &mut area) {

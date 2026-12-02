@@ -234,8 +234,14 @@ proptest! {
                 }
                 FopOp::InvalidClcw => Fop1Input::InvalidClcw,
                 FopOp::Timeout => Fop1Input::Timeout,
-                FopOp::RequestAd(fdu) => Fop1Input::RequestAd { handle: 1, fdu },
-                FopOp::RequestBd(fdu) => Fop1Input::RequestBd { handle: 2, fdu },
+                FopOp::RequestAd(fdu) => Fop1Input::RequestAd {
+                    handle: 1,
+                    fdu: fdu.as_slice(),
+                },
+                FopOp::RequestBd(fdu) => Fop1Input::RequestBd {
+                    handle: 2,
+                    fdu: fdu.as_slice(),
+                },
                 FopOp::Directive(d) => Fop1Input::Directive { handle: 3, directive: directive(*d) },
                 FopOp::InvalidDirective => Fop1Input::InvalidDirective { handle: 4 },
                 FopOp::TransmitDone(k, accepted) => Fop1Input::TransmitDone { kind: kind(*k), accepted: *accepted },

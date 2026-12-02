@@ -98,8 +98,10 @@ impl SegmentHeader {
         octet
     }
 
-    /// Parses the Segment Header octet; every value is a Segment Header (232.0 §4.1.3.2.2).
-    pub(crate) const fn from_octet(octet: u8) -> Self {
+    /// Parses the Segment Header octet; every value is a Segment Header (232.0 §4.1.3.2.2;
+    /// TC-004).
+    #[must_use]
+    pub const fn from_octet(octet: u8) -> Self {
         let octet = [octet];
         Self {
             sequence_flags: SequenceFlags::from_bits(segment::Flags::get_u8(&octet)),

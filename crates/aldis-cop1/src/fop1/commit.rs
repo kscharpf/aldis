@@ -39,15 +39,15 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
                     }
                     continue;
                 }
-                Origin::FreshAd(FduSource::Input) => Some(fdu),
-                Origin::FreshAd(FduSource::Wait(len)) => store.wait_fdu.get(..len),
+                Origin::FreshAd(FduSource::Input, _) => Some(fdu),
+                Origin::FreshAd(FduSource::Wait(len), _) => store.wait_fdu.get(..len),
                 Origin::FreshBc(_) => None,
             };
             slot.fill(0);
             let payload = match (sent.origin, octets) {
                 (Origin::FreshBc(command), _) => Payload::Bc(command),
-                (_, Some(octets)) => Payload::Ad(octets),
-                (_, None) => continue,
+                (Origin::FreshAd(_, meta), Some(octets)) => Payload::Ad(meta, octets),
+                _ => continue,
             };
             // Invariant: `Fop1::new` checked `F >= target.max_frame_len()` (so `slot` fits any
             // frame of `target`), and `Fop1::decide` already encoded this same `(sequence_number,
