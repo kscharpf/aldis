@@ -27,10 +27,10 @@ use aldis::link::protocol::TmParams;
 #[cfg(all(feature = "uslp", feature = "epp"))]
 use aldis::link::protocol::Uslp;
 
-use super::common::range;
+use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_PACKET_QUEUE_OCTETS};
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 #[cfg(feature = "aos")]
 use crate::link::aos_params;
 #[cfg(all(feature = "uslp", feature = "epp"))]
@@ -278,20 +278,12 @@ fn pg_config<P: PacketProtocol>(
     Ok(config)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: PacketProtocol, const ND: usize, const NQ: usize> InPlace
-    for PacketGenerator<P, ND, NQ>
-{
-    type Head = PacketGeneratorHead<P>;
-    type Buffers = PacketGeneratorBuffers<ND, NQ>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+// SAFETY: `head` and `bufs` are the only fields of `PacketGenerator`, offsets come from
+// `offset_of!`, and `PacketGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: PacketProtocol, const ND: usize, const NQ: usize> PacketGenerator<P, ND, NQ> {
+    Head = PacketGeneratorHead<P>;
+    Buffers = PacketGeneratorBuffers<ND, NQ>;
+});
 
 /// One step of `engine`, in the protocol `P` (API-057).
 fn pg_run<P: PacketProtocol>(
@@ -385,11 +377,7 @@ impl PacketGeneratorState {
 /// The C form of the actions of one step (LNK-011).
 fn pg_actions<P: PacketProtocol>(list: &GeneratorActions<P>) -> aldis_packet_generator_actions_t {
     let mut result = aldis_packet_generator_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = pg_action(output);
-    }
-    // `list` holds at most `PACKET_GENERATOR_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(list, &mut result.items, pg_action);
     result
 }
 
@@ -479,18 +467,6 @@ pub unsafe extern "C" fn aldis_packet_generator_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn pg_engine(
-    h: *mut aldis_packet_generator_t,
-) -> Result<handle::Handle<PacketGeneratorState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_packet_generator_t,
     aldis_packet_generator_input_t,
@@ -571,24 +547,16 @@ pub unsafe extern "C" fn aldis_packet_generator_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { pg_engine(h) }?;
-        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap.
-        let armed = unsafe { abi::out_disjoint(armed, &[h.range()]) }?;
-        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
-        // checks NULL, alignment, and overlap.
-        let deadline_us = unsafe {
-            abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])
-        }?;
-        let deadline = h.read(PacketGeneratorState::next_deadline);
-        armed.set(u8::from(deadline.is_some()));
-        deadline_us.set(deadline.map_or(0, Instant::as_micros));
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::next_deadline` checks them.
+    unsafe {
+        handle::next_deadline(
+            h,
+            armed,
+            deadline_us,
+            err,
+            PacketGeneratorState::next_deadline,
+        )
+    }
 }
 
 /// Reads the counters and the occupancy of the `PacketGenerator` (API-056, LNK-002). It changes
@@ -609,28 +577,23 @@ pub unsafe extern "C" fn aldis_packet_generator_status(
     status: *mut aldis_packet_generator_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { pg_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let s = h.read(PacketGeneratorState::status);
-        status.set(aldis_packet_generator_status_t {
-            packets_in: s.packets_in.get(),
-            fields_out: s.fields_out.get(),
-            idle_packets: s.idle_packets.get(),
-            idle_fields: s.idle_fields.get(),
-            refused: s.refused.get(),
-            would_block: s.would_block.get(),
-            discarded_octets: s.discarded_octets.get(),
-            queue: s.queue.into(),
-            field: s.field.into(),
-        });
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_packet_generator_status_t {
+                packets_in: s.packets_in.get(),
+                fields_out: s.fields_out.get(),
+                idle_packets: s.idle_packets.get(),
+                idle_fields: s.idle_fields.get(),
+                refused: s.refused.get(),
+                would_block: s.would_block.get(),
+                discarded_octets: s.discarded_octets.get(),
+                queue: s.queue.into(),
+                field: s.field.into(),
+            }
+        })
+    }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

@@ -71,11 +71,10 @@ use aldis::uslp::{
     TransferFrameType, VcConfig as UslpVcConfig, VcParams, VcfCountLen,
 };
 
-use super::common::range;
-use super::common::{aldis_link_content, aldis_link_scope};
+use super::common::{aldis_link_content, aldis_link_scope, fill_actions, range};
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_MAX_VIRTUAL_CHANNELS};
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 #[cfg(feature = "aos")]
 use crate::link::aos_params;
 use crate::link::{
@@ -913,23 +912,13 @@ fn mx_config<P: MxProtocol>(c: &aldis_channel_mux_config_t) -> Result<ChannelMux
     Ok(config)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octets and integers, valid when zeroed.
-unsafe impl<P: MuxProtocol, const NV: usize, const NF: usize> InPlace for ChannelMux<P, NV, NF> {
-    type Head = ChannelMuxHead<P, NV>;
-    type Buffers = ChannelMuxBuffers<NV, NF>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-
-    /// The zeroed Insert Zone slot starts at the idle pattern of the configuration (LNK-034).
-    fn finish_place(&mut self) {
-        self.place_slots();
-    }
-}
+// SAFETY: `head` and `bufs` are the only fields of `ChannelMux`, offsets come from `offset_of!`,
+// and `ChannelMuxBuffers` is plain octets and integers, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: MuxProtocol, const NV: usize, const NF: usize> ChannelMux<P, NV, NF> {
+    Head = ChannelMuxHead<P, NV>;
+    Buffers = ChannelMuxBuffers<NV, NF>;
+    finish = place_slots;
+});
 
 /// The scope of an input that names one (LNK-033).
 ///
@@ -1070,11 +1059,7 @@ fn mx_run<P: MxProtocol>(
         }
     };
     let mut result = aldis_channel_mux_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = mx_action(output);
-    }
-    // `list` holds at most `CHANNEL_MUX_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(&list, &mut result.items, mx_action);
     Ok(result)
 }
 
@@ -1224,16 +1209,6 @@ pub unsafe extern "C" fn aldis_channel_mux_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn mx_engine(h: *mut aldis_channel_mux_t) -> Result<handle::Handle<ChannelMuxState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_channel_mux_t,
     aldis_channel_mux_input_t,
@@ -1312,27 +1287,22 @@ pub unsafe extern "C" fn aldis_channel_mux_status(
     status: *mut aldis_channel_mux_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { mx_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let s = h.read(ChannelMuxState::status);
-        status.set(aldis_channel_mux_status_t {
-            frames_out: s.frames_out.get(),
-            oid_frames: s.oid_frames.get(),
-            offers: s.offers.get(),
-            refused: s.refused.get(),
-            would_block: s.would_block.get(),
-            insert_repeated: s.insert_repeated.get(),
-            discarded_octets: s.discarded_octets.get(),
-            slots: s.slots.into(),
-        });
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_channel_mux_status_t {
+                frames_out: s.frames_out.get(),
+                oid_frames: s.oid_frames.get(),
+                offers: s.offers.get(),
+                refused: s.refused.get(),
+                would_block: s.would_block.get(),
+                insert_repeated: s.insert_repeated.get(),
+                discarded_octets: s.discarded_octets.get(),
+                slots: s.slots.into(),
+            }
+        })
+    }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

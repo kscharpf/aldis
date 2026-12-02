@@ -99,6 +99,26 @@ impl<A: Copy> Actions<A, 2> {
     }
 }
 
+impl<A: Copy> Actions<A, 4> {
+    /// A list holding one action (API-057, RS-022).
+    pub const fn one(action: A) -> Self {
+        Self {
+            items: [Some(action), None, None, None],
+            len: 1,
+        }
+    }
+}
+
+impl<A: Copy> Actions<A, 5> {
+    /// A list holding one action (API-057, RS-022).
+    pub const fn one(action: A) -> Self {
+        Self {
+            items: [Some(action), None, None, None, None],
+            len: 1,
+        }
+    }
+}
+
 impl<A: Copy, const N: usize> Default for Actions<A, N> {
     fn default() -> Self {
         Self::new()
@@ -183,6 +203,10 @@ mod tests {
             (two2.len(), two2.get(0), two2.get(1)),
             (2, Some(&5), Some(&6))
         );
+        let one4 = Actions::<u8, 4>::one(7);
+        assert_eq!((one4.len(), one4.get(0), one4.get(1)), (1, Some(&7), None));
+        let one5 = Actions::<u8, 5>::one(8);
+        assert_eq!((one5.len(), one5.get(0), one5.get(1)), (1, Some(&8), None));
     }
 
     #[test]

@@ -20,8 +20,11 @@ use aldis_core::ids::PacketVersion;
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, Occupancy, ValidPvns};
-use crate::packet::{self, Kind, Length};
-use crate::protocol::{PacketProtocol, ParsedField, Pointer};
+use crate::packet::{self, Length};
+use crate::protocol::{PacketProtocol, ParsedField};
+
+mod kernel;
+use kernel::{ExtractorKernel, ExtractorParams};
 
 /// The octets the assembly buffer needs besides the packet: the longest header of a packet
 /// (an Encapsulation Packet header of 8 octets, 133.1 §4.1.2) is read before the length is
@@ -197,21 +200,15 @@ impl<P: PacketProtocol> PacketExtractorConfig<P> {
         }
     }
 
-    /// Whether a packet whose first octet is `first` is valid: its PVN is in the set, or it is
-    /// an Encapsulation Idle Packet on a protocol that delimits one whatever the set
-    /// (LNK-062, LNK-063).
-    fn accepts(&self, first: u8) -> Option<Kind> {
-        let kind = packet::kind_of(first)?;
-        let valid = match kind {
-            #[cfg(feature = "spp")]
-            Kind::Space => self.valid_pvns.space(),
-            #[cfg(feature = "epp")]
-            Kind::Encapsulation => {
-                self.valid_pvns.encapsulation()
-                    || (P::DELIMITS_IDLE_EIP && packet::is_idle(kind, &[first]))
-            }
-        };
-        valid.then_some(kind)
+    /// Non-generic parameter snapshot for [`ExtractorKernel`].
+    const fn kernel_params(&self) -> ExtractorParams {
+        ExtractorParams {
+            valid_pvns: self.valid_pvns,
+            max_packet_len: self.max_packet_len,
+            deliver_incomplete: self.deliver_incomplete,
+            deliver_idle: self.deliver_idle,
+            delimits_idle_eip: P::DELIMITS_IDLE_EIP,
+        }
     }
 }
 
@@ -333,61 +330,6 @@ enum Look {
     Fail(ExtractionError),
 }
 
-/// The output area and the actions of one input.
-struct Cx<'a, B: aldis_core::OutputBuffer + ?Sized> {
-    out: &'a mut B,
-    used: usize,
-    actions: ExtractorActions,
-    run_start: usize,
-    run_count: usize,
-}
-
-impl<B: aldis_core::OutputBuffer + ?Sized> Cx<'_, B> {
-    /// Copies `octets` to the next free place of the output area.
-    fn write(&mut self, octets: &[u8]) -> Result<OutRange> {
-        let start = self.used;
-        let end = start.saturating_add(octets.len());
-        let dst = self
-            .out
-            .init_range(start, end)
-            .ok_or(Error::buffer_too_small(end))?;
-        for (d, s) in dst.iter_mut().zip(octets) {
-            *d = *s;
-        }
-        self.used = end;
-        Ok(OutRange::new(start, octets.len()))
-    }
-
-    /// Adds a complete packet to the run in progress.
-    fn deliver(&mut self, octets: &[u8]) -> Result<()> {
-        let range = self.write(octets)?;
-        if self.run_count == 0 {
-            self.run_start = range.start();
-        }
-        self.run_count = self.run_count.saturating_add(1);
-        Ok(())
-    }
-
-    /// Ends the run in progress with its action.
-    fn close_run(&mut self) -> Result<()> {
-        if self.run_count > 0 {
-            let run = OutRange::new(self.run_start, self.used.saturating_sub(self.run_start));
-            self.actions.push(ExtractorOutput::Packets {
-                run,
-                count: self.run_count,
-            })?;
-            self.run_count = 0;
-        }
-        Ok(())
-    }
-
-    /// Adds an action after the run in progress.
-    fn push(&mut self, action: ExtractorOutput) -> Result<()> {
-        self.close_run()?;
-        self.actions.push(action)
-    }
-}
-
 /// The `PacketExtractor` of one VC (LNK-060…LNK-064).
 ///
 /// `M` is the capacity of the assembly buffer in octets, which is the longest packet it can
@@ -410,10 +352,7 @@ pub struct PacketExtractor<P: PacketProtocol, const M: usize, const D: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketExtractorHead<P: PacketProtocol> {
     config: PacketExtractorConfig<P>,
-    fill: usize,
-    total: usize,
-    sync: bool,
-    status: ExtractorStatus,
+    kernel: ExtractorKernel,
 }
 
 /// The octet buffer of a [`PacketExtractor`]: the assembly buffer (`M` octets). A plain array of
@@ -471,10 +410,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
         }
         Ok(PacketExtractorHead {
             config,
-            fill: 0,
-            total: 0,
-            sync: false,
-            status: ExtractorStatus::ZERO,
+            kernel: ExtractorKernel::new(),
         })
     }
 
@@ -497,7 +433,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &ExtractorStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// Runs one input (API-057). The extractor has no timer (API-053).
@@ -517,282 +453,34 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
         input: ExtractorInput<'_, P>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ExtractorActions> {
-        self.step_inner(input, out.as_target())
-    }
-
-    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: ExtractorInput<'_, P>,
-        out: &mut B,
-    ) -> Result<ExtractorActions> {
         match input {
-            ExtractorInput::DataField(f) => self.data_field(f, out),
+            ExtractorInput::DataField(input) => {
+                let ParsedField { pointer, zone } = P::parse(
+                    &self.head.config.protocol,
+                    input.header_pointer,
+                    input.field,
+                )?;
+                if input.field.len() > D {
+                    return Err(
+                        Error::new(ErrorKind::CapacityExceeded).with_field(field::FIELD_LEN)
+                    );
+                }
+                let params = self.head.config.kernel_params();
+                self.head.kernel.data_field(
+                    &mut self.bufs.buf,
+                    params,
+                    pointer,
+                    zone,
+                    input.gap,
+                    out.as_target(),
+                )
+            }
             ExtractorInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let mut actions = Actions::new();
-                let octets = self.head.fill;
                 self.head.config = config;
-                self.clear();
-                self.head.sync = false;
-                if octets > 0 {
-                    self.head.status.discarded_octets.add(octets);
-                    actions.push(ExtractorOutput::Discarded { octets })?;
-                }
-                Ok(actions)
+                Ok(self.head.kernel.reconfigure())
             }
         }
-    }
-
-    const fn clear(&mut self) {
-        self.head.fill = 0;
-        self.head.total = 0;
-        self.head.status.assembly.set(0);
-    }
-
-    /// `DataField` (LNK-060…LNK-064).
-    fn data_field<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: FieldIn<'_, P>,
-        out: &mut B,
-    ) -> Result<ExtractorActions> {
-        let ParsedField { pointer, zone } = P::parse(
-            &self.head.config.protocol,
-            input.header_pointer,
-            input.field,
-        )?;
-        if input.field.len() > D {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::FIELD_LEN));
-        }
-        let needed = self
-            .head
-            .config
-            .max_packet_len
-            .saturating_sub(1)
-            .saturating_add(zone.len());
-        if out.capacity() < needed {
-            return Err(Error::buffer_too_small(needed));
-        }
-        let mut cx = Cx {
-            out,
-            used: 0,
-            actions: Actions::new(),
-            run_start: 0,
-            run_count: 0,
-        };
-        self.head.status.fields_in.incr();
-        if input.gap {
-            self.head.status.gaps.incr();
-            self.abandon(&mut cx)?;
-            self.head.sync = false;
-        }
-        self.place(pointer, zone, &mut cx)?;
-        cx.close_run()?;
-        Ok(cx.actions)
-    }
-
-    /// Takes the zone of a field by its pointer (LNK-060, LNK-061, LNK-064).
-    fn place<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        pointer: Pointer,
-        zone: &[u8],
-        cx: &mut Cx<'_, B>,
-    ) -> Result<()> {
-        match pointer {
-            // LNK-064: the field is ignored and the packet in progress is kept.
-            Pointer::OnlyIdle => Ok(()),
-            Pointer::NoStart if !self.head.sync => Ok(()),
-            Pointer::NoStart if self.head.fill == 0 => {
-                // Nothing is in progress, so the next octet must start a packet, but the field
-                // says that none starts: the pointer is correct (LNK-060).
-                self.raise(ExtractionError::LengthInconsistent, cx)?;
-                self.head.sync = false;
-                Ok(())
-            }
-            Pointer::NoStart => {
-                let run = self.run(zone, Mode::Continuation, cx)?;
-                // A packet that ends inside a field in which none starts disagrees with the
-                // pointer (LNK-060, OI-78).
-                if run == Run::Early {
-                    self.raise(ExtractionError::LengthInconsistent, cx)?;
-                }
-                self.head.sync = run == Run::Complete;
-                Ok(())
-            }
-            Pointer::StartsAt(offset) => {
-                let (before, from) = zone
-                    .split_at_checked(offset)
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                if self.head.sync {
-                    self.continue_to_pointer(before, cx)?;
-                }
-                self.head.sync = self.run(from, Mode::Packets, cx)? != Run::Stopped;
-                Ok(())
-            }
-        }
-    }
-
-    /// The octets before the First Header Pointer belong to the packet in progress; the pointer
-    /// is correct where they disagree with the length fields (LNK-060, LNK-061).
-    fn continue_to_pointer<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        before: &[u8],
-        cx: &mut Cx<'_, B>,
-    ) -> Result<()> {
-        if self.head.fill == 0 {
-            if !before.is_empty() {
-                self.raise(ExtractionError::LengthInconsistent, cx)?;
-            }
-            return Ok(());
-        }
-        match self.run(before, Mode::Continuation, cx)? {
-            Run::Early => self.raise(ExtractionError::LengthInconsistent, cx),
-            Run::Complete if self.head.fill > 0 => {
-                self.abandon(cx)?;
-                self.raise(ExtractionError::LengthInconsistent, cx)
-            }
-            Run::Stopped | Run::Complete => Ok(()),
-        }
-    }
-
-    /// Feeds `octets` to the packet in progress and, in [`Mode::Packets`], to the packets that
-    /// follow it. [`Run::Stopped`] says an extraction error ended the run (LNK-062).
-    fn run<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        octets: &[u8],
-        mode: Mode,
-        cx: &mut Cx<'_, B>,
-    ) -> Result<Run> {
-        let mut rest = octets;
-        // bound: every pass takes at least one octet of `rest` or returns.
-        while !rest.is_empty() {
-            let want = if self.head.total > 0 {
-                self.head.total.saturating_sub(self.head.fill).max(1)
-            } else {
-                1
-            };
-            let (take, after) = rest
-                .split_at_checked(want.min(rest.len()))
-                .ok_or(Error::new(ErrorKind::InternalError))?;
-            self.push(take);
-            rest = after;
-            match self.look() {
-                Look::More => {}
-                Look::Fail(kind) => {
-                    self.clear();
-                    self.raise(kind, cx)?;
-                    return Ok(Run::Stopped);
-                }
-                Look::Done => {
-                    if mode == Mode::Continuation && !rest.is_empty() {
-                        self.clear();
-                        return Ok(Run::Early);
-                    }
-                    self.emit(cx)?;
-                    self.clear();
-                }
-            }
-        }
-        Ok(Run::Complete)
-    }
-
-    /// Appends octets to the packet in progress.
-    fn push(&mut self, octets: &[u8]) {
-        let end = self.head.fill.saturating_add(octets.len());
-        for (d, s) in self.bufs.buf.iter_mut().skip(self.head.fill).zip(octets) {
-            *d = *s;
-        }
-        self.head.fill = end;
-        self.head.status.assembly.set(end);
-    }
-
-    /// What the octets of the packet in progress say: its PVN as soon as the first octet is
-    /// there, its length as soon as the length field is complete (LNK-062).
-    fn look(&mut self) -> Look {
-        // `self.head.fill <= self.bufs.buf.len()` is maintained by `push`.
-        let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
-        let Some(&first) = held.first() else {
-            return Look::More;
-        };
-        let Some(kind) = self.head.config.accepts(first) else {
-            return Look::Fail(ExtractionError::InvalidPvn);
-        };
-        if self.head.total == 0 {
-            match packet::length(kind, held) {
-                Length::More => return Look::More,
-                Length::Invalid => return Look::Fail(ExtractionError::LengthInconsistent),
-                Length::Total(total) if total > self.head.config.max_packet_len => {
-                    return Look::Fail(ExtractionError::PacketTooLong);
-                }
-                Length::Total(total) => self.head.total = total,
-            }
-        }
-        if self.head.fill >= self.head.total {
-            Look::Done
-        } else {
-            Look::More
-        }
-    }
-
-    /// Returns the complete packet in progress, unless it is an idle packet to drop
-    /// (LNK-063).
-    fn emit<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
-        // `self.head.fill <= self.bufs.buf.len()` is maintained by `push`.
-        let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
-        let Some(&first) = held.first() else {
-            return Ok(());
-        };
-        let kind = packet::kind_of(first).ok_or(Error::new(ErrorKind::InternalError))?;
-        if packet::is_idle(kind, held) {
-            self.head.status.idle_packets.incr();
-            if !self.head.config.deliver_idle {
-                return Ok(());
-            }
-        }
-        cx.deliver(held)?;
-        self.head.status.packets_out.incr();
-        Ok(())
-    }
-
-    /// The outcome for the packet in progress that cannot be completed: it is delivered flagged
-    /// incomplete if so configured and its header says what it is, else discarded (LNK-061).
-    fn abandon<B: aldis_core::OutputBuffer + ?Sized>(&mut self, cx: &mut Cx<'_, B>) -> Result<()> {
-        if self.head.fill == 0 {
-            return Ok(());
-        }
-        // `0 < self.head.fill <= self.bufs.buf.len()` (guarded above and maintained by `push`).
-        let held = self.bufs.buf.get(..self.head.fill).unwrap_or(&[]);
-        let first = held.first().copied().unwrap_or(0);
-        let idle = packet::kind_of(first).is_some_and(|k| packet::is_idle(k, held));
-        if self.head.config.deliver_incomplete && self.head.total > 0 && !idle {
-            cx.close_run()?;
-            let range = cx.write(held)?;
-            cx.actions.push(ExtractorOutput::IncompletePacket {
-                pvn: packet::pvn(first),
-                packet: range,
-            })?;
-            self.head.status.packets_out.incr();
-            self.head.status.incomplete_out.incr();
-        } else {
-            let octets = self.head.fill;
-            self.head.status.discarded_octets.add(octets);
-            cx.push(ExtractorOutput::Discarded { octets })?;
-        }
-        self.clear();
-        Ok(())
-    }
-
-    /// Counts and returns an extraction error.
-    fn raise<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        kind: ExtractionError,
-        cx: &mut Cx<'_, B>,
-    ) -> Result<()> {
-        match kind {
-            ExtractionError::PacketTooLong => self.head.status.packet_too_long.incr(),
-            ExtractionError::InvalidPvn => self.head.status.invalid_pvn.incr(),
-            ExtractionError::LengthInconsistent => self.head.status.length_inconsistent.incr(),
-        }
-        cx.push(ExtractorOutput::Error(kind))
     }
 }
 
@@ -816,27 +504,5 @@ mod tests {
         // SPP header claiming 12 octets with only 6 octets present: `split_at_checked` returns `None`.
         #[cfg(feature = "spp")]
         assert_eq!(run(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x05]), None);
-    }
-
-    #[cfg(all(feature = "tm", feature = "spp"))]
-    #[test]
-    fn empty_extractor_look_and_emit_are_no_ops() {
-        // req: GEN-020, LNK-062
-        use super::{Cx, ExtractorActions, Look, PacketExtractor, PacketExtractorConfig};
-        use crate::common::ValidPvns;
-        use crate::protocol::{Tm, TmParams};
-        let cfg = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::SPACE, 16).unwrap();
-        let mut ex = PacketExtractor::<Tm, 16, 16>::new(cfg).unwrap();
-        assert_eq!(ex.look(), Look::More);
-        let mut out = [0u8; 16];
-        let mut cx = Cx {
-            out: &mut out,
-            used: 0,
-            run_start: 0,
-            run_count: 0,
-            actions: ExtractorActions::new(),
-        };
-        assert_eq!(ex.emit(&mut cx), Ok(()));
-        assert!(cx.actions.is_empty());
     }
 }

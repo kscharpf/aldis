@@ -37,7 +37,7 @@ use core::fmt::Debug;
 use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
 use aldis_core::ids::MapId;
-use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
+use aldis_core::integrity::{StateDigest, StateIntegrity};
 use aldis_core::layout::{FrameLayout, FramedBytes, LayoutSpec};
 use aldis_core::ocf::Ocf;
 use aldis_core::security::SecurityLayout;
@@ -45,6 +45,9 @@ use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::Counter;
 use crate::protocol::Protocol;
+
+mod kernel;
+use kernel::{OutWriter, ReceiverKernel, SlotState, write_raw_insert};
 
 #[cfg(feature = "aos")]
 mod aos;
@@ -533,21 +536,6 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
     }
 }
 
-/// A configured VC and what the receiver remembers about it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Slot<P: ReceiveProtocol> {
-    entry: VcEntry<P>,
-    /// The expected next VC count of the Sequence-Controlled Service (the only count of TM and
-    /// AOS).
-    expect_sequence: Option<u64>,
-    /// The expected next VC count of the Expedited Service (USLP, Bypass Flag 1).
-    expect_expedited: Option<u64>,
-    /// The Cycle Use Flag of the last AOS frame counted for the VC.
-    cycle: Option<bool>,
-    /// A gap was detected and no data field has been delivered since (LNK-051).
-    pending_gap: bool,
-}
-
 /// What a count showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Track {
@@ -598,26 +586,10 @@ pub struct FrameContext<
     const V: usize,
     B: aldis_core::OutputBuffer + ?Sized = [u8],
 > {
-    #[cfg_attr(
-        not(any(feature = "tm", feature = "aos", feature = "uslp")),
-        expect(
-            dead_code,
-            reason = "only the frame protocols with counts and an OCF read the configuration (GEN-009 subsets)"
-        )
-    )]
     cfg: &'a FrameReceiverConfig<P, V>,
-    slots: &'a mut [Option<Slot<P>>; V],
-    #[cfg_attr(
-        not(feature = "tm"),
-        expect(
-            dead_code,
-            reason = "only TM counts the master channel (GEN-009 subsets)"
-        )
-    )]
-    mc: &'a mut Option<u64>,
-    status: &'a mut ReceiverStatus,
-    out: &'a mut B,
-    used: usize,
+    slots: &'a mut [SlotState; V],
+    kernel: &'a mut ReceiverKernel,
+    writer: OutWriter<'a, B>,
     actions: ReceiverActions<P>,
 }
 
@@ -626,8 +598,8 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized> c
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FrameContext")
-            .field("used", &self.used)
-            .field("capacity", &self.out.capacity())
+            .field("used", &self.writer.used())
+            .field("capacity", &self.writer.capacity())
             .finish_non_exhaustive()
     }
 }
@@ -647,13 +619,22 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         self.cfg
     }
 
+    /// Position of the configured VC `vc` in `cfg.vcs` / `slots`.
+    fn slot_pos(&self, vc: P::Vc) -> Option<usize> {
+        self.cfg
+            .vcs
+            .iter()
+            .position(|entry| entry.is_some_and(|e| e.vc == vc))
+    }
+
     /// The parameters of the configured VC `vc`, if any.
     pub(crate) fn params(&self, vc: P::Vc) -> Option<P::VcParams> {
-        self.slots
+        self.cfg
+            .vcs
             .iter()
             .flatten()
-            .find(|slot| slot.entry.vc == vc)
-            .map(|slot| slot.entry.params)
+            .find(|entry| entry.vc == vc)
+            .map(|entry| entry.params)
     }
 
     /// Adds an action.
@@ -663,64 +644,33 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
 
     /// Copies `octets` to the next free place of the output area.
     pub(crate) fn put(&mut self, octets: &[u8]) -> Result<OutRange> {
-        self.put_with(octets, octets.len(), |_, s| s)
+        self.writer.put(octets)
     }
 
     #[cfg(feature = "aos")]
     /// Copies the first `bits` bits of `octets` (LNK-077): the unused bits of the last octet
     /// are zero.
     pub(crate) fn put_bits(&mut self, octets: &[u8], bits: usize) -> Result<OutRange> {
-        let len = bits.div_ceil(8);
-        let keep = match bits % 8 {
-            0 => 0xFF,
-            1 => 0x80,
-            2 => 0xC0,
-            3 => 0xE0,
-            4 => 0xF0,
-            5 => 0xF8,
-            6 => 0xFC,
-            _ => 0xFE,
-        };
-        self.put_with(octets, len, move |i, s| {
-            if i.saturating_add(1) == len {
-                s & keep
-            } else {
-                s
-            }
-        })
-    }
-
-    fn put_with(
-        &mut self,
-        octets: &[u8],
-        len: usize,
-        map: impl Fn(usize, u8) -> u8,
-    ) -> Result<OutRange> {
-        let start = self.used;
-        let end = start.saturating_add(len);
-        let dst = self
-            .out
-            .init_range(start, end)
-            .ok_or(Error::buffer_too_small(end))?;
-        for (i, (d, s)) in dst.iter_mut().zip(octets).enumerate() {
-            *d = map(i, *s);
-        }
-        self.used = end;
-        Ok(OutRange::new(start, len))
+        self.writer.put_bits(octets, bits)
     }
 
     /// The effect of a count: a `FrameGap` or `CountDiscontinuity` action (LNK-051). Returns
     /// whether one was raised.
-    fn report(&mut self, track: Track, scope: ChannelScope<P::Vc>) -> Result<bool> {
+    #[cfg_attr(
+        not(any(feature = "tm", feature = "aos", feature = "uslp")),
+        expect(
+            dead_code,
+            reason = "TC has no frame-count tracking here (GEN-009 subsets)"
+        )
+    )]
+    fn emit_track(&mut self, track: Track, scope: ChannelScope<P::Vc>) -> Result<bool> {
         match track {
             Track::InSequence => Ok(false),
             Track::Gap(missing) => {
-                self.status.gaps.incr();
                 self.push(ReceiverOutput::FrameGap { scope, missing })?;
                 Ok(true)
             }
             Track::Discontinuity => {
-                self.status.count_discontinuities.incr();
                 self.push(ReceiverOutput::CountDiscontinuity { scope })?;
                 Ok(true)
             }
@@ -737,8 +687,9 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         )
     )]
     pub(crate) fn count_mc(&mut self, value: u64, bits: u32) -> Result<()> {
-        let track = advance(self.mc, value, bits);
-        self.report(track, ChannelScope::MasterChannel).map(|_| ())
+        let track = self.kernel.count_mc(value, bits);
+        self.emit_track(track, ChannelScope::MasterChannel)
+            .map(|_| ())
     }
 
     /// Counts the VC Frame Count `value` of the configured VC `vc` for the Expedited Service if
@@ -755,22 +706,18 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         value: u64,
         bits: u32,
     ) -> Result<bool> {
-        let Some(slot) = self.slots.iter_mut().flatten().find(|s| s.entry.vc == vc) else {
-            return Ok(false);
-        };
-        let expect = if expedited {
-            &mut slot.expect_expedited
-        } else {
-            &mut slot.expect_sequence
-        };
-        let track = advance(expect, value, bits);
-        self.report(track, ChannelScope::VirtualChannel(vc))
+        let pos = self.slot_pos(vc);
+        let track = self
+            .kernel
+            .count_vc(self.slots, pos, expedited, value, bits);
+        self.emit_track(track, ChannelScope::VirtualChannel(vc))
     }
 
     #[cfg(feature = "aos")]
     /// Reports a `CountDiscontinuity` of the VC without a count (LNK-051).
     pub(crate) fn discontinuity(&mut self, vc: P::Vc) -> Result<()> {
-        self.report(Track::Discontinuity, ChannelScope::VirtualChannel(vc))
+        let track = self.kernel.record_track(Track::Discontinuity);
+        self.emit_track(track, ChannelScope::VirtualChannel(vc))
             .map(|_| ())
     }
 
@@ -778,15 +725,8 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     /// Records that the Cycle Use Flag of the AOS frame is `flag`, and whether it differs from
     /// the last frame of the VC counted (OI-78). The first frame sets it.
     pub(crate) fn change_cycle_use(&mut self, vc: P::Vc, flag: bool) -> bool {
-        let Some(slot) = self.slots.iter_mut().flatten().find(|s| s.entry.vc == vc) else {
-            return false;
-        };
-        let changed = slot.cycle.is_some_and(|last| last != flag);
-        slot.cycle = Some(flag);
-        if changed {
-            slot.expect_sequence = None;
-        }
-        changed
+        let pos = self.slot_pos(vc);
+        ReceiverKernel::change_cycle_use(self.slots, pos, flag)
     }
 
     /// Flags the next data field delivered for the VC with a gap (LNK-051).
@@ -795,9 +735,8 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         expect(dead_code, reason = "TC has no VC Frame Count here (GEN-009 subsets)")
     )]
     pub(crate) fn mark_gap(&mut self, vc: P::Vc) {
-        if let Some(slot) = self.slots.iter_mut().flatten().find(|s| s.entry.vc == vc) {
-            slot.pending_gap = true;
-        }
+        let pos = self.slot_pos(vc);
+        ReceiverKernel::mark_gap(self.slots, pos);
     }
 
     /// Whether the data field about to be delivered for the VC carries a gap flag; clears it
@@ -807,11 +746,8 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         expect(dead_code, reason = "TC has no VC Frame Count here (GEN-009 subsets)")
     )]
     pub(crate) fn take_gap(&mut self, vc: P::Vc) -> bool {
-        self.slots
-            .iter_mut()
-            .flatten()
-            .find(|s| s.entry.vc == vc)
-            .is_some_and(|slot| core::mem::take(&mut slot.pending_gap))
+        let pos = self.slot_pos(vc);
+        ReceiverKernel::take_gap(self.slots, pos)
     }
 
     /// Counts an OID frame (LNK-052).
@@ -820,7 +756,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         expect(dead_code, reason = "TC has no OID frames (GEN-009 subsets)")
     )]
     pub(crate) const fn count_oid(&mut self) {
-        self.status.oid_frames.incr();
+        self.kernel.status.oid_frames.incr();
     }
 
     /// Discards the frame: counts it under `reason` and returns `FrameDiscarded` (LNK-050).
@@ -830,7 +766,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         vc: Option<P::Vc>,
         map: Option<MapId<4>>,
     ) -> Result<()> {
-        discard_counter(self.status, reason).incr();
+        self.kernel.record_discard(reason);
         self.push(ReceiverOutput::FrameDiscarded { reason, vc, map })
     }
 
@@ -1001,9 +937,8 @@ pub(crate) fn ocf_of(part: &[u8]) -> Option<Ocf> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameReceiver<P: ReceiveProtocol, const V: usize> {
     config: FrameReceiverConfig<P, V>,
-    slots: [Option<Slot<P>>; V],
-    mc: Option<u64>,
-    status: ReceiverStatus,
+    slots: [SlotState; V],
+    kernel: ReceiverKernel,
 }
 
 impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
@@ -1012,34 +947,10 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     #[must_use]
     pub const fn new(config: FrameReceiverConfig<P, V>) -> Self {
         Self {
-            slots: Self::slots_of(&config),
             config,
-            mc: None,
-            status: ReceiverStatus::ZERO,
+            slots: [SlotState::EMPTY; V],
+            kernel: ReceiverKernel::new(),
         }
-    }
-
-    const fn slots_of(config: &FrameReceiverConfig<P, V>) -> [Option<Slot<P>>; V] {
-        let mut slots = [None; V];
-        let mut dst: &mut [Option<Slot<P>>] = &mut slots;
-        let mut src: &[Option<VcEntry<P>>] = &config.vcs;
-        // bound: at most `V` iterations (`dst` and `src` shrink by one each step).
-        while let (Some((slot, s_tail)), Some((entry, e_tail))) =
-            (dst.split_first_mut(), src.split_first())
-        {
-            if let Some(entry) = entry {
-                *slot = Some(Slot {
-                    entry: *entry,
-                    expect_sequence: None,
-                    expect_expedited: None,
-                    cycle: None,
-                    pending_gap: false,
-                });
-            }
-            dst = s_tail;
-            src = e_tail;
-        }
-        slots
     }
 
     /// The configuration in force.
@@ -1053,7 +964,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     /// The status snapshot: counters (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &ReceiverStatus {
-        &self.status
+        &self.kernel.status
     }
 
     /// The configured VCs, in the order of the configuration: the VCs a `LossFlag` applies to
@@ -1089,7 +1000,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     ) -> Result<ReceiverActions<P>> {
         let result = self.run(input, out.as_target());
         if result.is_err() {
-            self.status.refused.incr();
+            self.kernel.status.refused.incr();
         }
         result
     }
@@ -1104,25 +1015,21 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
             ReceiverInput::RawFrame(octets) => self.raw_frame(octets, out),
             ReceiverInput::CallerDiscard(reason) => {
                 let reason = DiscardReason::from(reason);
-                discard_counter(&mut self.status, reason).incr();
-                let mut actions = Actions::new();
-                actions.push(ReceiverOutput::FrameDiscarded {
+                self.kernel.record_discard(reason);
+                Ok(ReceiverActions::one(ReceiverOutput::FrameDiscarded {
                     reason,
                     vc: None,
                     map: None,
-                })?;
-                Ok(actions)
+                }))
             }
             ReceiverInput::FrameLoss => {
-                self.status.frame_loss.incr();
-                let mut actions = Actions::new();
-                actions.push(ReceiverOutput::LossFlag)?;
-                Ok(actions)
+                self.kernel.status.frame_loss.incr();
+                Ok(ReceiverActions::one(ReceiverOutput::LossFlag))
             }
             ReceiverInput::Reconfigure(config) => {
-                self.slots = Self::slots_of(&config);
+                self.slots = [SlotState::EMPTY; V];
                 self.config = config;
-                self.mc = None;
+                self.kernel.mc = None;
                 Ok(Actions::new())
             }
         }
@@ -1157,15 +1064,13 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         let mut cx = FrameContext {
             cfg: &self.config,
             slots: &mut self.slots,
-            mc: &mut self.mc,
-            status: &mut self.status,
-            out,
-            used: 0,
+            kernel: &mut self.kernel,
+            writer: OutWriter::new(out),
             actions: Actions::new(),
         };
         P::receive(&mut cx, frame)?;
         let actions = cx.actions;
-        self.status.frames_in.incr();
+        self.kernel.status.frames_in.incr();
         Ok(actions)
     }
 
@@ -1181,54 +1086,22 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         self.check_frame_len(octets)?;
         let len = P::physical(&self.config.channel).insert_zone_len();
         let start = P::raw_insert_zone_offset(&self.config.channel, octets)?;
-        let sdu = octets
-            .get(start..start.saturating_add(len))
-            .ok_or(Error::new(ErrorKind::LengthMismatch).with_field(field::INSERT_ZONE_LEN))?;
-        let needed = self.config.area_len();
-        let dst = (out.capacity() >= needed)
-            .then(|| out.init_range(0, len))
-            .flatten()
-            .ok_or(Error::buffer_too_small(needed))?;
-        let range = OutRange::new(0, len);
-        for (d, s) in dst.iter_mut().zip(sdu) {
-            *d = *s;
-        }
-        self.status.raw_frames_in.incr();
-        let mut actions = Actions::new();
-        actions.push(ReceiverOutput::InsertSdu {
+        let range = write_raw_insert(octets, start, len, self.config.area_len(), out)?;
+        self.kernel.status.raw_frames_in.incr();
+        Ok(ReceiverActions::one(ReceiverOutput::InsertSdu {
             sdu: range,
             replay: None,
-        })?;
-        Ok(actions)
+        }))
     }
 }
 
 impl<P: ReceiveProtocol, const V: usize> StateIntegrity for FrameReceiver<P, V> {
     fn state_digest(&self) -> StateDigest {
-        let mut h = StateHasher::new();
-        h.update_bool(self.mc.is_some());
-        h.update_u64(self.mc.unwrap_or(0));
-        h.update_bool(self.config.raw_frames);
-        for slot in &self.slots {
-            h.update_bool(slot.is_some());
-            if let Some(s) = slot {
-                h.update_bool(s.expect_sequence.is_some());
-                h.update_u64(s.expect_sequence.unwrap_or(0));
-                h.update_bool(s.expect_expedited.is_some());
-                h.update_u64(s.expect_expedited.unwrap_or(0));
-                h.update_bool(s.cycle.is_some());
-                h.update_bool(s.cycle.unwrap_or(false));
-                h.update_bool(s.pending_gap);
-            }
+        let mut h = self.kernel.hash_prefix(self.config.raw_frames);
+        for (entry, slot) in self.config.vcs.iter().zip(self.slots.iter()) {
+            ReceiverKernel::hash_slot(&mut h, entry.is_some(), slot);
         }
-        h.update_u64(self.status.frames_in.get());
-        h.update_u64(self.status.raw_frames_in.get());
-        h.update_u64(self.status.refused.get());
-        h.update_u64(self.status.frame_loss.get());
-        h.update_u64(self.status.unknown_channel.get());
-        h.update_u64(self.status.oid_frames.get());
-        h.update_u64(self.status.gaps.get());
-        h.finish()
+        self.kernel.finish_digest(h)
     }
 }
 
@@ -1305,10 +1178,8 @@ mod tests {
         let mut cx = FrameContext {
             cfg: &rx.config,
             slots: &mut rx.slots,
-            mc: &mut rx.mc,
-            status: &mut rx.status,
-            out: out.as_mut_slice(),
-            used: 0,
+            kernel: &mut rx.kernel,
+            writer: super::OutWriter::new(out.as_mut_slice()),
             actions: super::Actions::new(),
         };
         let other = vc_of::<Tc>(2).unwrap();

@@ -41,8 +41,10 @@ use aldis_core::time::{Duration, Instant};
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, MapService, Occupancy, Qos};
-use crate::packet::{self, Length};
 use crate::protocol::Protocol;
+
+mod kernel;
+use kernel::{MapMeta, QosAllowance, SegmenterKernel};
 
 /// The most actions one input of the `MapSegmenter` returns: `NextFdu` returns at most one `Fdu`,
 /// `Reconfigure` at most one `Discarded`, the other inputs none (LNK-074, docs/04-engines.md §4).
@@ -382,11 +384,12 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
         self.maps.iter().flatten().find(|m| raw(m.id) == id)
     }
 
-    /// The position of the MAP `id` in the table, which indexes the state kept for each MAP.
-    fn position(&self, id: u8) -> Option<usize> {
+    /// The position and entry of the MAP `id` in the table.
+    fn lookup(&self, id: u8) -> Option<(usize, &MapEntry<P>)> {
         self.maps
             .iter()
-            .position(|m| m.as_ref().is_some_and(|m| raw(m.id) == id))
+            .enumerate()
+            .find_map(|(i, m)| m.as_ref().filter(|m| raw(m.id) == id).map(|m| (i, m)))
     }
 
     /// The MAPs, in the order of configuration.
@@ -607,11 +610,8 @@ pub struct MapSegmenter<P: SegmenterProtocol, const M: usize, const Q: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSegmenterHead<P: SegmenterProtocol, const M: usize> {
     config: MapSegmenterConfig<P, M>,
-    queue_len: usize,
-    progress: Progress,
-    octets: usize,
+    kernel: SegmenterKernel,
     streams: [StreamTimer; M],
-    status: SegmenterStatus,
 }
 
 /// The queue of a [`MapSegmenter`]: `Q` octets, valid when all zero, which is the empty state
@@ -682,11 +682,8 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         }
         Ok(MapSegmenterHead {
             config,
-            queue_len: 0,
-            progress: Progress::Idle,
-            octets: 0,
+            kernel: SegmenterKernel::new(),
             streams: [StreamTimer::IDLE; M],
-            status: SegmenterStatus::ZERO,
         })
     }
 
@@ -732,7 +729,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &SegmenterStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// The earliest instant at which `Timeout` must be fed: the earliest release deadline of a
@@ -750,12 +747,29 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             return None;
         };
         let timer = self.head.streams.get(i)?;
-        let held = self.stream_entry(raw(map.id)).map_or(0, |e| e.len);
+        let held = self
+            .head
+            .kernel
+            .stream_entry(&self.bufs.queue, raw(map.id))
+            .map_or(0, |e| e.len);
         if timer.due || held >= self.head.config.zone_len() {
             None
         } else {
             Some(timer.started?.saturating_add(release_deadline))
         }
+    }
+
+    /// Bitmask of MAP identifiers (`0..64`) whose stream TFDZ is currently marked due.
+    fn due_mask(&self) -> u64 {
+        let mut mask = 0_u64;
+        for (entry, timer) in self.head.config.maps.iter().zip(self.head.streams.iter()) {
+            if let Some(m) = entry
+                && timer.due
+            {
+                mask |= 1_u64.unbounded_shl(u32::from(raw(m.id)));
+            }
+        }
+        mask
     }
 
     /// Runs one input (API-057).
@@ -821,14 +835,8 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             }
             SegmenterInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let octets = self.head.octets;
                 self.head.config = config;
-                self.head.queue_len = 0;
-                self.head.progress = Progress::Idle;
-                self.head.octets = 0;
-                self.head.streams = [StreamTimer::IDLE; M];
-                self.head.status.discarded_octets.add(octets);
-                self.head.status.queue.set(0);
+                let octets = self.head.kernel.reconfigure(&mut self.head.streams);
                 if octets > 0 {
                     actions = SegmenterActions::one(SegmenterOutput::Discarded { octets });
                 }
@@ -837,189 +845,29 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         Ok(actions)
     }
 
-    /// The entry that starts at `at`, or `None` past the end of the queue.
-    fn entry_at(&self, at: usize) -> Option<Entry> {
-        if at >= self.head.queue_len {
-            return None;
-        }
-        let &[tag, map, hi, lo] = self.bufs.queue.get(at..)?.first_chunk::<PREFIX>()?;
-        Some(Entry {
-            at,
-            kind: Kind::from_tag(tag)?,
-            map,
-            len: usize::from(u16::from_be_bytes([hi, lo])),
-        })
-    }
-
-    /// The entry that holds the octets of the stream of `map`, if any: a stream MAP has at most
-    /// one, which later octets are appended to.
-    fn stream_entry(&self, map: u8) -> Option<Entry> {
-        let mut at = 0;
-        // bound: each pass moves `at` past one entry of the queue, which holds at most `Q` octets.
-        while let Some(e) = self.entry_at(at) {
-            if e.kind == Kind::Octets && e.map == map {
-                return Some(e);
-            }
-            at = e.end();
-        }
-        None
-    }
-
-    /// The first entry that is a packet or an SDU: the one in progress, or the next to start.
-    fn first_sdu(&self) -> Option<Entry> {
-        let mut at = 0;
-        // bound: each pass moves `at` past one entry of the queue, which holds at most `Q` octets.
-        while let Some(e) = self.entry_at(at) {
-            if e.kind != Kind::Octets {
-                return Some(e);
-            }
-            at = e.end();
-        }
-        None
-    }
-
     /// `SubmitPacket`, `SubmitSdu`, `SubmitOctets` (LNK-040, LNK-042).
     fn submit(&mut self, kind: Kind, map: u8, data: &[u8], now: Instant) -> Result<()> {
-        if let Err(e) = self.check_submit(kind, map, data) {
-            self.head.status.refused.incr();
-            return Err(e);
-        }
-        let existing = if kind == Kind::Octets {
-            self.stream_entry(map)
-        } else {
-            None
-        };
-        // The octets join the entry of their stream; a new entry costs its four octets too.
-        let needed = match existing {
-            Some(_) => data.len(),
-            None => data.len().saturating_add(PREFIX),
-        };
-        let merged = existing.map_or(0, |e| e.len).saturating_add(data.len());
-        if needed > Q.saturating_sub(self.head.queue_len) || merged > MAX_ENTRY {
-            self.head.status.would_block.incr();
-            return Err(Error::new(ErrorKind::WouldBlock));
-        }
-        if let Some(e) = existing {
-            self.insert_at(e.end(), data);
-            self.set_len(e.at, merged)?;
-        } else {
-            let [hi, lo] = u16::try_from(data.len())
-                .ok()
-                .ok_or(Error::new(ErrorKind::InternalError))?
-                .to_be_bytes();
-            self.insert_at(self.head.queue_len, &[kind.tag(), map, hi, lo]);
-            self.insert_at(self.head.queue_len, data);
-            if kind == Kind::Octets {
-                // The first octet of a TFDZ starts it (LNK-012).
-                for (entry, timer) in self
-                    .head
-                    .config
-                    .maps
-                    .iter()
-                    .zip(self.head.streams.iter_mut())
-                {
-                    if entry.is_some_and(|e| raw(e.id()) == map) {
-                        *timer = StreamTimer {
-                            started: Some(now),
-                            due: false,
-                        };
-                        break;
-                    }
-                }
-            }
-        }
-        self.head.octets = self.head.octets.saturating_add(data.len());
-        self.head.status.submitted.incr();
-        self.head.status.queue.set(self.head.octets);
-        Ok(())
-    }
-
-    /// The checks of a submission that depend on the input only (LNK-040, LNK-042).
-    fn check_submit(&self, kind: Kind, map: u8, data: &[u8]) -> Result<()> {
-        let entry = self
-            .head
-            .config
-            .map(map)
-            .ok_or(Error::new(ErrorKind::UnknownChannel))?;
-        let content = Error::new(ErrorKind::InvalidField).with_field(field::DATA_FIELD_CONTENT);
-        let served = match (kind, entry.service.kind()) {
-            (Kind::Packet, None | Some(MapService::Packets))
-            | (Kind::Sdu, None | Some(MapService::Sdu))
-            | (Kind::Octets, Some(MapService::OctetStream)) => true,
-            (Kind::Packet, Some(MapService::Sdu | MapService::OctetStream))
-            | (Kind::Sdu, Some(MapService::Packets | MapService::OctetStream))
-            | (Kind::Octets, None | Some(MapService::Packets | MapService::Sdu)) => false,
-        };
-        if !served {
-            return Err(content);
-        }
-        if data.is_empty() {
-            return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::SDU_LEN));
-        }
-        let out_of_range = |f, limit: usize| {
-            Error::out_of_range(
-                f,
-                crate::common::len_u64(limit),
-                crate::common::len_u64(data.len()),
+        let found = self.head.config.lookup(map).map(|(i, m)| {
+            (
+                i,
+                MapMeta {
+                    id: raw(m.id),
+                    service: m.service,
+                    max_sdu_len: m.max_sdu_len,
+                    blocking: m.blocking,
+                },
             )
-        };
-        if kind == Kind::Packet {
-            let packet_kind = data
-                .first()
-                .and_then(|&b| packet::kind_of(b))
-                .ok_or(Error::new(ErrorKind::InvalidField).with_field(field::PACKET_VERSION))?;
-            match packet::length(packet_kind, data) {
-                Length::Total(n) if n == data.len() => {}
-                Length::Total(_) | Length::More | Length::Invalid => {
-                    return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::PACKET_LEN));
-                }
-            }
-        }
-        if kind == Kind::Octets {
-            return if data.len() > MAX_ENTRY {
-                Err(out_of_range(field::MAX_SDU_LEN, MAX_ENTRY))
-            } else {
-                Ok(())
-            };
-        }
-        match entry.max_sdu_len {
-            Some(max) if data.len() > max => Err(out_of_range(field::MAX_SDU_LEN, max)),
-            None if data.len() > self.head.config.zone_len() => Err(out_of_range(
-                field::MAX_FDU_LEN,
-                self.head.config.zone_len(),
-            )),
-            Some(_) | None => Ok(()),
-        }
-    }
-
-    /// Whether the entry is the TFDZ of a stream that `NextFdu` may hand out: full, or due
-    /// (LNK-012).
-    fn stream_ready(&self, entry: &Entry) -> bool {
-        entry.len >= self.head.config.zone_len()
-            || self
-                .head
-                .config
-                .position(entry.map)
-                .and_then(|i| self.head.streams.get(i))
-                .is_some_and(|t| t.due)
-    }
-
-    /// The entry `NextFdu` serves, in the order of the queue: the SDU in progress; else the
-    /// first packet or SDU, or stream TFDZ that is ready. A stream TFDZ that is not ready does
-    /// not hold the entries behind it (LNK-041, LNK-012).
-    fn eligible(&self) -> Option<Entry> {
-        if matches!(self.head.progress, Progress::Sending { .. }) {
-            return self.first_sdu();
-        }
-        let mut at = 0;
-        // bound: each pass moves `at` past one entry of the queue, which holds at most `Q` octets.
-        while let Some(e) = self.entry_at(at) {
-            if e.kind != Kind::Octets || self.stream_ready(&e) {
-                return Some(e);
-            }
-            at = e.end();
-        }
-        None
+        });
+        let zone_len = self.head.config.zone_len();
+        self.head.kernel.submit(
+            &mut self.bufs.queue,
+            &mut self.head.streams,
+            kind,
+            found,
+            zone_len,
+            data,
+            now,
+        )
     }
 
     /// `NextFdu` (LNK-040…LNK-043).
@@ -1031,30 +879,66 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         out: &mut B,
     ) -> Result<Option<SegmentedFdu<P>>> {
         let l = self.head.config.max_fdu_len;
-        let Some(head) = self.eligible() else {
-            return crate::common::check_empty_area(out.capacity(), l).map(|()| None);
-        };
-        let map = *self
-            .head
-            .config
-            .map(head.map)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
         let header_len = P::header_len(&self.head.config.channel);
         let capacity = l.saturating_sub(header_len);
+        let due_mask = self.due_mask();
+        let Some(head) = self
+            .head
+            .kernel
+            .eligible(&self.bufs.queue, capacity, due_mask)
+        else {
+            return crate::common::check_empty_area(out.capacity(), l).map(|()| None);
+        };
+        let (map_index, map) = self
+            .head
+            .config
+            .lookup(head.map)
+            .map(|(i, m)| (i, *m))
+            .ok_or(Error::new(ErrorKind::InternalError))?;
+        let allows = QosAllowance {
+            whole_single: P::allows(&self.head.config.channel, qos, Framing::Whole, false),
+            whole_blocked: P::allows(&self.head.config.channel, qos, Framing::Whole, true),
+            first: P::allows(&self.head.config.channel, qos, Framing::First, false),
+        };
         let plan = (head.kind != Kind::Octets)
-            .then(|| self.plan_sdu(&head, &map, qos, capacity))
+            .then(|| {
+                self.head.kernel.plan_sdu(
+                    &self.bufs.queue,
+                    &head,
+                    map.blocking,
+                    qos,
+                    allows,
+                    capacity,
+                )
+            })
             .transpose()?;
         let area = out.init_range(0, l).ok_or(Error::buffer_too_small(l))?;
         let (header, zone) = area
             .split_at_mut_checked(header_len)
             .ok_or(Error::new(ErrorKind::InternalError))?;
         let (framing, used) = match &plan {
-            None => (Framing::Stream, self.stream_fdu(&head, zone, now)?),
-            Some(plan) => self.write_sdu(&head, qos, capacity, plan, zone)?,
+            None => (
+                Framing::Stream,
+                self.head.kernel.stream_fdu(
+                    &mut self.bufs.queue,
+                    &mut self.head.streams,
+                    &head,
+                    map_index,
+                    zone,
+                    now,
+                )?,
+            ),
+            Some(plan) => self.head.kernel.write_sdu(
+                &mut self.bufs.queue,
+                &head,
+                qos,
+                capacity,
+                plan,
+                zone,
+            )?,
         };
         P::write_header(&self.head.config.channel, &map, framing, header);
-        self.head.status.fdus_out.incr();
-        self.head.status.queue.set(self.head.octets);
+        self.head.kernel.record_fdu_out();
         Ok(Some(SegmentedFdu {
             handle,
             vc: self.head.config.vc,
@@ -1067,199 +951,6 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             framing,
             fdu: OutRange::new(0, header_len.saturating_add(used)),
         }))
-    }
-
-    /// The octets and the count of the packets of the queue that block with `head` into one
-    /// Whole FDU of at most `capacity` octets: `head` and the packets of its MAP behind it.
-    fn blocked_run(&self, head: &Entry, capacity: usize) -> (usize, usize) {
-        let (mut total, mut blocked) = (head.len, 1_usize);
-        let mut at = head.end();
-        // bound: each pass moves `at` past one entry of the queue.
-        while let Some(next) = self.entry_at(at) {
-            let fits = total.saturating_add(next.len) <= capacity;
-            if next.kind != Kind::Packet || next.map != head.map || !fits {
-                break;
-            }
-            total = total.saturating_add(next.len);
-            blocked = blocked.saturating_add(1);
-            at = next.end();
-        }
-        (total, blocked)
-    }
-
-    /// Validates `QoS` and framing for `head` before touching `out`.
-    fn plan_sdu(
-        &self,
-        head: &Entry,
-        map: &MapEntry<P>,
-        qos: Qos,
-        capacity: usize,
-    ) -> Result<SduPlan> {
-        let unsupported = || Error::new(ErrorKind::InvalidField).with_field(field::QOS);
-        match self.head.progress {
-            Progress::Idle if head.len <= capacity => {
-                let (mut total, mut blocked) = (head.len, 1_usize);
-                if head.kind == Kind::Packet && map.blocking {
-                    (total, blocked) = self.blocked_run(head, capacity);
-                }
-                if !P::allows(&self.head.config.channel, qos, Framing::Whole, blocked > 1) {
-                    return Err(unsupported());
-                }
-                Ok(SduPlan::Whole { total, blocked })
-            }
-            Progress::Idle => {
-                if !P::allows(&self.head.config.channel, qos, Framing::First, false) {
-                    return Err(unsupported());
-                }
-                Ok(SduPlan::First)
-            }
-            Progress::Sending { sent, qos: begun } => {
-                if qos != begun {
-                    return Err(unsupported());
-                }
-                let remaining = head.len.saturating_sub(sent);
-                if remaining <= capacity {
-                    Ok(SduPlan::Last { sent, remaining })
-                } else {
-                    Ok(SduPlan::Continuing { sent })
-                }
-            }
-        }
-    }
-
-    /// Writes the checked SDU plan of `head` into `zone`; returns its framing and the octets
-    /// written (LNK-040, LNK-041, LNK-042).
-    fn write_sdu(
-        &mut self,
-        head: &Entry,
-        qos: Qos,
-        capacity: usize,
-        plan: &SduPlan,
-        zone: &mut [u8],
-    ) -> Result<(Framing, usize)> {
-        match *plan {
-            SduPlan::Whole { total, blocked } => {
-                // Write the entries, then drop them from the queue.
-                let mut at = head.at;
-                let mut written = 0;
-                // bound: `blocked` entries are copied, one per pass.
-                for _ in 0..blocked {
-                    let e = self
-                        .entry_at(at)
-                        .ok_or(Error::new(ErrorKind::InternalError))?;
-                    written = self.copy_payload(&e, 0, e.len, zone, written);
-                    at = e.end();
-                }
-                self.remove_range(head.at, at.saturating_sub(head.at));
-                self.head.octets = self.head.octets.saturating_sub(total);
-                Ok((Framing::Whole, total))
-            }
-            SduPlan::First => {
-                self.copy_payload(head, 0, capacity, zone, 0);
-                self.head.progress = Progress::Sending {
-                    sent: capacity,
-                    qos,
-                };
-                self.head.octets = self.head.octets.saturating_sub(capacity);
-                Ok((Framing::First, capacity))
-            }
-            SduPlan::Last { sent, remaining } => {
-                self.copy_payload(head, sent, remaining, zone, 0);
-                self.remove_range(head.at, PREFIX.saturating_add(head.len));
-                self.head.progress = Progress::Idle;
-                self.head.octets = self.head.octets.saturating_sub(remaining);
-                Ok((Framing::Last, remaining))
-            }
-            SduPlan::Continuing { sent } => {
-                self.copy_payload(head, sent, capacity, zone, 0);
-                self.head.progress = Progress::Sending {
-                    sent: sent.saturating_add(capacity),
-                    qos,
-                };
-                self.head.octets = self.head.octets.saturating_sub(capacity);
-                Ok((Framing::Continuing, capacity))
-            }
-        }
-    }
-
-    /// The TFDZ of the stream in `head`, written into `zone`: the octets that fit, the whole
-    /// entry if it does; returns the octets written. A TFDZ started with the octets that remain
-    /// starts at `now` (LNK-012, LNK-042).
-    fn stream_fdu(&mut self, head: &Entry, zone: &mut [u8], now: Instant) -> Result<usize> {
-        let take = head.len.min(zone.len());
-        self.copy_payload(head, 0, take, zone, 0);
-        let index = self
-            .head
-            .config
-            .position(head.map)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let timer = if take == head.len {
-            self.remove_range(head.at, PREFIX.saturating_add(head.len));
-            StreamTimer::IDLE
-        } else {
-            self.remove_range(head.payload(), take);
-            self.set_len(head.at, head.len.saturating_sub(take))?;
-            StreamTimer {
-                started: Some(now),
-                due: false,
-            }
-        };
-        set_stream_timer(&mut self.head.streams, index, timer);
-        self.head.octets = self.head.octets.saturating_sub(take);
-        Ok(take)
-    }
-
-    /// Copies `n` octets of the entry from its octet `from` into `zone` at `to`; returns the
-    /// offset after them.
-    fn copy_payload(
-        &self,
-        entry: &Entry,
-        from: usize,
-        n: usize,
-        zone: &mut [u8],
-        to: usize,
-    ) -> usize {
-        let start = entry.payload().saturating_add(from);
-        for (d, s) in zone
-            .iter_mut()
-            .skip(to)
-            .zip(self.bufs.queue.iter().skip(start).take(n))
-        {
-            *d = *s;
-        }
-        to.saturating_add(n)
-    }
-
-    /// Writes the length of the entry at `at`.
-    fn set_len(&mut self, at: usize, len: usize) -> Result<()> {
-        let [hi, lo] = u16::try_from(len)
-            .ok()
-            .ok_or(Error::new(ErrorKind::InternalError))?
-            .to_be_bytes();
-        for (d, s) in self
-            .bufs
-            .queue
-            .iter_mut()
-            .skip(at.saturating_add(2))
-            .zip([hi, lo])
-        {
-            *d = s;
-        }
-        Ok(())
-    }
-
-    /// Removes `n` octets from `at` of the queue and closes the gap, octet by octet (a slice
-    /// method that moves a range could panic).
-    fn remove_range(&mut self, at: usize, n: usize) {
-        self.head.queue_len =
-            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, at, n);
-    }
-
-    /// Inserts `data` at `at` of the queue, which has room for it, moving the octets after `at`
-    /// up, last first, octet by octet.
-    fn insert_at(&mut self, at: usize, data: &[u8]) {
-        self.head.queue_len =
-            crate::common::insert_at(&mut self.bufs.queue, self.head.queue_len, at, data);
     }
 }
 
@@ -1787,6 +1478,6 @@ mod tests {
         )
         .unwrap();
         let seg = MapSegmenter::<TcFormat, 1, 64>::new(cfg).unwrap();
-        assert!(seg.first_sdu().is_none());
+        assert!(seg.head.kernel.first_sdu(&seg.bufs.queue).is_none());
     }
 }

@@ -43,10 +43,10 @@ use aldis::tc::{MAX_FRAME_LEN as TC_MAX_FRAME_LEN, PhysicalChannelConfig as TcPh
 #[cfg(feature = "uslp")]
 use aldis::uslp::{TransferFrameType, Upid, VcParams, VcfCountLen};
 
-use super::common::{aldis_map_service, framing_code, listed, range, wrong_service};
+use super::common::{aldis_map_service, fill_actions, framing_code, listed, range, wrong_service};
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_MAP_CHANNELS, ALDIS_LINK_PACKET_QUEUE_OCTETS};
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 use crate::link::{
     aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag, qos,
     qos_code, unsupported_protocol,
@@ -403,20 +403,12 @@ fn sg_config<P: SgProtocol>(c: &aldis_map_segmenter_config_t) -> Result<MapSegme
     MapSegmenterConfig::new(vc, channel, c.max_fdu_len, given)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: SegmenterProtocol, const NM: usize, const NQ: usize> InPlace
-    for MapSegmenter<P, NM, NQ>
-{
-    type Head = MapSegmenterHead<P, NM>;
-    type Buffers = MapSegmenterBuffers<NQ>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+// SAFETY: `head` and `bufs` are the only fields of `MapSegmenter`, offsets come from
+// `offset_of!`, and `MapSegmenterBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: SegmenterProtocol, const NM: usize, const NQ: usize> MapSegmenter<P, NM, NQ> {
+    Head = MapSegmenterHead<P, NM>;
+    Buffers = MapSegmenterBuffers<NQ>;
+});
 
 /// One step of `engine`, in the protocol `P` (API-057).
 fn sg_run<P: SgProtocol>(
@@ -512,11 +504,7 @@ impl MapSegmenterState {
 /// The C form of the actions of one step.
 fn sg_actions<P: SegmenterProtocol>(list: &SegmenterActions<P>) -> aldis_map_segmenter_actions_t {
     let mut result = aldis_map_segmenter_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = sg_action(output);
-    }
-    // `list` holds at most `MAP_SEGMENTER_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(list, &mut result.items, sg_action);
     result
 }
 
@@ -615,16 +603,6 @@ pub unsafe extern "C" fn aldis_map_segmenter_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn sg_engine(h: *mut aldis_map_segmenter_t) -> Result<handle::Handle<MapSegmenterState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_map_segmenter_t,
     aldis_map_segmenter_input_t,
@@ -708,24 +686,8 @@ pub unsafe extern "C" fn aldis_map_segmenter_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { sg_engine(h) }?;
-        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap.
-        let armed = unsafe { abi::out_disjoint(armed, &[h.range()]) }?;
-        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
-        // checks NULL, alignment, and overlap.
-        let deadline_us = unsafe {
-            abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])
-        }?;
-        let deadline = h.read(MapSegmenterState::next_deadline);
-        armed.set(u8::from(deadline.is_some()));
-        deadline_us.set(deadline.map_or(0, Instant::as_micros));
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::next_deadline` checks them.
+    unsafe { handle::next_deadline(h, armed, deadline_us, err, MapSegmenterState::next_deadline) }
 }
 
 /// Reads the counters and the occupancy of the `MapSegmenter` (API-056, LNK-002). It changes
@@ -746,25 +708,20 @@ pub unsafe extern "C" fn aldis_map_segmenter_status(
     status: *mut aldis_map_segmenter_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { sg_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let s = h.read(MapSegmenterState::status);
-        status.set(aldis_map_segmenter_status_t {
-            submitted: s.submitted.get(),
-            fdus_out: s.fdus_out.get(),
-            refused: s.refused.get(),
-            would_block: s.would_block.get(),
-            discarded_octets: s.discarded_octets.get(),
-            queue: s.queue.into(),
-        });
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_map_segmenter_status_t {
+                submitted: s.submitted.get(),
+                fdus_out: s.fdus_out.get(),
+                refused: s.refused.get(),
+                would_block: s.would_block.get(),
+                discarded_octets: s.discarded_octets.get(),
+                queue: s.queue.into(),
+            }
+        })
+    }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

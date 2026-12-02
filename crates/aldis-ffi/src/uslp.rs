@@ -1135,10 +1135,6 @@ pub unsafe extern "C" fn aldis_uslp_decode(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "C ABI stream intake dispatch with channel table and item population"
-)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_uslp_stream_next(
     unit: *const u8,
@@ -1150,143 +1146,88 @@ pub unsafe extern "C" fn aldis_uslp_stream_next(
     out: *mut aldis_uslp_stream_item_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `table` is a valid or detectably invalid handle as `# Safety` states;
-        // `handle::get_const` checks NULL, alignment, and tag.
-        let h = unsafe { handle::get_const(table) }?;
-        // SAFETY: `unit` is valid for reads of `unit_len` octets (or NULL with 0) as `# Safety`
-        // states; `abi::bytes` checks NULL and range.
-        let unit = unsafe { abi::bytes(unit, unit_len) }?;
-        // SAFETY: `offset` is valid for read and write as `# Safety` states; `abi::inout` checks
-        // NULL, alignment, and overlap.
-        let offset_ref = unsafe { abi::inout(offset, &[(unit.as_ptr(), unit.len()), h.range()]) }?;
-        let current_offset = *offset_ref;
-        let mode = abi::mode(mode)?;
-        // SAFETY: `out` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap.
-        let out = unsafe {
-            abi::out_disjoint(
-                out,
-                &[
-                    (unit.as_ptr(), unit.len()),
-                    (offset.cast::<u8>(), core::mem::size_of::<usize>()),
-                    h.range(),
-                ],
-            )
-        }?;
-        h.read(|t| {
-            if current_offset > unit_len {
-                return Err(invalid_argument());
-            }
-            if current_offset == unit_len {
-                out.set(aldis_uslp_stream_item_t {
-                    kind: ALDIS_USLP_STREAM_END,
-                    reserved: [0; 3],
-                    range: aldis_range_t {
-                        offset: current_offset,
-                        len: 0,
-                    },
-                    declared_len: 0,
-                    frame: aldis_uslp_frame_t::default(),
-                    discard_reason: 0,
-                    error_code: 0,
-                    error_field: 0,
-                    reserved2: [0; 2],
-                });
-                return Ok(());
-            }
-
-            let Some(rest) = unit.get(current_offset..) else {
-                return Err(invalid_argument());
-            };
-            let item = match mode {
-                DecodeMode::Strict => FrameStream::new(rest, t, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
-                DecodeMode::Lenient => LenientFrameStream::new(rest, t, max_fill)
-                    .next()
-                    .map(|item| item.map_frame(Lenient::into_parts)),
-            };
-            match item {
-                None => {
-                    out.set(aldis_uslp_stream_item_t {
-                        kind: ALDIS_USLP_STREAM_END,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len: 0,
-                        },
-                        declared_len: 0,
-                        frame: aldis_uslp_frame_t::default(),
-                        discard_reason: 0,
-                        error_code: 0,
-                        error_field: 0,
-                        reserved2: [0; 2],
-                    });
-                }
-                Some(IntakeItem::Accepted {
-                    frame: (frame, anomalies),
-                    ..
-                }) => {
-                    let len = frame.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    out.set(aldis_uslp_stream_item_t {
-                        kind: ALDIS_USLP_STREAM_ACCEPTED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len: len,
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::stream_next` checks them.
+    unsafe {
+        handle::stream_next(
+            unit,
+            unit_len,
+            offset,
+            table,
+            mode,
+            out,
+            err,
+            |rest, t, mode| {
+                let item = match mode {
+                    DecodeMode::Strict => FrameStream::new(rest, t, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(|frame| (frame, AnomalySet::empty()))),
+                    DecodeMode::Lenient => LenientFrameStream::new(rest, t, max_fill)
+                        .next()
+                        .map(|item| item.map_frame(Lenient::into_parts)),
+                };
+                match item {
+                    None => handle::StreamNext::End,
+                    Some(IntakeItem::Accepted {
+                        frame: (frame, anomalies),
+                        ..
+                    }) => handle::StreamNext::Accepted {
+                        len: frame.len(),
                         frame: view(&frame, anomalies),
-                        discard_reason: 0,
-                        error_code: 0,
-                        error_field: 0,
-                        reserved2: [0; 2],
-                    });
-                }
-                Some(IntakeItem::Discarded {
-                    reason,
-                    octets,
-                    error,
-                }) => {
-                    let len = octets.len();
-                    *offset_ref = current_offset
-                        .checked_add(len)
-                        .ok_or_else(invalid_argument)?;
-                    #[expect(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
-                    )]
-                    let declared_len = match reason {
-                        aldis::uslp::DiscardReason::IncompleteFrame { declared_len } => {
-                            declared_len
+                    },
+                    Some(IntakeItem::Discarded {
+                        reason,
+                        octets,
+                        error,
+                    }) => {
+                        #[expect(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "`DiscardReason` is `#[non_exhaustive]`: only one variant carries a length"
+                        )]
+                        let declared_len = match reason {
+                            aldis::uslp::DiscardReason::IncompleteFrame { declared_len } => {
+                                declared_len
+                            }
+                            _ => 0,
+                        };
+                        handle::StreamNext::Discarded {
+                            len: octets.len(),
+                            declared_len,
+                            discard_reason: u32::from(reason.code()),
+                            error,
                         }
-                        _ => 0,
-                    };
-                    out.set(aldis_uslp_stream_item_t {
-                        kind: ALDIS_USLP_STREAM_DISCARDED,
-                        reserved: [0; 3],
-                        range: aldis_range_t {
-                            offset: current_offset,
-                            len,
-                        },
-                        declared_len,
-                        frame: aldis_uslp_frame_t::default(),
-                        discard_reason: u32::from(reason.code()),
-                        error_code: crate::error::status(error),
-                        error_field: error.field().map_or(0, |f| f.code().get()),
-                        reserved2: [0; 2],
-                    });
+                    }
                 }
-            }
-            Ok(())
-        })
-    })
+            },
+            |offset, step| match step {
+                handle::StreamNext::End => aldis_uslp_stream_item_t {
+                    kind: ALDIS_USLP_STREAM_END,
+                    range: aldis_range_t { offset, len: 0 },
+                    ..aldis_uslp_stream_item_t::default()
+                },
+                handle::StreamNext::Accepted { len, frame } => aldis_uslp_stream_item_t {
+                    kind: ALDIS_USLP_STREAM_ACCEPTED,
+                    range: aldis_range_t { offset, len },
+                    declared_len: len,
+                    frame,
+                    ..aldis_uslp_stream_item_t::default()
+                },
+                handle::StreamNext::Discarded {
+                    len,
+                    declared_len,
+                    discard_reason,
+                    error,
+                } => aldis_uslp_stream_item_t {
+                    kind: ALDIS_USLP_STREAM_DISCARDED,
+                    range: aldis_range_t { offset, len },
+                    declared_len,
+                    discard_reason,
+                    error_code: crate::error::status(error),
+                    error_field: error.field().map_or(0, |f| f.code().get()),
+                    ..aldis_uslp_stream_item_t::default()
+                },
+            },
+        )
+    }
 }
 
 /// Encodes one non-truncated frame into the start of `out` in one call (732.1 §4.1, §6.3;

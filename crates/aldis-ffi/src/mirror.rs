@@ -175,163 +175,130 @@ mod tests {
             aldis_uslp_ocf, aldis_uslp_rule, aldis_uslp_security, aldis_uslp_stream,
         };
 
+        /// Each variant of a mirror enum, by `Debug` name and value, is an enumerator of the
+        /// `enum` of the same name in the generated header, and the header has no other enumerator.
+        fn check_enum<E: Mirror + core::fmt::Debug>(
+            name: &str,
+            header: &str,
+            seen: &mut Vec<String>,
+        ) where
+            E::Repr: Into<u64>,
+        {
+            seen.push(name.to_owned());
+            let (_, after) = header
+                .split_once(&format!("\nenum {name}\n"))
+                .unwrap_or_else(|| panic!("`enum {name}` is not in the header"));
+            let mut listed = Vec::new();
+            // The enumerators are the lines that start with `ALDIS_` up to the closing brace; the
+            // brace style and the preprocessor lines of the fixed underlying type do not matter.
+            for line in after.lines().skip_while(|l| !l.contains('{')) {
+                let line = line.trim();
+                if line.starts_with('}') {
+                    break;
+                }
+                if line.starts_with("ALDIS_") {
+                    let (id, value) = line.trim_end_matches(',').split_once(" = ").unwrap();
+                    listed.push((id.to_owned(), value.parse::<u64>().unwrap()));
+                }
+            }
+            let declared: Vec<(String, u64)> = E::ALL
+                .iter()
+                .map(|v| (format!("{v:?}"), v.code().into()))
+                .collect();
+            assert_eq!(declared, listed, "enum {name}");
+        }
+
+        macro_rules! check_enums {
+            ($header:expr, $seen:expr; $($ty:ident),+ $(,)?) => {
+                $(check_enum::<$ty>(stringify!($ty), $header, $seen);)+
+            };
+        }
+
         // req: CABI-010, CABI-002
         #[test]
-        #[expect(
-            clippy::too_many_lines,
-            reason = "one check line per mirror enum of the header"
-        )]
         fn every_mirror_enum_is_in_the_header_with_the_same_values() {
-            // Each variant of a mirror enum, by `Debug` name and value, is an enumerator of the `enum` of
-            // the same name in the generated header, and the header has no other enumerator.
-            fn check<E: Mirror + core::fmt::Debug>(name: &str, header: &str, seen: &mut Vec<String>)
-            where
-                E::Repr: Into<u64>,
-            {
-                seen.push(name.to_owned());
-                let (_, after) = header
-                    .split_once(&format!("\nenum {name}\n"))
-                    .unwrap_or_else(|| panic!("`enum {name}` is not in the header"));
-                let mut listed = Vec::new();
-                // The enumerators are the lines that start with `ALDIS_` up to the closing brace; the
-                // brace style and the preprocessor lines of the fixed underlying type do not matter.
-                for line in after.lines().skip_while(|l| !l.contains('{')) {
-                    let line = line.trim();
-                    if line.starts_with('}') {
-                        break;
-                    }
-                    if line.starts_with("ALDIS_") {
-                        let (id, value) = line.trim_end_matches(',').split_once(" = ").unwrap();
-                        listed.push((id.to_owned(), value.parse::<u64>().unwrap()));
-                    }
-                }
-                let declared: Vec<(String, u64)> = E::ALL
-                    .iter()
-                    .map(|v| (format!("{v:?}"), v.code().into()))
-                    .collect();
-                assert_eq!(declared, listed, "enum {name}");
-            }
-
             let header = include_str!("../../../include/aldis/aldis.h");
             let mut seen = Vec::new();
-            check::<aldis_aos_content>("aldis_aos_content", header, &mut seen);
-            check::<aldis_aos_edition>("aldis_aos_edition", header, &mut seen);
-            check::<aldis_aos_pointer>("aldis_aos_pointer", header, &mut seen);
-            check::<aldis_farm1_action>("aldis_farm1_action", header, &mut seen);
-            check::<aldis_farm1_fdu>("aldis_farm1_fdu", header, &mut seen);
-            check::<aldis_farm1_input>("aldis_farm1_input", header, &mut seen);
-            check::<aldis_fop1_action>("aldis_fop1_action", header, &mut seen);
-            check::<aldis_fop1_alert>("aldis_fop1_alert", header, &mut seen);
-            check::<aldis_fop1_directive>("aldis_fop1_directive", header, &mut seen);
-            check::<aldis_fop1_frame>("aldis_fop1_frame", header, &mut seen);
-            check::<aldis_fop1_input>("aldis_fop1_input", header, &mut seen);
-            check::<aldis_fop1_notice>("aldis_fop1_notice", header, &mut seen);
-            check::<aldis_fop1_protocol>("aldis_fop1_protocol", header, &mut seen);
-            check::<aldis_fop1_timeout>("aldis_fop1_timeout", header, &mut seen);
-            check::<aldis_access_generator_action>(
-                "aldis_access_generator_action",
-                header,
-                &mut seen,
+            check_enums!(header, &mut seen;
+                aldis_aos_content,
+                aldis_aos_edition,
+                aldis_aos_pointer,
+                aldis_farm1_action,
+                aldis_farm1_fdu,
+                aldis_farm1_input,
+                aldis_fop1_action,
+                aldis_fop1_alert,
+                aldis_fop1_directive,
+                aldis_fop1_frame,
+                aldis_fop1_input,
+                aldis_fop1_notice,
+                aldis_fop1_protocol,
+                aldis_fop1_timeout,
+                aldis_access_generator_action,
+                aldis_access_generator_input,
+                aldis_bitstream_generator_action,
+                aldis_bitstream_generator_input,
+                aldis_cltu_packer_action,
+                aldis_cltu_packer_input,
+                aldis_map_framing,
+                aldis_map_reassembler_action,
+                aldis_map_reassembler_input,
+                aldis_map_reassembly_event,
+                aldis_map_segmenter_action,
+                aldis_map_segmenter_input,
+                aldis_map_service,
+                aldis_channel_mux_action,
+                aldis_channel_mux_input,
+                aldis_link_frame_class,
+                aldis_link_mux_policy,
+                aldis_frame_receiver_action,
+                aldis_frame_receiver_input,
+                aldis_link_content,
+                aldis_link_discard,
+                aldis_link_scope,
+                aldis_link_service,
+                aldis_packet_extractor_action,
+                aldis_packet_extractor_error,
+                aldis_packet_extractor_input,
+                aldis_link_idle_packet,
+                aldis_link_idle_policy,
+                aldis_link_protocol,
+                aldis_link_qos,
+                aldis_packet_generator_action,
+                aldis_packet_generator_input,
+                aldis_mode,
+                aldis_ocf_report,
+                aldis_oid_form,
+                aldis_spp_discard,
+                aldis_spp_packet_type,
+                aldis_spp_reassembly,
+                aldis_spp_secondary,
+                aldis_spp_sequence_flags,
+                aldis_spp_track,
+                aldis_status,
+                aldis_sync_search_action,
+                aldis_sync_search_input,
+                aldis_sync_search_state,
+                aldis_tc_control,
+                aldis_tc_discard,
+                aldis_tc_frame,
+                aldis_tc_sequence_flags,
+                aldis_tc_stream,
+                aldis_time_ccs_variation,
+                aldis_time_cds_day,
+                aldis_time_cds_submillis,
+                aldis_time_code,
+                aldis_tm_content,
+                aldis_tm_pointer,
+                aldis_uslp_direction,
+                aldis_uslp_discard,
+                aldis_uslp_frame,
+                aldis_uslp_kind,
+                aldis_uslp_ocf,
+                aldis_uslp_rule,
+                aldis_uslp_security,
+                aldis_uslp_stream,
             );
-            check::<aldis_access_generator_input>(
-                "aldis_access_generator_input",
-                header,
-                &mut seen,
-            );
-            check::<aldis_bitstream_generator_action>(
-                "aldis_bitstream_generator_action",
-                header,
-                &mut seen,
-            );
-            check::<aldis_bitstream_generator_input>(
-                "aldis_bitstream_generator_input",
-                header,
-                &mut seen,
-            );
-            check::<aldis_cltu_packer_action>("aldis_cltu_packer_action", header, &mut seen);
-            check::<aldis_cltu_packer_input>("aldis_cltu_packer_input", header, &mut seen);
-            check::<aldis_map_framing>("aldis_map_framing", header, &mut seen);
-            check::<aldis_map_reassembler_action>(
-                "aldis_map_reassembler_action",
-                header,
-                &mut seen,
-            );
-            check::<aldis_map_reassembler_input>("aldis_map_reassembler_input", header, &mut seen);
-            check::<aldis_map_reassembly_event>("aldis_map_reassembly_event", header, &mut seen);
-            check::<aldis_map_segmenter_action>("aldis_map_segmenter_action", header, &mut seen);
-            check::<aldis_map_segmenter_input>("aldis_map_segmenter_input", header, &mut seen);
-            check::<aldis_map_service>("aldis_map_service", header, &mut seen);
-            check::<aldis_channel_mux_action>("aldis_channel_mux_action", header, &mut seen);
-            check::<aldis_channel_mux_input>("aldis_channel_mux_input", header, &mut seen);
-            check::<aldis_link_frame_class>("aldis_link_frame_class", header, &mut seen);
-            check::<aldis_link_mux_policy>("aldis_link_mux_policy", header, &mut seen);
-            check::<aldis_frame_receiver_action>("aldis_frame_receiver_action", header, &mut seen);
-            check::<aldis_frame_receiver_input>("aldis_frame_receiver_input", header, &mut seen);
-            check::<aldis_link_content>("aldis_link_content", header, &mut seen);
-            check::<aldis_link_discard>("aldis_link_discard", header, &mut seen);
-            check::<aldis_link_scope>("aldis_link_scope", header, &mut seen);
-            check::<aldis_link_service>("aldis_link_service", header, &mut seen);
-            check::<aldis_packet_extractor_action>(
-                "aldis_packet_extractor_action",
-                header,
-                &mut seen,
-            );
-            check::<aldis_packet_extractor_error>(
-                "aldis_packet_extractor_error",
-                header,
-                &mut seen,
-            );
-            check::<aldis_packet_extractor_input>(
-                "aldis_packet_extractor_input",
-                header,
-                &mut seen,
-            );
-            check::<aldis_link_idle_packet>("aldis_link_idle_packet", header, &mut seen);
-            check::<aldis_link_idle_policy>("aldis_link_idle_policy", header, &mut seen);
-            check::<aldis_link_protocol>("aldis_link_protocol", header, &mut seen);
-            check::<aldis_link_qos>("aldis_link_qos", header, &mut seen);
-            check::<aldis_packet_generator_action>(
-                "aldis_packet_generator_action",
-                header,
-                &mut seen,
-            );
-            check::<aldis_packet_generator_input>(
-                "aldis_packet_generator_input",
-                header,
-                &mut seen,
-            );
-            check::<aldis_mode>("aldis_mode", header, &mut seen);
-            check::<aldis_ocf_report>("aldis_ocf_report", header, &mut seen);
-            check::<aldis_oid_form>("aldis_oid_form", header, &mut seen);
-            check::<aldis_spp_discard>("aldis_spp_discard", header, &mut seen);
-            check::<aldis_spp_packet_type>("aldis_spp_packet_type", header, &mut seen);
-            check::<aldis_spp_reassembly>("aldis_spp_reassembly", header, &mut seen);
-            check::<aldis_spp_secondary>("aldis_spp_secondary", header, &mut seen);
-            check::<aldis_spp_sequence_flags>("aldis_spp_sequence_flags", header, &mut seen);
-            check::<aldis_spp_track>("aldis_spp_track", header, &mut seen);
-            check::<aldis_status>("aldis_status", header, &mut seen);
-            check::<aldis_sync_search_action>("aldis_sync_search_action", header, &mut seen);
-            check::<aldis_sync_search_input>("aldis_sync_search_input", header, &mut seen);
-            check::<aldis_sync_search_state>("aldis_sync_search_state", header, &mut seen);
-            check::<aldis_tc_control>("aldis_tc_control", header, &mut seen);
-            check::<aldis_tc_discard>("aldis_tc_discard", header, &mut seen);
-            check::<aldis_tc_frame>("aldis_tc_frame", header, &mut seen);
-            check::<aldis_tc_sequence_flags>("aldis_tc_sequence_flags", header, &mut seen);
-            check::<aldis_tc_stream>("aldis_tc_stream", header, &mut seen);
-            check::<aldis_time_ccs_variation>("aldis_time_ccs_variation", header, &mut seen);
-            check::<aldis_time_cds_day>("aldis_time_cds_day", header, &mut seen);
-            check::<aldis_time_cds_submillis>("aldis_time_cds_submillis", header, &mut seen);
-            check::<aldis_time_code>("aldis_time_code", header, &mut seen);
-            check::<aldis_tm_content>("aldis_tm_content", header, &mut seen);
-            check::<aldis_tm_pointer>("aldis_tm_pointer", header, &mut seen);
-            check::<aldis_uslp_direction>("aldis_uslp_direction", header, &mut seen);
-            check::<aldis_uslp_discard>("aldis_uslp_discard", header, &mut seen);
-            check::<aldis_uslp_frame>("aldis_uslp_frame", header, &mut seen);
-            check::<aldis_uslp_kind>("aldis_uslp_kind", header, &mut seen);
-            check::<aldis_uslp_ocf>("aldis_uslp_ocf", header, &mut seen);
-            check::<aldis_uslp_rule>("aldis_uslp_rule", header, &mut seen);
-            check::<aldis_uslp_security>("aldis_uslp_security", header, &mut seen);
-            check::<aldis_uslp_stream>("aldis_uslp_stream", header, &mut seen);
 
             // Completeness: the checks above, the `enum`s of the header, and the `include` list of
             // `cbindgen.toml` name the same set, so a new mirror enum left out of any of them fails here.

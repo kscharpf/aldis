@@ -34,10 +34,10 @@ use aldis::link::protocol::Uslp;
 #[cfg(feature = "tm")]
 use aldis::tm::FirstHeaderPointer;
 
-use super::common::range;
+use super::common::{fill_actions, range};
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_PACKET_QUEUE_OCTETS};
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 #[cfg(feature = "aos")]
 use crate::link::aos_params;
 #[cfg(all(feature = "uslp", feature = "epp"))]
@@ -310,20 +310,12 @@ fn pe_config<P: PacketProtocol>(
     .with_delivery(incomplete, idle))
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: PacketProtocol, const NM: usize, const ND: usize> InPlace
-    for PacketExtractor<P, NM, ND>
-{
-    type Head = PacketExtractorHead<P>;
-    type Buffers = PacketExtractorBuffers<NM>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+// SAFETY: `head` and `bufs` are the only fields of `PacketExtractor`, offsets come from
+// `offset_of!`, and `PacketExtractorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: PacketProtocol, const NM: usize, const ND: usize> PacketExtractor<P, NM, ND> {
+    Head = PacketExtractorHead<P>;
+    Buffers = PacketExtractorBuffers<NM>;
+});
 
 /// The First Header Pointer of a TM frame header: an `InvalidField` (`first_header_pointer`) for
 /// a value of more than 11 bits, as for a TM field without one (132.0 §4.1.2.7.6; LNK-060).
@@ -506,18 +498,6 @@ pub unsafe extern "C" fn aldis_packet_extractor_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn pe_engine(
-    h: *mut aldis_packet_extractor_t,
-) -> Result<handle::Handle<PacketExtractorState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_packet_extractor_t,
     aldis_packet_extractor_input_t,
@@ -534,11 +514,7 @@ impl handle::Step for aldis_packet_extractor_t {
     ) -> Result<()> {
         let list = state.step(input, data, area)?;
         let mut result = aldis_packet_extractor_actions_t::default();
-        for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-            *slot = pe_action(output);
-        }
-        // `list` holds at most `EXTRACTOR_MAX_ACTIONS` actions, the length of `items`.
-        result.count = list.len();
+        result.count = fill_actions(&list, &mut result.items, pe_action);
         actions.set(result);
         Ok(())
     }
@@ -600,29 +576,24 @@ pub unsafe extern "C" fn aldis_packet_extractor_status(
     status: *mut aldis_packet_extractor_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { pe_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let s = h.read(PacketExtractorState::status);
-        status.set(aldis_packet_extractor_status_t {
-            fields_in: s.fields_in.get(),
-            packets_out: s.packets_out.get(),
-            incomplete_out: s.incomplete_out.get(),
-            idle_packets: s.idle_packets.get(),
-            discarded_octets: s.discarded_octets.get(),
-            gaps: s.gaps.get(),
-            packet_too_long: s.packet_too_long.get(),
-            invalid_pvn: s.invalid_pvn.get(),
-            length_inconsistent: s.length_inconsistent.get(),
-            assembly: s.assembly.into(),
-        });
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_packet_extractor_status_t {
+                fields_in: s.fields_in.get(),
+                packets_out: s.packets_out.get(),
+                incomplete_out: s.incomplete_out.get(),
+                idle_packets: s.idle_packets.get(),
+                discarded_octets: s.discarded_octets.get(),
+                gaps: s.gaps.get(),
+                packet_too_long: s.packet_too_long.get(),
+                invalid_pvn: s.invalid_pvn.get(),
+                length_inconsistent: s.length_inconsistent.get(),
+                assembly: s.assembly.into(),
+            }
+        })
+    }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

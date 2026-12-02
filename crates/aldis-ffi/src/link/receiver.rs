@@ -82,7 +82,7 @@ use super::common::{
     ALDIS_LINK_DISCARD_CRC_MISMATCH, ALDIS_LINK_DISCARD_HEADER_UNCORRECTABLE,
     ALDIS_LINK_DISCARD_NOT_SERVED, ALDIS_LINK_DISCARD_SECURITY, ALDIS_LINK_DISCARD_UNKNOWN_CHANNEL,
     ALDIS_LINK_SCOPE_MASTER_CHANNEL, ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL, aldis_link_content,
-    aldis_link_discard, aldis_link_service, range,
+    aldis_link_discard, aldis_link_service, fill_actions, range,
 };
 use crate::abi::{self, Out, flag};
 use crate::capacities::ALDIS_LINK_MAX_VIRTUAL_CHANNELS;
@@ -104,7 +104,7 @@ const _: () = assert!(ALDIS_FRAME_RECEIVER_MAX_ACTIONS == FRAME_RECEIVER_MAX_ACT
 
 /// 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the tag and the largest of the
 /// engines of TM, TC, AOS, and USLP at the build capacities.
-pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 82;
+pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 74;
 const _: () =
     assert!(size_of::<crate::handle::Slot<FrameReceiverState>>() <= ALDIS_FRAME_RECEIVER_WORDS * 8);
 
@@ -926,11 +926,7 @@ where
         )?,
     };
     let mut result = aldis_frame_receiver_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = rx_action(output);
-    }
-    // `list` holds at most `FRAME_RECEIVER_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(&list, &mut result.items, rx_action);
     Ok(result)
 }
 
@@ -1064,16 +1060,6 @@ pub unsafe extern "C" fn aldis_frame_receiver_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn rx_engine(h: *mut aldis_frame_receiver_t) -> Result<handle::Handle<FrameReceiverState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_frame_receiver_t,
     aldis_frame_receiver_input_t,
@@ -1148,31 +1134,26 @@ pub unsafe extern "C" fn aldis_frame_receiver_status(
     status: *mut aldis_frame_receiver_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { rx_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let s = h.read(FrameReceiverState::status);
-        status.set(aldis_frame_receiver_status_t {
-            frames_in: s.frames_in.get(),
-            raw_frames_in: s.raw_frames_in.get(),
-            refused: s.refused.get(),
-            frame_loss: s.frame_loss.get(),
-            unknown_channel: s.unknown_channel.get(),
-            not_served: s.not_served.get(),
-            crc_mismatch: s.crc_mismatch.get(),
-            header_uncorrectable: s.header_uncorrectable.get(),
-            security: s.security.get(),
-            oid_frames: s.oid_frames.get(),
-            gaps: s.gaps.get(),
-            count_discontinuities: s.count_discontinuities.get(),
-        });
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_frame_receiver_status_t {
+                frames_in: s.frames_in.get(),
+                raw_frames_in: s.raw_frames_in.get(),
+                refused: s.refused.get(),
+                frame_loss: s.frame_loss.get(),
+                unknown_channel: s.unknown_channel.get(),
+                not_served: s.not_served.get(),
+                crc_mismatch: s.crc_mismatch.get(),
+                header_uncorrectable: s.header_uncorrectable.get(),
+                security: s.security.get(),
+                oid_frames: s.oid_frames.get(),
+                gaps: s.gaps.get(),
+                count_discontinuities: s.count_discontinuities.get(),
+            }
+        })
+    }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

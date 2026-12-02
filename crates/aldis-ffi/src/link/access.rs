@@ -22,10 +22,10 @@ use aldis::link::protocol::Uslp;
 #[cfg(feature = "uslp")]
 use aldis::uslp::LastValidOctet;
 
-use super::common::range;
+use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
 use crate::capacities::ALDIS_LINK_PACKET_QUEUE_OCTETS;
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 #[cfg(feature = "uslp")]
 use crate::link::uslp_params;
 use crate::link::{
@@ -236,18 +236,12 @@ fn ag_config<P: AccessProtocol>(
     Ok(config.with_idle_pattern(c.idle_pattern))
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: AccessProtocol, const NQ: usize> InPlace for AccessGenerator<P, NQ> {
-    type Head = AccessGeneratorHead<P>;
-    type Buffers = AccessGeneratorBuffers<NQ>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+// SAFETY: `head` and `bufs` are the only fields of `AccessGenerator`, offsets come from
+// `offset_of!`, and `AccessGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <P: AccessProtocol, const NQ: usize> AccessGenerator<P, NQ> {
+    Head = AccessGeneratorHead<P>;
+    Buffers = AccessGeneratorBuffers<NQ>;
+});
 
 /// One step of `engine`, in the protocol `P` (API-057).
 fn ag_run<P: AccessProtocol>(
@@ -336,11 +330,7 @@ fn ag_actions<P: AccessProtocol>(
     lvo: fn(P::Pointer) -> u16,
 ) -> aldis_access_generator_actions_t {
     let mut result = aldis_access_generator_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = ag_action(output, lvo);
-    }
-    // `list` holds at most `ACCESS_GENERATOR_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(list, &mut result.items, |o| ag_action(o, lvo));
     result
 }
 
@@ -432,18 +422,6 @@ pub unsafe extern "C" fn aldis_access_generator_init(
     })
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn ag_engine(
-    h: *mut aldis_access_generator_t,
-) -> Result<handle::Handle<AccessGeneratorState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_access_generator_t,
     aldis_access_generator_input_t,
@@ -515,17 +493,8 @@ pub unsafe extern "C" fn aldis_access_generator_status(
     status: *mut aldis_access_generator_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
-    // alignment and range.
-    unsafe { abi::err_slot(err) }.call(|| {
-        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
-        let h = unsafe { ag_engine(h) }?;
-        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
-        // NULL, alignment, and overlap with storage.
-        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        status.set(h.read(AccessGeneratorState::status));
-        Ok(())
-    })
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe { handle::read_out(h, status, err, AccessGeneratorState::status) }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

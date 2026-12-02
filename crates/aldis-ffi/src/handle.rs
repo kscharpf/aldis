@@ -663,6 +663,202 @@ pub(crate) unsafe fn step_timed<S: TimedStep>(
     })
 }
 
+/// Reads one output value from a live handle into `out` (API-056, CABI-022): checks `h`, verifies
+/// `out` is disjoint from `h`, invokes `read` on the engine state without mutating it, and writes
+/// the result to `out`.
+///
+/// # Safety
+/// As for [`get`]; `out` valid for one write; `err` `NULL` or valid for one write; no other thread
+/// uses the storage (CABI-050).
+#[cfg(all(
+    feature = "link",
+    any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")
+))]
+#[expect(unsafe_code, reason = "dispatches a C read entry point (GEN-071)")]
+pub(crate) unsafe fn read_out<S: Storage, R>(
+    h: *mut S,
+    out: *mut R,
+    err: *mut aldis_error_detail_t,
+    read: impl FnOnce(&S::State) -> R,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `abi::err_slot` checks alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: forwarded from the caller; `get` checks NULL, alignment, and tag.
+        let h = unsafe { get(h) }?;
+        // SAFETY: forwarded from the caller; `abi::out_disjoint` checks NULL, alignment, and overlap.
+        let out = unsafe { abi::out_disjoint(out, &[h.range()]) }?;
+        out.set(h.read(read));
+        Ok(())
+    })
+}
+
+/// Reads the next deadline of a timed engine into `armed` and `deadline_us` (API-053, CABI-022):
+/// checks `h`, verifies `armed` and `deadline_us` are disjoint from `h` and from each other, and
+/// writes `1` / microseconds when armed or `0` / `0` when disarmed.
+///
+/// # Safety
+/// As for [`get`]; `armed` and `deadline_us` valid for one write; `err` `NULL` or valid for one
+/// write; no other thread uses the storage (CABI-050).
+#[cfg(all(
+    feature = "link",
+    any(feature = "spp", feature = "epp"),
+    any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")
+))]
+#[expect(unsafe_code, reason = "dispatches a C deadline entry point (GEN-071)")]
+pub(crate) unsafe fn next_deadline<S: Storage>(
+    h: *mut S,
+    armed: *mut u8,
+    deadline_us: *mut u64,
+    err: *mut aldis_error_detail_t,
+    read: impl FnOnce(&S::State) -> Option<Instant>,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `abi::err_slot` checks alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: forwarded from the caller; `get` checks NULL, alignment, and tag.
+        let h = unsafe { get(h) }?;
+        // SAFETY: forwarded from the caller; `abi::out_disjoint` checks NULL, alignment, and overlap.
+        let armed = unsafe { abi::out_disjoint(armed, &[h.range()]) }?;
+        // SAFETY: forwarded from the caller; `abi::out_disjoint` checks NULL, alignment, and overlap.
+        let deadline_us = unsafe {
+            abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])
+        }?;
+        let deadline = h.read(read);
+        armed.set(u8::from(deadline.is_some()));
+        deadline_us.set(deadline.map_or(0, Instant::as_micros));
+        Ok(())
+    })
+}
+
+/// Implements [`InPlace`] for a protocol-parameterised engine whose `HEAD_OFFSET` and
+/// `BUFFERS_OFFSET` constants come from `core::mem::offset_of!` (CABI-031, GEN-071, OI-91).
+///
+/// # Safety
+/// Every invocation must pass the `unsafe` keyword and uphold all preconditions of [`InPlace`]:
+/// - `<$engine>::HEAD_OFFSET` and `<$engine>::BUFFERS_OFFSET` are the `core::mem::offset_of!`
+///   offsets of the `Head` and `Buffers` fields of `$engine`;
+/// - every field of `$engine` other than the head (including `$buffers`) is valid when all of its
+///   bytes are zero.
+#[cfg(feature = "link")]
+macro_rules! impl_in_place {
+    (
+        unsafe <$p:ident: $proto:path, $(const $c:ident: usize),+ $(,)?>
+        $engine:ty {
+            Head = $head:ty;
+            Buffers = $buffers:ty;
+            $(finish = $finish:ident;)?
+        }
+    ) => {
+        #[expect(
+            unsafe_code,
+            reason = "the layout of an engine built in place (GEN-071)"
+        )]
+        // SAFETY: caller attests the `InPlace` preconditions (`HEAD_OFFSET` and `BUFFERS_OFFSET`
+        // come from `core::mem::offset_of!` on `$engine`, and every non-head field, including
+        // `$buffers`, is valid when all of its bytes are zero; OI-91).
+        unsafe impl<$p: $proto, $(const $c: usize),+> $crate::handle::InPlace for $engine {
+            type Head = $head;
+            type Buffers = $buffers;
+            const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
+            const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
+            $(
+                fn finish_place(&mut self) {
+                    self.$finish();
+                }
+            )?
+        }
+    };
+}
+#[cfg(feature = "link")]
+pub(crate) use impl_in_place;
+
+/// Result of pulling one item from a byte-stream codec (`tc` or `uslp`).
+#[cfg(any(feature = "tc", feature = "uslp"))]
+pub(crate) enum StreamNext<F> {
+    /// No further frame or discardable bytes remain.
+    End,
+    /// One frame of `len` octets was accepted.
+    Accepted { len: usize, frame: F },
+    /// `len` octets were discarded.
+    Discarded {
+        len: usize,
+        declared_len: usize,
+        discard_reason: u32,
+        error: Error,
+    },
+}
+
+/// Shared C ABI scaffolding for `aldis_tc_stream_next` and `aldis_uslp_stream_next` (CABI-022):
+/// checks `table`, `unit`, `offset`, `mode`, and `out`, advances `*offset` on accepted or
+/// discarded items, and writes `out` via `build`.
+///
+/// # Safety
+/// `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
+/// `table` is a valid handle of `S` or detectably invalid storage; `out` is valid for one write;
+/// `err` is `NULL` or valid for one write.
+#[cfg(any(feature = "tc", feature = "uslp"))]
+#[expect(unsafe_code, reason = "dispatches a C stream entry point (GEN-071)")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches the C ABI stream_next entry points plus two dispatch closures"
+)]
+pub(crate) unsafe fn stream_next<S: Storage, F, Item>(
+    unit: *const u8,
+    unit_len: usize,
+    offset: *mut usize,
+    table: *const S,
+    mode: u32,
+    out: *mut Item,
+    err: *mut aldis_error_detail_t,
+    next: impl FnOnce(&[u8], &S::State, aldis::core::DecodeMode) -> StreamNext<F>,
+    build: impl FnOnce(usize, StreamNext<F>) -> Item,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `abi::err_slot` checks alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: forwarded from the caller; `get_const` checks NULL, alignment, and tag.
+        let h = unsafe { get_const(table) }?;
+        // SAFETY: forwarded from the caller; `abi::bytes` checks NULL and range.
+        let unit = unsafe { abi::bytes(unit, unit_len) }?;
+        // SAFETY: forwarded from the caller; `abi::inout` checks NULL, alignment, and overlap.
+        let offset_ref = unsafe { abi::inout(offset, &[(unit.as_ptr(), unit.len()), h.range()]) }?;
+        let current_offset = *offset_ref;
+        let mode = abi::mode(mode)?;
+        // SAFETY: forwarded from the caller; `abi::out_disjoint` checks NULL, alignment, and overlap.
+        let out = unsafe {
+            abi::out_disjoint(
+                out,
+                &[
+                    (unit.as_ptr(), unit.len()),
+                    (offset.cast::<u8>(), size_of::<usize>()),
+                    h.range(),
+                ],
+            )
+        }?;
+        h.read(|table| {
+            if current_offset > unit_len {
+                return Err(abi::invalid_argument());
+            }
+            let step = if current_offset == unit_len {
+                StreamNext::End
+            } else {
+                let rest = unit
+                    .get(current_offset..)
+                    .ok_or_else(abi::invalid_argument)?;
+                next(rest, table, mode)
+            };
+            match &step {
+                StreamNext::End => {}
+                StreamNext::Accepted { len, .. } | StreamNext::Discarded { len, .. } => {
+                    *offset_ref = current_offset
+                        .checked_add(*len)
+                        .ok_or_else(abi::invalid_argument)?;
+                }
+            }
+            out.set(build(current_offset, step));
+            Ok(())
+        })
+    })
+}
+
 /// The handle `storage` checked against the magic of `S` (CABI-032).
 ///
 /// # Errors
