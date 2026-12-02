@@ -275,7 +275,7 @@ pub fn run(scope: Option<&str>, strict: bool) -> Result<usize, String> {
             .map(|x| format!("`{x}`"))
             .collect::<Vec<_>>()
             .join("<br>");
-        let _ = writeln!(md, "| {id} | {} | {status} | {list} |", r.verif);
+        writeln!(md, "| {id} | {} | {status} | {list} |", r.verif).expect("write to String");
         rows.push(json!({ "id": id, "verif": r.verif, "status": status, "artefacts": a }));
     }
 

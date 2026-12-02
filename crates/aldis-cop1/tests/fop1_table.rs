@@ -145,6 +145,7 @@ fn test_fop1_table_dimensions() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "verifies all 50 events bidirectionally"
 )]
 fn test_fop1_event_numbers() {
@@ -259,6 +260,7 @@ fn test_fop1_event_numbers() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_active_cells() {
@@ -762,6 +764,7 @@ fn test_fop1_active_cells() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_retransmit_without_wait_cells() {
@@ -1265,6 +1268,7 @@ fn test_fop1_retransmit_without_wait_cells() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_retransmit_with_wait_cells() {
@@ -1765,6 +1769,7 @@ fn test_fop1_retransmit_with_wait_cells() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_initializing_without_bc_frame_cells() {
@@ -2260,6 +2265,7 @@ fn test_fop1_initializing_without_bc_frame_cells() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_initializing_with_bc_frame_cells() {
@@ -2759,6 +2765,7 @@ fn test_fop1_initializing_with_bc_frame_cells() {
 #[test]
 #[expect(
     clippy::too_many_lines,
+    clippy::cognitive_complexity,
     reason = "exhaustive verification of 50 events in this state"
 )]
 fn test_fop1_initial_cells() {

@@ -36,7 +36,7 @@ fn ascii_text_property(bytes: &[u8]) -> Result<(), TestCaseError> {
         prop_assert_eq!(&out[..n], bytes);
         prop_assert!(AsciiSubset::parse(bytes, &AsciiOptions::DEFAULT).is_ok());
     }
-    let _ = AsciiSubset::parse(bytes, &AsciiOptions::DEFAULT);
+    let _subset = AsciiSubset::parse(bytes, &AsciiOptions::DEFAULT);
     Ok(())
 }
 

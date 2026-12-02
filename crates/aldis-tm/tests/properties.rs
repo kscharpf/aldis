@@ -169,12 +169,12 @@ proptest! {
     #[test]
     fn arbitrary_octets_never_panic((mc, _) in tm_frame_decoder_input(), bytes in octets(0..64)) {
         // req: GEN-020, VER-023
-        let _ = TmFrame::decode_with(&bytes, mc.pc(), &mc);
-        let _ = TmFrame::decode_with_lenient(&bytes, mc.pc(), &mc);
-        let _ = TmFrame::decode(&bytes, mc.pc());
-        let _ = TmFrame::decode_lenient(&bytes, mc.pc());
-        let _ = TmFrame::decode_unchecked(&bytes, mc.pc(), &mc);
-        let _ = TmFrame::peek_length(&bytes, mc.pc());
+        let _a = TmFrame::decode_with(&bytes, mc.pc(), &mc);
+        let _b = TmFrame::decode_with_lenient(&bytes, mc.pc(), &mc);
+        let _c = TmFrame::decode(&bytes, mc.pc());
+        let _d = TmFrame::decode_lenient(&bytes, mc.pc());
+        let _e = TmFrame::decode_unchecked(&bytes, mc.pc(), &mc);
+        let _f = TmFrame::peek_length(&bytes, mc.pc());
     }
 }
 

@@ -80,7 +80,7 @@ struct Snapshot {
 /// The rows as the snapshot holds them: one line per row, cells separated by tabs.
 fn row_lines(rows: &[Vec<String>]) -> String {
     rows.iter().fold(String::new(), |mut s, r| {
-        let _ = writeln!(s, "{}", r.join("\t"));
+        writeln!(s, "{}", r.join("\t")).expect("write to String");
         s
     })
 }
@@ -89,7 +89,7 @@ fn row_lines(rows: &[Vec<String>]) -> String {
 fn digest(rows: &[Vec<String>]) -> String {
     let hash = Sha256::digest(row_lines(rows).as_bytes());
     hash.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
+        write!(s, "{b:02x}").expect("write to String");
         s
     })
 }
@@ -314,7 +314,7 @@ fn upid_table(snap: &Snapshot) -> Result<String, String> {
             s.push_str("//!\n");
         }
         for line in wrap(para, MAX_WIDTH - "//! ".len()) {
-            let _ = writeln!(s, "//! {line}");
+            writeln!(s, "//! {line}").expect("write to String");
         }
     }
     s.push('\n');
@@ -343,9 +343,9 @@ fn upid_table(snap: &Snapshot) -> Result<String, String> {
         let description = description.join(" ");
         let text = format!("`{value:05b}`: {description} (SANA {refs}, OID {oid})");
         for line in wrap(&text, MAX_WIDTH - "    /// ".len()) {
-            let _ = writeln!(s, "    /// {line}");
+            writeln!(s, "    /// {line}").expect("write to String");
         }
-        let _ = writeln!(s, "    {name},");
+        writeln!(s, "    {name},").expect("write to String");
     }
     s.push_str(
         "    /// A value the registry does not assign (USLP-007).\n    Other(UnassignedUpid),\n}\n\n",
@@ -366,7 +366,7 @@ fn upid_table(snap: &Snapshot) -> Result<String, String> {
          \x20       match bits & 0x1F {\n",
     );
     for (value, name, ..) in &assigned {
-        let _ = writeln!(s, "            0b{value:05b} => Self::{name},");
+        writeln!(s, "            0b{value:05b} => Self::{name},").expect("write to String");
     }
     s.push_str(
         "            other => Self::Other(UnassignedUpid(other)),\n\
@@ -378,7 +378,7 @@ fn upid_table(snap: &Snapshot) -> Result<String, String> {
          \x20       match self {\n",
     );
     for (value, name, ..) in &assigned {
-        let _ = writeln!(s, "            Self::{name} => 0b{value:05b},");
+        writeln!(s, "            Self::{name} => 0b{value:05b},").expect("write to String");
     }
     s.push_str(
         "            Self::Other(u) => u.get(),\n        }\n    }\n}\n\n\
@@ -396,7 +396,7 @@ fn upid_table(snap: &Snapshot) -> Result<String, String> {
     } else {
         values.join("\n            | ")
     };
-    let _ = writeln!(s, "        {body}\n    )\n}}");
+    writeln!(s, "        {body}\n    )\n}}").expect("write to String");
     Ok(s)
 }
 
@@ -545,7 +545,7 @@ mod tests {
         for (status, upid, desc) in rows {
             s.push_str("<tr class=\"x\">");
             for (col, v) in COLUMNS.iter().zip([*status, *upid, *desc, "", "1.2"]) {
-                let _ = write!(s, "<td class=\"sana-{col}\"><p>{v}</p></td>");
+                write!(s, "<td class=\"sana-{col}\"><p>{v}</p></td>").expect("write to String");
             }
             s.push_str("</tr>");
         }

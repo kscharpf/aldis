@@ -16,8 +16,8 @@
     reason = "test helpers outside #[test] fail loudly; test models on bounded values (RS-018)"
 )]
 
-use std::fmt::Debug;
-use std::ops::RangeInclusive;
+use core::fmt::Debug;
+use core::ops::RangeInclusive;
 
 use aldis_core::{Error, ErrorDetail, ErrorKind, FieldId};
 use aldis_testkit::strategies;
@@ -786,7 +786,7 @@ fn agency_formats_are_exactly_1_to_16_octets() {
     }
     for bits in 0..=0x0F_u8 {
         let mut octets = vec![0b0110_0000 | bits];
-        octets.extend(std::iter::repeat_n(0xA5, usize::from(bits) + 1));
+        octets.extend(core::iter::repeat_n(0xA5, usize::from(bits) + 1));
         let d = decode_with_pfield(&octets).unwrap();
         let TimeCode::Agency(a) = d.code() else {
             panic!("not an agency-defined code");
@@ -980,7 +980,7 @@ fn ascii_with_digits(n: usize) -> Vec<u8> {
     let mut text = b"2000-01-01T00:00:00".to_vec();
     if n > 0 {
         text.push(b'.');
-        text.extend(std::iter::repeat_n(b'1', n));
+        text.extend(core::iter::repeat_n(b'1', n));
     }
     text
 }

@@ -650,7 +650,7 @@ mod tests {
         let d0 = g.digest();
         // Feed ASM + 1 byte of a 2-byte frame so the engine enters Phase::Collecting.
         let mut out = [0u8; 10];
-        let _ = g
+        let _actions = g
             .try_update(|e| {
                 e.step(
                     super::SearchInput::Chunk(&[0x1A, 0xCF, 0xFC, 0x1D, 0xAA]),

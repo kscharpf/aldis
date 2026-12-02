@@ -177,11 +177,12 @@ pub fn check() -> Result<usize, String> {
             let text = repo::read(&file)?;
             for line in missing(&text).map_err(|e| format!("{}: {e}", repo::rel(&file)))? {
                 problems += 1;
-                let _ = writeln!(
+                writeln!(
                     report,
                     "error: {}:{line}: test module without coverage(off); add {ATTRIBUTE} (VER-024)",
                     repo::rel(&file)
-                );
+                )
+                .expect("write to String");
             }
         }
     }

@@ -1187,7 +1187,7 @@ pub fn check() -> Result<usize, String> {
     let (problems, exempted) = problems(&findings, &list);
     let mut report = String::new();
     for p in &problems {
-        let _ = writeln!(report, "error: {p}");
+        writeln!(report, "error: {p}").expect("write to String");
     }
     print!("{report}");
     println!(

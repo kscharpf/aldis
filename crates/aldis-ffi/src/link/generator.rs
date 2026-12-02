@@ -440,38 +440,43 @@ pub unsafe extern "C" fn aldis_packet_generator_init(
     cfg: *const aldis_packet_generator_config_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let cfg = abi::read(cfg)?;
-            match protocol(&cfg.channel)? {
-                #[cfg(feature = "tm")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => handle::init_variant::<_, Pg<Tm>>(
-                    storage,
-                    Pg::new_head(pg_config(&cfg, TmParams)?)?,
-                ),
-                #[cfg(not(feature = "tm"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-                #[cfg(feature = "aos")]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => handle::init_variant::<_, Pg<Aos>>(
-                    storage,
-                    Pg::new_head(pg_config(&cfg, aos_params(&cfg.channel)?)?)?,
-                ),
-                #[cfg(not(feature = "aos"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-                #[cfg(all(feature = "uslp", feature = "epp"))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                    handle::init_variant::<_, Pg<Uslp>>(
-                        storage,
-                        Pg::new_head(pg_config(&cfg, uslp_params(&cfg.channel)?)?)?,
-                    )
-                }
-                #[cfg(not(all(feature = "uslp", feature = "epp")))]
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-                aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        match protocol(&cfg.channel)? {
+            #[cfg(feature = "tm")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
+                let head = Pg::new_head(pg_config(&cfg, TmParams)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pg<Tm>>(storage, head) }
             }
-        })
-    }
+            #[cfg(not(feature = "tm"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
+            #[cfg(feature = "aos")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+                let head = Pg::new_head(pg_config(&cfg, aos_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pg<Aos>>(storage, head) }
+            }
+            #[cfg(not(feature = "aos"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+                let head = Pg::new_head(pg_config(&cfg, uslp_params(&cfg.channel)?)?)?;
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
+                // checks NULL and alignment.
+                unsafe { handle::init_variant::<_, Pg<Uslp>>(storage, head) }
+            }
+            #[cfg(not(all(feature = "uslp", feature = "epp")))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
+        }
+    })
 }
 
 /// The engine behind `h`.
@@ -566,19 +571,24 @@ pub unsafe extern "C" fn aldis_packet_generator_next_deadline(
     deadline_us: *mut u64,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = pg_engine(h)?;
-            let armed = abi::out_disjoint(armed, &[h.range()])?;
-            let deadline_us =
-                abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])?;
-            let deadline = h.read(PacketGeneratorState::next_deadline);
-            armed.set(u8::from(deadline.is_some()));
-            deadline_us.set(deadline.map_or(0, Instant::as_micros));
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { pg_engine(h) }?;
+        // SAFETY: `armed` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap.
+        let armed = unsafe { abi::out_disjoint(armed, &[h.range()]) }?;
+        // SAFETY: `deadline_us` is valid for one write as `# Safety` states; `abi::out_disjoint`
+        // checks NULL, alignment, and overlap.
+        let deadline_us = unsafe {
+            abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])
+        }?;
+        let deadline = h.read(PacketGeneratorState::next_deadline);
+        armed.set(u8::from(deadline.is_some()));
+        deadline_us.set(deadline.map_or(0, Instant::as_micros));
+        Ok(())
+    })
 }
 
 /// Reads the counters and the occupancy of the `PacketGenerator` (API-056, LNK-002). It changes
@@ -599,26 +609,28 @@ pub unsafe extern "C" fn aldis_packet_generator_status(
     status: *mut aldis_packet_generator_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = pg_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(PacketGeneratorState::status);
-            status.set(aldis_packet_generator_status_t {
-                packets_in: s.packets_in.get(),
-                fields_out: s.fields_out.get(),
-                idle_packets: s.idle_packets.get(),
-                idle_fields: s.idle_fields.get(),
-                refused: s.refused.get(),
-                would_block: s.would_block.get(),
-                discarded_octets: s.discarded_octets.get(),
-                queue: s.queue.into(),
-                field: s.field.into(),
-            });
-            Ok(())
-        })
-    }
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `h` is a valid or detectably invalid handle as `# Safety` states.
+        let h = unsafe { pg_engine(h) }?;
+        // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
+        // NULL, alignment, and overlap with storage.
+        let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
+        let s = h.read(PacketGeneratorState::status);
+        status.set(aldis_packet_generator_status_t {
+            packets_in: s.packets_in.get(),
+            fields_out: s.fields_out.get(),
+            idle_packets: s.idle_packets.get(),
+            idle_fields: s.idle_fields.get(),
+            refused: s.refused.get(),
+            would_block: s.would_block.get(),
+            discarded_octets: s.discarded_octets.get(),
+            queue: s.queue.into(),
+            field: s.field.into(),
+        });
+        Ok(())
+    })
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

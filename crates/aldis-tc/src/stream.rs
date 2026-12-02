@@ -332,7 +332,7 @@ mod tests {
         // Header with version 00 declaring 6 octets (leaving no room for FECF; FrameTooShort),
         // followed by a valid Unlock frame with FECF
         let mut unlock_fecf = [0x31, 0x55, 0x04, 0x07, 0x00, 0x00, 0x00, 0x00];
-        let _ = aldis_core::crc::write_fecf(&mut unlock_fecf);
+        aldis_core::crc::write_fecf(&mut unlock_fecf).unwrap();
 
         let mut unit = [0_u8; 14];
         unit[..6].copy_from_slice(&[0x31, 0x55, 0x04, 0x05, 0x00, 0x00]);

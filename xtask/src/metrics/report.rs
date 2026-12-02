@@ -200,7 +200,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
 
 /// The plain-language summary.
 fn prose(s: &Summary, out: &mut String) {
-    let _ = writeln!(
+    writeln!(
         out,
         "- **{}** merged, {}, {} changed (+{} / −{} lines). Half were merged within **{}** of \
          being opened, and within **{}** of their first commit (medians).",
@@ -211,8 +211,9 @@ fn prose(s: &Summary, out: &mut String) {
         s.deletions,
         opt_duration(s.open_to_merge),
         opt_duration(s.commit_to_merge),
-    );
-    let _ = writeln!(
+    )
+    .expect("write to String");
+    writeln!(
         out,
         "- **Verification:** {} ({} published from a contributor's machine, {} on GitHub), \
          **{}** of wall time in all; a run took {}, and a pull request that was verified needed \
@@ -229,19 +230,21 @@ fn prose(s: &Summary, out: &mut String) {
         s.carried,
         s.final_records,
         pct(s.carried, s.final_records),
-    );
+    )
+    .expect("write to String");
     let top_conflict = s.conflict_files.first().map_or(String::new(), |(f, n)| {
         format!(", most often in `{f}` ({n})")
     });
-    let _ = writeln!(
+    writeln!(
         out,
         "- **Merges from `main`:** {} in {}; **{}** had conflicts to resolve{}.",
         s.merges,
         count(s.prs_with_merges, "pull request", "pull requests"),
         s.conflicted_merges,
         top_conflict,
-    );
-    let _ = writeln!(
+    )
+    .expect("write to String");
+    writeln!(
         out,
         "- **Review:** {} of {} reviewed ({}), the first review arriving {} after opening \
          (median). Commits followed the first review in **{} of {}** ({}), a sign that a finding \
@@ -254,24 +257,27 @@ fn prose(s: &Summary, out: &mut String) {
         s.reviewed,
         pct(s.fixed, s.reviewed),
         count(s.follow_ups, "follow-up issue was", "follow-up issues were"),
-    );
+    )
+    .expect("write to String");
 }
 
 /// The split between product and process of the pull requests, their commits, and their
 /// verification minutes, and the bookkeeping-only commits.
 fn overhead_section(r: &Report, t: &Totals, out: &mut String) {
     let o = &t.overhead;
-    let _ = writeln!(out, "\n## Process overhead\n");
-    let _ = writeln!(
+    writeln!(out, "\n## Process overhead\n").expect("write to String");
+    writeln!(
         out,
         "Pull requests, their commits other than merges, and their verification minutes by \
          what they changed: product, process, or both (see \"How these are measured\"). A \
          pull request's verification minutes count under its class.\n"
-    );
-    let _ = writeln!(
+    )
+    .expect("write to String");
+    writeln!(
         out,
         "| | Process-only | Product-only | Mixed |\n|---|---:|---:|---:|"
-    );
+    )
+    .expect("write to String");
     let counts = |m: &std::collections::BTreeMap<Class, usize>| {
         let wide = overhead::wide(m);
         Class::ALL
@@ -297,89 +303,93 @@ fn overhead_section(r: &Report, t: &Totals, out: &mut String) {
         })
         .collect::<Vec<_>>()
         .join(" | ");
-    let _ = writeln!(out, "| Pull requests | {} |", counts(&o.prs));
-    let _ = writeln!(out, "| Commits | {} |", counts(&o.commits));
-    let _ = writeln!(out, "| Verification minutes | {minutes} |");
+    writeln!(out, "| Pull requests | {} |", counts(&o.prs)).expect("write to String");
+    writeln!(out, "| Commits | {} |", counts(&o.commits)).expect("write to String");
+    writeln!(out, "| Verification minutes | {minutes} |").expect("write to String");
     if o.unknown > 0 {
-        let _ = writeln!(
+        writeln!(
             out,
             "\nNot counted: {} whose changed paths git could not read.",
             count(o.unknown, "commit", "commits")
-        );
+        )
+        .expect("write to String");
     }
-    let _ = writeln!(out, "\n### Bookkeeping-only commits\n");
+    writeln!(out, "\n### Bookkeeping-only commits\n").expect("write to String");
     if o.bookkeeping.is_empty() {
-        let _ = writeln!(out, "No commit changed only bookkeeping.");
+        writeln!(out, "No commit changed only bookkeeping.").expect("write to String");
         return;
     }
-    let _ = writeln!(
+    writeln!(
         out,
         "Commits that change only the work-package status rows of a milestone plan, or \
          `docs/verification/records/`: {} in all.\n",
         o.bookkeeping.iter().map(|(_, k)| k).sum::<usize>()
-    );
-    let _ = writeln!(out, "| PR | Bookkeeping-only | Commits |\n|---|---:|---|");
+    )
+    .expect("write to String");
+    writeln!(out, "| PR | Bookkeeping-only | Commits |\n|---|---:|---|").expect("write to String");
     for pr in r.prs.iter().filter(|p| p.overhead.bookkeeping() > 0) {
         let shas: Vec<String> = overhead::bookkeeping_shas(pr)
             .into_iter()
             .map(|s| format!("`{s}`"))
             .collect();
-        let _ = writeln!(
+        writeln!(
             out,
             "| #{} | {} | {} |",
             pr.number,
             pr.overhead.bookkeeping(),
             shas.join(" ")
-        );
+        )
+        .expect("write to String");
     }
 }
 
 /// The top-N tables.
 fn friction(r: &Report, s: &Summary, out: &mut String) {
-    let _ = writeln!(out, "\n## Where the time goes\n");
-    let _ = writeln!(out, "### Check groups by verification minutes\n");
+    writeln!(out, "\n## Where the time goes\n").expect("write to String");
+    writeln!(out, "### Check groups by verification minutes\n").expect("write to String");
     if s.check_groups.is_empty() {
-        let _ = writeln!(out, "No published record ran a check.");
+        writeln!(out, "No published record ran a check.").expect("write to String");
     } else {
         let total: u64 = s.check_groups.iter().map(|g| g.1).sum();
-        let _ = writeln!(
+        writeln!(
             out,
             "| Check group | Minutes | Share | Runs |\n|---|---:|---:|---:|"
-        );
+        )
+        .expect("write to String");
         for (g, ms, n) in s.check_groups.iter().take(r.top) {
             let share = pct(
                 usize::try_from(*ms).unwrap_or(usize::MAX),
                 usize::try_from(total).unwrap_or(usize::MAX),
             );
-            let _ = writeln!(out, "| `{g}` | {} | {share} | {n} |", minutes(*ms));
+            writeln!(out, "| `{g}` | {} | {share} | {n} |", minutes(*ms)).expect("write to String");
         }
     }
-    let _ = writeln!(out, "\n### Files with merge conflicts\n");
+    writeln!(out, "\n### Files with merge conflicts\n").expect("write to String");
     if s.conflict_files.is_empty() {
-        let _ = writeln!(out, "No merge from `main` had conflicts.");
+        writeln!(out, "No merge from `main` had conflicts.").expect("write to String");
     } else {
-        let _ = writeln!(out, "| File | Conflicted merges |\n|---|---:|");
+        writeln!(out, "| File | Conflicted merges |\n|---|---:|").expect("write to String");
         for (f, n) in s.conflict_files.iter().take(r.top) {
-            let _ = writeln!(out, "| `{f}` | {n} |");
+            writeln!(out, "| `{f}` | {n} |").expect("write to String");
         }
     }
-    let _ = writeln!(out, "\n### Areas changed\n");
-    let _ = writeln!(out, "| Area | Pull requests |\n|---|---:|");
+    writeln!(out, "\n### Areas changed\n").expect("write to String");
+    writeln!(out, "| Area | Pull requests |\n|---|---:|").expect("write to String");
     for area in AREAS.iter().copied().chain(["other"]) {
         let n = s.areas.get(area).copied().unwrap_or(0);
-        let _ = writeln!(out, "| `{area}` | {n} |");
+        writeln!(out, "| `{area}` | {n} |").expect("write to String");
     }
 }
 
 /// The per-PR table.
 fn table(r: &Report, out: &mut String) {
-    let _ = writeln!(out, "\n## Pull requests\n");
-    let _ = writeln!(
+    writeln!(out, "\n## Pull requests\n").expect("write to String");
+    writeln!(
         out,
         "| PR | Open → merged | 1st commit → merged | Files | Lines | Verify runs (local + GitHub) | \
          Verify time | Final record | Merges from main (conflicted) | Reviews | Fixes after review | \
          Follow-ups |\n|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---|"
-    );
+    ).expect("write to String");
     for pr in &r.prs {
         let record = pr.final_record.as_ref().map_or_else(
             || "none".to_owned(),
@@ -394,7 +404,7 @@ fn table(r: &Report, out: &mut String) {
         );
         let conflicted = pr.merges.iter().filter(|m| !m.conflicts.is_empty()).count();
         let follow_ups: Vec<String> = pr.follow_ups.iter().map(|n| format!("#{n}")).collect();
-        let _ = writeln!(
+        writeln!(
             out,
             "| #{} `{}` | {} | {} | {} | +{} −{} | {} + {} | {} | {} | {} ({}) | {} | {} | {} |",
             pr.number,
@@ -421,7 +431,8 @@ fn table(r: &Report, out: &mut String) {
             } else {
                 follow_ups.join(" ")
             },
-        );
+        )
+        .expect("write to String");
     }
 }
 
@@ -482,7 +493,7 @@ pub fn stage_medians(
 /// The "Recommendations input": each process-created wait against its threshold, beside the
 /// previous period.
 fn recommendations(r: &Report, now: &Totals, before: Option<&Totals>, out: &mut String) {
-    let _ = writeln!(out, "\n## Recommendations input\n");
+    writeln!(out, "\n## Recommendations input\n").expect("write to String");
     let previous = r.previous.as_ref().map_or_else(
         || "no previous period was fetched".to_owned(),
         |p| {
@@ -494,18 +505,20 @@ fn recommendations(r: &Report, now: &Totals, before: Option<&Totals>, out: &mut 
             )
         },
     );
-    let _ = writeln!(
+    writeln!(
         out,
         "The waits the process created, each against a fixed threshold (see \"How these are \
          measured\"); {previous}. This is data for the coordinator's recommendations, which the \
          maintainer decides on. Review latency is not in it: its raw figure is the maintainer's \
          availability.\n"
-    );
-    let _ = writeln!(
+    )
+    .expect("write to String");
+    writeln!(
         out,
         "| Measure | Threshold | In the period | Crossed | Previous period | Crossed by |\n\
          |---|---|---|---:|---:|---|"
-    );
+    )
+    .expect("write to String");
     let earlier = before.map(waits::measures);
     for (i, m) in waits::measures(now).iter().enumerate() {
         let prev = earlier
@@ -519,65 +532,69 @@ fn recommendations(r: &Report, now: &Totals, before: Option<&Totals>, out: &mut 
             (false, 0) => shown.join(", "),
             (false, k) => format!("{}, and {k} more", shown.join(", ")),
         };
-        let _ = writeln!(
+        writeln!(
             out,
             "| {} | {} | {} | **{}** | {prev} | {by} |",
             m.name,
             m.threshold,
             m.total,
             m.crossed.len()
-        );
+        )
+        .expect("write to String");
     }
 }
 
 /// The medians of the stage intervals, raw and in active time.
 fn stage_summary(r: &Report, activity: &Activity, out: &mut String) {
-    let _ = writeln!(out, "\n## Stages\n");
-    let _ = writeln!(
+    writeln!(out, "\n## Stages\n").expect("write to String");
+    writeln!(
         out,
         "Medians over the pull requests that passed both stages, in that order. *Active* counts \
          only the time within {} of a maintainer event (a comment, a review, or a merge) on the \
          repository.\n",
         time::duration(ACTIVE_WINDOW)
-    );
-    let _ = writeln!(
+    )
+    .expect("write to String");
+    writeln!(
         out,
         "| Interval | PRs | Median | Median in active time |\n|---|---:|---:|---:|"
-    );
+    )
+    .expect("write to String");
     for (label, n, raw, active) in stage_medians(&r.prs, activity) {
         let note = if label == stages::REVIEW_WAIT {
             " (raw: not actionable)"
         } else {
             ""
         };
-        let _ = writeln!(
+        writeln!(
             out,
             "| {label}{note} | {n} | {} | {} |",
             opt_duration(raw),
             opt_duration(active)
-        );
+        )
+        .expect("write to String");
     }
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for pr in &r.prs {
         *kinds.entry(pr.stages.approval.kind.name()).or_default() += 1;
     }
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} by {k}")).collect();
-    let _ = writeln!(out, "\nApprovals: {}.", kinds.join(", "));
+    writeln!(out, "\nApprovals: {}.", kinds.join(", ")).expect("write to String");
 }
 
 /// The details behind the "Recommendations input": order inversions and verification after
 /// approval.
 fn wait_details(r: &Report, t: &Totals, activity: &Activity, out: &mut String) {
     let at = |s: i64| crate::verify::utc(u64::try_from(s).unwrap_or(0));
-    let _ = writeln!(out, "\n## Process-created waits\n");
-    let _ = writeln!(out, "### Order inversions\n");
+    writeln!(out, "\n## Process-created waits\n").expect("write to String");
+    writeln!(out, "### Order inversions\n").expect("write to String");
     let all: Vec<&Pr> = r.all_prs().collect();
     let pairs: Vec<String> = waits::dependencies(&all)
         .iter()
         .filter(|(b, _)| r.prs.iter().any(|p| p.number == b.number))
         .map(|(b, a)| format!("#{} on #{}", b.number, a.number))
         .collect();
-    let _ = writeln!(
+    writeln!(
         out,
         "Dependencies found (branch ancestry): {}.\n",
         if pairs.is_empty() {
@@ -585,20 +602,23 @@ fn wait_details(r: &Report, t: &Totals, activity: &Activity, out: &mut String) {
         } else {
             pairs.join(", ")
         }
-    );
+    )
+    .expect("write to String");
     if t.inversions.is_empty() {
-        let _ = writeln!(
+        writeln!(
             out,
             "No pull request was approved while one it depends on was unreviewed."
-        );
+        )
+        .expect("write to String");
     } else {
-        let _ = writeln!(
+        writeln!(
             out,
             "| Approved | At | Depends on | First reviewed or approved | Inverted for |\n\
              |---|---|---|---|---:|"
-        );
+        )
+        .expect("write to String");
         for i in &t.inversions {
-            let _ = writeln!(
+            writeln!(
                 out,
                 "| #{} | {} | #{} | {} | {} |",
                 i.pr,
@@ -606,24 +626,27 @@ fn wait_details(r: &Report, t: &Totals, activity: &Activity, out: &mut String) {
                 i.waiting_on,
                 at(i.reviewed),
                 time::duration(i.seconds())
-            );
+            )
+            .expect("write to String");
         }
     }
-    let _ = writeln!(out, "\n### Verification after approval\n");
+    writeln!(out, "\n### Verification after approval\n").expect("write to String");
     if t.after_approval.is_empty() {
-        let _ = writeln!(out, "Nothing ran after an approval that was not the merge.");
+        writeln!(out, "Nothing ran after an approval that was not the merge.")
+            .expect("write to String");
     } else {
-        let _ = writeln!(
+        writeln!(
             out,
             "| PR | Approval | Merges | Runs | Verify time | Approval → merged | In active time |\n\
              |---|---|---:|---:|---:|---:|---:|"
-        );
+        )
+        .expect("write to String");
         for (n, w) in t.after_approval.iter().take(r.top) {
             let Some(pr) = r.prs.iter().find(|p| p.number == *n) else {
                 continue;
             };
             let a = pr.stages.approval;
-            let _ = writeln!(
+            writeln!(
                 out,
                 "| #{n} | {} ({}) | {} | {} | {} | {} | {} |",
                 at(a.at),
@@ -633,7 +656,8 @@ fn wait_details(r: &Report, t: &Totals, activity: &Activity, out: &mut String) {
                 time::duration(w.verify_s),
                 time::duration(pr.merged - a.at),
                 time::duration(activity.active(a.at, pr.merged))
-            );
+            )
+            .expect("write to String");
         }
     }
 }
@@ -641,23 +665,24 @@ fn wait_details(r: &Report, t: &Totals, activity: &Activity, out: &mut String) {
 /// The failed and cancelled runs, and the rework after a maintainer decision.
 fn run_details(r: &Report, t: &Totals, out: &mut String) {
     let at = |s: i64| crate::verify::utc(u64::try_from(s).unwrap_or(0));
-    let _ = writeln!(out, "\n### Failed and cancelled runs\n");
+    writeln!(out, "\n### Failed and cancelled runs\n").expect("write to String");
     let mut wasted: Vec<(u64, &super::pr::Run)> =
         t.failed.iter().map(|(n, run)| (*n, run)).collect();
     for pr in &r.prs {
         wasted.extend(pr.waits.cancelled.iter().map(|run| (pr.number, run)));
     }
     if wasted.is_empty() {
-        let _ = writeln!(out, "No run failed or was cancelled.");
+        writeln!(out, "No run failed or was cancelled.").expect("write to String");
     } else {
         wasted.sort_by_key(|(_, run)| std::cmp::Reverse(run.seconds.unwrap_or(0)));
-        let _ = writeln!(
+        writeln!(
             out,
             "| PR | Commit | Result | Wall time | First gating failure | Ran after it |\n\
              |---|---|---|---:|---|---:|"
-        );
+        )
+        .expect("write to String");
         for (n, run) in wasted.iter().take(r.top) {
-            let _ = writeln!(
+            writeln!(
                 out,
                 "| #{n} | `{}` | {} | {} | {} | {} |",
                 short(&run.commit),
@@ -667,18 +692,20 @@ fn run_details(r: &Report, t: &Totals, out: &mut String) {
                     .as_ref()
                     .map_or_else(|| "–".to_owned(), |f| format!("`{f}`")),
                 opt_duration(run.after_failure_s)
-            );
+            )
+            .expect("write to String");
         }
     }
-    let _ = writeln!(out, "\n### Rework after a maintainer decision\n");
+    writeln!(out, "\n### Rework after a maintainer decision\n").expect("write to String");
     if t.rework.is_empty() {
-        let _ = writeln!(out, "No work followed a maintainer decision.");
+        writeln!(out, "No work followed a maintainer decision.").expect("write to String");
     } else {
-        let _ = writeln!(
+        writeln!(
             out,
             "| PR | First decision | Commits | Merges | Runs | Verify time |\n\
              |---|---|---:|---:|---:|---:|"
-        );
+        )
+        .expect("write to String");
         for (n, w) in t.rework.iter().take(r.top) {
             let first = r
                 .prs
@@ -686,29 +713,31 @@ fn run_details(r: &Report, t: &Totals, out: &mut String) {
                 .find(|p| p.number == *n)
                 .and_then(|p| p.stages.first_decision)
                 .map_or_else(|| "–".to_owned(), at);
-            let _ = writeln!(
+            writeln!(
                 out,
                 "| #{n} | {first} | {} | {} | {} | {} |",
                 w.commits,
                 w.merges,
                 w.runs,
                 time::duration(w.verify_s)
-            );
+            )
+            .expect("write to String");
         }
     }
 }
 
 /// The per-PR stage timeline: each stage's distance from the stage before it that happened.
 fn timeline(r: &Report, activity: &Activity, out: &mut String) {
-    let _ = writeln!(out, "\n## Stage timeline\n");
-    let _ = writeln!(
+    writeln!(out, "\n## Stage timeline\n").expect("write to String");
+    writeln!(
         out,
         "Each cell is the time from the stage before it that happened; a negative one came before \
          it (a review before the first passing record). The review wait runs from opened to the \
          first review.\n"
-    );
+    )
+    .expect("write to String");
     let heads: Vec<&str> = stages::NAMES.iter().skip(1).copied().collect();
-    let _ = writeln!(
+    writeln!(
         out,
         "| PR | {} | Review wait | In active time |\n|---|{}---:|---:|",
         heads
@@ -717,7 +746,8 @@ fn timeline(r: &Report, activity: &Activity, out: &mut String) {
             .collect::<Vec<_>>()
             .join(" | "),
         "---:|".repeat(heads.len())
-    );
+    )
+    .expect("write to String");
     for pr in &r.prs {
         let gaps = pr.stages.gaps();
         let cells: Vec<String> = heads
@@ -737,14 +767,15 @@ fn timeline(r: &Report, activity: &Activity, out: &mut String) {
             })
             .collect();
         let wait = pr.stages.between("opened", "first review");
-        let _ = writeln!(
+        writeln!(
             out,
             "| #{} | {} | {} | {} |",
             pr.number,
             cells.join(" | "),
             opt_duration(wait.map(|(a, b)| b - a)),
             opt_duration(wait.map(|(a, b)| activity.active(a, b)))
-        );
+        )
+        .expect("write to String");
     }
 }
 
@@ -848,15 +879,16 @@ this one starts.
 pub fn markdown(r: &Report) -> String {
     let s = summary(&r.prs);
     let mut out = String::new();
-    let _ = writeln!(out, "# Process metrics\n");
-    let _ = writeln!(
+    writeln!(out, "# Process metrics\n").expect("write to String");
+    writeln!(
         out,
         "Covers {} in `{}`. Generated {}.\n",
         period(r),
         r.repo,
         crate::verify::utc(u64::try_from(r.generated).unwrap_or(0))
-    );
-    let _ = writeln!(out, "## Summary\n");
+    )
+    .expect("write to String");
+    writeln!(out, "## Summary\n").expect("write to String");
     prose(&s, &mut out);
     let activity = r.activity();
     let (now, before) = r.totals();
@@ -868,7 +900,7 @@ pub fn markdown(r: &Report) -> String {
     friction(r, &s, &mut out);
     table(r, &mut out);
     timeline(r, &activity, &mut out);
-    let _ = write!(out, "\n{METHOD}{}", method_stages());
+    write!(out, "\n{METHOD}{}", method_stages()).expect("write to String");
     out
 }
 

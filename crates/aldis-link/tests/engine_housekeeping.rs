@@ -544,7 +544,7 @@ fn judgement_calls_of_oi_78_for_the_extractor() {
     assert_eq!(a.get(0), Some(&ExtractorOutput::Discarded { octets: 3 }));
     let mut idle_head = spp(17, 1);
     idle_head.extend_from_slice(&[0x07, 0xFF, 0xC0, 0x00, 0x00, 0x10, 0x00]);
-    let _ = e.step(field_in(&idle_head, 0), &mut out).unwrap();
+    let _step = e.step(field_in(&idle_head, 0), &mut out).unwrap();
     let a = e
         .step(
             ExtractorInput::DataField(FieldIn {
@@ -559,6 +559,10 @@ fn judgement_calls_of_oi_78_for_the_extractor() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "flat assertion matrix across all four link protocols"
+)]
 fn the_protocol_trait_has_one_implementation_per_protocol() {
     // req: LNK-001
     assert_eq!(Tm::ID, LinkProtocol::Tm);

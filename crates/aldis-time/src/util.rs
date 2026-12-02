@@ -213,12 +213,17 @@ mod tests {
     /// `reduced` is the identity on a field's range and wraps just above it.
     macro_rules! reduced_cases {
         ($($name:ident),*) => {$(
-            let max = u64::from($name::MAX);
-            assert_eq!($name::reduced(0).get(), 0);
-            assert_eq!($name::reduced(max), $name::new($name::MAX).unwrap());
-            assert_eq!($name::reduced(max / 2).get(), $name::new($name::MAX / 2).unwrap().get());
-            assert_eq!($name::reduced(max + 1).get(), 0);
-            assert_eq!($name::reduced(max + 2).get(), 1);
+            {
+                fn check() {
+                    let max = u64::from($name::MAX);
+                    assert_eq!($name::reduced(0).get(), 0);
+                    assert_eq!($name::reduced(max), $name::new($name::MAX).unwrap());
+                    assert_eq!($name::reduced(max / 2).get(), $name::new($name::MAX / 2).unwrap().get());
+                    assert_eq!($name::reduced(max + 1).get(), 0);
+                    assert_eq!($name::reduced(max + 2).get(), 1);
+                }
+                check();
+            }
         )*};
     }
 

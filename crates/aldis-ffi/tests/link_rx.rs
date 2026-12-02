@@ -174,74 +174,71 @@ fn the_extractor_storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = pe_storage();
     let mut status = aldis_packet_extractor_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: null handle pointer is rejected before any access; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_packet_extractor_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: deliberately misaligned handle pointer is rejected before any access.
+    let rc = unsafe { aldis_packet_extractor_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is live aligned storage; null `cfg` is rejected before any access.
+    let rc = unsafe { aldis_packet_extractor_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is uninitialized storage and `status` is a live local.
+    let rc = unsafe { aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: null handle pointer is rejected before any access; `status` is a live local.
+    let rc = unsafe { aldis_packet_extractor_status(null_mut(), &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` and `cfg` point to live locals.
+    let rc = unsafe { aldis_packet_extractor_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is initialized and `status` is a live local.
+    let rc = unsafe { aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_packet_extractor_status_t::default());
+    // A copy of live storage is foreign: the tag holds its own address.
+    let mut copy = pe_storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct live allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_packet_extractor_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_packet_extractor_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_extractor_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_packet_extractor_status(null_mut(), &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_packet_extractor_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_packet_extractor_status_t::default());
-        // A copy of live storage is foreign: the tag holds its own address.
-        let mut copy = pe_storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_packet_extractor_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // Storage of another engine: the magic differs.
-        let foreign = (&raw mut *s).cast::<aldis_frame_receiver_t>();
-        let mut rx = aldis_frame_receiver_status_t::default();
-        assert_eq!(
-            aldis_frame_receiver_status(foreign, &raw mut rx, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // The status output must not overlap the storage.
-        let inside = (&raw mut *s).cast::<aldis_packet_extractor_status_t>();
-        assert_eq!(
-            aldis_packet_extractor_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_packet_extractor_deinit(&raw mut *s);
-        aldis_packet_extractor_deinit(&raw mut *s);
-        aldis_packet_extractor_deinit(null_mut());
-        assert_eq!(
-            aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` and `status` point to live locals.
+    let rc = unsafe { aldis_packet_extractor_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // Storage of another engine: the magic differs.
+    let foreign = (&raw mut *s).cast::<aldis_frame_receiver_t>();
+    let mut rx = aldis_frame_receiver_status_t::default();
+    // SAFETY: `foreign` points to live aligned storage with a different magic tag; `rx` is live.
+    let rc = unsafe { aldis_frame_receiver_status(foreign, &raw mut rx, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // The status output must not overlap the storage.
+    let inside = (&raw mut *s).cast::<aldis_packet_extractor_status_t>();
+    // SAFETY: overlapping output pointer is rejected before any write.
+    let rc = unsafe { aldis_packet_extractor_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` was initialized by `aldis_packet_extractor_init`.
+    unsafe {
+        aldis_packet_extractor_deinit(&raw mut *s);
+    }
+    // SAFETY: deinit is idempotent on already-deinitialized storage.
+    unsafe {
+        aldis_packet_extractor_deinit(&raw mut *s);
+    }
+    // SAFETY: deinit ignores a null pointer.
+    unsafe {
+        aldis_packet_extractor_deinit(null_mut());
+    }
+    // SAFETY: `s` is deinitialized storage and `status` is a live local.
+    let rc = unsafe { aldis_packet_extractor_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
@@ -432,62 +429,62 @@ fn the_receiver_storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = fr_storage();
     let mut status = aldis_frame_receiver_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: null handle pointer is rejected before any access; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_frame_receiver_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: deliberately misaligned handle pointer is rejected before any access.
+    let rc = unsafe { aldis_frame_receiver_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is live aligned storage; null `cfg` is rejected before any access.
+    let rc = unsafe { aldis_frame_receiver_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is uninitialized storage and `status` is a live local.
+    let rc = unsafe { aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: `s` and `cfg` point to live locals.
+    let rc = unsafe { aldis_frame_receiver_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is initialized and `status` is a live local.
+    let rc = unsafe { aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_frame_receiver_status_t::default());
+    let mut copy = fr_storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct live allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_frame_receiver_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_frame_receiver_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_frame_receiver_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_frame_receiver_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_frame_receiver_status_t::default());
-        let mut copy = fr_storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_frame_receiver_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        let inside = (&raw mut *s).cast::<aldis_frame_receiver_status_t>();
-        assert_eq!(
-            aldis_frame_receiver_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_frame_receiver_deinit(&raw mut *s);
-        aldis_frame_receiver_deinit(&raw mut *s);
-        assert_eq!(
-            aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` and `status` point to live locals.
+    let rc = unsafe { aldis_frame_receiver_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    let inside = (&raw mut *s).cast::<aldis_frame_receiver_status_t>();
+    // SAFETY: overlapping output pointer is rejected before any write.
+    let rc = unsafe { aldis_frame_receiver_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` was initialized by `aldis_frame_receiver_init`.
+    unsafe {
+        aldis_frame_receiver_deinit(&raw mut *s);
+    }
+    // SAFETY: deinit is idempotent on already-deinitialized storage.
+    unsafe {
+        aldis_frame_receiver_deinit(&raw mut *s);
+    }
+    // SAFETY: `s` is deinitialized storage and `status` is a live local.
+    let rc = unsafe { aldis_frame_receiver_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "integration test asserts across frame receiver configuration variants"
+)]
 fn the_receiver_configuration_is_checked() {
     // req: LNK-001, LNK-050, LNK-079, API-040, CABI-022
     let mut s = fr_storage();
@@ -603,6 +600,10 @@ fn the_receiver_configuration_is_checked() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "integration test exercises receiver step and reconfiguration sequences"
+)]
 fn the_receiver_steps_and_reconfigures() {
     // req: CABI-040, LNK-003, LNK-050, LNK-053, LNK-079, LNK-080, API-058
     let mut s = fr_storage();

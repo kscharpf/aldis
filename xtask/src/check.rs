@@ -1001,7 +1001,7 @@ fn group_kill_args(pgid: u32) -> Option<[String; 4]> {
 /// Sends SIGKILL to the process group `pgid`; a failure leaves `child.kill()` to end the child.
 fn group_kill(pgid: u32) {
     if let Some(args) = group_kill_args(pgid) {
-        let _ = Command::new("kill").args(args).status();
+        drop(Command::new("kill").args(args).status());
     }
 }
 
@@ -1031,8 +1031,8 @@ fn run_item(item: &Item) -> Result<bool, String> {
         }
         if Instant::now() >= deadline {
             group_kill(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             println!(
                 "check: {} timed out after {} s and was killed",
                 item.name,

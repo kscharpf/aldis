@@ -436,7 +436,7 @@ fn the_packet_level_node_is_unchanged() {
     // req: APP-011
     let hk = packet(HK, 0, 32);
     let mut n = GroundNode::new(&[]).unwrap();
-    let outs = deliver(&mut n, std::slice::from_ref(&hk));
+    let outs = deliver(&mut n, core::slice::from_ref(&hk));
     assert_eq!(outs, vec![vec![Rec::PacketIn(HK, hk)]]);
     assert!(n.last_clcw().is_none());
 }

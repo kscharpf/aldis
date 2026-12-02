@@ -147,6 +147,7 @@ impl Frame<'_> {
     }
     /// Data Field Status, 2 octets (132.0 §4.1.2.7).
     fn status(&self) -> [u8; 2] {
+        assert!(self.octets.len() > 5);
         [self.octets[4], self.octets[5]]
     }
     /// The First Header Pointer, 11 bits.
@@ -173,6 +174,7 @@ fn packets_of(frames: &[Vec<u8>], vc: u8) -> Vec<Vec<u8>> {
     let mut packets = Vec::new();
     let mut rest = stream.as_slice();
     while rest.len() >= 6 {
+        assert!(rest.len() > 5);
         let len = usize::from(u16::from_be_bytes([rest[4], rest[5]])) + 7;
         packets.push(rest[..len].to_vec());
         rest = &rest[len..];
@@ -182,6 +184,7 @@ fn packets_of(frames: &[Vec<u8>], vc: u8) -> Vec<Vec<u8>> {
 }
 
 fn apid_of(packet: &[u8]) -> u16 {
+    assert!(packet.len() > 1);
     u16::from_be_bytes([packet[0], packet[1]]) & 0x7FF
 }
 

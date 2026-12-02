@@ -112,66 +112,57 @@ fn the_storage_is_checked_and_tagged() {
     let mut d = detail();
     let mut s = storage();
     let mut status = aldis_cltu_packer_status_t::default();
-    // SAFETY: every pointer is NULL, to a live local, or a deliberately misaligned address of one
-    // that is rejected before any access.
+    // SAFETY: NULL storage is rejected before any write; `cfg` and `d` are live locals.
+    let rc = unsafe { aldis_cltu_packer_init(null_mut(), &raw const cfg, &raw mut d) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
+    let odd = (&raw mut *s).wrapping_byte_add(4);
+    // SAFETY: misaligned storage is rejected before any write; `cfg` is a live local.
+    let rc = unsafe { aldis_cltu_packer_init(odd, &raw const cfg, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: NULL config is rejected before any read; `s` is live storage.
+    let rc = unsafe { aldis_cltu_packer_init(&raw mut *s, null(), null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is zero-initialized storage; `status` is a live local.
+    let rc = unsafe { aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // SAFETY: NULL handle is rejected before any read; `status` is a live local.
+    let rc = unsafe { aldis_cltu_packer_status(null_mut(), &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` and `cfg` are live locals.
+    let rc = unsafe { aldis_cltu_packer_init(&raw mut *s, &raw const cfg, null_mut()) };
+    assert_eq!(rc, 0);
+    // SAFETY: `s` is an initialized handle and `status` is a live local.
+    let rc = unsafe { aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, 0);
+    assert_eq!(status, aldis_cltu_packer_status_t::default());
+    // A copy of live storage is foreign: the tag holds its own address.
+    let mut copy = storage();
+    // A byte copy: the engine inside the words has padding, which a typed copy would read
+    // uninitialized (Miri, VER-026).
+    // SAFETY: `s` and `copy` are distinct, non-overlapping allocations of the same size.
     unsafe {
-        assert_eq!(
-            aldis_cltu_packer_init(null_mut(), &raw const cfg, &raw mut d),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(d.kind, ALDIS_ERR_INVALID_FIELD);
-        let odd = (&raw mut *s).wrapping_byte_add(4);
-        assert_eq!(
-            aldis_cltu_packer_init(odd, &raw const cfg, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_cltu_packer_init(&raw mut *s, null(), null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        assert_eq!(
-            aldis_cltu_packer_status(null_mut(), &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        assert_eq!(
-            aldis_cltu_packer_init(&raw mut *s, &raw const cfg, null_mut()),
-            0
-        );
-        assert_eq!(
-            aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()),
-            0
-        );
-        assert_eq!(status, aldis_cltu_packer_status_t::default());
-        // A copy of live storage is foreign: the tag holds its own address.
-        let mut copy = storage();
-        // A byte copy: the engine inside the words has padding, which a typed copy would read
-        // uninitialized (Miri, VER-026).
         core::ptr::copy_nonoverlapping(
             (&raw const *s).cast::<u8>(),
             (&raw mut *copy).cast::<u8>(),
             size_of_val(&*s),
         );
-        assert_eq!(
-            aldis_cltu_packer_status(&raw mut *copy, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
-        // The status output must not overlap the storage.
-        let inside = (&raw mut *s).cast::<aldis_cltu_packer_status_t>();
-        assert_eq!(
-            aldis_cltu_packer_status(&raw mut *s, inside, null_mut()),
-            ALDIS_ERR_INVALID_FIELD
-        );
-        aldis_cltu_packer_deinit(&raw mut *s);
-        aldis_cltu_packer_deinit(null_mut());
-        assert_eq!(
-            aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()),
-            ALDIS_ERR_INVALID_HANDLE
-        );
     }
+    // SAFETY: `copy` holds an initialized tag copied from `s`; address mismatch is rejected.
+    let rc = unsafe { aldis_cltu_packer_status(&raw mut *copy, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
+    // The status output must not overlap the storage.
+    let inside = (&raw mut *s).cast::<aldis_cltu_packer_status_t>();
+    // SAFETY: overlapping output is rejected before any write.
+    let rc = unsafe { aldis_cltu_packer_status(&raw mut *s, inside, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
+    // SAFETY: `s` is a valid handle.
+    unsafe { aldis_cltu_packer_deinit(&raw mut *s) };
+    // SAFETY: NULL is ignored by `deinit`.
+    unsafe { aldis_cltu_packer_deinit(null_mut()) };
+    // SAFETY: `s` has been deinitialized; the dead tag is rejected.
+    let rc = unsafe { aldis_cltu_packer_status(&raw mut *s, &raw mut status, null_mut()) };
+    assert_eq!(rc, ALDIS_ERR_INVALID_HANDLE);
 }
 
 #[test]
@@ -206,6 +197,10 @@ fn the_protocol_is_chosen_in_the_configuration() {
 }
 
 #[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "sequential test assertions for CLTU packer steps and reconfiguration"
+)]
 fn the_packer_steps_and_reconfigures() {
     // req: CABI-040, LNK-003, LNK-044, LNK-075, API-058
     let mut s = storage();
