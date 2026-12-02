@@ -143,8 +143,8 @@ mod uslp {
     use aldis_core::time::{Duration, Instant};
     use aldis_core::{ErrorKind, Result, field};
     use aldis_uslp::{
-        MapConfig, PhysicalChannelConfig, TfdfHeader, TfdzRule, TransferFrameType, Upid,
-        UslpFormat, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
+        MapConfig, PhysicalChannelConfig, TransferFrameType, UslpFormat, UslpMapId,
+        UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
     };
     use core::num::NonZeroU8;
     use std::sync::Mutex;
@@ -175,11 +175,7 @@ mod uslp {
             panic!("the VC is valid")
         };
         let map = MapConfig::new(scid, vcid, mapid, SecurityLayout::NONE);
-        let tfdf = TfdfHeader {
-            rule: TfdzRule::NoSegmentation,
-            upid: Upid::OctetStream,
-        };
-        let Ok(target) = Fop1Target::uslp(physical, vc, map, tfdf) else {
+        let Ok(target) = Fop1Target::uslp(physical, vc, &[map]) else {
             panic!("the USLP target is valid")
         };
         let Some(transmission_limit) = NonZeroU8::new(3) else {

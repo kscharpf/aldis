@@ -169,7 +169,7 @@ fn the_held_ad_frame_is_the_one_in_flight_not_the_oldest_on_the_queue() {
     assert_eq!(f.sent_queue_len(), 2);
     assert_eq!(held(&f, HeldKind::Ad), Some(second.frame.clone()));
     // An FDU requested while the flag is Not_Ready waits; the held frame does not change.
-    let waiting = Fop1Input::RequestAd {
+    let waiting: Fop1Input<'_> = Fop1Input::RequestAd {
         handle: 3,
         fdu: &[3],
     };

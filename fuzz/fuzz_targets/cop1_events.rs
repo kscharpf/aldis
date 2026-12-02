@@ -136,11 +136,11 @@ fn fop1(u: &mut Unstructured<'_>) -> Result<()> {
             2 => Fop1Input::Timeout,
             3 => Fop1Input::RequestAd {
                 handle: 1,
-                fdu: &fdu,
+                fdu: fdu.as_slice(),
             },
             4 => Fop1Input::RequestBd {
                 handle: 2,
-                fdu: &fdu,
+                fdu: fdu.as_slice(),
             },
             5 => Fop1Input::Directive {
                 handle: 3,

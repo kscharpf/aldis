@@ -10,7 +10,7 @@
 //! upload share MAP 0 and nothing is segmented. The reasons are the open library questions of
 //! #235 and OI-71, and the `api-feedback` issue #719 for the single-MAP target (with #661).
 
-use aldis::cop1::{Fop1Format, Fop1Target};
+use aldis::cop1::{Fop1Format, Fop1Target, UslpFdu};
 use aldis::core::ids::{MapId, SpacecraftId, VcId};
 use aldis::core::security::SecurityLayout;
 use aldis::core::{Error, ErrorKind};
@@ -56,6 +56,10 @@ pub(crate) trait UplinkProtocol: SegmenterProtocol + Fop1Format {
     #[must_use]
     fn request_data(fdu: &[u8]) -> Option<&[u8]>;
 
+    /// Builds the protocol-typed FOP-1 request FDU from the payload returned by `request_data`.
+    #[must_use]
+    fn request_fdu(data: &[u8]) -> Option<Self::Fdu<'_>>;
+
     /// The configuration of the segmenter, whose longest FDU is the longest of `target` with
     /// [`HEADER_LEN`](Self::HEADER_LEN) octets in front (APP-136, APP-182).
     ///
@@ -97,6 +101,10 @@ impl UplinkProtocol for Tc {
 
     fn request_data(fdu: &[u8]) -> Option<&[u8]> {
         Some(fdu)
+    }
+
+    fn request_fdu(data: &[u8]) -> Option<Self::Fdu<'_>> {
+        Some(data)
     }
 
     fn map_id(apid: Apid) -> Option<u8> {
@@ -185,6 +193,11 @@ impl UplinkProtocol for Uslp {
         }
     }
 
+    fn request_fdu(data: &[u8]) -> Option<Self::Fdu<'_>> {
+        let map_id = uslp::UslpMapId::new(uslp_up::MAP_ID)?;
+        Some(UslpFdu::new(map_id, USLP_TFDF, data))
+    }
+
     /// The commands and the table upload share MAP 0 (D6, APP-181).
     fn map_id(apid: Apid) -> Option<u8> {
         match apid.get() {
@@ -208,7 +221,7 @@ impl UplinkProtocol for Uslp {
             uslp::UslpMapId::new(uslp_up::MAP_ID).ok_or_else(invalid)?,
             SecurityLayout::NONE,
         );
-        Fop1Target::uslp(physical, vc, map, USLP_TFDF)
+        Fop1Target::uslp(physical, vc, &[map])
     }
 
     fn segmenter_config<const M: usize>(

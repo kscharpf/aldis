@@ -106,14 +106,15 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
     /// deadline, which changes nothing (API-053).
     pub(super) fn classify<'a>(
         &self,
-        input: Fop1Input<'a>,
+        input: Fop1Input<'a, P::Fdu<'a>>,
         now: Instant,
-    ) -> Result<Option<(Fop1Event, Context<'a>)>> {
+    ) -> Result<Option<(Fop1Event, Context<'a, P::FduMeta>)>> {
         let mut ctx = Context {
             event: Fop1Event::E1,
             now,
             handle: None,
             fdu: &[],
+            meta: None,
             directive: None,
             n_r: self.head.core.nn_r,
         };
@@ -140,9 +141,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
                 }
             }
             Fop1Input::RequestAd { handle, fdu } => {
-                self.check_fdu(fdu)?;
+                let (meta, data) = P::split_fdu(fdu);
+                self.check_fdu(meta, data)?;
                 ctx.handle = Some(handle);
-                ctx.fdu = fdu;
+                ctx.fdu = data;
+                ctx.meta = Some(meta);
                 if self.head.core.wait.is_none() {
                     Fop1Event::E19
                 } else {
@@ -150,9 +153,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
                 }
             }
             Fop1Input::RequestBd { handle, fdu } => {
-                self.check_fdu(fdu)?;
+                let (meta, data) = P::split_fdu(fdu);
+                self.check_fdu(meta, data)?;
                 ctx.handle = Some(handle);
-                ctx.fdu = fdu;
+                ctx.fdu = data;
+                ctx.meta = Some(meta);
                 if self.head.core.bd_out.is_none() {
                     Fop1Event::E21
                 } else {
@@ -184,15 +189,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         Ok(Some((event, ctx)))
     }
 
-    /// `InvalidField` (`frame_data_field`) for an empty FDU, `OutOfRange` (`frame_len`) for
-    /// one longer than a frame of the target carries (232.0 §4.1.3; CMN-041, TC-007).
-    pub(super) const fn check_fdu(&self, fdu: &[u8]) -> Result<()> {
-        if fdu.is_empty() {
+    /// `InvalidField` (`frame_data_field`) for an FDU shorter than [`Fop1Target::min_fdu_len`],
+    /// `OutOfRange` (`frame_len`) for one longer than [`Fop1Target::max_fdu_len`], and the
+    /// protocol-specific checks of [`Fop1Format::check_fdu`] (232.0 §4.1.3; CMN-041, TC-007,
+    /// LNK-043).
+    pub(super) fn check_fdu(&self, meta: P::FduMeta, data: &[u8]) -> Result<()> {
+        if data.len() < self.head.target.min_fdu_len {
             return Err(Error::new(ErrorKind::InvalidField).with_field(field::FRAME_DATA_FIELD));
         }
-        if fdu.len() > self.head.target.max_fdu_len {
+        if data.len() > self.head.target.max_fdu_len {
             return Err(Error::new(ErrorKind::OutOfRange).with_field(field::FRAME_LEN));
         }
-        Ok(())
+        P::check_fdu(&self.head.target.channel, meta, data)
     }
 }

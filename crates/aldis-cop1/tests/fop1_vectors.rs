@@ -430,11 +430,11 @@ fn the_action_bound_target_and_classification_at_run_time() {
     for input in [
         Fop1Input::RequestAd {
             handle: 1,
-            fdu: &long,
+            fdu: &long[..],
         },
         Fop1Input::RequestBd {
             handle: 1,
-            fdu: &long,
+            fdu: &long[..],
         },
     ] {
         assert!(f.decide(input, at, &mut out).is_err());
