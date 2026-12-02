@@ -79,6 +79,7 @@ fn tc_group(t: &mut Tally) {
             continue;
         };
         let mapped = Farm1Frame::from_tc(&plain);
+        t.check(mapped.segment_header().is_none());
         t.check(match frame_type {
             FrameType::Ad => {
                 mapped.kind() == FrameType::Ad

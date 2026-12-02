@@ -46,7 +46,8 @@ use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
 use aldis_core::time::Instant;
 use aldis_core::{Checked, Error, ErrorKind, Plain, Result, field};
 use aldis_tc::{
-    Clcw, ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, FrameType, TcFrame, TcVcId,
+    Clcw, ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, FrameType, SegmentHeader, TcFrame,
+    TcVcId,
 };
 #[cfg(feature = "uslp")]
 use aldis_uslp::{FrameKind, TfdfHeader, TfdzRule, Upid, UslpFrame};
@@ -270,12 +271,18 @@ pub(crate) enum FrameBody<'a> {
     Ad {
         /// N(S) (232.0 §4.1.2.8).
         sequence_number: FrameSeqNum,
-        /// The data field, delivered when the frame is accepted.
+        /// Segment Header of a TC frame on a VC that uses one (232.0 §4.1.3.2.2); `None` when
+        /// absent or for USLP (whose `data` already begins with the TFDF Header).
+        segment_header: Option<SegmentHeader>,
+        /// The user data (TC) or TFDF (USLP), delivered when the frame is accepted.
         data: &'a [u8],
     },
     /// A valid Type-BD frame with its Frame Data Unit.
     Bd {
-        /// The data field, delivered when the frame is accepted.
+        /// Segment Header of a TC frame on a VC that uses one (232.0 §4.1.3.2.2); `None` when
+        /// absent or for USLP.
+        segment_header: Option<SegmentHeader>,
+        /// The user data (TC) or TFDF (USLP), delivered when the frame is accepted.
         data: &'a [u8],
     },
     /// A valid Type-BC frame: the Control Command, or `None` when the data field is neither
@@ -309,11 +316,25 @@ impl<'a> Farm1Frame<'a> {
         }
     }
 
-    /// The Frame Data Unit of a Type-AD or Type-BD frame, or `None` for Type-BC (COP-031).
+    /// The TC Segment Header of a Type-AD or Type-BD frame on a Virtual Channel with Segment
+    /// Headers enabled, or `None` when absent, for Type-BC, or for USLP (232.0 §4.1.3.2.2;
+    /// COP-031).
+    #[must_use]
+    pub const fn segment_header(&self) -> Option<SegmentHeader> {
+        match self.0 {
+            FrameBody::Ad { segment_header, .. } | FrameBody::Bd { segment_header, .. } => {
+                segment_header
+            }
+            FrameBody::Bc { .. } => None,
+        }
+    }
+
+    /// The Frame Data Unit octets after any TC Segment Header of a Type-AD or Type-BD frame, or
+    /// `None` for Type-BC (COP-031).
     #[must_use]
     pub const fn data(&self) -> Option<&'a [u8]> {
         match self.0 {
-            FrameBody::Ad { data, .. } | FrameBody::Bd { data } => Some(data),
+            FrameBody::Ad { data, .. } | FrameBody::Bd { data, .. } => Some(data),
             FrameBody::Bc { .. } => None,
         }
     }
@@ -343,9 +364,11 @@ impl<'a> Farm1Frame<'a> {
         Self(match frame.frame_type() {
             FrameType::Ad => FrameBody::Ad {
                 sequence_number: frame.sequence_number(),
+                segment_header: frame.segment_header(),
                 data: frame.data_field(),
             },
             FrameType::Bd => FrameBody::Bd {
+                segment_header: frame.segment_header(),
                 data: frame.data_field(),
             },
             FrameType::Bc => FrameBody::Bc {
@@ -426,10 +449,14 @@ impl<'a> Farm1Frame<'a> {
                     .ok_or(Error::new(ErrorKind::InvalidField).with_field(field::VCF_COUNT_LEN))?;
                 Ok(Self(FrameBody::Ad {
                     sequence_number: FrameSeqNum::new(n_s),
+                    segment_header: None,
                     data: tfdf,
                 }))
             }
-            FrameKind::Expedited => Ok(Self(FrameBody::Bd { data: tfdf })),
+            FrameKind::Expedited => Ok(Self(FrameBody::Bd {
+                segment_header: None,
+                data: tfdf,
+            })),
             FrameKind::ProtocolControl => {
                 let command = uslp_control_command(full.tfdf_header(), full.tfdz()).ok_or(
                     Error::new(ErrorKind::ReservedValue).with_field(field::CONTROL_COMMAND),
@@ -648,9 +675,11 @@ pub enum Farm1Output {
     /// The Accept action: the FDU is in the output area, and the Higher Procedures are to be
     /// signalled (232.1 §6.2.2).
     ///
-    /// The delivered data is the frame data field after the Segment Header (COP-033). A caller
-    /// that feeds it to a `MapReassembler<Tc>` (`FduIn`) puts `SegmentHeader::octet` of the
-    /// frame back in front, in a buffer it owns.
+    /// On a TC Virtual Channel with Segment Headers enabled, the delivered octets are the
+    /// complete Frame Data Unit — `SegmentHeader::octet` followed by the User Data (232.0
+    /// §4.1.3.2.1.1 b; COP-033), ready to pass directly to `MapReassembler<Tc>` (`FduIn`). On a
+    /// TC VC without Segment Headers, the delivered octets are the User Data; on USLP, they are
+    /// the TFDF (TFDF Header followed by the TFDZ), ready for `MapReassembler<Uslp>`.
     Deliver {
         /// Type-AD or Type-BD.
         kind: FduKind,
@@ -668,6 +697,7 @@ struct Context<'a> {
     kind: FduKind,
     sequence_number: FrameSeqNum,
     v_star: FrameSeqNum,
+    segment_header: Option<SegmentHeader>,
     fdu: &'a [u8],
 }
 
@@ -837,6 +867,7 @@ impl Farm1 {
             kind: FduKind::Ad,
             sequence_number: self.v_r,
             v_star: self.v_r,
+            segment_header: None,
             fdu: &[],
         };
         match input {
@@ -850,22 +881,28 @@ impl Farm1 {
             }) => match body {
                 FrameBody::Ad {
                     sequence_number,
+                    segment_header,
                     data,
                 } => self.apply(
                     self.ad_event(sequence_number, buffer_available),
                     &Context {
                         kind: FduKind::Ad,
                         sequence_number,
+                        segment_header,
                         fdu: data,
                         ..idle
                     },
                     out,
                 ),
-                FrameBody::Bd { data } => self.apply(
+                FrameBody::Bd {
+                    segment_header,
+                    data,
+                } => self.apply(
                     Farm1Event::E6,
                     &Context {
                         kind: FduKind::Bd,
                         sequence_number: FrameSeqNum::new(0),
+                        segment_header,
                         fdu: data,
                         ..idle
                     },
@@ -923,12 +960,14 @@ impl Farm1 {
         let Some(next) = cell.next_state else {
             return Err(Error::new(ErrorKind::InvalidState));
         };
+        let header = ctx.segment_header.map(SegmentHeader::octet);
+        let delivered_len = ctx.fdu.len().saturating_add(usize::from(header.is_some()));
         if cell.actions.contains(&Farm1Action::DeliverFdu) {
             let dst = out
-                .init_range(0, ctx.fdu.len())
-                .ok_or(Error::buffer_too_small(ctx.fdu.len()))?;
-            for (octet, fdu) in dst.iter_mut().zip(ctx.fdu) {
-                *octet = *fdu;
+                .init_range(0, delivered_len)
+                .ok_or(Error::buffer_too_small(delivered_len))?;
+            for (octet, byte) in dst.iter_mut().zip(header.iter().chain(ctx.fdu)) {
+                *octet = *byte;
             }
         }
         let mut now = *self;
@@ -944,7 +983,7 @@ impl Farm1 {
                     actions.push(Farm1Output::Deliver {
                         kind: ctx.kind,
                         sequence_number: ctx.sequence_number,
-                        data: OutRange::new(0, ctx.fdu.len()),
+                        data: OutRange::new(0, delivered_len),
                     })?;
                 }
                 Farm1Action::IncrementVr => now.v_r = now.v_r.next(),
@@ -1100,6 +1139,7 @@ mod tests {
             kind: FduKind::Ad,
             sequence_number: FrameSeqNum::new(5),
             v_star: FrameSeqNum::new(9),
+            segment_header: None,
             fdu: &[1, 2],
         }
     }

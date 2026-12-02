@@ -167,8 +167,8 @@ pub struct Admitted<'a, P: UpProtocol> {
     plain: <P as ReceiveProtocol>::Plain<'a>,
     /// The frame input FARM-1 reads, built from the checked frame (COP-031, COP-037).
     farm: Farm1Input<'a>,
-    /// What the reassembler needs of the frame besides what FARM-1 delivers.
-    info: P::Info,
+    /// The per-FDU metadata the reassembler needs alongside what FARM-1 delivers.
+    meta: <P as ReassemblerProtocol>::Meta,
 }
 
 /// What the flight uplink needs of a frame protocol (A4 D3).
@@ -183,8 +183,6 @@ pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
     const GAP_DISCARD: Option<u16>;
     /// The codec's view of the channel, for the strict decode.
     type Table: Clone + Debug + PartialEq + Eq;
-    /// What the reassembler needs of a frame besides the data FARM-1 delivers.
-    type Info: Copy + Debug;
 
     /// The codec's table of the uplink channel (APP-026, APP-041, APP-181).
     ///
@@ -215,14 +213,6 @@ pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
         octets: &'a [u8],
         buffer_available: bool,
     ) -> core::result::Result<Admitted<'a, Self>, Refusal>;
-
-    /// The FDU for the reassembler from `data`, which FARM-1 delivered (a range of the node's
-    /// output area), with `buf` as room to build it in; `None` if it cannot be built.
-    fn fdu<'b>(
-        info: Self::Info,
-        data: &'b [u8],
-        buf: &'b mut [u8],
-    ) -> Option<(Self::Meta, &'b [u8])>;
 }
 
 /// The uplink receive chain of the flight node for the frame protocol `P`: one VC (§4.2, §4.3.3).
@@ -354,7 +344,7 @@ impl<P: UpProtocol> FrameUplink<P> {
         }
         if let Some(range) = fdu {
             self.delivery.take();
-            self.reassemble(admitted.info, range.slice(&area), out, deliver);
+            self.reassemble(admitted.meta, range.slice(&area), out, deliver);
             self.delivery.release();
         }
         if let (Some(state), true) = (new_state, self.cop1) {
@@ -409,18 +399,16 @@ impl<P: UpProtocol> FrameUplink<P> {
     /// The accepted FDU through the MAP reassembler: its events, then its packets (APP-139,
     /// APP-186).
     ///
-    /// FARM-1 delivers the data it was given; [`UpProtocol::fdu`] makes the Frame Data Unit of it
-    /// that the reassembler reads (for TC the Segment Header goes back in front, 232.0 §4.1.3.2;
-    /// for USLP it is the TFDF as it is).
+    /// FARM-1 delivers the complete FDU that the reassembler reads directly (for TC with Segment
+    /// Headers, `Segment Header ‖ User Data`, 232.0 §4.1.3.2.1.1 b; for USLP, the TFDF).
     fn reassemble(
         &mut self,
-        info: P::Info,
-        user_data: Option<&[u8]>,
+        meta: P::Meta,
+        fdu: Option<&[u8]>,
         out: &mut dyn Output,
         deliver: &mut dyn FnMut(&[u8], &mut dyn Output),
     ) {
-        let mut fdu = [0_u8; FRAME_AREA];
-        let Some((meta, data)) = user_data.and_then(|user| P::fdu(info, user, &mut fdu)) else {
+        let Some(data) = fdu else {
             return reject_packet(out, ErrorKind::InternalError);
         };
         let mut area = [0_u8; REASSEMBLY_AREA];

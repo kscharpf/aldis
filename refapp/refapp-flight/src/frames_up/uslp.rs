@@ -77,8 +77,6 @@ impl UpProtocol for Uslp {
     const VCID: u8 = up::VCID;
     const GAP_DISCARD: Option<u16> = Some(super::APP_GAP_DISCARD);
     type Table = VcTable<1, 1>;
-    /// The MAP and the gap flag of the frame, which the reassembler takes with the TFDF.
-    type Info = UslpFdu;
 
     fn table() -> Result<Self::Table> {
         let ids = ids()?;
@@ -151,7 +149,7 @@ impl UpProtocol for Uslp {
             .as_frame()
             .full()
             .ok_or_else(|| refuse(ErrorKind::InvalidField))?;
-        let info = UslpFdu {
+        let meta = UslpFdu {
             map: full.header().map_id(),
             // FARM-1 lets no gap through, so no frame follows a gap (APP-186).
             gap: false,
@@ -159,16 +157,7 @@ impl UpProtocol for Uslp {
         Ok(Admitted {
             plain: plain_checked.into(),
             farm,
-            info,
+            meta,
         })
-    }
-
-    /// FARM-1 delivered the TFDF, which is the FDU of the reassembler as it is.
-    fn fdu<'b>(
-        info: Self::Info,
-        data: &'b [u8],
-        _buf: &'b mut [u8],
-    ) -> Option<(Self::Meta, &'b [u8])> {
-        Some((info, data))
     }
 }
