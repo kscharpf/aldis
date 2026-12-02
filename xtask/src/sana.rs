@@ -58,7 +58,7 @@ const MAX_WIDTH: usize = 100;
 /// The Rust name of each assigned UPID, keyed by the registry's object identifier, which stays
 /// with a record when its value or description changes. The values come only from the snapshot;
 /// a record assigned later has no name here, and the generator fails until one is added.
-const UPID_NAMES: [(&str, &str); 9] = [
+const UPID_NAMES: [(&str, &str); 7] = [
     ("1.3.112.4.58.1", "Packets"),
     ("1.3.112.4.58.2", "Cop1ControlCommands"),
     ("1.3.112.4.58.3", "CopPControlCommands"),
@@ -66,8 +66,6 @@ const UPID_NAMES: [(&str, &str); 9] = [
     ("1.3.112.4.58.6", "MissionSpecificInformation1"),
     ("1.3.112.4.58.7", "Proximity1Spdus"),
     ("1.3.112.4.58.8", "OnlyIdleData"),
-    ("1.3.112.4.58.9", "Proximity1PseudoPacketId1"),
-    ("1.3.112.4.58.10", "Proximity1PseudoPacketId2"),
 ];
 
 /// A snapshot: its metadata and its rows, each with one cell per column of [`COLUMNS`].

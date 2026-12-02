@@ -2,8 +2,8 @@
 # Written by `cargo xtask sana import uslp_protocol_id`; never edit by hand. `cargo xtask sana`
 # checks the SHA-256 of the rows below and the table generated from them.
 # url	https://sanaregistry.org/r/uslp_protocol_id/?per_page=100&sort=upid
-# retrieved	2026-10-24
-# sha256	0c199541a3cfff45ddab0bb0184df6779fb75ef449a97c85bde254c819df9916
+# retrieved	2026-12-02
+# sha256	a6dd9fe3e2e21c5d365f854d72dc25311f700391391934f5809aba1388514280
 status	upid	description	references	oid
 Assigned	0b00000	Space Packets or Encapsulation packets are contained within the TFDZ.	[ccsds-732.1-B-1]	1.3.112.4.58.1
 Assigned	0b00001	COP-1 Control Commands are contained within the TFDZ.	[ccsds-732.1-B-1]	1.3.112.4.58.2
@@ -11,9 +11,9 @@ Assigned	0b00010	COP-P Control Commands are contained within the TFDZ.	[ccsds-73
 Unassigned	0b00011			1.3.112.4.58.4
 Assigned	0b00100	User-defined Octet Stream data are contained within the TFDZ.	[ccsds-732.1-B-1]	1.3.112.4.58.5
 Assigned	0b00101	Mission-specific Information-1 as a MAPA_SDU or VCA_SDU is contained within the TFDZ.	[ccsds-732.1-B-1]	1.3.112.4.58.6
-Assigned	0b00110	Proximity-1 Pseudo Packet Identifier 1 for Segmentation	[ccsds-732.1-B-1]	1.3.112.4.58.9
+Unassigned	0b00110			1.3.112.4.58.9
 Assigned	0b00111	Proximity-1 Supervisory Protocol Data Units (SPDUs) are contained within the TFDZ.	[ccsds-732.1-B-1]	1.3.112.4.58.7
-Assigned	0b01000	Proximity-1 Pseudo Packet Identifier 2 for Segmentation	[ccsds-732.1-B-1]	1.3.112.4.58.10
+Unassigned	0b01000			1.3.112.4.58.10
 Unassigned	0b01001			1.3.112.4.58.11
 Unassigned	0b01010			1.3.112.4.58.12
 Unassigned	0b01011			1.3.112.4.58.13
