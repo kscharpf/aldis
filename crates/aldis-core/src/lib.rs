@@ -77,10 +77,6 @@ pub mod stream;
 pub mod time;
 pub mod writer;
 
-// Kani proof harnesses, compiled only by `cargo kani` (docs/verification/formal-verification.md).
-#[cfg(kani)]
-mod proofs;
-
 pub use anomaly::{Anomaly, AnomalySet};
 pub use checked::{Check, CheckBytes, Checked, Rejection};
 pub use cop::{BypassFlag, ControlCommandFlag, CopFrameKind};

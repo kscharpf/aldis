@@ -38,8 +38,8 @@ unsafe_code = "deny"
 missing_docs = "deny"
 unreachable_pub = "warn"
 # cargo-llvm-cov sets cfg(coverage_nightly) so test modules can be excluded from coverage (VER-024);
-# `cargo kani` sets cfg(kani) for the proof harnesses (docs/verification/formal-verification.md).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)", "cfg(kani)", "cfg(verus_keep_ghost)"] }
+# Verus sets cfg(verus_keep_ghost) for deductive proof specifications (docs/verification/formal-verification.md).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)", "cfg(verus_keep_ghost)"] }
 
 [workspace.lints.clippy]
 # Lint groups first (lowest priority) so the individual lints below can refine them.

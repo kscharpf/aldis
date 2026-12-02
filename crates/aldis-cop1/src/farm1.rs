@@ -974,10 +974,6 @@ impl Farm1 {
     }
 }
 
-// Kani proof harnesses, compiled only by `cargo kani` (docs/verification/formal-verification.md).
-#[cfg(kani)]
-mod proofs;
-
 impl StateIntegrity for Farm1 {
     #[expect(clippy::as_conversions, reason = "Farm1State is #[repr(usize)]")]
     fn state_digest(&self) -> StateDigest {
