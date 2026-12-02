@@ -120,27 +120,7 @@ RUN case "$TARGETARCH" in \
  && actionlint --version | head -n 1 | grep -qx '1\.7\.12' \
  && zizmor --version | grep -qx 'zizmor 1\.32\.0'
 
-# Kani for the non-gating check kani (OI-42, docs/verification/formal-verification.md §8). The release
-# bundle (kani-compiler and CBMC) is checked against the SHA-256 that GitHub records for the
-# release asset, then installed from the local file, so that `cargo kani setup` downloads only
-# the nightly it is built against, through rustup. The driver comes from crates.io with its lock
-# file; its version is also pinned in xtask/src/kani.rs, which refuses another. CBMC's goto-cc
-# preprocesses with `gcc`, linked to gcc-14 above.
-ENV KANI_HOME=/opt/kani
-RUN case "$TARGETARCH" in \
-      amd64) triple=x86_64-unknown-linux-gnu; sha=32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3 ;; \
-      arm64) triple=aarch64-unknown-linux-gnu; sha=0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c ;; \
-      *) echo "unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
-    esac \
- && curl -fsSL -o /tmp/kani.tar.gz \
-      "https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-$triple.tar.gz" \
- && echo "$sha  /tmp/kani.tar.gz" | sha256sum -c - \
- && cargo install --locked --root /opt/cargo kani-verifier@0.68.0 \
- && cargo kani setup --use-local-bundle /tmp/kani.tar.gz \
- && cargo kani --version | grep -q '0\.68\.0' \
- && rm -rf /tmp/kani.tar.gz /opt/cargo/registry /opt/cargo/git
-
-# Verus for the gating check verus (OI-42 option (b), docs/verification/formal-verification.md §10).
+# Verus for the gating check verus (OI-42 option (b), docs/verification/formal-verification.md).
 # Uses the pinned Rust 1.100.0 toolchain installed above; checked against the SHA-256 that GitHub
 # records for each release asset. xtask/src/verus.rs pins the same version and refuses another.
 ENV PATH=/opt/verus:$PATH

@@ -63,7 +63,7 @@ Verification run and merge gate (docs/06-verification.md §7):
                                that result: `skipped` when its inputs did not change against
                                the merge base with origin/main either, `reused` when they are
                                those of an earlier commit of the branch (`verify list` shows
-                               which); --all runs every check, the nightly-only kani too,
+                               which); --all runs every check, the nightly-only checks too,
                                which every other run records as not run; --all-cpp runs the C++
                                checks even if their inputs are untouched; --only runs a subset (such a
                                record never passes the gate); --publish then publishes it, as
@@ -1163,7 +1163,7 @@ mod tests {
                 .contains("neither")
         );
         assert!(
-            run(&["part", "kani"])
+            run(&["part", "ffi-miri-lib"])
                 .unwrap_err()
                 .contains("unknown group")
         );
@@ -1236,7 +1236,7 @@ mod tests {
         assert!(rows[..at].iter().all(|r| r.1 == "pass"));
         for row in &rows[at + 1..] {
             assert_eq!(row.1, "not-run", "{}", row.0);
-            let why = if matches!(row.0.as_str(), "kani" | "ffi-miri-lib") {
+            let why = if row.0 == "ffi-miri-lib" {
                 checks::NIGHTLY_ONLY.to_owned()
             } else {
                 stop_reason("header")
@@ -1253,7 +1253,8 @@ mod tests {
     #[test]
     fn a_non_gating_failure_never_stops_a_run() {
         let order = runs_without_all();
-        let (entries, stopped, ran) = simulate(&fail_fast(true), &["rust-sparc-leon3", "kani"]);
+        let (entries, stopped, ran) =
+            simulate(&fail_fast(true), &["rust-sparc-leon3", "ffi-miri-lib"]);
         assert_eq!(stopped, None);
         assert_eq!(ran, order);
         let failed: Vec<String> = results(&entries)
@@ -1279,7 +1280,7 @@ mod tests {
         for publish in [
             &["--publish"][..],
             &[],
-            &["--only", "kani"],
+            &["--only", "ffi-miri-lib"],
             &["--no-fail-fast"],
         ] {
             let (opts, _, _) = run_options(publish).unwrap();
@@ -1292,19 +1293,19 @@ mod tests {
                 .unwrap();
                 (entries, stopped, ran)
             };
-            assert!(!ran.contains(&"kani".to_owned()), "{publish:?}");
-            let kani = results(&entries)
+            assert!(!ran.contains(&"ffi-miri-lib".to_owned()), "{publish:?}");
+            let miri_lib = results(&entries)
                 .into_iter()
-                .find(|r| r.0 == "kani")
+                .find(|r| r.0 == "ffi-miri-lib")
                 .unwrap();
-            assert_eq!(kani.1, "not-run");
-            assert_eq!(kani.2.as_deref(), Some(checks::NIGHTLY_ONLY));
+            assert_eq!(miri_lib.1, "not-run");
+            assert_eq!(miri_lib.2.as_deref(), Some(checks::NIGHTLY_ONLY));
         }
         // --all runs it, and passes --all on to the container.
         let (opts, force, _) = run_options(&["--all"]).unwrap();
         assert!(opts.all && force.all);
         let (_, _, ran) = simulate(&opts, &[]);
-        assert!(ran.contains(&"kani".to_owned()));
+        assert!(ran.contains(&"ffi-miri-lib".to_owned()));
         assert!(parse_options(&["--all"]).unwrap().0.all);
     }
 
@@ -1314,21 +1315,18 @@ mod tests {
         let all = checks::all();
         let rec = |result: &str| {
             json!({"checks": [{"name": "fmt", "result": "pass"},
-            {"name": "kani", "result": result}, {"name": "ffi-miri-lib", "result": result},
+            {"name": "ffi-miri-lib", "result": result},
             {"name": "cpp-leon3", "result": "fail"}]})
         };
         assert_eq!(nightly_problems(&rec("pass"), &all), Vec::<String>::new());
-        assert_eq!(
-            nightly_problems(&rec("fail"), &all),
-            ["ffi-miri-lib: fail", "kani: fail"]
-        );
+        assert_eq!(nightly_problems(&rec("fail"), &all), ["ffi-miri-lib: fail"]);
         assert_eq!(
             nightly_problems(&rec("not-run"), &all),
-            ["ffi-miri-lib: not-run", "kani: not-run"]
+            ["ffi-miri-lib: not-run"]
         );
         assert_eq!(
             nightly_problems(&json!({"checks": []}), &all),
-            ["ffi-miri-lib: missing", "kani: missing"]
+            ["ffi-miri-lib: missing"]
         );
     }
 
@@ -1484,8 +1482,8 @@ mod tests {
         assert!(none(&["rust-sparc-leon3"], None, true));
         assert!(none(&["rust-sparc-leon3"], None, false));
         assert!(none(&["test-macos"], None, true));
-        // The nightly-only kani never starts one on its own, even selected with --only.
-        assert!(none(&[], Some(&["kani"]), true));
+        // The nightly-only ffi-miri-lib never starts one on its own, even selected with --only.
+        assert!(none(&[], Some(&["ffi-miri-lib"]), true));
         // A gating container check, or a check that --only selects, starts one.
         assert!(!none(&["rust-sparc-leon3", "clippy"], None, true));
         assert!(!none(&["spec"], None, false));
@@ -1513,7 +1511,7 @@ mod tests {
             for (name, result, reason) in &rows {
                 let want = match name.as_str() {
                     "rust-sparc-leon3" => ("not-run", Some(NO_CONTAINER_REASON)),
-                    "kani" | "ffi-miri-lib" => ("not-run", Some(checks::NIGHTLY_ONLY)),
+                    "ffi-miri-lib" => ("not-run", Some(checks::NIGHTLY_ONLY)),
                     _ => ("skipped", None),
                 };
                 assert_eq!(result, want.0, "{name}");
@@ -1547,7 +1545,7 @@ mod tests {
                 .iter()
                 .filter(|e| e["result"] == "reused")
                 .count();
-            assert_eq!(reused, all.len() - 4);
+            assert_eq!(reused, all.len() - 3);
         }
     }
 

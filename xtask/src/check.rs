@@ -782,7 +782,6 @@ const GATE_ONLY: &[(&str, &str)] = &[
         "rust-sparc-leon3",
         "non-gating: needs the LEON3 toolchain (OI-08)",
     ),
-    ("kani", "nightly-only (VER-059)"),
     ("ffi-miri-lib", "nightly-only (VER-059)"),
     (
         "verus",
@@ -1644,7 +1643,7 @@ mod tests {
         assert!(
             !full
                 .iter()
-                .any(|n| n == "kani" || n == "ffi-miri-lib" || n == "rust-sparc-leon3")
+                .any(|n| n == "ffi-miri-lib" || n == "rust-sparc-leon3")
         );
         // A check that the change does not make the gate run is not listed.
         let docs = touched(&paths(&["docs/x.md"]));
