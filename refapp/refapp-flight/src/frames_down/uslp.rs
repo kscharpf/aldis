@@ -182,7 +182,7 @@ mod tests {
 
     /// The VCID of a frame: 6 bits over the octets 2 and 3.
     fn vcid(frame: &[u8]) -> u8 {
-        (frame[2] & 0x07) << 3 | frame[3] >> 5
+        ((frame[2] & 0x07) << 3) | (frame[3] >> 5)
     }
 
     /// The TFDZ of a frame with a VCF Count of one octet: the TFDF header is 3 octets.

@@ -4,6 +4,10 @@
 //! deserializes the file with them (unknown fields are errors), [`schema`] publishes the JSON
 //! Schema generated from them, and [`rust_constants`] generates `refapp-scenario`'s constants,
 //! so the validator, the schema, and the generated code cannot drift apart.
+#![expect(
+    clippy::empty_enums,
+    reason = "serde_derive generates an empty __Field enum for empty struct variants with deny_unknown_fields"
+)]
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

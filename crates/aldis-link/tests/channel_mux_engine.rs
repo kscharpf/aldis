@@ -1117,7 +1117,7 @@ fn a_uslp_frame_names_the_destination_when_the_channel_is_one() {
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     // The SCID 0x1234 ends in the top four bits of octet 2; the next bit is the flag.
     assert_eq!(out[2] >> 4, 0x4);
-    assert_eq!(out[2] >> 3 & 1, 1);
+    assert_eq!((out[2] >> 3) & 1, 1);
     let err = ChannelMuxConfig::<Uslp, V>::new(
         channel,
         MuxPolicy::FixedPriority,

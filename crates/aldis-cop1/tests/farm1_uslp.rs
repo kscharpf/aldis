@@ -186,7 +186,7 @@ fn a_sequence_controlled_frame_is_a_type_ad_frame_with_the_vcf_count_as_n_s() {
         &[1, 2, 3],
     );
     let checked = check(&table, &octets);
-    let tfdf_octets: &[u8] = octets.get(7 + 1..octets.len() - 2).unwrap();
+    let tfdf_octets: &[u8] = &octets[7 + 1..octets.len() - 2];
     let got = Farm1Frame::from_uslp(&checked).unwrap();
     assert_eq!(got.kind(), aldis_tc::FrameType::Ad);
     assert_eq!(got.sequence_number(), Some(FrameSeqNum::new(7)));
@@ -231,7 +231,7 @@ fn an_expedited_frame_is_a_type_bd_frame_with_the_tfdf() {
         &[9, 8],
     );
     let checked = check(&table, &octets);
-    let tfdf_octets: &[u8] = octets.get(7..octets.len() - 2).unwrap();
+    let tfdf_octets: &[u8] = &octets[7..octets.len() - 2];
     let got = Farm1Frame::from_uslp(&checked).unwrap();
     assert_eq!(got.kind(), aldis_tc::FrameType::Bd);
     assert_eq!(got.sequence_number(), None);

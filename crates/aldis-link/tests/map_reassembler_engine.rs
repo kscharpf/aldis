@@ -62,14 +62,14 @@ fn uslp_engine() -> UslpEngine {
 
 /// A variable-length TFDF: rule bits, UPID 5, the TFDZ.
 fn variable(rule: u8, zone: &[u8]) -> Vec<u8> {
-    let mut f = vec![rule << 5 | 5];
+    let mut f = vec![(rule << 5) | 5];
     f.extend_from_slice(zone);
     f
 }
 
 /// A fixed-length TFDF of rule `001` or `010` with its pointer.
 fn fixed(rule: u8, pointer: u16, zone: &[u8]) -> Vec<u8> {
-    let mut f = vec![rule << 5 | 5];
+    let mut f = vec![(rule << 5) | 5];
     f.extend_from_slice(&pointer.to_be_bytes());
     f.extend_from_slice(zone);
     f

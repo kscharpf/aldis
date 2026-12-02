@@ -231,7 +231,7 @@ pub enum FduKind {
 /// A frame the Lower Procedures passed with the Frame Validation Checks (232.1 §6.3.2.1;
 /// TC-021, USLP-014, COP-031), reduced to what FARM-1 reads (COP-002).
 ///
-/// This type is opaque: it can only be built from a [`Plain`]`<`[`Checked`]`<_>>` frame via
+/// This type is opaque: it can only be built from a [`Plain<Checked<_>>`](Plain) frame via
 /// [`Farm1Frame::from_tc`] or (with feature `uslp`) `Farm1Frame::from_uslp`, so an unchecked
 /// or SDLS-unverified frame cannot reach FARM-1 (RS-020, RS-023, TC-023, USLP-014).
 ///
@@ -352,7 +352,7 @@ impl<'a> Farm1Frame<'a> {
     /// The frame FARM-1 reads from a checked, SDLS-verified TC frame (232.0 §4.1.2.3; COP-031,
     /// API-016, RS-023).
     ///
-    /// It takes a [`Plain`]`<`[`Checked`]`<TcFrame>>`, so that TC-023 (every frame is checked
+    /// It takes a [`Plain<Checked<TcFrame>>`](Plain), so that TC-023 (every frame is checked
     /// before any FARM-1 processing) and SDLS verification (API-074) cannot be skipped by passing
     /// an unchecked or unverified frame.
     ///
@@ -381,7 +381,7 @@ impl<'a> Farm1Frame<'a> {
     /// §4.2.7.4 notes 2 and 3; 232.0 §4.1.2.8, §4.1.3.3; COP-031, USLP-013, USLP-014, API-016,
     /// RS-023).
     ///
-    /// It takes a [`Plain`]`<`[`Checked`]`<UslpFrame>>`, so that the USLP Frame Validation Checks
+    /// It takes a [`Plain<Checked<UslpFrame>>`](Plain), so that the USLP Frame Validation Checks
     /// (USLP-014) and SDLS verification (API-074) cannot be skipped by passing an unchecked or
     /// unverified frame. The frame kind decides the variant:
     ///
@@ -484,7 +484,7 @@ fn uslp_control_command(header: TfdfHeader, tfdz: &[u8]) -> Option<ControlComman
 /// A checked, SDLS-verified frame paired with its Virtual Channel Identifier and delivery buffer
 /// status, carried inside [`Farm1Input::Frame`] (COP-031, COP-033, COP-037, RS-023).
 ///
-/// Its fields are private so a frame input can only be built from a [`Plain`]`<`[`Checked`]`<_>>`
+/// Its fields are private so a frame input can only be built from a [`Plain<Checked<_>>`](Plain)
 /// frame via [`Farm1Input::from_tc`] or (with feature `uslp`) `Farm1Input::from_uslp` (RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckedFarm1Frame<'a> {
@@ -515,7 +515,7 @@ impl<'a> CheckedFarm1Frame<'a> {
 
 /// One input of FARM-1 (API-057; COP-033, COP-035).
 ///
-/// A frame input can only be built from a [`Plain`]`<`[`Checked`]`<_>>` frame via
+/// A frame input can only be built from a [`Plain<Checked<_>>`](Plain) frame via
 /// [`Farm1Input::from_tc`] or (with feature `uslp`) `Farm1Input::from_uslp`, so unchecked frames,
 /// SDLS-unverified frames, and hand-supplied VCIDs cannot reach FARM-1 (RS-020, RS-023, TC-023,
 /// USLP-014, COP-037).
@@ -875,9 +875,9 @@ impl Farm1 {
                 Err(Error::new(ErrorKind::UnknownChannel).with_field(field::VC_ID))
             }
             Farm1Input::Frame(CheckedFarm1Frame {
-                vc_id: _,
                 frame: Farm1Frame(body),
                 buffer_available,
+                ..
             }) => match body {
                 FrameBody::Ad {
                     sequence_number,

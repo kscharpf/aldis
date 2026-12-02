@@ -34,7 +34,7 @@ fn config(len: usize, tolerance: u32) -> SyncConfig {
 fn bits_of(octets: &[u8]) -> Vec<bool> {
     octets
         .iter()
-        .flat_map(|o| (0..8).map(move |i| o >> (7 - i) & 1 == 1))
+        .flat_map(|o| (0..8).map(move |i| ((o >> (7 - i)) & 1) == 1))
         .collect()
 }
 

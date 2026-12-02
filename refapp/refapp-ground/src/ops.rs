@@ -436,7 +436,7 @@ mod tests {
                 script.packet(i).map(|b| {
                     (
                         b.apid.get(),
-                        u16::from(b.octets[2] & 0x3F) << 8 | u16::from(b.octets[3]),
+                        (u16::from(b.octets[2] & 0x3F) << 8) | u16::from(b.octets[3]),
                     )
                 })
             })

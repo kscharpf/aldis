@@ -652,9 +652,7 @@ fn reassembly_takes_the_buffer_on_every_push() {
     let last = [0x00_u8, 0x07, 0x80, 0x01, 0x00, 0x00, 0xA3];
     let layout = aldis_spp_secondary_layout_t {
         kind: ALDIS_SPP_SECONDARY_ABSENT,
-        time_format: aldis_time_format_t {
-            ..aldis_time_format_t::default()
-        },
+        time_format: aldis_time_format_t::default(),
         ..aldis_spp_secondary_layout_t::default()
     };
     let mut storage = aldis_spp_reassembler_t {
@@ -856,6 +854,10 @@ fn the_detail_is_written_whole() {
         (2, 0, ALDIS_DETAIL_NEEDED, 6, 0, 0)
     );
     // Nothing beyond the struct is written.
+    #[expect(
+        clippy::host_endian_bytes,
+        reason = "inspects raw host-memory bytes of an aligned u64 backing buffer"
+    )]
     let o: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
     assert!(o[full..].iter().all(|&b| b == 0xFF));
 }

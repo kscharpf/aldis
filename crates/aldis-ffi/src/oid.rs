@@ -15,7 +15,7 @@
 use aldis::core::Result;
 use aldis::core::oid::{OidGenerator, OidGeneratorGalois};
 
-use crate::abi::{self};
+use crate::abi;
 use crate::handle::{self, Storage};
 use crate::mirror::{mirror, parse};
 

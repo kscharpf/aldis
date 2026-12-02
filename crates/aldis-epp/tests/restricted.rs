@@ -295,8 +295,7 @@ proptest! {
                 prop_assert!((min..=max).contains(&len));
                 let mut out = vec![0_u8; data.len() + 8];
                 let n = encode(&unit, HeaderSize::Auto, out.as_mut_slice()).unwrap();
-                let p = EncapsulationPacket::decode(out.get(..n).unwrap())
-                    .unwrap();
+                let p = EncapsulationPacket::decode(&out[..n]).unwrap();
                 prop_assert_eq!(p.data(), data.as_slice());
                 prop_assert!(p.validate(&config).is_ok());
             }

@@ -71,16 +71,16 @@ pub const fn require_unsecured(header_len: usize, trailer_len: usize) -> Result<
 /// Every field is final except the Security Header and Trailer contents, the FHEC, and the FECF
 /// (RS-023; API-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unprotected {}
+pub struct Unprotected(!);
 
 /// The Security Header and Trailer are final; the FHEC and the FECF are not yet computed
 /// (RS-023; API-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Protected {}
+pub struct Protected(!);
 
 /// The FHEC and the FECF are computed: the octets of the frame are final (RS-023; API-074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Finalized {}
+pub struct Finalized(!);
 
 impl sealed::Sealed for Unprotected {}
 impl sealed::Sealed for Protected {}

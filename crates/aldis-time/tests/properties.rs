@@ -9,12 +9,12 @@
 )]
 
 use aldis_core::ErrorKind;
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_testkit::strategies::proptest::test_runner::TestCaseError;
 use aldis_testkit::strategies::time::{
     ascii_parser_input, ccs, cds_in, cuc_coarse, cuc_format, nanos, time_code_decoder_input,
 };
-use aldis_testkit::strategies::{self};
 use aldis_time::{
     AsciiFormat, AsciiOptions, AsciiSubset, AsciiTime, Ccs, CcsFormat, CcsVariation, CdsDayLen,
     CdsEpoch, CdsFormat, CdsSubMs, Cuc, MAX_ASCII_LEN, TimeCode, TimeFormat, UtcInstant,
