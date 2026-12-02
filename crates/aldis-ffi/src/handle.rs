@@ -743,6 +743,90 @@ macro_rules! impl_in_place {
 #[cfg(feature = "link")]
 pub(crate) use impl_in_place;
 
+/// Result of pulling one item from a byte-stream codec (`tc` or `uslp`).
+#[cfg(any(feature = "tc", feature = "uslp"))]
+pub(crate) enum StreamNext<F> {
+    /// No further frame or discardable bytes remain.
+    End,
+    /// One frame of `len` octets was accepted.
+    Accepted { len: usize, frame: F },
+    /// `len` octets were discarded.
+    Discarded {
+        len: usize,
+        declared_len: usize,
+        discard_reason: u32,
+        error: Error,
+    },
+}
+
+/// Shared C ABI scaffolding for `aldis_tc_stream_next` and `aldis_uslp_stream_next` (CABI-022):
+/// checks `table`, `unit`, `offset`, `mode`, and `out`, advances `*offset` on accepted or
+/// discarded items, and writes `out` via `build`.
+///
+/// # Safety
+/// `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
+/// `table` is a valid handle of `S` or detectably invalid storage; `out` is valid for one write;
+/// `err` is `NULL` or valid for one write.
+#[cfg(any(feature = "tc", feature = "uslp"))]
+#[expect(unsafe_code, reason = "dispatches a C stream entry point (GEN-071)")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches the C ABI stream_next entry points plus two dispatch closures"
+)]
+pub(crate) unsafe fn stream_next<S: Storage, F, Item>(
+    unit: *const u8,
+    unit_len: usize,
+    offset: *mut usize,
+    table: *const S,
+    mode: u32,
+    out: *mut Item,
+    err: *mut aldis_error_detail_t,
+    next: impl FnOnce(&[u8], &S::State, aldis::core::DecodeMode) -> StreamNext<F>,
+    build: impl FnOnce(usize, StreamNext<F>) -> Item,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `get_const` and `abi` check NULL, alignment, and overlap.
+    unsafe {
+        abi::call(err, || {
+            let h = get_const(table)?;
+            let unit = abi::bytes(unit, unit_len)?;
+            let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len()), h.range()])?;
+            let current_offset = *offset_ref;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(
+                out,
+                &[
+                    (unit.as_ptr(), unit.len()),
+                    (offset.cast::<u8>(), size_of::<usize>()),
+                    h.range(),
+                ],
+            )?;
+            h.read(|table| {
+                if current_offset > unit_len {
+                    return Err(abi::invalid_argument());
+                }
+                let step = if current_offset == unit_len {
+                    StreamNext::End
+                } else {
+                    let rest = unit
+                        .get(current_offset..)
+                        .ok_or_else(abi::invalid_argument)?;
+                    next(rest, table, mode)
+                };
+                match &step {
+                    StreamNext::End => {}
+                    StreamNext::Accepted { len, .. } | StreamNext::Discarded { len, .. } => {
+                        *offset_ref = current_offset
+                            .checked_add(*len)
+                            .ok_or_else(abi::invalid_argument)?;
+                    }
+                }
+                out.set(build(current_offset, step));
+                Ok(())
+            })
+        })
+    }
+}
+
 /// The handle `storage` checked against the magic of `S` (CABI-032).
 ///
 /// # Errors
