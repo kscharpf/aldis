@@ -589,6 +589,33 @@ pub struct ChannelMuxConfig<P: MuxProtocol, const V: usize> {
     count: usize,
 }
 
+/// Inserts `item` into `sorted[..=*count]` in ascending VCID order (VER-024: non-generic in
+/// the iterator and capacity `V`).
+fn insert_vc_sorted<P: MuxProtocol>(
+    sorted: &mut [Option<VcConfig<P>>],
+    count: &mut usize,
+    item: Result<VcConfig<P>>,
+) -> Result<()> {
+    let mut incoming = item?;
+    if *count >= sorted.len() {
+        return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
+    }
+    for slot in sorted.iter_mut().take(count.saturating_add(1)) {
+        match slot {
+            None => *slot = Some(incoming),
+            Some(existing) if existing.id() == incoming.id() => {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+            }
+            Some(existing) if existing.id() > incoming.id() => {
+                core::mem::swap(existing, &mut incoming);
+            }
+            Some(_) => {}
+        }
+    }
+    *count = count.saturating_add(1);
+    Ok(())
+}
+
 impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     /// The configuration of the physical channel `channel`, whose managed parameters
     /// (the frame length, the FECF, the Insert Zone) are those of its
@@ -621,24 +648,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
         let mut sorted: [Option<VcConfig<P>>; V] = [None; V];
         let mut count = 0usize;
         for item in vcs {
-            let mut incoming = item?;
-            if count >= V {
-                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
-            }
-            // Insert `incoming` in ascending `id()` order by swapping through `sorted[..=count]`.
-            for slot in sorted.iter_mut().take(count.saturating_add(1)) {
-                match slot {
-                    None => *slot = Some(incoming),
-                    Some(existing) if existing.id() == incoming.id() => {
-                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-                    }
-                    Some(existing) if existing.id() > incoming.id() => {
-                        core::mem::swap(existing, &mut incoming);
-                    }
-                    Some(_) => {}
-                }
-            }
-            count = count.saturating_add(1);
+            insert_vc_sorted(&mut sorted, &mut count, item)?;
         }
         Self {
             channel,
@@ -657,8 +667,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     /// # Errors
     /// `InvalidConfig` (`insert_zone_len`) for a physical channel without an Insert Zone.
     pub fn with_insert_zone_fill(mut self, idle_pattern: u8) -> Result<Self> {
-        self.set_insert_zone_fill(idle_pattern)?;
-        Ok(self)
+        self.set_insert_zone_fill(idle_pattern).map(|()| self)
     }
 
     /// Sets the initial Insert Zone fill octet in place without moving `self` (LNK-034, VER-011).
