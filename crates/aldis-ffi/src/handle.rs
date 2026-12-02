@@ -379,6 +379,7 @@ pub(crate) unsafe fn place<E: InPlace>(engine: *mut E, head: E::Head) {
 ///
 /// # Safety
 /// As for [`init_with`].
+#[cfg(any(feature = "sync", all(feature = "link", feature = "aos")))]
 #[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
 pub(crate) unsafe fn init_engine<S: Storage>(
     storage: *mut S,

@@ -56,6 +56,7 @@ const fn farm1_config() -> aldis_farm1_config_t {
 
 const fn fop1_config() -> aldis_fop1_config_t {
     aldis_fop1_config_t {
+        protocol: ALDIS_FOP1_PROTOCOL_TC,
         scid: 42,
         vc_id: 1,
         fecf: 1,
@@ -66,6 +67,8 @@ const fn fop1_config() -> aldis_fop1_config_t {
         sliding_window_k: 3,
         ad_repetitions: 1,
         bc_repetitions: 1,
+        map_count: 0,
+        map_ids: [0; ALDIS_FOP1_USLP_MAX_MAPS],
     }
 }
 
@@ -101,6 +104,9 @@ const fn fop1_input(kind: u32) -> aldis_fop1_input_t {
         value: 0,
         frame_kind: 0,
         accepted: 0,
+        map_id: 0,
+        tfdf_rule: 0,
+        tfdf_upid: 0,
         data: null(),
         data_len: 0,
     }
@@ -974,5 +980,302 @@ fn handles_on_distinct_storage_run_on_different_threads_at_once() {
     for t in threads {
         let (want, got) = t.join().unwrap();
         assert_eq!(got, want);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end USLP FOP-1 C ABI config, multi-MAP AD/BD/BC framing, and error checks"
+)]
+fn fop1_uslp_c_abi_multi_map_and_validation() {
+    // req: COP-010, USLP-013, CABI-031, CABI-040
+    use aldis_ffi::field::ALDIS_FIELD_MAP_ID;
+    use aldis_ffi::uslp::{
+        ALDIS_USLP_RULE_NO_SEGMENTATION, ALDIS_USLP_RULE_OCTET_STREAM,
+        ALDIS_USLP_RULE_PACKETS_SPANNING_FRAMES, ALDIS_USLP_UPID_COP1_CONTROL_COMMANDS,
+        ALDIS_USLP_UPID_OCTET_STREAM, ALDIS_USLP_UPID_PACKETS,
+    };
+
+    let mut s = fop1_storage();
+    let mut d = aldis_error_detail_t::default();
+    let mut cfg = aldis_fop1_config_t {
+        protocol: ALDIS_FOP1_PROTOCOL_USLP,
+        scid: 0x1234, // 16-bit USLP SCID (> 1023)
+        vc_id: 5,
+        fecf: 1,
+        max_frame_len: 64,
+        map_count: 2,
+        ..fop1_config()
+    };
+    cfg.map_ids[0] = 2; // control MAP
+    cfg.map_ids[1] = 7;
+
+    // Config rejections: unknown protocol, 0 MAPs, >16 MAPs, duplicate MAP, out-of-range MAP.
+    // SAFETY: every pointer is to a live local or boxed storage.
+    unsafe {
+        let bad_proto = aldis_fop1_config_t {
+            protocol: 99,
+            ..cfg
+        };
+        assert_eq!(
+            aldis_fop1_init(&raw mut *s, &raw const bad_proto, &raw mut d),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        let no_maps = aldis_fop1_config_t {
+            map_count: 0,
+            ..cfg
+        };
+        assert_eq!(
+            aldis_fop1_init(&raw mut *s, &raw const no_maps, &raw mut d),
+            ALDIS_ERR_INVALID_CONFIG
+        );
+        assert_eq!(d.field, ALDIS_FIELD_MAP_ID);
+        let too_many = aldis_fop1_config_t {
+            map_count: 17,
+            ..cfg
+        };
+        assert_eq!(
+            aldis_fop1_init(&raw mut *s, &raw const too_many, &raw mut d),
+            ALDIS_ERR_CAPACITY_EXCEEDED
+        );
+        let mut dup = cfg;
+        dup.map_ids[1] = 2;
+        assert_eq!(
+            aldis_fop1_init(&raw mut *s, &raw const dup, &raw mut d),
+            ALDIS_ERR_INVALID_CONFIG
+        );
+        let mut oor = cfg;
+        oor.map_ids[1] = 16;
+        assert_eq!(
+            aldis_fop1_init(&raw mut *s, &raw const oor, &raw mut d),
+            ALDIS_ERR_OUT_OF_RANGE
+        );
+
+        // Initialize valid multi-MAP USLP FOP-1.
+        assert_eq!(aldis_fop1_init(&raw mut *s, &raw const cfg, &raw mut d), 0);
+
+        let mut out = [0_u8; 64];
+        let mut actions = aldis_fop1_actions_t::default();
+        let step = |s: &mut aldis_fop1_t,
+                    input: &aldis_fop1_input_t,
+                    now: u64,
+                    out: &mut [u8],
+                    actions: &mut aldis_fop1_actions_t,
+                    d: &mut aldis_error_detail_t| {
+            aldis_fop1_step(
+                &raw mut *s,
+                input,
+                now,
+                out.as_mut_ptr(),
+                out.len(),
+                actions,
+                d,
+            )
+        };
+
+        // Initiate AD with Set V(R) = 3: emits a Type-BC USLP frame on control MAP 2.
+        let init_bc = aldis_fop1_input_t {
+            directive: ALDIS_FOP1_DIRECTIVE_INITIATE_AD_WITH_SET_VR,
+            value: 3,
+            ..fop1_input(ALDIS_FOP1_INPUT_DIRECTIVE)
+        };
+        assert_eq!(
+            step(&mut s, &init_bc, 10, &mut out, &mut actions, &mut d),
+            0
+        );
+        let tx_bc = actions.items[..actions.count]
+            .iter()
+            .find(|a| a.kind == ALDIS_FOP1_ACTION_TRANSMIT)
+            .unwrap();
+        assert_eq!(tx_bc.frame_kind, ALDIS_FOP1_FRAME_BC);
+        let ctrl_bytes = &out[tx_bc.frame.offset..][..tx_bc.frame.len];
+        // Decode emitted USLP Type-BC frame via Rust USLP codec to verify wire bytes.
+        let pc = aldis::uslp::PhysicalChannelConfig::new(
+            aldis::uslp::TransferFrameType::Variable,
+            64,
+            0,
+            true,
+        )
+        .unwrap();
+        let scid = aldis::uslp::UslpSpacecraftId::new(0x1234).unwrap();
+        let vcid = aldis::uslp::UslpVcId::new(5).unwrap();
+        let vc = aldis::uslp::VcConfig::new(
+            scid,
+            vcid,
+            aldis::uslp::VcParams {
+                vcf_count_len_sequence: aldis::uslp::VcfCountLen::new(1).unwrap(),
+                ..aldis::uslp::VcParams::new(aldis::uslp::TransferFrameType::Variable)
+            },
+        )
+        .unwrap();
+        let m2 = aldis::uslp::MapConfig::new(
+            scid,
+            vcid,
+            aldis::uslp::UslpMapId::new(2).unwrap(),
+            aldis::core::security::SecurityLayout::NONE,
+        );
+        let m7 = aldis::uslp::MapConfig::new(
+            scid,
+            vcid,
+            aldis::uslp::UslpMapId::new(7).unwrap(),
+            aldis::core::security::SecurityLayout::NONE,
+        );
+        let table = aldis::uslp::VcTable::<4, 4>::new(pc, &[vc], &[m2, m7]).unwrap();
+        let decoded_bc = aldis::uslp::UslpFrame::decode(ctrl_bytes, &table).unwrap();
+        let aldis::uslp::UslpFrame::Full(ctrl_frame) = decoded_bc else {
+            panic!("expected full USLP frame");
+        };
+        assert_eq!(ctrl_frame.header().spacecraft_id().get(), 0x1234);
+        assert_eq!(ctrl_frame.header().vc_id().get(), 5);
+        assert_eq!(ctrl_frame.header().map_id().get(), 2);
+        assert_eq!(
+            ctrl_frame.tfdf_header().upid,
+            aldis::uslp::Upid::Cop1ControlCommands
+        );
+
+        // Terminate and initiate AD without CLCW check so we enter S1 (Active).
+        let term = aldis_fop1_input_t {
+            directive: ALDIS_FOP1_DIRECTIVE_TERMINATE_AD,
+            ..fop1_input(ALDIS_FOP1_INPUT_DIRECTIVE)
+        };
+        assert_eq!(step(&mut s, &term, 11, &mut out, &mut actions, &mut d), 0);
+        let init_ad = aldis_fop1_input_t {
+            directive: ALDIS_FOP1_DIRECTIVE_INITIATE_AD_WITHOUT_CLCW_CHECK,
+            ..fop1_input(ALDIS_FOP1_INPUT_DIRECTIVE)
+        };
+        assert_eq!(
+            step(&mut s, &init_ad, 12, &mut out, &mut actions, &mut d),
+            0
+        );
+
+        // Send Type-AD on MAP 7 with rule OctetStream and UPID OctetStream.
+        let payload = [0xCA_u8, 0xFE, 0xBA, 0xBE];
+        let ad_request = aldis_fop1_input_t {
+            handle: 11,
+            map_id: 7,
+            tfdf_rule: ALDIS_USLP_RULE_OCTET_STREAM,
+            tfdf_upid: ALDIS_USLP_UPID_OCTET_STREAM,
+            data: payload.as_ptr(),
+            data_len: payload.len(),
+            ..fop1_input(ALDIS_FOP1_INPUT_REQUEST_AD)
+        };
+        assert_eq!(
+            step(&mut s, &ad_request, 20, &mut out, &mut actions, &mut d),
+            0
+        );
+        let tx_ad = actions.items[..actions.count]
+            .iter()
+            .find(|a| a.kind == ALDIS_FOP1_ACTION_TRANSMIT)
+            .unwrap();
+        assert_eq!(tx_ad.frame_kind, ALDIS_FOP1_FRAME_AD);
+        let ad_bytes = &out[tx_ad.frame.offset..][..tx_ad.frame.len];
+        let aldis::uslp::UslpFrame::Full(ad_frame) =
+            aldis::uslp::UslpFrame::decode(ad_bytes, &table).unwrap()
+        else {
+            panic!("expected full USLP frame");
+        };
+        assert_eq!(ad_frame.header().map_id().get(), 7);
+        assert_eq!(ad_frame.tfdf_header().upid, aldis::uslp::Upid::OctetStream);
+        assert_eq!(ad_frame.tfdz(), &payload);
+
+        // Send Type-BD on MAP 2 with rule NoSegmentation and UPID Packets.
+        let expedited_payload = [0x11_u8, 0x22];
+        let expedited_req = aldis_fop1_input_t {
+            handle: 12,
+            map_id: 2,
+            tfdf_rule: ALDIS_USLP_RULE_NO_SEGMENTATION,
+            tfdf_upid: ALDIS_USLP_UPID_PACKETS,
+            data: expedited_payload.as_ptr(),
+            data_len: expedited_payload.len(),
+            ..fop1_input(ALDIS_FOP1_INPUT_REQUEST_BD)
+        };
+        assert_eq!(
+            step(&mut s, &expedited_req, 21, &mut out, &mut actions, &mut d),
+            0
+        );
+        let tx_bd = actions.items[..actions.count]
+            .iter()
+            .find(|a| a.kind == ALDIS_FOP1_ACTION_TRANSMIT)
+            .unwrap();
+        assert_eq!(tx_bd.frame_kind, ALDIS_FOP1_FRAME_BD);
+        let expedited_bytes = &out[tx_bd.frame.offset..][..tx_bd.frame.len];
+        let aldis::uslp::UslpFrame::Full(expedited_frame) =
+            aldis::uslp::UslpFrame::decode(expedited_bytes, &table).unwrap()
+        else {
+            panic!("expected full USLP frame");
+        };
+        assert_eq!(expedited_frame.header().map_id().get(), 2);
+        assert_eq!(
+            expedited_frame.tfdf_header().upid,
+            aldis::uslp::Upid::Packets
+        );
+        assert_eq!(expedited_frame.tfdz(), &expedited_payload);
+
+        // Input validation errors: unconfigured MAP, out-of-range MAP, invalid rule, invalid UPID.
+        let bad_map = aldis_fop1_input_t {
+            map_id: 3,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &bad_map, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_UNKNOWN_CHANNEL
+        );
+        let oor_map = aldis_fop1_input_t {
+            map_id: 16,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &oor_map, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_OUT_OF_RANGE
+        );
+        let bad_rule = aldis_fop1_input_t {
+            tfdf_rule: ALDIS_USLP_RULE_PACKETS_SPANNING_FRAMES,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &bad_rule, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        let oor_rule = aldis_fop1_input_t {
+            tfdf_rule: 8,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &oor_rule, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        let bad_upid = aldis_fop1_input_t {
+            tfdf_upid: ALDIS_USLP_UPID_COP1_CONTROL_COMMANDS,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &bad_upid, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        let oor_upid = aldis_fop1_input_t {
+            tfdf_upid: 32,
+            ..expedited_req
+        };
+        assert_eq!(
+            step(&mut s, &oor_upid, 22, &mut out, &mut actions, &mut d),
+            ALDIS_ERR_OUT_OF_RANGE
+        );
+
+        // Deadline and status work on USLP handles.
+        let (mut armed, mut deadline) = (0_u8, 0_u64);
+        assert_eq!(
+            aldis_fop1_next_deadline(&raw mut *s, &raw mut armed, &raw mut deadline, &raw mut d),
+            0
+        );
+        assert_eq!((armed, deadline), (1, 1020));
+        let mut status = aldis_fop1_status_t::default();
+        assert_eq!(
+            aldis_fop1_status(&raw mut *s, &raw mut status, &raw mut d),
+            0
+        );
+        assert_eq!((status.state, status.sent_queue_len), (1, 1));
+
+        aldis_fop1_deinit(&raw mut *s);
     }
 }

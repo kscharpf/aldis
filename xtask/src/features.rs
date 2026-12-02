@@ -197,9 +197,11 @@ fn check_ffi_subset(set: &str) -> Result<usize, String> {
     Ok(1)
 }
 
-/// Facade features that `aldis-ffi` need not offer, each with its reason (none: every feature of the
-/// facade has C functions or is the `full` set).
-const FFI_EXCLUDED_FEATURES: &[(&str, &str)] = &[];
+/// Facade features that `aldis-ffi` need not offer, each with its reason.
+const FFI_EXCLUDED_FEATURES: &[(&str, &str)] = &[(
+    "sdls",
+    "aldis-sdls is Rust-only via its pluggable AeadProvider trait; no C ABI exports",
+)];
 
 /// The `[features]` table of a manifest as `(name, members)`; an error when the text is not a
 /// manifest.
