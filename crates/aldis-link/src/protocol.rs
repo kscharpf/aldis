@@ -69,6 +69,17 @@ impl LinkProtocol {
                 .with_field(aldis_core::field::LINK_PROTOCOL))
         }
     }
+
+    /// Rejects a frame whose protocol does not match the receiver's configured protocol (LNK-001).
+    #[cfg(any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp"))]
+    pub(crate) const fn check_frame(self, frame: Self) -> aldis_core::Result<()> {
+        if self.eq(frame) {
+            Ok(())
+        } else {
+            Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidField)
+                .with_field(aldis_core::field::LINK_PROTOCOL))
+        }
+    }
 }
 
 /// What a First Header Pointer says about the packets of a data field (132.0 §4.1.2.7.6; 732.0
@@ -481,17 +492,6 @@ impl PacketProtocolConfig {
         }
     }
 }
-
-#[cfg(feature = "tm")]
-mod tm_impl {
-    /// The parameters of a TM VC that the packet engines need: none, because the pointer is a
-    /// field of the frame header with one width (132.0 §4.1.2.7.6; LNK-011).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-    pub struct TmParams;
-}
-
-#[cfg(feature = "tm")]
-pub use tm_impl::TmParams;
 
 #[cfg(feature = "aos")]
 mod aos_impl {

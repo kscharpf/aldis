@@ -2,7 +2,7 @@
 //! LNK-082).
 //!
 //! Separating OCF/FSH/Insert-Zone slot updates, secondary/OCF/data-field writing, frame counting,
-//! and status/digest updates from `<P: MuxProtocol, const V: usize, const F: usize>` compiles the
+//! and status/digest updates from `<const V: usize, const F: usize>` compiles the
 //! multiplexer mechanics once instead of once per protocol and capacity.
 
 use aldis_core::integrity::{StateDigest, StateHasher};

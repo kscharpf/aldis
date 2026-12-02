@@ -2,7 +2,7 @@
 //! LNK-003, LNK-012, LNK-074, LNK-075, LNK-078).
 //!
 //! Separating the queue, blocking, segmentation, and stream-timer state machine from
-//! `<P: SegmenterProtocol, const M: usize, const Q: usize>` compiles the engine logic once
+//! `<const M: usize, const Q: usize>` compiles the engine logic once
 //! instead of once per protocol, MAP count, and queue capacity.
 
 use aldis_core::time::Instant;

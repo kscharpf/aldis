@@ -1000,17 +1000,15 @@ fn mux_and_receiver_reject_mismatched_protocol() {
         )
         .unwrap(),
     );
-    let mut telecommand_octets = [0_u8; 24];
-    telecommand_octets[0] = 0x20;
-    telecommand_octets[1] = 0x01;
-    telecommand_octets[2] = 0x04;
-    telecommand_octets[3] = 23;
+    // 8-octet Type-BD TC frame (different length from tm_phys's 24 octets) — protocol mismatch
+    // must be reported before frame-length or output-buffer checks.
+    let telecommand_octets = [0x20_u8, 0x01, 0x04, 0x07, 0x00, 1, 2, 3];
     let telecommand_phys = aldis_tc::PhysicalChannelConfig::new(64, false).unwrap();
     let f = aldis_tc::TcFrame::decode(&telecommand_octets, &NoTc(telecommand_phys))
         .unwrap()
         .into_plain(NoSecurity)
         .unwrap();
-    let mut out = [0_u8; 64];
+    let mut out = [0_u8; 0];
     let e = rx
         .step(ReceiverInput::Frame(PlainFrame::from(f)), &mut out)
         .unwrap_err();

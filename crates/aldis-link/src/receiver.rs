@@ -5,7 +5,7 @@
 //!
 //! The engine serves one master channel of one protocol (TM, TC, AOS, or USLP; LNK-001, v1 has
 //! one master channel per receiver, OI-75). It takes only the codec's `Plain` frame
-//! ([`ReceiveProtocol::Plain`]: `aldis_core::Plain` of the codec's frame), a frame whose FECF
+//! ([`PlainFrame`]: `aldis_core::Plain` of the codec's frame), a frame whose FECF
 //! the codec has checked (correcting the AOS FHEC) and whose SDLS processing is done:
 //! `Received`, the decoded frame, and `Plain` are types, so a frame that skipped a
 //! step does not compile (RS-023, LNK-050, API-074). The codec decodes a frame of a VC or MAP
@@ -186,6 +186,20 @@ pub enum PlainFrame<'a> {
 }
 
 impl<'a> PlainFrame<'a> {
+    /// The frame protocol of this frame (LNK-001).
+    const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => LinkProtocol::Tm,
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => LinkProtocol::Tc,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
+
     /// The raw octets of the frame.
     fn octets(&self) -> &'a [u8] {
         match self {
@@ -1302,6 +1316,10 @@ impl<const V: usize> FrameReceiver<V> {
         frame: &PlainFrame<'_>,
         out: &mut B,
     ) -> Result<ReceiverActions> {
+        self.config
+            .channel
+            .link_protocol()
+            .check_frame(frame.link_protocol())?;
         self.check_frame_len(frame.octets())?;
         let needed = self.config.area_len();
         if out.capacity() < needed {
