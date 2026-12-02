@@ -129,9 +129,12 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
                 // The request counts as unanswered unless the engine refuses it with an error
                 // (APP-145); a notification inside `drive` clears the flag again.
                 ad.unanswered = true;
-                let sent = P::request_fdu(&fdu).is_some_and(|req| {
+                let sent = if let Some(req) = P::request_fdu(&fdu) {
                     self.drive(Fop1Input::RequestAd { handle, fdu: req }, now, out)
-                });
+                } else {
+                    self.refuse(out, STAGE_FOP1, Error::new(ErrorKind::InvalidConfig), 0);
+                    false
+                };
                 if !sent && let Some(ad) = &mut self.ad {
                     // Refused: the FDU taken is lost, reported by `uplink_refused` and not
                     // retried (APP-143); the next slot requests the next FDU.

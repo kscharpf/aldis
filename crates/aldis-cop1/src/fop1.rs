@@ -478,9 +478,10 @@ impl Fop1Target<UslpFormat> {
     /// - (`truncated_frame_len`) for a VC with a truncated frame length (OI-48);
     /// - (`vcf_count_len`) unless the sequence-controlled VCF Count Length is 1 and expedited is
     ///   0 (OI-66);
-    /// - (`map_id`) if `maps` is empty or contains duplicate MAP IDs;
-    /// - (`spacecraft_id` / `vc_id`) if any MAP in `maps` does not belong to `vc`;
-    /// - (`security_header_len`) for SDLS fields on `vc` or any MAP in `maps`;
+    /// - (`map_id`) if `maps` is empty;
+    /// - (`security_header_len`) for SDLS fields on `vc`;
+    /// - for each MAP in `maps`: (`spacecraft_id`) / (`vc_id`) if it does not belong to `vc`,
+    ///   (`security_header_len`) for per-MAP SDLS fields, (`map_id`) for a duplicate MAP ID;
     /// - (`max_frame_len`) for a frame too short for a Set V(R) command.
     pub const fn uslp(
         physical: UslpPhysical,
@@ -1436,9 +1437,12 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
     /// A frame to transmit goes to `out` from offset 0 (API-061); nothing else is written.
     ///
     /// # Errors
-    /// - `UnknownChannel` (`vc_id`) for a CLCW of another Virtual Channel.
-    /// - `InvalidField` (`frame_data_field`) for an empty FDU, `OutOfRange` (`frame_len`) for
-    ///   one longer than [`Fop1Target::max_fdu_len`].
+    /// - `UnknownChannel` (`vc_id`) for a CLCW of another Virtual Channel, or (`map_id`) for a
+    ///   request naming a MAP not configured on the target.
+    /// - `InvalidField` (`frame_data_field`) for an FDU shorter than
+    ///   [`Fop1Target::min_fdu_len`], (`tfdz_construction_rule` or `upid`) for an invalid USLP
+    ///   TFDF Header, and `OutOfRange` (`frame_len`) for an FDU longer than
+    ///   [`Fop1Target::max_fdu_len`].
     /// - `InvalidState` for an input whose cell Table 5-1 marks "Not applicable" (COP-005).
     /// - `BufferTooSmall` (detail `Needed`) if `out` is shorter than the frame to transmit
     ///   (API-061).
@@ -2037,8 +2041,6 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::InternalError);
     }
 
-    /// The USLP target, as the integration tests of `tests/fop1_uslp.rs` use it; the unit tests
-    /// run the same instance so that coverage counts the lines in both builds (VER-024).
     #[test]
     fn tc_with_segment_header_validates_maps_and_encodes_frames() {
         // req: COP-010, LNK-043, API-040
@@ -2192,6 +2194,8 @@ mod tests {
         assert_eq!(&frame[5..frame.len() - 2], &fdu1);
     }
 
+    /// The USLP target, as the integration tests of `tests/fop1_uslp.rs` use it; the unit tests
+    /// run the same instance so that coverage counts the lines in both builds (VER-024).
     #[cfg(feature = "uslp")]
     #[test]
     fn the_uslp_target_builds_its_frames_and_refuses_what_it_cannot_fill() {
