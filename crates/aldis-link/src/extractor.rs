@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn packet_run_stops_on_invalid_or_truncated_bytes() {
-        // req: GEN-020, LNK-020
+        // req: GEN-020, LNK-060
         fn run(b: &[u8]) -> Option<&[u8]> {
             PacketRun::new(OutRange::new(0, b.len()), b)?.next()
         }
