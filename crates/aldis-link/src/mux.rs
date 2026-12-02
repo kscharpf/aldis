@@ -603,23 +603,59 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     ///   and a VC that both have an OCF or a Secondary Header (132.0 §2.2.4 b, c); and the
     ///   protocol's own checks (LNK-078).
     pub fn new(channel: P::Channel, policy: MuxPolicy, vcs: &[VcConfig<P>]) -> Result<Self> {
-        if vcs.len() > V {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
-        }
-        let mut sorted = [None; V];
-        for v in vcs {
-            let rank = vcs.iter().filter(|o| o.id() < v.id()).count();
-            match sorted.get_mut(rank) {
-                Some(slot @ None) => *slot = Some(*v),
-                _ => return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID)),
+        Self::try_from_iter(channel, policy, vcs.iter().copied().map(Ok))
+    }
+
+    /// Like [`new`](Self::new), from an iterator of fallible virtual-channel configurations so
+    /// callers need not stage a second `[VcConfig<P>; V]` array on the stack (VER-011, RS-020).
+    ///
+    /// # Errors
+    /// Propagates the first iterator error; otherwise the errors of [`new`](Self::new).
+    pub fn try_from_iter<I>(channel: P::Channel, policy: MuxPolicy, vcs: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = Result<VcConfig<P>>>,
+    {
+        let mut sorted: [Option<VcConfig<P>>; V] = [None; V];
+        let mut count = 0usize;
+        for item in vcs {
+            let v = item?;
+            if count >= V {
+                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
             }
+            // Find insertion position in `sorted[..count]` (maintained in ascending `id()` order).
+            let mut pos = count;
+            for (i, existing) in sorted.iter().take(count).enumerate() {
+                if let Some(e) = existing {
+                    if e.id() == v.id() {
+                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                    }
+                    if e.id() > v.id() {
+                        pos = i;
+                        break;
+                    }
+                }
+            }
+            // Shift `sorted[pos..count]` right by one.
+            let mut k = count;
+            // bound: at most `count - pos <= V` iterations (`k` decreases by 1 each step).
+            while k > pos {
+                let prev = k.saturating_sub(1);
+                if let (Some(src), Some(dst)) = (sorted.get(prev).copied(), sorted.get_mut(k)) {
+                    *dst = src;
+                }
+                k = prev;
+            }
+            if let Some(slot) = sorted.get_mut(pos) {
+                *slot = Some(v);
+            }
+            count = count.saturating_add(1);
         }
         Self {
             channel,
             policy,
             idle_pattern: 0,
             vcs: sorted,
-            count: vcs.len(),
+            count,
         }
         .checked()
     }
@@ -630,14 +666,21 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     ///
     /// # Errors
     /// `InvalidConfig` (`insert_zone_len`) for a physical channel without an Insert Zone.
-    pub fn with_insert_zone_fill(self, idle_pattern: u8) -> Result<Self> {
+    pub fn with_insert_zone_fill(mut self, idle_pattern: u8) -> Result<Self> {
+        self.set_insert_zone_fill(idle_pattern)?;
+        Ok(self)
+    }
+
+    /// Sets the initial Insert Zone fill octet in place without moving `self` (LNK-034, VER-011).
+    ///
+    /// # Errors
+    /// `InvalidConfig` (`insert_zone_len`) for a physical channel without an Insert Zone.
+    pub fn set_insert_zone_fill(&mut self, idle_pattern: u8) -> Result<()> {
         if self.insert_zone_len() == 0 {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
         }
-        Ok(Self {
-            idle_pattern,
-            ..self
-        })
+        self.idle_pattern = idle_pattern;
+        Ok(())
     }
 
     /// Checks that no two configured VCs share a priority under `FixedPriority` (LNK-031).
@@ -1780,6 +1823,78 @@ mod tests {
         assert_eq!(
             corrupted.verify().unwrap_err().kind(),
             aldis_core::ErrorKind::InternalError
+        );
+    }
+
+    // req: VER-011, LNK-034, RS-020
+    #[test]
+    fn try_from_iter_and_set_insert_zone_fill() {
+        use aldis_core::{Error, ErrorKind};
+
+        let pc = AosPhysicalChannelConfig::new(32, false, 4, true, AosEdition::Issue5).unwrap();
+        let channel = AosChannel::new(pc, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
+        let make_vc = |id: u8| {
+            VcConfig::<Aos>::new(AosVc::new(
+                AosVirtualChannelConfig::new(
+                    SpacecraftId::<10>::new(421).unwrap(),
+                    VcId::<6>::new(id).unwrap(),
+                    DataFieldContent::VcaSdu,
+                )
+                .unwrap(),
+            ))
+        };
+        // Out-of-order insertion matches `new`.
+        let mut from_iter = ChannelMuxConfig::<Aos, 3>::try_from_iter(
+            channel,
+            MuxPolicy::RoundRobin,
+            [Ok(make_vc(5)), Ok(make_vc(1)), Ok(make_vc(3))],
+        )
+        .unwrap();
+        let from_new = ChannelMuxConfig::<Aos, 3>::new(
+            channel,
+            MuxPolicy::RoundRobin,
+            &[make_vc(1), make_vc(3), make_vc(5)],
+        )
+        .unwrap();
+        assert_eq!(from_iter, from_new);
+        from_iter.set_insert_zone_fill(0xA5).unwrap();
+        assert_eq!(from_iter, from_new.with_insert_zone_fill(0xA5).unwrap());
+
+        // Duplicate VCID is rejected.
+        let dup = ChannelMuxConfig::<Aos, 3>::try_from_iter(
+            channel,
+            MuxPolicy::RoundRobin,
+            [Ok(make_vc(2)), Ok(make_vc(2))],
+        );
+        assert_eq!(dup.unwrap_err().kind(), ErrorKind::InvalidConfig);
+
+        // Exceeding capacity V is rejected.
+        let over = ChannelMuxConfig::<Aos, 2>::try_from_iter(
+            channel,
+            MuxPolicy::RoundRobin,
+            [Ok(make_vc(1)), Ok(make_vc(2)), Ok(make_vc(3))],
+        );
+        assert_eq!(over.unwrap_err().kind(), ErrorKind::CapacityExceeded);
+
+        // Iterator error propagates immediately.
+        let prop = ChannelMuxConfig::<Aos, 2>::try_from_iter(
+            channel,
+            MuxPolicy::RoundRobin,
+            [Err(Error::new(ErrorKind::OutOfRange))],
+        );
+        assert_eq!(prop.unwrap_err().kind(), ErrorKind::OutOfRange);
+
+        // set_insert_zone_fill without an Insert Zone fails.
+        let pc_no_iz =
+            AosPhysicalChannelConfig::new(32, false, 0, true, AosEdition::Issue5).unwrap();
+        let ch_no_iz =
+            AosChannel::new(pc_no_iz, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
+        let mut cfg_no_iz =
+            ChannelMuxConfig::<Aos, 2>::new(ch_no_iz, MuxPolicy::RoundRobin, &[make_vc(1)])
+                .unwrap();
+        assert_eq!(
+            cfg_no_iz.set_insert_zone_fill(0xAA).unwrap_err().kind(),
+            ErrorKind::InvalidConfig
         );
     }
 }

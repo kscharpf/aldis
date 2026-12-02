@@ -1,7 +1,7 @@
 //! C ABI of the TM Transfer Frame codec `aldis-tm` (CCSDS 132.0-B-3; M2 plan D4, D14;
 //! CABI-010…012, CABI-020…022).
 //!
-//! Calls: [`aldis_tm_config_check`] and [`aldis_tm_mc_config_check`]; [`aldis_tm_peek_length`]
+//! Calls: [`aldis_tm_config_check`] and [`aldis_tm_table_init`]; [`aldis_tm_peek_length`]
 //! and [`aldis_tm_header_decode`]; the decoders [`aldis_tm_decode`], [`aldis_tm_decode_with`],
 //! [`aldis_tm_decode_unchecked`], and [`aldis_tm_decode_unchecked_with`]; the check against
 //! the managed parameters [`aldis_tm_validate`]; the one-shot [`aldis_tm_encode`], which takes
@@ -43,9 +43,30 @@ use aldis::tm::{
 };
 
 use crate::abi::{self, Configs, invalid_argument};
+use crate::handle::{self, Storage};
 use crate::mirror::{mirror, parse};
 use crate::oid::{GeneratorState, aldis_oid_generator_t, generator};
 use crate::range::aldis_range_t;
+
+/// 64-bit words of caller storage for [`aldis_tm_table_t`] (CABI-031, VER-011).
+pub const ALDIS_TM_TABLE_WORDS: usize = 141;
+
+/// Pre-validated TM master channel table in caller storage (132.0 §5; CABI-031, VER-011).
+///
+/// The caller declares an object of this type, initializes it once with [`aldis_tm_table_init`],
+/// and passes `const` pointers to it into [`aldis_tm_decode_with`],
+/// [`aldis_tm_decode_unchecked_with`], [`aldis_tm_validate`], [`aldis_tm_encode`], and
+/// [`aldis_tm_encode_oid`] (CABI-032, OI-45). The words are the library's.
+#[repr(C)]
+pub struct aldis_tm_table_t {
+    /// The slot of [`handle`]: the tag, then the validated `TmMasterChannelConfig`.
+    pub words: [u64; ALDIS_TM_TABLE_WORDS],
+}
+
+impl Storage for aldis_tm_table_t {
+    type State = TmMasterChannelConfig;
+    const MAGIC: u32 = 0x414C_544D; // "ALTM"
+}
 
 /// Length of the TM Transfer Frame Primary Header in octets (132.0 §4.1.2.1).
 pub const ALDIS_TM_PRIMARY_HEADER_LEN: u32 = 6;
@@ -393,23 +414,27 @@ fn master_channel(
     Ok(config)
 }
 
-/// Builds a master channel in place on its own stack frame and passes `&TmMasterChannelConfig`
-/// to `f`, avoiding by-value `TmMasterChannelConfig` returns (CABI-022, VER-011).
+/// Builds a master channel directly into `dst` (CABI-022, CABI-040, VER-011).
 ///
 /// # Safety
-/// As for `abi::read` and `abi::configs`.
-#[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
+/// As for `abi::read` and `abi::configs`; `dst` is valid for writes of one `TmMasterChannelConfig`.
+#[expect(
+    unsafe_code,
+    reason = "checked access to caller memory and in-place table init (CABI-022, CABI-040)"
+)]
 #[inline(never)]
-unsafe fn with_master_channel<R>(
+unsafe fn build_table_into(
     mc: *const aldis_tm_mc_config_t,
     vcs: *const aldis_tm_vc_config_t,
     vc_count: usize,
-    f: impl FnOnce(&TmMasterChannelConfig) -> Result<R>,
-) -> Result<R> {
+    dst: *mut TmMasterChannelConfig,
+) -> Result<()> {
     // SAFETY: forwarded from the caller.
     let (mc, vcs) = unsafe { (abi::read(mc)?, abi::configs(vcs, vc_count)?) };
     let config = master_channel(&mc, &vcs)?;
-    f(&config)
+    // SAFETY: `dst` is valid for writes of one `TmMasterChannelConfig` by the caller's contract.
+    unsafe { dst.write(config) };
+    Ok(())
 }
 
 /// The sender's fields of a C struct, and a packet offset that no [`PacketOffset`] holds.
@@ -618,36 +643,54 @@ pub unsafe extern "C" fn aldis_tm_config_check(
     unsafe { abi::call(err, || physical(&abi::read(pc)?).map(drop)) }
 }
 
-/// Checks a master channel configuration and its virtual channels (132.0 §5 Tables 5-1 to 5-3,
-/// §6.6 Table 6-1; TM-011, API-040, API-070, CMN-041).
+/// Validates a TM master channel table and initializes `storage` (132.0 §5; TM-011, VER-011).
 ///
-/// The physical channel is checked first, then the SCID, the `MC_FSH`, the `MC_OCF` flag, and
-/// each virtual channel in array order: its VCID, content, `VC_FSH`, `VC_OCF` flag, and
-/// security layout, and then whether it fits the master channel.
+/// Checks Tables 5-1 to 5-3 and §6.6 Table 6-1 (API-040, API-070, CMN-041, CABI-031, CABI-032).
 ///
 /// # Errors
 /// The errors of [`aldis_tm_config_check`]; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`,
 /// `fsh_len`); `ALDIS_ERR_INVALID_CONFIG` (`security_header_len`) for a Security Header above 64
 /// octets, and (`fsh_len`, `ocf_flag`, `frame_data_field`, `vc_id`) for a Secondary Header or an
 /// OCF on both the master and the virtual channel, a frame with no data octet left, or a VCID
-/// configured twice (132.0 §4.1.3.1.4, §4.1.5.2); CABI-022 violations.
+/// configured twice (132.0 §4.1.3.1.4, §4.1.5.2); CABI-022 violations, including `NULL` or
+/// misaligned `storage`.
 ///
 /// # Safety
-/// `mc` is valid for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0);
-/// `err` is `NULL` or valid for one write.
+/// `storage` is valid for writes of one `aldis_tm_table_t` and outlives its use; `mc` is valid
+/// for a read; `vcs` is valid for reads of `vc_count` structs (or `NULL` with 0); `err` is
+/// `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn aldis_tm_mc_config_check(
+pub unsafe extern "C" fn aldis_tm_table_init(
+    storage: *mut aldis_tm_table_t,
     mc: *const aldis_tm_mc_config_t,
     vcs: *const aldis_tm_vc_config_t,
     vc_count: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
-    unsafe { abi::call(err, || with_master_channel(mc, vcs, vc_count, |_| Ok(()))) }
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL and alignment.
+    unsafe {
+        abi::call(err, || {
+            handle::init_try(storage, |dst| build_table_into(mc, vcs, vc_count, dst))
+        })
+    }
+}
+
+/// Releases a TM master channel table handle (CABI-032).
+///
+/// # Safety
+/// `h` is a handle initialized by [`aldis_tm_table_init`], zero-initialized storage, or `NULL`.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aldis_tm_table_deinit(h: *mut aldis_tm_table_t) {
+    // SAFETY: forwarded to `handle::deinit`.
+    unsafe { handle::deinit(h) }
 }
 
 /// The length of the frame that `prefix` begins: the configured frame length (132.0 §4.1.1.2;
@@ -783,12 +826,12 @@ pub unsafe extern "C" fn aldis_tm_decode(
 /// As [`aldis_tm_decode`], with, after the version check, `ALDIS_ERR_UNKNOWN_CHANNEL`
 /// (`spacecraft_id`, with the configured and found SCID, or `vc_id`) for a channel `mc` does not
 /// configure; in strict mode, `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on
-/// an SDLS VC (OI-54); the errors of [`aldis_tm_mc_config_check`]; `ALDIS_ERR_INTERNAL_ERROR`
+/// an SDLS VC (OI-54); the errors of [`aldis_tm_table_init`]; `ALDIS_ERR_INTERNAL_ERROR`
 /// as for [`aldis_tm_decode`].
 ///
 /// # Safety
 /// `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
-/// [`aldis_tm_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
+/// [`aldis_tm_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
 /// write.
 #[expect(
     unsafe_code,
@@ -798,20 +841,19 @@ pub unsafe extern "C" fn aldis_tm_decode(
 pub unsafe extern "C" fn aldis_tm_decode_with(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_tm_mc_config_t,
-    vcs: *const aldis_tm_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_tm_table_t,
     mode: u32,
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |mc| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
+            h.read(|mc| {
                 let (frame, anomalies) = mode.dispatch(
                     || TmFrame::decode_with(bytes_slice, mc.pc(), mc),
                     || TmFrame::decode_with_lenient(bytes_slice, mc.pc(), mc),
@@ -878,20 +920,19 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked(
 pub unsafe extern "C" fn aldis_tm_decode_unchecked_with(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_tm_mc_config_t,
-    vcs: *const aldis_tm_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_tm_table_t,
     mode: u32,
     out: *mut aldis_tm_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |mc| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
+            h.read(|mc| {
                 let (frame, anomalies) = mode.dispatch(
                     || TmFrame::decode_unchecked(bytes_slice, mc.pc(), mc),
                     || TmFrame::decode_unchecked_lenient(bytes_slice, mc.pc(), mc),
@@ -928,20 +969,20 @@ pub unsafe extern "C" fn aldis_tm_decode_unchecked_with(
 pub unsafe extern "C" fn aldis_tm_validate(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_tm_mc_config_t,
-    vcs: *const aldis_tm_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_tm_table_t,
     mode: u32,
     anomalies: *mut u32,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |mc| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let anomalies = abi::out_disjoint(anomalies, &[(bytes, len)])?;
-                let (_, found) = abi::mode(mode)?.dispatch(
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let anomalies = abi::out_disjoint(anomalies, &[(bytes, len), h.range()])?;
+            let mode = abi::mode(mode)?;
+            h.read(|mc| {
+                let (_, found) = mode.dispatch(
                     || {
                         TmFrame::decode_with(bytes_slice, mc.pc(), mc)
                             .and_then(|f| f.check(mc).map_err(Error::from))
@@ -966,7 +1007,7 @@ pub unsafe extern "C" fn aldis_tm_validate(
 /// FECF (API-021).
 ///
 /// # Errors
-/// On error `out` is unchanged (API-022). The errors of [`aldis_tm_mc_config_check`]; then
+/// On error `out` is unchanged (API-022). The errors of [`aldis_tm_table_init`]; then
 /// `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`); `ALDIS_ERR_INVALID_FIELD` (`sync_flag`) for a status
 /// that does not match the VC's content; `ALDIS_ERR_OUT_OF_RANGE` (`first_header_pointer`) for
 /// a packet offset outside the data field or above `0x7FD`; `ALDIS_ERR_LENGTH_MISMATCH`
@@ -979,7 +1020,7 @@ pub unsafe extern "C" fn aldis_tm_validate(
 /// `content`.
 ///
 /// # Safety
-/// `mc` and `vcs` as for [`aldis_tm_mc_config_check`]; `fields` and `content` are valid for a
+/// `mc` and `vcs` as for [`aldis_tm_table_init`]; `fields` and `content` are valid for a
 /// read; each buffer of `content` is valid for its length (or `NULL` with 0); `out` is valid
 /// for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
@@ -988,9 +1029,7 @@ pub unsafe extern "C" fn aldis_tm_validate(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_tm_encode(
-    mc: *const aldis_tm_mc_config_t,
-    vcs: *const aldis_tm_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_tm_table_t,
     fields: *const aldis_tm_fields_t,
     content: *const aldis_tm_content_t,
     out: *mut u8,
@@ -998,24 +1037,27 @@ pub unsafe extern "C" fn aldis_tm_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and
     // overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |mc| {
-                let fields = self::fields(abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                let content = TmFrameContent {
-                    secondary_header_data: abi::bytes(c.fsh_data, c.fsh_data_len)?,
-                    security_header: abi::bytes(c.security_header, c.security_header_len)?,
-                    data: abi::bytes(c.data, c.data_len)?,
-                    security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
-                    ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
-                };
-                let [fsh, sh, data, st, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc])?;
-                let out_len =
-                    abi::out_disjoint(out_len, &[fsh, sh, data, st, oc, (out.cast_const(), cap)])?;
+            let h = handle::get_const(table)?;
+            let fields = self::fields(abi::read(fields)?)?;
+            let c = abi::read(content)?;
+            let content = TmFrameContent {
+                secondary_header_data: abi::bytes(c.fsh_data, c.fsh_data_len)?,
+                security_header: abi::bytes(c.security_header, c.security_header_len)?,
+                data: abi::bytes(c.data, c.data_len)?,
+                security_trailer: abi::bytes(c.security_trailer, c.security_trailer_len)?,
+                ocf: self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?,
+            };
+            let [fsh, sh, data, st, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, sh, data, st, oc, h.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[fsh, sh, data, st, oc, h.range(), (out.cast_const(), cap)],
+            )?;
+            h.read(|mc| {
                 out_len.set(encode(mc, fields.checked(mc)?, &content, &mut out_buf)?);
                 Ok(())
             })
@@ -1036,7 +1078,7 @@ pub unsafe extern "C" fn aldis_tm_encode(
 ///
 /// # Errors
 /// On error neither `out` nor the generator is changed (GEN-042). The errors of
-/// [`aldis_tm_mc_config_check`]; then `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`);
+/// [`aldis_tm_table_init`]; then `ALDIS_ERR_UNKNOWN_CHANNEL` (`vc_id`);
 /// `ALDIS_ERR_INVALID_FIELD` (`sync_flag`) if the VC carries `VCA_SDUs` (132.0 §4.1.4.6.3),
 /// then (`vc_id`) if the VC uses SDLS (132.0 §6.4.6.2; TM-010); `ALDIS_ERR_LENGTH_MISMATCH`
 /// (`fsh_len`) for a Secondary Header Data Field of another length than the configured one;
@@ -1056,9 +1098,7 @@ pub unsafe extern "C" fn aldis_tm_encode(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_tm_encode_oid(
-    mc: *const aldis_tm_mc_config_t,
-    vcs: *const aldis_tm_vc_config_t,
-    vc_count: usize,
+    table: *const aldis_tm_table_t,
     vcid: u8,
     mc_frame_count: u8,
     vc_frame_count: u8,
@@ -1072,23 +1112,26 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
     // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, |mc| {
-                let fields = TmFrameFields::oid(
-                    VcId::try_from(vcid)?,
-                    McFrameCount::new(mc_frame_count),
-                    VcFrameCount::new(vc_frame_count),
-                );
-                let c = abi::read(content)?;
-                empty(c.data_len)?;
-                empty(c.security_header_len)?;
-                empty(c.security_trailer_len)?;
-                let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
-                let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
-                let mut h = generator(oid)?;
-                let [fsh, _, _, _, oc] = c.buffers();
-                let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range()])?;
-                let out_len =
-                    abi::out_disjoint(out_len, &[fsh, oc, h.range(), (out.cast_const(), cap)])?;
+            let th = handle::get_const(table)?;
+            let fields = TmFrameFields::oid(
+                VcId::try_from(vcid)?,
+                McFrameCount::new(mc_frame_count),
+                VcFrameCount::new(vc_frame_count),
+            );
+            let c = abi::read(content)?;
+            empty(c.data_len)?;
+            empty(c.security_header_len)?;
+            empty(c.security_trailer_len)?;
+            let fsh_data = abi::bytes(c.fsh_data, c.fsh_data_len)?;
+            let ocf = self::ocf(abi::bytes(c.ocf, c.ocf_len)?)?;
+            let mut h = generator(oid)?;
+            let [fsh, _, _, _, oc] = c.buffers();
+            let mut out_buf = abi::bytes_uninit(out, cap, &[fsh, oc, h.range(), th.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[fsh, oc, h.range(), th.range(), (out.cast_const(), cap)],
+            )?;
+            th.read(|mc| {
                 let mut state = h.load();
                 let n = match &mut state {
                     GeneratorState::Fibonacci(g) => {

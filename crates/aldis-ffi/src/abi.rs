@@ -138,6 +138,40 @@ pub(crate) unsafe fn read<T: Copy>(ptr: *const T) -> Result<T> {
     Ok(unsafe { ptr.read() })
 }
 
+/// Borrows `ptr` as `&'a T` without copying `T` onto the stack, after checking that `ptr` is
+/// non-null, aligned, non-wrapping, and disjoint from `others` (CABI-022, VER-011).
+///
+/// # Errors
+/// `InvalidField` (no field) when `ptr` is `NULL`, misaligned, its range wraps, or it overlaps
+/// one of `others`.
+///
+/// # Safety
+/// A non-null, aligned `ptr` must be valid for shared reads of an initialized `T` for `'a`.
+#[expect(
+    unsafe_code,
+    reason = "checked shared borrow of caller memory (CABI-022, GEN-071)"
+)]
+pub(crate) unsafe fn as_ref_disjoint<'a, T>(
+    ptr: *const T,
+    others: &[(*const u8, usize)],
+) -> Result<&'a T> {
+    if ptr.is_null() || !ptr.is_aligned() {
+        return Err(invalid_argument());
+    }
+    let Some((start, end)) = range(ptr.cast::<u8>(), size_of::<T>()) else {
+        return Err(invalid_argument());
+    };
+    let overlaps = others
+        .iter()
+        .any(|&(p, len)| len != 0 && range(p, len).is_none_or(|(s, e)| s < end && start < e));
+    if overlaps {
+        return Err(invalid_argument());
+    }
+    // SAFETY: non-null, aligned, non-wrapping, and disjoint from `others`, checked above; valid
+    // for shared reads by the caller's contract.
+    Ok(unsafe { &*ptr })
+}
+
 /// `ptr` as an in-out location, disjoint from `inputs` (CABI-022).
 ///
 /// # Errors

@@ -10,12 +10,12 @@ use core::ptr::null;
 use aldis_ffi::aos::{
     ALDIS_AOS_CONTENT_BPDU, ALDIS_AOS_CONTENT_MPDU, ALDIS_AOS_EDITION_ISSUE5, ALDIS_AOS_OID_VCID,
     ALDIS_AOS_POINTER_NONE, ALDIS_AOS_POINTER_STARTS_AT, ALDIS_AOS_POINTER_VALID_BITS,
-    aldis_aos_bpdu_decode, aldis_aos_config_check, aldis_aos_config_t, aldis_aos_content_t,
-    aldis_aos_corrected_header_t, aldis_aos_decode, aldis_aos_encode, aldis_aos_encode_oid,
-    aldis_aos_fhec_decode, aldis_aos_fhec_encode, aldis_aos_fields_t, aldis_aos_frame_t,
-    aldis_aos_header_decode, aldis_aos_header_t, aldis_aos_mc_config_check, aldis_aos_mc_config_t,
-    aldis_aos_mpdu_decode, aldis_aos_pdu_t, aldis_aos_peek_length, aldis_aos_validate,
-    aldis_aos_vc_config_t,
+    ALDIS_AOS_TABLE_WORDS, aldis_aos_bpdu_decode, aldis_aos_config_check, aldis_aos_config_t,
+    aldis_aos_content_t, aldis_aos_corrected_header_t, aldis_aos_decode, aldis_aos_encode,
+    aldis_aos_encode_oid, aldis_aos_fhec_decode, aldis_aos_fhec_encode, aldis_aos_fields_t,
+    aldis_aos_frame_t, aldis_aos_header_decode, aldis_aos_header_t, aldis_aos_mc_config_t,
+    aldis_aos_mpdu_decode, aldis_aos_pdu_t, aldis_aos_peek_length, aldis_aos_table_deinit,
+    aldis_aos_table_init, aldis_aos_table_t, aldis_aos_validate, aldis_aos_vc_config_t,
 };
 use aldis_ffi::crc::aldis_crc16;
 use aldis_ffi::epp::{
@@ -156,22 +156,24 @@ use aldis_ffi::time::{
 };
 use aldis_ffi::tm::{
     ALDIS_TM_CONTENT_PACKETS, ALDIS_TM_CONTENT_VCA_SDU, ALDIS_TM_POINTER_STARTS_AT,
-    aldis_tm_config_check, aldis_tm_config_t, aldis_tm_content_t, aldis_tm_decode,
-    aldis_tm_decode_unchecked, aldis_tm_decode_unchecked_with, aldis_tm_decode_with,
-    aldis_tm_encode, aldis_tm_encode_oid, aldis_tm_fields_t, aldis_tm_frame_t,
-    aldis_tm_header_decode, aldis_tm_header_t, aldis_tm_mc_config_check, aldis_tm_mc_config_t,
-    aldis_tm_peek_length, aldis_tm_validate, aldis_tm_vc_config_t,
+    ALDIS_TM_TABLE_WORDS, aldis_tm_config_check, aldis_tm_config_t, aldis_tm_content_t,
+    aldis_tm_decode, aldis_tm_decode_unchecked, aldis_tm_decode_unchecked_with,
+    aldis_tm_decode_with, aldis_tm_encode, aldis_tm_encode_oid, aldis_tm_fields_t,
+    aldis_tm_frame_t, aldis_tm_header_decode, aldis_tm_header_t, aldis_tm_mc_config_t,
+    aldis_tm_peek_length, aldis_tm_table_deinit, aldis_tm_table_init, aldis_tm_table_t,
+    aldis_tm_validate, aldis_tm_vc_config_t,
 };
 use aldis_ffi::{ALDIS_ABI_VERSION, aldis_abi_version, aldis_error_detail_t};
 // ---- USLP (M2 WP-5 module 9)
 use aldis_ffi::uslp::{
     ALDIS_USLP_FRAME_FIXED, ALDIS_USLP_FRAME_VARIABLE, ALDIS_USLP_KIND_EXPEDITED,
     ALDIS_USLP_OID_VCID, ALDIS_USLP_RULE_NO_SEGMENTATION, ALDIS_USLP_RULE_OCTET_STREAM,
-    ALDIS_USLP_STREAM_ACCEPTED, ALDIS_USLP_UPID_OCTET_STREAM, aldis_uslp_channel_t,
-    aldis_uslp_config_check, aldis_uslp_config_t, aldis_uslp_content_t, aldis_uslp_decode,
-    aldis_uslp_encode, aldis_uslp_encode_oid, aldis_uslp_encode_truncated, aldis_uslp_fields_t,
-    aldis_uslp_frame_t, aldis_uslp_map_config_t, aldis_uslp_peek_length, aldis_uslp_stream_item_t,
-    aldis_uslp_stream_next, aldis_uslp_tfdf_t, aldis_uslp_vc_config_t, aldis_uslp_vc_table_check,
+    ALDIS_USLP_STREAM_ACCEPTED, ALDIS_USLP_TABLE_WORDS, ALDIS_USLP_UPID_OCTET_STREAM,
+    aldis_uslp_channel_t, aldis_uslp_config_check, aldis_uslp_config_t, aldis_uslp_content_t,
+    aldis_uslp_decode, aldis_uslp_encode, aldis_uslp_encode_oid, aldis_uslp_encode_truncated,
+    aldis_uslp_fields_t, aldis_uslp_frame_t, aldis_uslp_map_config_t, aldis_uslp_peek_length,
+    aldis_uslp_stream_item_t, aldis_uslp_stream_next, aldis_uslp_table_deinit,
+    aldis_uslp_table_init, aldis_uslp_table_t, aldis_uslp_tfdf_t, aldis_uslp_vc_config_t,
 };
 // ---- end USLP
 use aldis_ffi::{ALDIS_MODE_LENIENT, ALDIS_MODE_STRICT};
@@ -820,18 +822,21 @@ fn aos(t: &mut Tally) {
     let mut n = 0_usize;
     let mut oid_store = oid_storage();
     let oid = &raw mut oid_store;
-    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` points
-    // to the generator's storage.
+    let mut table_store = aldis_aos_table_t {
+        words: [0; ALDIS_AOS_TABLE_WORDS],
+    };
+    let table = &raw mut table_store;
+    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` and
+    // `table` point to caller-provided storage.
     unsafe {
         t.check(aldis_aos_config_check(&raw const mc.pc, &raw mut det) == ALDIS_OK);
         t.check(
-            aldis_aos_mc_config_check(&raw const mc, vcs.as_ptr(), bb(2), &raw mut det) == ALDIS_OK,
+            aldis_aos_table_init(table, &raw const mc, vcs.as_ptr(), bb(2), &raw mut det)
+                == ALDIS_OK,
         );
         t.check(
             aldis_aos_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 &raw const fields,
                 &raw const content,
                 frame.as_mut_ptr(),
@@ -887,9 +892,7 @@ fn aos(t: &mut Tally) {
             aldis_aos_decode(
                 two.as_ptr(),
                 bb(40),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 bb(ALDIS_MODE_LENIENT),
                 &raw mut view,
                 &raw mut det,
@@ -902,9 +905,7 @@ fn aos(t: &mut Tally) {
             aldis_aos_validate(
                 two.as_ptr(),
                 bb(40),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 bb(ALDIS_MODE_LENIENT),
                 &raw mut found,
                 &raw mut det,
@@ -945,9 +946,7 @@ fn aos(t: &mut Tally) {
         };
         t.check(
             aldis_aos_encode_oid(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 &raw const idle,
                 &raw const idle_content,
                 oid,
@@ -963,9 +962,7 @@ fn aos(t: &mut Tally) {
         t.check(aldis_oid_generator_init(oid, bb(ALDIS_OID_FIBONACCI), &raw mut det) == ALDIS_OK);
         t.check(
             aldis_aos_encode_oid(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 &raw const idle,
                 &raw const idle_content,
                 oid,
@@ -978,6 +975,7 @@ fn aos(t: &mut Tally) {
                 && two.get(12..16) == Some(&[0xFF; 4][..]),
         );
         aldis_oid_generator_deinit(oid);
+        aldis_aos_table_deinit(table);
     }
 }
 
@@ -1040,18 +1038,21 @@ fn tm(t: &mut Tally) {
     let mut n = 0_usize;
     let mut oid_store = oid_storage();
     let oid = &raw mut oid_store;
-    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` points
-    // to the generator's storage.
+    let mut table_store = aldis_tm_table_t {
+        words: [0; ALDIS_TM_TABLE_WORDS],
+    };
+    let table = &raw mut table_store;
+    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` and
+    // `table` point to caller-provided storage.
     unsafe {
         t.check(aldis_tm_config_check(&raw const mc.pc, &raw mut det) == ALDIS_OK);
         t.check(
-            aldis_tm_mc_config_check(&raw const mc, vcs.as_ptr(), bb(2), &raw mut det) == ALDIS_OK,
+            aldis_tm_table_init(table, &raw const mc, vcs.as_ptr(), bb(2), &raw mut det)
+                == ALDIS_OK,
         );
         t.check(
             aldis_tm_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 &raw const fields,
                 &raw const content,
                 frame.as_mut_ptr(),
@@ -1096,9 +1097,7 @@ fn tm(t: &mut Tally) {
             aldis_tm_decode_with(
                 frame.as_ptr(),
                 bb(32),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 bb(ALDIS_MODE_LENIENT),
                 &raw mut view,
                 &raw mut det,
@@ -1121,9 +1120,7 @@ fn tm(t: &mut Tally) {
             aldis_tm_decode_unchecked_with(
                 frame.as_ptr(),
                 bb(32),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut view,
                 &raw mut det,
@@ -1136,14 +1133,13 @@ fn tm(t: &mut Tally) {
             aldis_tm_validate(
                 frame.as_ptr(),
                 bb(32),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
+                table,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut found,
                 &raw mut det,
             ) == ALDIS_OK,
         );
+        aldis_tm_table_deinit(table);
         // An OID frame needs a VC without SDLS (132.0 §6.4.6.2): VC 2 has none.
         let oid_vcs = [
             vcs[0],
@@ -1155,13 +1151,15 @@ fn tm(t: &mut Tally) {
                 ..vcs[0]
             },
         ];
+        t.check(
+            aldis_tm_table_init(table, &raw const mc, oid_vcs.as_ptr(), bb(3), &raw mut det)
+                == ALDIS_OK,
+        );
         t.check(aldis_oid_generator_init(oid, bb(ALDIS_OID_FIBONACCI), &raw mut det) == ALDIS_OK);
         let idle_content = aldis_tm_content_t::default();
         t.check(
             aldis_tm_encode_oid(
-                &raw const mc,
-                oid_vcs.as_ptr(),
-                bb(3),
+                table,
                 bb(2),
                 bb(0),
                 bb(0),
@@ -1179,9 +1177,7 @@ fn tm(t: &mut Tally) {
         t.check(aldis_oid_generator_init(oid, bb(ALDIS_OID_GALOIS), &raw mut det) == ALDIS_OK);
         t.check(
             aldis_tm_encode_oid(
-                &raw const mc,
-                oid_vcs.as_ptr(),
-                bb(3),
+                table,
                 bb(2),
                 bb(0),
                 bb(0),
@@ -1196,6 +1192,7 @@ fn tm(t: &mut Tally) {
                 && two.get(6..10) == Some(&[0xFF; 4][..]),
         );
         aldis_oid_generator_deinit(oid);
+        aldis_tm_table_deinit(table);
     }
 }
 
@@ -1247,12 +1244,12 @@ fn tc(t: &mut Tally) {
     use aldis_ffi::tc::{
         ALDIS_TC_CONTROL_SET_VR, ALDIS_TC_DISCARD_FECF_MISMATCH, ALDIS_TC_DISCARD_FILL,
         ALDIS_TC_FRAME_AD, ALDIS_TC_FRAME_BC, ALDIS_TC_SEQ_UNSEGMENTED, ALDIS_TC_STREAM_ACCEPTED,
-        ALDIS_TC_STREAM_DISCARDED, aldis_clcw_decode, aldis_clcw_encode, aldis_clcw_t,
-        aldis_tc_config_check, aldis_tc_content_t, aldis_tc_control_decode,
+        ALDIS_TC_STREAM_DISCARDED, ALDIS_TC_TABLE_WORDS, aldis_clcw_decode, aldis_clcw_encode,
+        aldis_clcw_t, aldis_tc_config_check, aldis_tc_content_t, aldis_tc_control_decode,
         aldis_tc_control_encode, aldis_tc_control_t, aldis_tc_decode, aldis_tc_encode,
         aldis_tc_fields_t, aldis_tc_frame_t, aldis_tc_header_decode, aldis_tc_header_t,
-        aldis_tc_mc_config_check, aldis_tc_peek_length, aldis_tc_stream_item_t,
-        aldis_tc_stream_next,
+        aldis_tc_peek_length, aldis_tc_stream_item_t, aldis_tc_stream_next, aldis_tc_table_deinit,
+        aldis_tc_table_init, aldis_tc_table_t,
     };
     let (mc, vcs, maps) = tc_channels();
     let mut det = detail();
@@ -1302,11 +1299,17 @@ fn tc(t: &mut Tally) {
     let mut clcw = aldis_clcw_t::default();
     let (mut n, mut word, mut anomalies) = (0_usize, 0_u32, 0_u32);
     let mut octets = [0_u8; 3];
-    // SAFETY: every pointer is to a live local; lengths are those of the buffers.
+    let mut table_store = aldis_tc_table_t {
+        words: [0; ALDIS_TC_TABLE_WORDS],
+    };
+    let table = &raw mut table_store;
+    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `table` points
+    // to caller-provided storage.
     unsafe {
         t.check(aldis_tc_config_check(&raw const mc.pc, &raw mut det) == ALDIS_OK);
         t.check(
-            aldis_tc_mc_config_check(
+            aldis_tc_table_init(
+                table,
                 &raw const mc,
                 vcs.as_ptr(),
                 bb(2),
@@ -1317,11 +1320,7 @@ fn tc(t: &mut Tally) {
         );
         t.check(
             aldis_tc_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 &raw const ad,
                 &raw const content,
                 unit.as_mut_ptr(),
@@ -1334,11 +1333,7 @@ fn tc(t: &mut Tally) {
         );
         t.check(
             aldis_tc_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 &raw const bc,
                 &raw const command,
                 two.as_mut_ptr(),
@@ -1350,11 +1345,7 @@ fn tc(t: &mut Tally) {
         );
         t.check(
             aldis_tc_encode(
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 &raw const seg,
                 &raw const one,
                 two.as_mut_ptr(),
@@ -1377,11 +1368,7 @@ fn tc(t: &mut Tally) {
             aldis_tc_decode(
                 two.as_ptr(),
                 bb(13),
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut view,
                 &raw mut det,
@@ -1396,11 +1383,7 @@ fn tc(t: &mut Tally) {
                 unit.as_ptr(),
                 unit.len(),
                 &raw mut s_offset,
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 usize::MAX,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut s_item,
@@ -1417,11 +1400,7 @@ fn tc(t: &mut Tally) {
                 unit.as_ptr(),
                 unit.len(),
                 &raw mut s_offset,
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 usize::MAX,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut s_item,
@@ -1436,11 +1415,7 @@ fn tc(t: &mut Tally) {
                 unit.as_ptr(),
                 unit.len(),
                 &raw mut s_offset,
-                &raw const mc,
-                vcs.as_ptr(),
-                bb(2),
-                maps.as_ptr(),
-                bb(1),
+                table,
                 usize::MAX,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut s_item,
@@ -1450,6 +1425,7 @@ fn tc(t: &mut Tally) {
                 && s_item.discard_reason == ALDIS_TC_DISCARD_FILL
                 && s_offset == 12,
         );
+        aldis_tc_table_deinit(table);
         t.check(
             aldis_tc_control_encode(
                 &raw const set_vr,
@@ -1594,27 +1570,30 @@ fn uslp(t: &mut Tally) {
     let mut n = 0_usize;
     let mut oid_store = oid_storage();
     let oid = &raw mut oid_store;
-    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` points
-    // to the generator's storage.
+    let vcs = [vc, vc3];
+    let map_list = [map, map3];
+    let mut table_store = aldis_uslp_table_t {
+        words: [0; ALDIS_USLP_TABLE_WORDS],
+    };
+    let table = &raw mut table_store;
+    // SAFETY: every pointer is to a live local; lengths are those of the buffers; `oid` and
+    // `table` point to caller-provided storage.
     unsafe {
         t.check(aldis_uslp_config_check(&raw const pc, &raw mut det) == ALDIS_OK);
         t.check(
-            aldis_uslp_vc_table_check(
+            aldis_uslp_table_init(
+                table,
                 &raw const pc,
-                &raw const vc,
-                bb(1),
-                &raw const map,
-                bb(1),
+                vcs.as_ptr(),
+                bb(2),
+                map_list.as_ptr(),
+                bb(2),
                 &raw mut det,
             ) == ALDIS_OK,
         );
         t.check(
             aldis_uslp_encode(
-                &raw const pc,
-                &raw const vc3,
-                bb(1),
-                &raw const map3,
-                bb(1),
+                table,
                 &raw const fields,
                 &raw const content,
                 frame.as_mut_ptr(),
@@ -1626,11 +1605,7 @@ fn uslp(t: &mut Tally) {
         );
         t.check(
             aldis_uslp_encode(
-                &raw const pc,
-                &raw const vc3,
-                bb(1),
-                &raw const map3,
-                bb(1),
+                table,
                 &raw const fields,
                 &raw const content,
                 two.as_mut_ptr(),
@@ -1641,26 +1616,15 @@ fn uslp(t: &mut Tally) {
                 && two == frame,
         );
         t.check(
-            aldis_uslp_peek_length(
-                frame.as_ptr(),
-                bb(6),
-                &raw const pc,
-                &raw const vc3,
-                bb(1),
-                &raw mut n,
-                &raw mut det,
-            ) == ALDIS_OK
+            aldis_uslp_peek_length(frame.as_ptr(), bb(6), table, &raw mut n, &raw mut det)
+                == ALDIS_OK
                 && n == 13,
         );
         t.check(
             aldis_uslp_decode(
                 frame.as_ptr(),
                 bb(13),
-                &raw const pc,
-                &raw const vc3,
-                bb(1),
-                &raw const map3,
-                bb(1),
+                table,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut view,
                 &raw mut det,
@@ -1675,11 +1639,7 @@ fn uslp(t: &mut Tally) {
                 frame.as_ptr(),
                 bb(13),
                 &raw mut us_offset,
-                &raw const pc,
-                &raw const vc3,
-                bb(1),
-                &raw const map3,
-                bb(1),
+                table,
                 usize::MAX,
                 bb(ALDIS_MODE_STRICT),
                 &raw mut us_item,
@@ -1690,11 +1650,7 @@ fn uslp(t: &mut Tally) {
         );
         t.check(
             aldis_uslp_encode_truncated(
-                &raw const pc,
-                &raw const vc,
-                bb(1),
-                &raw const map,
-                bb(1),
+                table,
                 &raw const trunc_channel,
                 &raw const truncated,
                 frame.as_mut_ptr(),
@@ -1704,14 +1660,22 @@ fn uslp(t: &mut Tally) {
             ) == ALDIS_OK
                 && n == 12,
         );
-        t.check(aldis_oid_generator_init(oid, bb(ALDIS_OID_GALOIS), &raw mut det) == ALDIS_OK);
+        aldis_uslp_table_deinit(table);
         t.check(
-            aldis_uslp_encode_oid(
+            aldis_uslp_table_init(
+                table,
                 &raw const fixed,
                 &raw const oid_vc,
                 bb(1),
                 null(),
                 0,
+                &raw mut det,
+            ) == ALDIS_OK,
+        );
+        t.check(aldis_oid_generator_init(oid, bb(ALDIS_OID_GALOIS), &raw mut det) == ALDIS_OK);
+        t.check(
+            aldis_uslp_encode_oid(
+                table,
                 &raw const oid_fields,
                 &raw const idle,
                 oid,
@@ -1724,6 +1688,7 @@ fn uslp(t: &mut Tally) {
                 && frame.get(10..14) == Some(&[0xFF; 4][..]),
         );
         aldis_oid_generator_deinit(oid);
+        aldis_uslp_table_deinit(table);
     }
 }
 

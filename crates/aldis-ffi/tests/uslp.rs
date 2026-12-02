@@ -139,11 +139,30 @@ const fn octet_stream() -> aldis_uslp_tfdf_t {
     }
 }
 
+struct UslpTable(Box<aldis_uslp_table_t>);
+
+impl UslpTable {
+    fn as_ptr(&self) -> *const aldis_uslp_table_t {
+        &raw const *self.0
+    }
+}
+
+impl Drop for UslpTable {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was initialized by `aldis_uslp_table_init`.
+        unsafe { aldis_uslp_table_deinit(&raw mut *self.0) };
+    }
+}
+
 impl Channels {
-    fn check(&self) -> u32 {
-        // SAFETY: every pointer is to a live struct or vector.
-        unsafe {
-            aldis_uslp_vc_table_check(
+    fn table(&self) -> UslpTable {
+        let mut storage = Box::new(aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        });
+        // SAFETY: every pointer is to live storage, struct, or vector.
+        let rc = unsafe {
+            aldis_uslp_table_init(
+                &raw mut *storage,
                 &raw const self.pc,
                 self.vcs.as_ptr(),
                 self.vcs.len(),
@@ -151,6 +170,30 @@ impl Channels {
                 self.maps.len(),
                 null_mut(),
             )
+        };
+        assert_eq!(rc, ALDIS_OK);
+        UslpTable(storage)
+    }
+
+    fn check(&self) -> u32 {
+        let mut storage = aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        };
+        // SAFETY: every pointer is to a live struct or vector.
+        unsafe {
+            let rc = aldis_uslp_table_init(
+                &raw mut storage,
+                &raw const self.pc,
+                self.vcs.as_ptr(),
+                self.vcs.len(),
+                self.maps.as_ptr(),
+                self.maps.len(),
+                null_mut(),
+            );
+            if rc == ALDIS_OK {
+                aldis_uslp_table_deinit(&raw mut storage);
+            }
+            rc
         }
     }
 
@@ -173,37 +216,21 @@ impl Channels {
         cap: usize,
         det: &mut aldis_error_detail_t,
     ) -> (u32, usize) {
+        let table = self.table();
         let mut len = 0;
-        // SAFETY: every pointer is to a live local, struct, or vector, with its length.
-        let rc = unsafe {
-            aldis_uslp_encode(
-                &raw const self.pc,
-                self.vcs.as_ptr(),
-                self.vcs.len(),
-                self.maps.as_ptr(),
-                self.maps.len(),
-                fl,
-                ct,
-                out,
-                cap,
-                &raw mut len,
-                det,
-            )
-        };
+        // SAFETY: every pointer is to a live local, table, or struct, with its length.
+        let rc = unsafe { aldis_uslp_encode(table.as_ptr(), fl, ct, out, cap, &raw mut len, det) };
         (rc, len)
     }
 
     fn decode(&self, bytes: &[u8], view: &mut aldis_uslp_frame_t) -> u32 {
+        let table = self.table();
         // SAFETY: as for `encode`.
         unsafe {
             aldis_uslp_decode(
                 bytes.as_ptr(),
                 bytes.len(),
-                &raw const self.pc,
-                self.vcs.as_ptr(),
-                self.vcs.len(),
-                self.maps.as_ptr(),
-                self.maps.len(),
+                table.as_ptr(),
                 ALDIS_MODE_STRICT,
                 view,
                 null_mut(),
@@ -220,9 +247,26 @@ fn vc_and_map_arrays_are_c_arrays() {
                  len: usize,
                  maps: *const aldis_uslp_map_config_t,
                  mp: usize| {
-        // SAFETY: `ch.pc` is live; `vcs` and `maps` are NULL or point to `n` and `m` live
-        // structs.
-        unsafe { aldis_uslp_vc_table_check(&raw const ch.pc, vcs, len, maps, mp, null_mut()) }
+        let mut storage = aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        };
+        // SAFETY: `storage` and `ch.pc` are live; `vcs` and `maps` are NULL or point to `len` and
+        // `mp` live structs.
+        unsafe {
+            let rc = aldis_uslp_table_init(
+                &raw mut storage,
+                &raw const ch.pc,
+                vcs,
+                len,
+                maps,
+                mp,
+                null_mut(),
+            );
+            if rc == ALDIS_OK {
+                aldis_uslp_table_deinit(&raw mut storage);
+            }
+            rc
+        }
     };
     assert_eq!(ch.check(), ALDIS_OK);
     // A table with no virtual channel receives nothing (OI-55).
@@ -248,9 +292,13 @@ fn the_tables_have_the_build_capacities() {
         .collect();
     ch.maps.clear();
     let mut det = detail();
+    let mut storage = aldis_uslp_table_t {
+        words: [0; ALDIS_USLP_TABLE_WORDS],
+    };
     // SAFETY: every pointer is to a live struct or vector.
     let rc = unsafe {
-        aldis_uslp_vc_table_check(
+        aldis_uslp_table_init(
+            &raw mut storage,
             &raw const ch.pc,
             ch.vcs.as_ptr(),
             ch.vcs.len(),
@@ -272,7 +320,8 @@ fn the_tables_have_the_build_capacities() {
     let mut det = detail();
     // SAFETY: as above.
     let rc = unsafe {
-        aldis_uslp_vc_table_check(
+        aldis_uslp_table_init(
+            &raw mut storage,
             &raw const ch.pc,
             ch.vcs.as_ptr(),
             1,
@@ -454,6 +503,7 @@ fn full_and_truncated_frames_cross_as_one_tagged_view() {
     // A truncated frame of VC 4 MAP 2: the full frame's members are 0, except the kind, which is
     // expedited (Annex D1.3.1 note 3; OI-52).
     let ch = variable_truncated();
+    let table = ch.table();
     let seven = [0x31_u8, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37];
     let channel = aldis_uslp_channel_t {
         scid: 0x155,
@@ -473,14 +523,10 @@ fn full_and_truncated_frames_cross_as_one_tagged_view() {
     };
     let mut tr = [0_u8; 12];
     let mut len = 0;
-    // SAFETY: every pointer is to a live local or struct, with its length.
+    // SAFETY: every pointer is to a live local, table, or struct, with its length.
     let rc = unsafe {
         aldis_uslp_encode_truncated(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            ch.maps.as_ptr(),
-            3,
+            table.as_ptr(),
             &raw const channel,
             &raw const tc,
             tr.as_mut_ptr(),
@@ -519,17 +565,8 @@ fn full_and_truncated_frames_cross_as_one_tagged_view() {
     let mut len = 0;
     // A truncated header is 4 octets; its length comes from the VC (API-013, M2 plan D14).
     // SAFETY: as above.
-    let rc = unsafe {
-        aldis_uslp_peek_length(
-            tr.as_ptr(),
-            4,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            &raw mut len,
-            null_mut(),
-        )
-    };
+    let rc =
+        unsafe { aldis_uslp_peek_length(tr.as_ptr(), 4, table.as_ptr(), &raw mut len, null_mut()) };
     assert_eq!((rc, len), (ALDIS_OK, 12));
     // A truncated frame has no Insert Zone or OCF: either in the content struct is an
     // argument error.
@@ -548,11 +585,7 @@ fn full_and_truncated_frames_cross_as_one_tagged_view() {
         // SAFETY: as above.
         let rc = unsafe {
             aldis_uslp_encode_truncated(
-                &raw const ch.pc,
-                ch.vcs.as_ptr(),
-                2,
-                ch.maps.as_ptr(),
-                3,
+                table.as_ptr(),
                 &raw const channel,
                 &raw const bad,
                 tr.as_mut_ptr(),
@@ -569,6 +602,7 @@ fn full_and_truncated_frames_cross_as_one_tagged_view() {
 fn stream_reports_the_discard_reason() {
     // req: USLP-014, CABI-020, CABI-021
     let ch = variable();
+    let table = ch.table();
     let payload = [1_u8, 2, 3];
     let ct = aldis_uslp_content_t {
         tfdf: octet_stream(),
@@ -588,17 +622,13 @@ fn stream_reports_the_discard_reason() {
     let step = |bytes: &[u8], det| {
         let mut item = aldis_uslp_stream_item_t::default();
         let mut offset = 0;
-        // SAFETY: every pointer is to a live local, struct, or vector.
+        // SAFETY: every pointer is to a live local, table, or slice.
         let status = unsafe {
             aldis_uslp_stream_next(
                 bytes.as_ptr(),
                 bytes.len(),
                 &raw mut offset,
-                &raw const ch.pc,
-                ch.vcs.as_ptr(),
-                2,
-                ch.maps.as_ptr(),
-                3,
+                table.as_ptr(),
                 usize::MAX,
                 ALDIS_MODE_STRICT,
                 &raw mut item,
@@ -632,6 +662,7 @@ fn a_vc_with_a_truncated_length_refuses_non_truncated_frames() {
     // req: USLP-002, USLP-014, USLP-015, CABI-020, CABI-021
     let plain = variable();
     let ch = variable_truncated();
+    let table = ch.table();
     let payload = [1_u8, 2, 3];
     let ct = aldis_uslp_content_t {
         tfdf: octet_stream(),
@@ -657,16 +688,12 @@ fn a_vc_with_a_truncated_length_refuses_non_truncated_frames() {
     // The decoder.
     let mut view = aldis_uslp_frame_t::default();
     let mut det = detail();
-    // SAFETY: every pointer is to a live local, struct, or vector, with its length.
+    // SAFETY: every pointer is to a live local or table, with its length.
     let rc = unsafe {
         aldis_uslp_decode(
             frame.as_ptr(),
             len,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            ch.maps.as_ptr(),
-            3,
+            table.as_ptr(),
             ALDIS_MODE_STRICT,
             &raw mut view,
             &raw mut det,
@@ -683,11 +710,7 @@ fn a_vc_with_a_truncated_length_refuses_non_truncated_frames() {
             frame.as_ptr(),
             len,
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            ch.maps.as_ptr(),
-            3,
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -719,9 +742,7 @@ fn a_vc_with_a_truncated_length_refuses_non_truncated_frames() {
         aldis_uslp_peek_length(
             frame.as_ptr(),
             len,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
+            table.as_ptr(),
             &raw mut n,
             &raw mut det,
         )
@@ -737,6 +758,7 @@ fn a_vc_with_a_truncated_length_refuses_non_truncated_frames() {
 fn encode_oid_takes_a_generator_handle() {
     // req: USLP-009, CMN-021, CMN-022, CABI-022, CABI-032, GEN-042
     let ch = fixed();
+    let table = ch.table();
     let iz = [0xAA_u8, 0xBB];
     let ct = aldis_uslp_content_t {
         insert_zone: iz.as_ptr(),
@@ -765,15 +787,11 @@ fn encode_oid_takes_a_generator_handle() {
                hd: *mut aldis_oid_generator_t,
                out: *mut u8| {
         let mut len = 0;
-        // SAFETY: every pointer is to a live local, struct, or vector; `out` points to 64 live
-        // octets; `h` is a handle into live storage or invalid.
+        // SAFETY: every pointer is to a live local, table, or struct; `out` points to 64 live
+        // octets; `hd` is a handle into live storage or invalid.
         let rc = unsafe {
             aldis_uslp_encode_oid(
-                &raw const ch.pc,
-                ch.vcs.as_ptr(),
-                3,
-                ch.maps.as_ptr(),
-                3,
+                table.as_ptr(),
                 fl,
                 ct,
                 hd,
@@ -973,15 +991,12 @@ fn content_and_fields_are_checked_as_arguments() {
         ALDIS_ERR_INVALID_FIELD
     );
     // NULL fields and content.
+    let table = ch.table();
     let mut len = 0;
-    // SAFETY: every pointer is to a live local or vector, or NULL.
+    // SAFETY: every pointer is to a live local or table, or NULL.
     let rc = unsafe {
         aldis_uslp_encode(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            ch.maps.as_ptr(),
-            3,
+            table.as_ptr(),
             null(),
             &raw const ct,
             out.as_mut_ptr(),
@@ -994,11 +1009,7 @@ fn content_and_fields_are_checked_as_arguments() {
     // SAFETY: as above.
     let rc = unsafe {
         aldis_uslp_encode(
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            2,
-            ch.maps.as_ptr(),
-            3,
+            table.as_ptr(),
             &raw const fl,
             null(),
             out.as_mut_ptr(),
@@ -1022,13 +1033,10 @@ fn content_and_fields_are_checked_as_arguments() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "straight-line intake stream scenario"
-)]
 fn the_uslp_stream_intake_pipeline() {
     // req: USLP-014, USLP-015, CABI-012, CABI-022
     let ch = variable();
+    let table = ch.table();
     let data = [0x10, 0x20, 0x30];
     let ct = aldis_uslp_content_t {
         tfdf: octet_stream(),
@@ -1048,17 +1056,13 @@ fn the_uslp_stream_intake_pipeline() {
 
     let mut offset = 0;
     let mut item = aldis_uslp_stream_item_t::default();
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1071,17 +1075,13 @@ fn the_uslp_stream_intake_pipeline() {
     );
     assert_eq!(item.frame.channel.scid, 0x155);
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1093,17 +1093,13 @@ fn the_uslp_stream_intake_pipeline() {
         (ALDIS_OK, ALDIS_USLP_STREAM_ACCEPTED, len, len, len * 2)
     );
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1129,17 +1125,13 @@ fn the_uslp_stream_intake_pipeline() {
         )
     );
 
-    // SAFETY: pointers point to valid stack and slice buffers and counts match.
+    // SAFETY: pointers point to valid stack, table, and slice buffers.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1156,6 +1148,7 @@ fn the_uslp_stream_intake_pipeline() {
 fn stream_rejects_overlapping_pointers() {
     // req: CABI-022
     let ch = variable();
+    let table = ch.table();
     let unit = [0xC0_u8, 0x15, 0x58, 0x85, 0xE5, 1, 2, 3, 4, 5, 6, 7];
     let mut item = aldis_uslp_stream_item_t::default();
 
@@ -1165,17 +1158,13 @@ fn stream_rejects_overlapping_pointers() {
     // an earlier one (Stacked Borrows).
     let offset_ptr = buffer.as_mut_ptr();
     let unit_ptr = offset_ptr.cast::<u8>().cast_const();
-    // SAFETY: pointers point to valid aligned stack buffer
+    // SAFETY: pointers point to valid aligned stack buffer and table.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit_ptr,
             buffer.len().saturating_mul(core::mem::size_of::<usize>()),
             offset_ptr,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1185,17 +1174,13 @@ fn stream_rejects_overlapping_pointers() {
     assert_eq!(rc, ALDIS_ERR_INVALID_FIELD);
 
     // 2. out overlapping offset is rejected (e.g. &item.offset as offset and &item as out)
-    // SAFETY: pointers point to valid stack item
+    // SAFETY: pointers point to valid stack item and table.
     let rc = unsafe {
         aldis_uslp_stream_next(
             unit.as_ptr(),
             unit.len(),
             &raw mut item.range.offset,
-            &raw const ch.pc,
-            ch.vcs.as_ptr(),
-            ch.vcs.len(),
-            ch.maps.as_ptr(),
-            ch.maps.len(),
+            table.as_ptr(),
             usize::MAX,
             ALDIS_MODE_STRICT,
             &raw mut item,
@@ -1213,6 +1198,7 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
     // modes. `usize::MAX` is no bound, and 0 reports every octet of fill as leftover. The two
     // items name different fields: Fill the Frame Data Field, LeftoverFill the Frame Length.
     let ch = variable();
+    let table = ch.table();
     let unit = [0x55_u8; 7];
     for mode in [ALDIS_MODE_STRICT, ALDIS_MODE_LENIENT] {
         for (max_fill, want, field) in [
@@ -1227,17 +1213,13 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
         ] {
             let mut offset = 0;
             let mut item = aldis_uslp_stream_item_t::default();
-            // SAFETY: pointers point to valid stack and slice buffers and counts match.
+            // SAFETY: pointers point to valid stack, table, and slice buffers.
             let rc = unsafe {
                 aldis_uslp_stream_next(
                     unit.as_ptr(),
                     unit.len(),
                     &raw mut offset,
-                    &raw const ch.pc,
-                    ch.vcs.as_ptr(),
-                    ch.vcs.len(),
-                    ch.maps.as_ptr(),
-                    ch.maps.len(),
+                    table.as_ptr(),
                     max_fill,
                     mode,
                     &raw mut item,
@@ -1266,4 +1248,132 @@ fn fill_above_max_fill_is_reported_as_leftover_fill() {
         }
     }
     assert_eq!(ALDIS_USLP_DISCARD_LEFTOVER_FILL, 23);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "straight-line table handle lifecycle and overlap checks"
+)]
+fn table_handle_lifecycle_and_overlap() {
+    // req: CABI-031, CABI-032, CABI-022
+    assert_eq!(size_of::<aldis_uslp_table_t>(), 8 * ALDIS_USLP_TABLE_WORDS);
+    assert_eq!(align_of::<aldis_uslp_table_t>(), align_of::<u64>());
+    let ch = variable();
+    let payload = [1_u8, 2, 3];
+    let ct = aldis_uslp_content_t {
+        tfdf: octet_stream(),
+        tfdz: payload.as_ptr(),
+        tfdz_len: 3,
+        ..aldis_uslp_content_t::default()
+    };
+    let fl = fields(4, 0, ALDIS_USLP_KIND_EXPEDITED, 7);
+    let mut frame = [0_u8; 64];
+    let mut det = detail();
+    let (rc, frame_len) = ch.encode(&fl, &ct, &mut frame, &mut det);
+    assert_eq!(rc, ALDIS_OK);
+    let mut view = aldis_uslp_frame_t::default();
+    let mut pair = [
+        aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        },
+        aldis_uslp_table_t {
+            words: [0; ALDIS_USLP_TABLE_WORDS],
+        },
+    ];
+    let h = pair.as_mut_ptr();
+    // SAFETY: every pointer is NULL, misaligned (rejected before access), or into `pair`/locals.
+    unsafe {
+        for bad in [null_mut(), h.wrapping_byte_add(4)] {
+            assert_eq!(
+                aldis_uslp_table_init(
+                    bad,
+                    &raw const ch.pc,
+                    ch.vcs.as_ptr(),
+                    ch.vcs.len(),
+                    ch.maps.as_ptr(),
+                    ch.maps.len(),
+                    null_mut(),
+                ),
+                ALDIS_ERR_INVALID_FIELD
+            );
+        }
+        // NULL handle -> INVALID_FIELD (CABI-022); zeroed storage -> INVALID_HANDLE (CABI-032).
+        assert_eq!(
+            aldis_uslp_decode(
+                frame.as_ptr(),
+                frame_len,
+                null(),
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        assert_eq!(
+            aldis_uslp_decode(
+                frame.as_ptr(),
+                frame_len,
+                h,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        assert_eq!(
+            aldis_uslp_table_init(
+                h,
+                &raw const ch.pc,
+                ch.vcs.as_ptr(),
+                ch.vcs.len(),
+                ch.maps.as_ptr(),
+                ch.maps.len(),
+                null_mut(),
+            ),
+            ALDIS_OK
+        );
+        // Copied storage is foreign.
+        let moved = h.add(1);
+        core::ptr::copy_nonoverlapping(h, moved, 1);
+        assert_eq!(
+            aldis_uslp_decode(
+                frame.as_ptr(),
+                frame_len,
+                moved,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        // Output overlapping the table storage is rejected.
+        let mut n = 0_usize;
+        assert_eq!(
+            aldis_uslp_encode(
+                h,
+                &raw const fl,
+                &raw const ct,
+                h.cast::<u8>(),
+                64,
+                &raw mut n,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_FIELD
+        );
+        // Deinitialized storage -> INVALID_HANDLE; NULL deinit is a no-op.
+        aldis_uslp_table_deinit(h);
+        assert_eq!(
+            aldis_uslp_decode(
+                frame.as_ptr(),
+                frame_len,
+                h,
+                ALDIS_MODE_STRICT,
+                &raw mut view,
+                null_mut(),
+            ),
+            ALDIS_ERR_INVALID_HANDLE
+        );
+        aldis_uslp_table_deinit(null_mut());
+    }
 }

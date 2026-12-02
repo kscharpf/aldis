@@ -1,7 +1,7 @@
 //! C ABI of the TC Space Data Link Protocol codec `aldis-tc` and the CLCW (CCSDS 232.0-B-4;
 //! M2 plan D4, D14; CABI-010…012, CABI-020…022).
 //!
-//! Calls: [`aldis_tc_config_check`] and [`aldis_tc_mc_config_check`]; [`aldis_tc_peek_length`]
+//! Calls: [`aldis_tc_config_check`] and [`aldis_tc_table_init`]; [`aldis_tc_peek_length`]
 //! and [`aldis_tc_header_decode`]; the decoder [`aldis_tc_decode`]; the unified Frame Intake
 //! Stream [`aldis_tc_stream_next`]; the one-shot [`aldis_tc_encode`], which takes the frame's data
 //! field in an [`aldis_tc_content_t`]; the Control Commands [`aldis_tc_control_decode`] and
@@ -38,8 +38,28 @@ use aldis::tc::{
 
 use crate::abi::{self, invalid_argument};
 use crate::capacities::ALDIS_TC_MAX_MAPS;
+use crate::handle::{self, Storage};
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
+
+/// 64-bit words of caller storage for [`aldis_tc_table_t`] (CABI-031, VER-011).
+pub const ALDIS_TC_TABLE_WORDS: usize = 276;
+
+/// Pre-validated TC master channel table in caller storage (232.0 §5; CABI-031, VER-011).
+///
+/// The caller declares an object of this type, initializes it once with [`aldis_tc_table_init`],
+/// and passes `const` pointers to it into [`aldis_tc_decode`], [`aldis_tc_stream_next`], and
+/// [`aldis_tc_encode`] (CABI-032, OI-45). The words are the library's.
+#[repr(C)]
+pub struct aldis_tc_table_t {
+    /// The slot of [`handle`]: the tag, then the validated `VcTable`.
+    pub words: [u64; ALDIS_TC_TABLE_WORDS],
+}
+
+impl Storage for aldis_tc_table_t {
+    type State = Table;
+    const MAGIC: u32 = 0x414C_5443; // "ALTC"
+}
 
 /// Length of the TC Transfer Frame Primary Header in octets (232.0 §4.1.2).
 pub const ALDIS_TC_PRIMARY_HEADER_LEN: u32 = 5;
@@ -511,22 +531,24 @@ fn map_channel(scid: TcSpacecraftId, m: aldis_tc_map_config_t) -> Result<MapConf
     Ok(MapConfig::new(scid, vcid, map_id, security))
 }
 
-/// Builds a master channel table in place on its own stack frame and passes `&Table` to `f`,
-/// avoiding intermediate `Parsed` arrays and by-value `Table` returns (232.0 §5; GEN-060,
-/// API-040, API-070, VER-011).
+/// Builds a master channel table directly into `dst` (232.0 §5; GEN-060, API-040, API-070,
+/// VER-011).
 ///
 /// # Safety
-/// As for `abi::read` and `abi::configs`.
-#[expect(unsafe_code, reason = "checked access to caller memory (CABI-022)")]
+/// As for `abi::read` and `abi::configs`; `dst` is valid for writes of one `Table`.
+#[expect(
+    unsafe_code,
+    reason = "checked access to caller memory and in-place table init (CABI-022, CABI-040)"
+)]
 #[inline(never)]
-unsafe fn with_master_channel<R>(
+unsafe fn build_table_into(
     mc: *const aldis_tc_mc_config_t,
     vcs: *const aldis_tc_vc_config_t,
     vc_count: usize,
     maps: *const aldis_tc_map_config_t,
     map_count: usize,
-    f: impl FnOnce(&Table) -> Result<R>,
-) -> Result<R> {
+    dst: *mut Table,
+) -> Result<()> {
     // SAFETY: forwarded from the caller.
     let (mc, vcs, maps) = unsafe {
         (
@@ -548,7 +570,9 @@ unsafe fn with_master_channel<R>(
         (0..vcs.len()).map(|i| virtual_channel(scid, &vcs.get(i)?)),
         (0..maps.len()).map(|i| map_channel(scid, maps.get(i)?)),
     )?;
-    f(&table)
+    // SAFETY: `dst` is valid for writes of one `Table` by the caller's contract.
+    unsafe { dst.write(table) };
+    Ok(())
 }
 
 /// The sender's fields of a C struct, each parsed into its type (232.0 §4.1.2, §4.1.3.2.2;
@@ -743,8 +767,10 @@ pub unsafe extern "C" fn aldis_tc_config_check(
     unsafe { abi::call(err, || physical(&abi::read(pc)?).map(drop)) }
 }
 
-/// Checks a master channel configuration with its virtual channels and MAPs (232.0 §5 Tables
-/// 5-1 to 5-4, §6.6 Tables 6-2, 6-3; GEN-060, API-040, API-070, CMN-041).
+/// Validates a TC master channel table and initializes `storage` (232.0 §5; GEN-060, VER-011).
+///
+/// Checks Tables 5-1 to 5-4 and §6.6 Tables 6-2, 6-3 (API-040, API-070, CMN-041, CABI-031,
+/// CABI-032).
 ///
 /// The physical channel is checked first, then the Spacecraft ID, each virtual channel in array
 /// order (its VCID, Segment Header flag, security layout, and maximum frame length), each MAP
@@ -757,21 +783,22 @@ pub unsafe extern "C" fn aldis_tc_config_check(
 /// channels and (`map_id`) for more than `ALDIS_TC_MAX_MAPS` MAPs, before any of them is read
 /// (CABI-030); `ALDIS_ERR_INVALID_CONFIG` (`security_header_len`) for a Security Header above 64
 /// octets, (`max_frame_len`) for a VC maximum outside 6 to 1024 octets, (`vc_id`) for
-/// `vc_count` 0 (OI-55) or a VCID given twice, (`map_id`) for a MAP given twice or on a VC that is not given or has no Segment
-/// Header, and (`frame_data_field`) for a VC or MAP whose fields leave no data octet; CABI-022
-/// violations, including a VC
+/// `vc_count` 0 (OI-55) or a VCID given twice, (`map_id`) for a MAP given twice or on a VC that
+/// is not given or has no Segment Header, and (`frame_data_field`) for a VC or MAP whose fields
+/// leave no data octet; CABI-022 violations, including `NULL`/misaligned `storage` or a VC
 /// with Segment Headers whose security lengths are not 0.
 ///
 /// # Safety
-/// `mc` is valid for a read; `vcs` and `maps` are valid for reads of `vc_count` and
-/// `map_count` structs (or `NULL` with 0); `err` is `NULL`
-/// or valid for one write.
+/// `storage` is valid for writes of one `aldis_tc_table_t` and outlives its use; `mc` is valid
+/// for a read; `vcs` and `maps` are valid for reads of `vc_count` and `map_count` structs (or
+/// `NULL` with 0); `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
 )]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn aldis_tc_mc_config_check(
+pub unsafe extern "C" fn aldis_tc_table_init(
+    storage: *mut aldis_tc_table_t,
     mc: *const aldis_tc_mc_config_t,
     vcs: *const aldis_tc_vc_config_t,
     vc_count: usize,
@@ -779,12 +806,28 @@ pub unsafe extern "C" fn aldis_tc_mc_config_check(
     map_count: usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL and alignment.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, maps, map_count, |_| Ok(()))
+            handle::init_try(storage, |dst| {
+                build_table_into(mc, vcs, vc_count, maps, map_count, dst)
+            })
         })
     }
+}
+
+/// Releases a TC master channel table handle (CABI-032).
+///
+/// # Safety
+/// `h` is a handle initialized by [`aldis_tc_table_init`], zero-initialized storage, or `NULL`.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aldis_tc_table_deinit(h: *mut aldis_tc_table_t) {
+    // SAFETY: forwarded to `handle::deinit`.
+    unsafe { handle::deinit(h) }
 }
 
 /// The length of the frame that `prefix` begins, from its Frame Length field (232.0
@@ -866,7 +909,7 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
 /// Physical Channel allows, and not rejected (API-017, RS-023); `aldis_tc_stream_next` rejects it.
 ///
 /// # Errors
-/// The errors of [`aldis_tc_mc_config_check`]; then, in this order: `ALDIS_ERR_INCOMPLETE`
+/// The errors of [`aldis_tc_table_init`]; then, in this order: `ALDIS_ERR_INCOMPLETE`
 /// (`needed`) for fewer octets than the Primary Header or the frame; `ALDIS_ERR_UNSUPPORTED_VERSION`
 /// (`frame_version`); `ALDIS_ERR_RESERVED_VALUE` (`control_command_flag`) (TC-002) and, in strict mode,
 /// (`tc_header_spare`) (TC-003); `ALDIS_ERR_OUT_OF_RANGE`
@@ -877,7 +920,7 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
 ///
 /// # Safety
 /// `bytes` is valid for `len` octets (or `NULL` with 0); `mc`, `vcs`, and `maps` as for
-/// [`aldis_tc_mc_config_check`]; `out` is valid for one write; `err` is `NULL` or valid for one
+/// [`aldis_tc_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
 /// write.
 #[expect(
     unsafe_code,
@@ -887,22 +930,19 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
 pub unsafe extern "C" fn aldis_tc_decode(
     bytes: *const u8,
     len: usize,
-    mc: *const aldis_tc_mc_config_t,
-    vcs: *const aldis_tc_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_tc_map_config_t,
-    map_count: usize,
+    table: *const aldis_tc_table_t,
     mode: u32,
     out: *mut aldis_tc_frame_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL and alignment.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
-                let bytes_slice = abi::bytes(bytes, len)?;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(out, &[(bytes, len)])?;
+            let h = handle::get_const(table)?;
+            let bytes_slice = abi::bytes(bytes, len)?;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(out, &[(bytes, len), h.range()])?;
+            h.read(|table| {
                 let (frame, anomalies) = mode.dispatch(
                     || TcFrame::decode(bytes_slice, table),
                     || TcFrame::decode_lenient(bytes_slice, table),
@@ -931,12 +971,12 @@ pub unsafe extern "C" fn aldis_tc_decode(
 /// the leftover item the Frame Length.
 ///
 /// # Errors
-/// The errors of [`aldis_tc_mc_config_check`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
+/// The errors of [`aldis_tc_table_init`]; `ALDIS_ERR_INVALID_ARGUMENT` if `*offset > unit_len`;
 /// CABI-022 violations.
 ///
 /// # Safety
 /// `unit` is valid for `unit_len` octets (or `NULL` with 0); `offset` is valid for read and write;
-/// `mc`, `vcs`, and `maps` as for [`aldis_tc_mc_config_check`]; `out` is valid for one write; `err`
+/// `mc`, `vcs`, and `maps` as for [`aldis_tc_table_init`]; `out` is valid for one write; `err`
 /// is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
@@ -951,31 +991,29 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
     unit: *const u8,
     unit_len: usize,
     offset: *mut usize,
-    mc: *const aldis_tc_mc_config_t,
-    vcs: *const aldis_tc_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_tc_map_config_t,
-    map_count: usize,
+    table: *const aldis_tc_table_t,
     max_fill: usize,
     mode: u32,
     out: *mut aldis_tc_stream_item_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and overlap.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
-                let unit = abi::bytes(unit, unit_len)?;
-                let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len())])?;
-                let current_offset = *offset_ref;
-                let mode = abi::mode(mode)?;
-                let out = abi::out_disjoint(
-                    out,
-                    &[
-                        (unit.as_ptr(), unit.len()),
-                        (offset.cast::<u8>(), core::mem::size_of::<usize>()),
-                    ],
-                )?;
+            let h = handle::get_const(table)?;
+            let unit = abi::bytes(unit, unit_len)?;
+            let offset_ref = abi::inout(offset, &[(unit.as_ptr(), unit.len()), h.range()])?;
+            let current_offset = *offset_ref;
+            let mode = abi::mode(mode)?;
+            let out = abi::out_disjoint(
+                out,
+                &[
+                    (unit.as_ptr(), unit.len()),
+                    (offset.cast::<u8>(), core::mem::size_of::<usize>()),
+                    h.range(),
+                ],
+            )?;
+            h.read(|table| {
 
                 if current_offset > unit_len {
                     return Err(invalid_argument());
@@ -1097,7 +1135,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
 /// and Trailer, and the FECF (API-021).
 ///
 /// # Errors
-/// On error `out` is unchanged (API-022). The errors of [`aldis_tc_mc_config_check`]; then
+/// On error `out` is unchanged (API-022). The errors of [`aldis_tc_table_init`]; then
 /// `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`, `map_id`) for a value of `fields`
 /// outside its field; `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, `vc_id`, `map_id`) for a
 /// channel the master channel does not have; `ALDIS_ERR_INVALID_FIELD` (`control_command_flag`)
@@ -1108,7 +1146,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
 /// Data or a Segment Header with a Control Command, and `out` overlapping `user_data`.
 ///
 /// # Safety
-/// `mc`, `vcs`, and `maps` as for [`aldis_tc_mc_config_check`]; `fields` and `content` are
+/// `mc`, `vcs`, and `maps` as for [`aldis_tc_table_init`]; `fields` and `content` are
 /// valid for a read; `content->user_data` is valid for its length (or `NULL` with 0); `out` is
 /// valid for `cap` octets; `out_len` is valid for one write; `err` is `NULL` or valid for one
 /// write.
@@ -1118,11 +1156,7 @@ pub unsafe extern "C" fn aldis_tc_stream_next(
 )]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn aldis_tc_encode(
-    mc: *const aldis_tc_mc_config_t,
-    vcs: *const aldis_tc_vc_config_t,
-    vc_count: usize,
-    maps: *const aldis_tc_map_config_t,
-    map_count: usize,
+    table: *const aldis_tc_table_t,
     fields: *const aldis_tc_fields_t,
     content: *const aldis_tc_content_t,
     out: *mut u8,
@@ -1130,29 +1164,35 @@ pub unsafe extern "C" fn aldis_tc_encode(
     out_len: *mut usize,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` checks NULL, alignment, and
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` and `abi` check NULL, alignment, and
     // overlap.
     unsafe {
         abi::call(err, || {
-            with_master_channel(mc, vcs, vc_count, maps, map_count, |table| {
-                let (fields, segment_header) = self::fields(abi::read(fields)?)?;
-                let c = abi::read(content)?;
-                let user_data = abi::bytes(c.user_data, c.user_data_len)?;
-                let data = match command(c.control)? {
-                    None => FrameData::Fdu {
-                        segment_header,
-                        user_data,
-                    },
-                    Some(_) if !user_data.is_empty() || segment_header.is_some() => {
-                        return Err(invalid_argument());
-                    }
-                    Some(command) => FrameData::Control(command),
-                };
-                let mut out_buf = abi::bytes_uninit(out, cap, &[(c.user_data, c.user_data_len)])?;
-                let out_len = abi::out_disjoint(
-                    out_len,
-                    &[(c.user_data, c.user_data_len), (out.cast_const(), cap)],
-                )?;
+            let h = handle::get_const(table)?;
+            let (fields, segment_header) = self::fields(abi::read(fields)?)?;
+            let c = abi::read(content)?;
+            let user_data = abi::bytes(c.user_data, c.user_data_len)?;
+            let data = match command(c.control)? {
+                None => FrameData::Fdu {
+                    segment_header,
+                    user_data,
+                },
+                Some(_) if !user_data.is_empty() || segment_header.is_some() => {
+                    return Err(invalid_argument());
+                }
+                Some(command) => FrameData::Control(command),
+            };
+            let mut out_buf =
+                abi::bytes_uninit(out, cap, &[(c.user_data, c.user_data_len), h.range()])?;
+            let out_len = abi::out_disjoint(
+                out_len,
+                &[
+                    (c.user_data, c.user_data_len),
+                    (out.cast_const(), cap),
+                    h.range(),
+                ],
+            )?;
+            h.read(|table| {
                 out_len.set(encode(table, fields, data, &mut out_buf)?);
                 Ok(())
             })

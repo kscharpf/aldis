@@ -141,6 +141,34 @@ impl<T> Handle<T> {
     }
 }
 
+/// A checked read-only handle: the slot it points to carries the tag of its helper (CABI-032).
+#[derive(Debug)]
+pub(crate) struct ConstHandle<T> {
+    slot: *const Slot<T>,
+    /// The size of the whole storage struct, which the call's output buffers must not overlap.
+    size: usize,
+}
+
+impl<T> ConstHandle<T> {
+    /// Lends the state to `f` as `&T` for the duration of the call; the state is not copied
+    /// (CABI-040, VER-011).
+    #[expect(
+        unsafe_code,
+        reason = "borrows caller storage behind a checked tag (GEN-071)"
+    )]
+    pub(crate) fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        // SAFETY: `get_const` checked that `self.slot` is non-null, aligned, non-wrapping, and
+        // tagged by `init`, which wrote an initialized `T`. Only shared read-only provenance is
+        // used, and the reference does not outlive `f`.
+        f(unsafe { &(*self.slot).state })
+    }
+
+    /// The storage's address range, which the call's output buffers must not overlap.
+    pub(crate) const fn range(&self) -> (*const u8, usize) {
+        (self.slot.cast::<u8>(), self.size)
+    }
+}
+
 /// Checks that `storage` is non-null, aligned for `S`, and its `size_of::<S>()` octets do not
 /// wrap the address space (CABI-022).
 fn check_storage<S>(storage: *mut S) -> Result<NonNull<S>> {
@@ -152,6 +180,18 @@ fn check_storage<S>(storage: *mut S) -> Result<NonNull<S>> {
             Ok(s)
         }
         _ => Err(invalid_argument()),
+    }
+}
+
+/// Read-only form of [`check_storage`], preserving shared pointer provenance for Miri (VER-026).
+fn check_storage_const<S>(storage: *const S) -> Result<*const S> {
+    if !storage.is_null()
+        && storage.is_aligned()
+        && storage.addr().checked_add(size_of::<S>()).is_some()
+    {
+        Ok(storage)
+    } else {
+        Err(invalid_argument())
     }
 }
 
@@ -219,6 +259,40 @@ pub(crate) unsafe fn init_with<S: Storage>(
         (&raw mut (*slot).generation).write(GENERATION);
         (&raw mut (*slot).addr).write(storage.addr());
         build(&raw mut (*slot).state);
+    }
+    Ok(())
+}
+
+/// Fallible form of [`init_with`]: validates `storage`, runs `build` to write the state directly
+/// into caller storage, and writes the tag only if `build` succeeds (CABI-031, CABI-040, VER-011).
+///
+/// # Errors
+/// `InvalidField` (no field) when `storage` is `NULL`, misaligned for `S`, or its range wraps
+/// (CABI-022); otherwise any error returned by `build`.
+///
+/// # Safety
+/// A non-null, aligned `storage` must be valid for writes of one `S`. When `build` returns
+/// `Ok(())`, it must have initialized every octet of the state it was given; when it returns
+/// `Err(_)`, it must not have partially overwritten a live handle's state without invalidation.
+#[expect(
+    unsafe_code,
+    reason = "initializes caller storage in place with a fallible builder (CABI-031, CABI-040, GEN-071)"
+)]
+pub(crate) unsafe fn init_try<S: Storage>(
+    storage: *mut S,
+    build: impl FnOnce(*mut S::State) -> Result<()>,
+) -> Result<()> {
+    const { assert!(fits::<S, S::State>()) };
+    let storage = check_storage(storage)?.as_ptr();
+    let slot = storage.cast::<Slot<S::State>>();
+    // SAFETY: non-null, aligned for `S`, and non-wrapping, hence aligned for `Slot<T>`, and valid
+    // for `size_of::<Slot<T>>()` <= `size_of::<S>()` octets. `build` writes `(*slot).state` on
+    // `Ok(())`; only then are the tag fields written through raw field pointers.
+    unsafe {
+        build(&raw mut (*slot).state)?;
+        (&raw mut (*slot).magic).write(S::MAGIC);
+        (&raw mut (*slot).generation).write(GENERATION);
+        (&raw mut (*slot).addr).write(storage.addr());
     }
     Ok(())
 }
@@ -602,6 +676,42 @@ pub(crate) unsafe fn get<S: Storage>(storage: *mut S) -> Result<Handle<S::State>
     }
     Ok(Handle {
         slot,
+        size: size_of::<S>(),
+    })
+}
+
+/// Read-only form of [`get`]: checks the tag of `storage` using shared pointer provenance
+/// (CABI-032, VER-026).
+///
+/// # Errors
+/// `InvalidField` (no field) for `NULL`, a misaligned pointer, or a wrapping range (CABI-022);
+/// `InvalidHandle` when the tag is not the one `init` wrote for this helper at this address.
+///
+/// # Safety
+/// A non-null, aligned `storage` must be valid for reads of an initialized tag (16 octets) and,
+/// when the tag matches, for reads of the whole `S` during the call.
+#[expect(
+    unsafe_code,
+    reason = "reads the tag of caller storage (CABI-032, GEN-071)"
+)]
+pub(crate) unsafe fn get_const<S: Storage>(storage: *const S) -> Result<ConstHandle<S::State>> {
+    const { assert!(fits::<S, S::State>()) };
+    let storage = check_storage_const(storage)?;
+    let p = storage.cast::<Slot<S::State>>();
+    // SAFETY: `p` is non-null, aligned, and non-wrapping, checked above; the caller's contract
+    // makes the tag readable. Only the tag's plain integers are read before it is checked.
+    let (m, g, a) = unsafe {
+        (
+            (&raw const (*p).magic).read(),
+            (&raw const (*p).generation).read(),
+            (&raw const (*p).addr).read(),
+        )
+    };
+    if m != S::MAGIC || m == DEAD || g != GENERATION || a != p.addr() {
+        return Err(Error::new(ErrorKind::InvalidHandle));
+    }
+    Ok(ConstHandle {
+        slot: p,
         size: size_of::<S>(),
     })
 }
