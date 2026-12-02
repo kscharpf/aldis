@@ -1,17 +1,16 @@
 //! The `FrameReceiver` procedure for AOS frames (732.0 §4.3.3–§4.3.7; LNK-050…LNK-054, LNK-077;
 //! OI-70, OI-77, OI-78).
 
-use aldis_aos::{AosPhysicalChannelConfig, BitstreamPointer, Bpdu};
-use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
+use aldis_aos::{AosFormat, AosFrame, AosPhysicalChannelConfig, BitstreamPointer, Bpdu};
+use aldis_core::{FrameFormat, Plain, Result};
 
 use super::{
-    ChannelScope, DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput,
+    ChannelScope, DiscardReason, FrameContext, ReceiverOutput, ReceiverVcParams,
     lay_out_with_security, ocf_of, spec,
 };
-use crate::protocol::Aos;
 
 /// The octets of the AOS Primary Header without the FHEC (732.0 §4.1.2).
-const PRIMARY_HEADER_LEN: usize = Aos::PRIMARY_HEADER_LEN;
+const PRIMARY_HEADER_LEN: usize = AosFormat::PRIMARY_HEADER_LEN;
 
 /// The parameters of an AOS physical channel that the receiver needs (732.0 §5 Table 5-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +102,7 @@ impl AosVc {
     }
 }
 
-const fn aos_fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) -> bool {
+pub(super) const fn fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) -> bool {
     let fecf = channel.physical.fecf();
     let ocf = match vc {
         Some(v) if v.ocf => 4,
@@ -118,186 +117,115 @@ const fn aos_fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) ->
     frame_len >= needed
 }
 
-impl<const V: usize> super::FrameReceiverConfig<Aos, V> {
-    /// Const-evaluable counterpart of [`Self::new`] for AOS (LNK-050…LNK-054, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(channel: AosChannel, vcs: &[super::VcEntry<Aos>]) -> Result<Self> {
-        let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
-        let frame_len = channel.physical.frame_len();
-        if vcs.len() > V {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
-        }
-        let mut table = [None; V];
-        let mut dst: &mut [Option<super::VcEntry<Aos>>] = &mut table;
-        let mut rest = vcs;
-        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
-        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
-            (dst.split_first_mut(), rest.split_first())
-        {
-            let mut later = e_tail;
-            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
-            while let Some((other, l_tail)) = later.split_first() {
-                if other.vc.get() == entry.vc.get() {
-                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-                }
-                later = l_tail;
-            }
-            if !aos_fits(frame_len, &channel, Some(&entry.params)) {
-                return Err(bad_len);
-            }
-            *slot = Some(*entry);
-            dst = d_tail;
-            rest = e_tail;
-        }
-        Ok(Self {
-            channel,
-            vcs: table,
-            raw_frames: false,
-        })
-    }
-
-    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for AOS (LNK-079, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::with_raw_frames`].
-    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
-        if on && self.channel.physical.insert_zone_len() == 0 {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
-        }
-        Ok(Self {
-            raw_frames: on,
-            ..self
-        })
-    }
+pub(super) const fn raw_insert_zone_offset(channel: &AosChannel) -> usize {
+    channel.header_len()
 }
 
-impl ReceiveProtocol for Aos {
-    type Channel = AosChannel;
-    type VcParams = AosVc;
-    type Plain<'a> = aldis_core::Plain<aldis_aos::AosFrame<'a>>;
-    type HeaderPointer = ();
-
-    fn plain_octets<'a>(frame: &Self::Plain<'a>) -> &'a [u8] {
-        frame.as_bytes()
-    }
-
-    fn physical(channel: &AosChannel) -> &AosPhysicalChannelConfig {
-        &channel.physical
-    }
-
-    fn fits(frame_len: usize, channel: &AosChannel, vc: Option<&AosVc>) -> bool {
-        aos_fits(frame_len, channel, vc)
-    }
-
-    fn raw_insert_zone_offset(channel: &AosChannel, _: &[u8]) -> Result<usize> {
-        Ok(channel.header_len())
-    }
-
-    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
-        cx: &mut FrameContext<'_, Self, V, B>,
-        plain: &Self::Plain<'_>,
-    ) -> Result<()> {
-        let frame = Self::plain_octets(plain);
-        // Route on the FHEC-corrected Primary Header produced by the codec (732.0 §4.3.7.2;
-        // LNK-050): `plain_octets` are the raw received octets before correction.
-        let header = plain.header();
-        let vc = header.vcid();
-        let replay = header.replay_flag();
-        let cycle = header.vc_frame_count_cycle();
-        let oid = header.is_oid();
-        let params = cx.params(vc);
-        let channel = *cx.cfg().channel();
-        // The OCF is a service of the VC (VC_OCF): a frame of a VC that is not configured has
-        // none to extract (732.0 §4.3.7.4).
-        let ocf_present = params.is_some_and(|p| p.ocf);
-        let framed = lay_out_with_security(
-            frame,
-            spec(
-                frame.len(),
-                channel.header_len(),
-                channel.physical.insert_zone_len(),
-                ocf_present,
-                cx.cfg().fecf(),
-            ),
-            plain.security_header().len(),
-            plain.security_trailer().len(),
-        )?;
-        // A B_PDU is read before any state changes: a pointer beyond the zone refuses the frame.
-        let served_bitstream = !oid && params.is_some_and(|p| p.content == AosContent::Bitstream);
-        let bpdu = if served_bitstream {
-            Some(Bpdu::decode(framed.data())?)
-        } else {
-            None
-        };
-        let replay_flag = Some(replay);
-        if !oid && params.is_none() {
-            // The Insert Zone is extracted whatever the GVCID (732.0 §4.3.7.4; LNK-050).
-            cx.deliver_insert(framed.secondary(), replay_flag)?;
-            return cx.discard(DiscardReason::UnknownChannel, Some(vc), None);
-        }
-        // Frames of the Replay service take no part in the counting (OI-70).
-        let mut raised = false;
-        if !oid && !replay {
-            let cycle_use = cycle.is_some();
-            let (value, bits) = match cycle {
-                Some(c) => (
-                    (u64::from(c.get()) << 24) | u64::from(header.vc_frame_count().get()),
-                    28,
-                ),
-                None => (u64::from(header.vc_frame_count().get()), 24),
-            };
-            // A change of the Cycle Use Flag restarts the count: a discontinuity (OI-78).
-            let changed = cx.change_cycle_use(vc, cycle_use);
-            let counted = cx.count_vc(vc, false, value, bits)?;
-            if changed {
-                cx.discontinuity(vc)?;
-            }
-            raised = counted || changed;
-        }
-        let content = params.map(|p| p.content);
-        if content == Some(AosContent::Unserved) {
-            cx.deliver_insert(framed.secondary(), replay_flag)?;
-            return cx.discard(DiscardReason::NotServed, Some(vc), None);
-        }
-        if raised {
-            cx.mark_gap(vc);
-        }
+pub(super) fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+    cx: &mut FrameContext<'_, V, B>,
+    channel: &AosChannel,
+    plain: &Plain<AosFrame<'_>>,
+) -> Result<()> {
+    let frame = plain.as_bytes();
+    // Route on the FHEC-corrected Primary Header produced by the codec (732.0 §4.3.7.2;
+    // LNK-050): `plain.as_bytes()` are the raw received octets before correction.
+    let header = plain.header();
+    let vc = header.vcid().get();
+    let replay = header.replay_flag();
+    let cycle = header.vc_frame_count_cycle();
+    let oid = header.is_oid();
+    let params = match cx.params(vc) {
+        Some(ReceiverVcParams::Aos(p)) => Some(p),
+        _ => None,
+    };
+    // The OCF is a service of the VC (VC_OCF): a frame of a VC that is not configured has
+    // none to extract (732.0 §4.3.7.4).
+    let ocf_present = params.is_some_and(|p| p.ocf);
+    let framed = lay_out_with_security(
+        frame,
+        spec(
+            frame.len(),
+            channel.header_len(),
+            channel.physical.insert_zone_len(),
+            ocf_present,
+            cx.cfg().fecf(),
+        ),
+        plain.security_header().len(),
+        plain.security_trailer().len(),
+    )?;
+    // A B_PDU is read before any state changes: a pointer beyond the zone refuses the frame.
+    let served_bitstream = !oid && params.is_some_and(|p| p.content == AosContent::Bitstream);
+    let bpdu = if served_bitstream {
+        Some(Bpdu::decode(framed.data())?)
+    } else {
+        None
+    };
+    let replay_flag = Some(replay);
+    if !oid && params.is_none() {
+        // The Insert Zone is extracted whatever the GVCID (732.0 §4.3.7.4; LNK-050).
         cx.deliver_insert(framed.secondary(), replay_flag)?;
-        cx.deliver_ocf(
-            Some(ChannelScope::VirtualChannel(vc)),
-            ocf_of(framed.ocf()).filter(|_| ocf_present),
-            replay_flag,
-        )?;
-        if oid {
-            cx.count_oid();
-            return Ok(());
-        }
-        let (data, bit_count) = match bpdu {
-            Some(b) => match b.pointer() {
-                // The B_PDU holds no valid bit: it is dropped (732.0 §4.1.4.3.3.4; LNK-077).
-                BitstreamPointer::OnlyIdle => return Ok(()),
-                BitstreamPointer::AllValid => {
-                    let zone = b.data_zone();
-                    let bits = zone.len().saturating_mul(8);
-                    (cx.put_bits(zone, bits)?, Some(bits))
-                }
-                BitstreamPointer::ValidBits(count) => {
-                    let bits = usize::from(count.get());
-                    (cx.put_bits(b.data_zone(), bits)?, Some(bits))
-                }
-            },
-            None => (cx.put(framed.data())?, None),
-        };
-        let gap = cx.take_gap(vc);
-        cx.push(ReceiverOutput::DataField {
-            vc,
-            data,
-            bit_count,
-            pointer: None,
-            gap,
-            replay: replay_flag,
-        })
+        return cx.discard(DiscardReason::UnknownChannel, Some(vc), None);
     }
+    // Frames of the Replay service take no part in the counting (OI-70).
+    let mut raised = false;
+    if !oid && !replay {
+        let cycle_use = cycle.is_some();
+        let (value, bits) = match cycle {
+            Some(c) => (
+                (u64::from(c.get()) << 24) | u64::from(header.vc_frame_count().get()),
+                28,
+            ),
+            None => (u64::from(header.vc_frame_count().get()), 24),
+        };
+        // A change of the Cycle Use Flag restarts the count: a discontinuity (OI-78).
+        let changed = cx.change_cycle_use(vc, cycle_use);
+        let counted = cx.count_vc(vc, false, value, bits)?;
+        if changed {
+            cx.discontinuity(vc)?;
+        }
+        raised = counted || changed;
+    }
+    let content = params.map(|p| p.content);
+    if content == Some(AosContent::Unserved) {
+        cx.deliver_insert(framed.secondary(), replay_flag)?;
+        return cx.discard(DiscardReason::NotServed, Some(vc), None);
+    }
+    if raised {
+        cx.mark_gap(vc);
+    }
+    cx.deliver_insert(framed.secondary(), replay_flag)?;
+    cx.deliver_ocf(
+        Some(ChannelScope::VirtualChannel(vc)),
+        ocf_of(framed.ocf()).filter(|_| ocf_present),
+        replay_flag,
+    )?;
+    if oid {
+        cx.count_oid();
+        return Ok(());
+    }
+    let (data, bit_count) = match bpdu {
+        Some(b) => match b.pointer() {
+            // The B_PDU holds no valid bit: it is dropped (732.0 §4.1.4.3.3.4; LNK-077).
+            BitstreamPointer::OnlyIdle => return Ok(()),
+            BitstreamPointer::AllValid => {
+                let zone = b.data_zone();
+                let bits = zone.len().saturating_mul(8);
+                (cx.put_bits(zone, bits)?, Some(bits))
+            }
+            BitstreamPointer::ValidBits(count) => {
+                let bits = usize::from(count.get());
+                (cx.put_bits(b.data_zone(), bits)?, Some(bits))
+            }
+        },
+        None => (cx.put(framed.data())?, None),
+    };
+    let gap = cx.take_gap(vc);
+    cx.push(ReceiverOutput::DataField {
+        vc,
+        data,
+        bit_count,
+        pointer: None,
+        gap,
+        replay: replay_flag,
+    })
 }

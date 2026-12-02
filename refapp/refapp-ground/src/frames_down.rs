@@ -8,12 +8,13 @@
 //! path of A1 unchanged ([`Telemetry`]). The OCF is decoded as a CLCW and reported when it
 //! changes; at the `cop1` level (A3) it also goes to FOP-1 (D3 a).
 
+use core::marker::PhantomData;
+
 use aldis::core::ocf::Ocf;
 use aldis::core::{Error, ErrorKind};
 use aldis::link::extractor::{
     ExtractionError, ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketRun,
 };
-use aldis::link::protocol::{Aos, Tm, Uslp};
 use aldis::link::receiver::{
     CallerDiscardReason, ChannelScope, DiscardReason, FrameReceiver, ReceiverInput, ReceiverOutput,
 };
@@ -26,8 +27,8 @@ use crate::telemetry::Telemetry;
 
 mod protocol;
 
-pub(crate) use protocol::DownlinkProtocol;
 use protocol::VC_CAPACITY;
+pub(crate) use protocol::{Aos, DownlinkProtocol, Tm, Uslp};
 
 /// Event code `frame_gap` (§7.4).
 pub const FRAME_GAP: u16 = 100;
@@ -64,14 +65,14 @@ const FIELD: usize = 211;
 const EXTRACT_AREA: usize = ASSEMBLY - 1 + FIELD;
 
 /// The extractor of one VC.
-type Extractor<P> = PacketExtractor<P, ASSEMBLY, FIELD>;
+type Extractor = PacketExtractor<ASSEMBLY, FIELD>;
 
 /// The frame-level downlink of the ground node for the variant `P` (APP-036, APP-174).
 #[derive(Debug, Clone)]
 pub(crate) struct FrameDownlink<P: DownlinkProtocol> {
     /// The managed parameters of the channel (§4.1, §4.3.1), for the strict decode.
     channel: P::Managed,
-    receiver: FrameReceiver<P, VC_CAPACITY>,
+    receiver: FrameReceiver<VC_CAPACITY>,
     /// The receiver's output area.
     area: Vec<u8>,
     /// The extractors of the data VCs and their output area.
@@ -136,11 +137,12 @@ impl Downlink {
 /// whose idle VC has an extractor (AOS, APP-138) that VC.
 #[derive(Debug, Clone)]
 struct Extraction<P: DownlinkProtocol> {
-    realtime: Extractor<P>,
-    payload: Extractor<P>,
+    realtime: Extractor,
+    payload: Extractor,
     /// The idle VC's extractor: `Some` if and only if `P::IDLE_VC_EXTRACTED`.
-    idle: Option<Extractor<P>>,
+    idle: Option<Extractor>,
     area: Vec<u8>,
+    _protocol: PhantomData<P>,
 }
 
 impl<P: DownlinkProtocol> FrameDownlink<P> {
@@ -230,7 +232,7 @@ impl<P: DownlinkProtocol> FrameDownlink<P> {
                         return reject(out, ErrorKind::InternalError);
                     };
                     let handled = self.extraction.run(
-                        vc.into(),
+                        vc,
                         FieldIn {
                             field,
                             header_pointer: pointer,
@@ -297,6 +299,7 @@ impl<P: DownlinkProtocol> Extraction<P> {
             payload: Extractor::new(config)?,
             idle,
             area: vec![0; EXTRACT_AREA],
+            _protocol: PhantomData,
         })
     }
 
@@ -312,7 +315,7 @@ impl<P: DownlinkProtocol> Extraction<P> {
     fn run(
         &mut self,
         vcid: u8,
-        field: FieldIn<'_, P>,
+        field: FieldIn<'_>,
         telemetry: &mut Telemetry,
         out: &mut dyn Output,
     ) -> Result<(), Error> {
@@ -380,10 +383,10 @@ fn caller_discard(kind: ErrorKind) -> Option<CallerDiscardReason> {
 
 /// The scope and VCID arguments of `frame_gap` and `frame_discontinuity`. A scope of the master
 /// channel comes from TM only: AOS and USLP have no master-channel count (APP-138, D10).
-fn scope_args<V: Into<u8>>(scope: ChannelScope<V>) -> [u64; 2] {
+fn scope_args(scope: ChannelScope) -> [u64; 2] {
     match scope {
         ChannelScope::MasterChannel => [SCOPE_MC, 0],
-        ChannelScope::VirtualChannel(vc) => [SCOPE_VC, u64::from(vc.into())],
+        ChannelScope::VirtualChannel(vc) => [SCOPE_VC, u64::from(vc)],
     }
 }
 

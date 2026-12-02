@@ -14,8 +14,8 @@ use aldis::cop1::{FrameKind as Fop1Kind, HeldKind};
 use aldis::core::DecodeMode;
 use aldis::core::ids::Apid as CoreApid;
 use aldis::core::security::SecurityLayout;
-use aldis::link::protocol::Uslp;
 use aldis::uslp;
+use aldis::uslp::UslpFormat as Uslp;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, uslp_up};
 use refapp_scenario::{
     Apid, Delivered, Instant, Node, Output, StepInput, TableId, TableLength, Variant,

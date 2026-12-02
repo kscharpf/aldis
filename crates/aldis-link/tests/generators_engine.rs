@@ -14,14 +14,15 @@ use aldis_core::ErrorKind;
 use aldis_core::field;
 use aldis_core::ids::{MapId, VcId};
 use aldis_link::access::{
-    ACCESS_GENERATOR_MAX_ACTIONS, AccessGenerator, AccessGeneratorConfig, AccessInput, AccessOutput,
+    ACCESS_GENERATOR_MAX_ACTIONS, AccessChannel, AccessGenerator, AccessGeneratorConfig,
+    AccessInput, AccessOutput,
 };
 use aldis_link::bitstream::{
     BITSTREAM_GENERATOR_MAX_ACTIONS, BitstreamGenerator, BitstreamGeneratorConfig, BitstreamInput,
     BitstreamOutput,
 };
 use aldis_link::common::Qos;
-use aldis_link::protocol::{Aos, Tm, Uslp, UslpParams};
+use aldis_link::protocol::UslpParams;
 use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_uslp::Upid;
@@ -47,9 +48,15 @@ fn uslp_params() -> UslpParams {
     UslpParams::new(Upid::Packets, MapId::<4>::new(2).unwrap(), Qos::Expedited).unwrap()
 }
 
-fn uslp_config(field_len: usize) -> AccessGeneratorConfig<Uslp> {
-    AccessGeneratorConfig::<Uslp>::new(VcId::<6>::new(2).unwrap(), uslp_params(), field_len)
-        .unwrap()
+fn uslp_config(field_len: usize) -> AccessGeneratorConfig {
+    AccessGeneratorConfig::new(
+        AccessChannel::Uslp {
+            vc: VcId::<6>::new(2).unwrap(),
+            params: uslp_params(),
+        },
+        field_len,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -60,18 +67,39 @@ fn uslp_config(field_len: usize) -> AccessGeneratorConfig<Uslp> {
 fn an_access_configuration_the_blue_books_forbid_is_refused() {
     // req: LNK-078, LNK-020, API-040
     let invalid = |f| (ErrorKind::InvalidConfig, Some(f));
-    let tm = |len| AccessGeneratorConfig::<Tm>::new(VcId::<3>::new(1).unwrap(), (), len);
+    let tm = |len| {
+        AccessGeneratorConfig::new(
+            AccessChannel::Tm {
+                vc: VcId::<3>::new(1).unwrap(),
+            },
+            len,
+        )
+    };
     assert_eq!(named(tm(0)), invalid(field::FIELD_LEN.name()));
     assert!(tm(1).is_ok());
     // A field above 65 535 octets would queue the length of its SDU modulo 65 536 (LNK-020).
     assert!(tm(65_535).is_ok());
     assert_eq!(named(tm(65_536)), invalid(field::FIELD_LEN.name()));
-    let aos = |len| AccessGeneratorConfig::<Aos>::new(VcId::<6>::new(1).unwrap(), (), len);
+    let aos = |len| {
+        AccessGeneratorConfig::new(
+            AccessChannel::Aos {
+                vc: VcId::<6>::new(1).unwrap(),
+            },
+            len,
+        )
+    };
     assert!(aos(65_535).is_ok());
     assert_eq!(named(aos(70_000)), invalid(field::FIELD_LEN.name()));
     // The header and at least one octet of zone; the zone's last octet needs a pointer value.
-    let uslp =
-        |len| AccessGeneratorConfig::<Uslp>::new(VcId::<6>::new(2).unwrap(), uslp_params(), len);
+    let uslp = |len| {
+        AccessGeneratorConfig::new(
+            AccessChannel::Uslp {
+                vc: VcId::<6>::new(2).unwrap(),
+                params: uslp_params(),
+            },
+            len,
+        )
+    };
     assert_eq!(named(uslp(3)), invalid(field::FIELD_LEN.name()));
     assert!(uslp(4).is_ok());
     assert!(uslp(3 + 65_535).is_ok());
@@ -99,36 +127,33 @@ fn an_access_configuration_the_blue_books_forbid_is_refused() {
     );
     assert!(config.with_max_sdu_len(12).is_ok());
     assert_eq!(config.with_idle_pattern(0xA5).idle_pattern(), 0xA5);
-    assert_eq!((config.vc().get(), config.field_len()), (1, 12));
+    assert_eq!((config.vc(), config.field_len()), (1, 12));
     // The queue holds the longest SDU and its length.
     let long = uslp_config(11).with_max_sdu_len(40).unwrap();
     assert_eq!(
-        named(AccessGenerator::<Uslp, 41>::new(long)),
+        named(AccessGenerator::<41>::new(long)),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN.name()))
     );
-    assert!(AccessGenerator::<Uslp, 42>::new(long).is_ok());
+    assert!(AccessGenerator::<42>::new(long).is_ok());
     // The in-place head makes the same check (#240).
     assert_eq!(
-        named(AccessGenerator::<Uslp, 41>::new_head(long)),
+        named(AccessGenerator::<41>::new_head(long)),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN.name()))
     );
-    assert!(AccessGenerator::<Uslp, 42>::new_head(long).is_ok());
+    assert!(AccessGenerator::<42>::new_head(long).is_ok());
     // One instantiation both refuses and accepts, through `new` and through `new_head`.
     let too_long = uslp_config(11).with_max_sdu_len(41).unwrap();
     assert_eq!(
-        named(AccessGenerator::<Uslp, 42>::new(too_long)),
+        named(AccessGenerator::<42>::new(too_long)),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN.name()))
     );
     assert_eq!(
-        named(AccessGenerator::<Uslp, 42>::new_head(too_long)),
+        named(AccessGenerator::<42>::new_head(too_long)),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN.name()))
     );
 }
 
-fn field_of<P: aldis_link::access::AccessProtocol>(
-    a: &aldis_link::access::AccessActions<P>,
-    out: &[u8],
-) -> Option<Vec<u8>> {
+fn field_of(a: &aldis_link::access::AccessActions, out: &[u8]) -> Option<Vec<u8>> {
     match a.get(0) {
         Some(AccessOutput::DataField(f)) => Some(f.field.slice(out).unwrap().to_vec()),
         _ => None,
@@ -139,9 +164,9 @@ fn field_of<P: aldis_link::access::AccessProtocol>(
 fn an_sdu_the_generator_cannot_take_is_refused_and_changes_nothing() {
     // req: LNK-020, LNK-002, API-052, API-058, API-056
     let config = uslp_config(11).with_max_sdu_len(20).unwrap();
-    let mut g = AccessGenerator::<Uslp, 40>::new(config).unwrap();
+    let mut g = AccessGenerator::<40>::new(config).unwrap();
     let mut out = [0; 11];
-    let mut submit = |g: &mut AccessGenerator<Uslp, 40>, n: usize| {
+    let mut submit = |g: &mut AccessGenerator<40>, n: usize| {
         g.step(AccessInput::SubmitSdu(&vec![7; n]), &mut out)
     };
     assert_eq!(
@@ -204,15 +229,27 @@ fn an_sdu_the_generator_cannot_take_is_refused_and_changes_nothing() {
 #[test]
 fn the_queue_frees_what_a_release_takes() {
     // req: LNK-020, API-052
-    let config = AccessGeneratorConfig::<Tm>::new(VcId::<3>::new(1).unwrap(), (), 4).unwrap();
-    let mut g = AccessGenerator::<Tm, 12>::new(config).unwrap();
+    let config = AccessGeneratorConfig::new(
+        AccessChannel::Tm {
+            vc: VcId::<3>::new(1).unwrap(),
+        },
+        4,
+    )
+    .unwrap();
+    let mut g = AccessGenerator::<12>::new(config).unwrap();
     let mut short = [0; 3];
     assert_eq!(
         kind(g.step(AccessInput::Release, &mut short)),
         ErrorKind::BufferTooSmall
     );
-    let aos_cfg = AccessGeneratorConfig::<Aos>::new(VcId::<6>::new(1).unwrap(), (), 4).unwrap();
-    let mut ga = AccessGenerator::<Aos, 12>::new(aos_cfg).unwrap();
+    let aos_cfg = AccessGeneratorConfig::new(
+        AccessChannel::Aos {
+            vc: VcId::<6>::new(1).unwrap(),
+        },
+        4,
+    )
+    .unwrap();
+    let mut ga = AccessGenerator::<12>::new(aos_cfg).unwrap();
     assert_eq!(
         kind(ga.step(AccessInput::Release, &mut short)),
         ErrorKind::BufferTooSmall
@@ -260,7 +297,7 @@ proptest! {
     ) {
         // req: LNK-020, LNK-074, LNK-075, VER-023
         let config = uslp_config(field_len).with_max_sdu_len(40).unwrap();
-        let mut g = AccessGenerator::<Uslp, 256>::new(config).unwrap();
+        let mut g = AccessGenerator::<256>::new(config).unwrap();
         let mut out = vec![0_u8; field_len];
         for sdu in &sdus {
             g.step(AccessInput::SubmitSdu(sdu), out.as_mut_slice()).unwrap();
@@ -281,14 +318,14 @@ proptest! {
     }
 }
 
-fn bit_config(field_len: usize, idle: u8) -> BitstreamGeneratorConfig<Aos> {
-    BitstreamGeneratorConfig::<Aos>::new(VcId::<6>::new(3).unwrap(), field_len, idle).unwrap()
+fn bit_config(field_len: usize, idle: u8) -> BitstreamGeneratorConfig {
+    BitstreamGeneratorConfig::new(VcId::<6>::new(3).unwrap(), field_len, idle).unwrap()
 }
 
 #[test]
 fn a_bitstream_configuration_the_blue_books_forbid_is_refused() {
     // req: LNK-078, LNK-021, AOS-018, API-040
-    let make = |len| BitstreamGeneratorConfig::<Aos>::new(VcId::<6>::new(3).unwrap(), len, 0);
+    let make = |len| BitstreamGeneratorConfig::new(VcId::<6>::new(3).unwrap(), len, 0);
     for len in [0, 2] {
         assert_eq!(
             named(make(len)),
@@ -311,9 +348,9 @@ fn a_bitstream_configuration_the_blue_books_forbid_is_refused() {
 #[test]
 fn bits_the_generator_cannot_take_are_refused_and_change_nothing() {
     // req: LNK-021, LNK-002, API-052, API-058, API-056
-    let mut g = BitstreamGenerator::<Aos, 2>::new(bit_config(6, 0));
+    let mut g = BitstreamGenerator::<2>::new(bit_config(6, 0));
     let mut out = [0; 6];
-    let submit = |g: &mut BitstreamGenerator<Aos, 2>, bits: &[u8], n| {
+    let submit = |g: &mut BitstreamGenerator<2>, bits: &[u8], n| {
         g.step(BitstreamInput::SubmitBits { bits, bit_len: n }, &mut [0; 6])
     };
     assert_eq!(
@@ -397,7 +434,7 @@ proptest! {
         field_len in 3_usize..8,
     ) {
         // req: LNK-021, LNK-074, LNK-075, VER-023
-        let mut g = BitstreamGenerator::<Aos, 64>::new(bit_config(field_len, 0));
+        let mut g = BitstreamGenerator::<64>::new(bit_config(field_len, 0));
         let mut out = vec![0_u8; field_len];
         let mut sent = Vec::new();
         for (bytes, n) in &chunks {
@@ -419,63 +456,83 @@ proptest! {
 }
 
 #[test]
-fn the_pointer_of_a_field_is_the_codecs_type_and_out_of_range_offsets_are_refused() {
+fn the_pointer_of_a_field_matches_each_protocols_rules() {
     // req: LNK-020, LNK-021, RS-020, API-001
-    use aldis_link::access::AccessProtocol;
-    use aldis_link::bitstream::BitstreamProtocol;
-    use aldis_uslp::{LastValidOctet, TfdzOffset};
+    let mut out = [0_u8; 16];
 
-    // Last Valid Octet Pointer (732.1 §4.1.4.2.4.5-6): TM and AOS have none.
-    assert_eq!(<Tm as AccessProtocol>::pointer(Some(3)).unwrap(), None);
-    assert_eq!(<Aos as AccessProtocol>::pointer(None).unwrap(), None);
-    assert_eq!(
-        <Uslp as AccessProtocol>::pointer(None).unwrap(),
-        Some(LastValidOctet::SduContinues)
-    );
-    assert_eq!(
-        <Uslp as AccessProtocol>::pointer(Some(5)).unwrap(),
-        Some(LastValidOctet::At(TfdzOffset::new(5).unwrap()))
-    );
-    assert_eq!(
-        named(<Uslp as AccessProtocol>::pointer(Some(0xFFFF))),
-        (ErrorKind::OutOfRange, Some(field::FHP_LVO_POINTER.name()))
-    );
-    assert_eq!(
-        kind(<Uslp as AccessProtocol>::pointer(Some(usize::MAX))),
-        ErrorKind::OutOfRange
-    );
+    // TM and AOS Access fields carry no pointer.
+    let mut tm = AccessGenerator::<16>::new(
+        AccessGeneratorConfig::new(
+            AccessChannel::Tm {
+                vc: VcId::<3>::new(1).unwrap(),
+            },
+            4,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    tm.step(AccessInput::SubmitSdu(&[1, 2, 3, 4]), &mut out)
+        .unwrap();
+    let a = tm.step(AccessInput::Release, &mut out).unwrap();
+    assert!(matches!(a.get(0), Some(AccessOutput::DataField(f)) if f.pointer.is_none()));
+
+    let mut aos = AccessGenerator::<16>::new(
+        AccessGeneratorConfig::new(
+            AccessChannel::Aos {
+                vc: VcId::<6>::new(1).unwrap(),
+            },
+            4,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    aos.step(AccessInput::SubmitSdu(&[1, 2, 3, 4]), &mut out)
+        .unwrap();
+    let a = aos.step(AccessInput::Release, &mut out).unwrap();
+    assert!(matches!(a.get(0), Some(AccessOutput::DataField(f)) if f.pointer.is_none()));
+
+    // USLP Access fields carry the raw Last Valid Octet Pointer (732.1 §4.1.4.2.4.5-6).
+    let mut uslp =
+        AccessGenerator::<32>::new(uslp_config(9).with_max_sdu_len(12).unwrap()).unwrap();
+    uslp.step(AccessInput::SubmitSdu(&[7; 12]), &mut out)
+        .unwrap();
+    let a1 = uslp.step(AccessInput::Release, &mut out).unwrap();
+    assert!(matches!(a1.get(0), Some(AccessOutput::DataField(f)) if f.pointer == Some(0xFFFF)));
+    let a2 = uslp.step(AccessInput::Release, &mut out).unwrap();
+    assert!(matches!(a2.get(0), Some(AccessOutput::DataField(f)) if f.pointer == Some(5)));
 
     // Bitstream Data Pointer (732.0 §4.1.4.3.3).
-    assert_eq!(
-        <Aos as BitstreamProtocol>::pointer(8, 8).unwrap(),
-        BitstreamPointer::AllValid
-    );
-    assert_eq!(
-        <Aos as BitstreamProtocol>::pointer(0, 8).unwrap(),
-        BitstreamPointer::OnlyIdle
-    );
-    assert_eq!(
-        <Aos as BitstreamProtocol>::pointer(3, 8).unwrap(),
-        BitstreamPointer::ValidBits(ValidBitCount::new(3).unwrap())
-    );
-    assert_eq!(
-        named(<Aos as BitstreamProtocol>::pointer(0x4000, 0x10000)),
-        (
-            ErrorKind::OutOfRange,
-            Some(field::BITSTREAM_DATA_POINTER.name())
-        )
-    );
-    assert_eq!(
-        kind(<Aos as BitstreamProtocol>::pointer(
-            usize::MAX - 1,
-            usize::MAX
-        )),
-        ErrorKind::OutOfRange
-    );
-    let mut header = [0xEE; 2];
-    <Aos as BitstreamProtocol>::write_header(
-        BitstreamPointer::ValidBits(ValidBitCount::new(16).unwrap()),
-        &mut header,
-    );
-    assert_eq!(header, [0x00, 0x0F]);
+    let mut b = BitstreamGenerator::<8>::new(bit_config(3, 0));
+    let a = b.step(BitstreamInput::Release, &mut out).unwrap();
+    assert!(matches!(
+        a.get(0),
+        Some(BitstreamOutput::DataField(f)) if f.pointer == BitstreamPointer::OnlyIdle
+    ));
+    b.step(
+        BitstreamInput::SubmitBits {
+            bits: &[0xFF],
+            bit_len: 8,
+        },
+        &mut out,
+    )
+    .unwrap();
+    let a = b.step(BitstreamInput::Release, &mut out).unwrap();
+    assert!(matches!(
+        a.get(0),
+        Some(BitstreamOutput::DataField(f)) if f.pointer == BitstreamPointer::AllValid
+    ));
+    b.step(
+        BitstreamInput::SubmitBits {
+            bits: &[0xE0],
+            bit_len: 3,
+        },
+        &mut out,
+    )
+    .unwrap();
+    let a = b.step(BitstreamInput::Release, &mut out).unwrap();
+    assert!(matches!(
+        a.get(0),
+        Some(BitstreamOutput::DataField(f))
+            if f.pointer == BitstreamPointer::ValidBits(ValidBitCount::new(3).unwrap())
+    ));
 }

@@ -6,9 +6,20 @@
 //! packet of its PVN is "not a packet the engines delimit" (LNK-010, GEN-009).
 
 use aldis_core::ErrorKind;
+#[cfg(any(
+    feature = "tm",
+    feature = "aos",
+    all(feature = "uslp", feature = "epp"),
+    test
+))]
 use aldis_core::ids::PacketVersion;
 #[cfg(feature = "epp")]
-use aldis_epp::{EncapsulationPacket, Epi};
+use aldis_epp::EncapsulationPacket;
+#[cfg(all(
+    feature = "epp",
+    any(feature = "tm", feature = "aos", feature = "uslp", test)
+))]
+use aldis_epp::Epi;
 #[cfg(feature = "spp")]
 use aldis_spp::SpacePacket;
 
@@ -40,12 +51,23 @@ mod first_octet {
     use aldis_core::bits::Field;
 
     pub(super) type Pvn = Field<1, 0, 3>;
-    #[cfg(feature = "epp")]
+    #[cfg(all(
+        feature = "epp",
+        any(feature = "tm", feature = "aos", feature = "uslp", test)
+    ))]
     pub(super) type Epi = Field<1, 3, 3>;
 }
 
 /// The first two octets of a Space Packet by bit position (133.0 §4.1.3.3.4; GEN-051).
-#[cfg(feature = "spp")]
+#[cfg(all(
+    feature = "spp",
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp"),
+        test
+    )
+))]
 mod space_header {
     use aldis_core::bits::Field;
 
@@ -67,6 +89,12 @@ pub(crate) const fn kind_of(first: u8) -> Option<Kind> {
 
 /// The PVN in the first octet (133.0 §4.1.3.2, 133.1 §4.1.2.2): its top three bits, so it is
 /// in range by construction.
+#[cfg(any(
+    feature = "tm",
+    feature = "aos",
+    all(feature = "uslp", feature = "epp"),
+    test
+))]
 pub(crate) const fn pvn(first: u8) -> PacketVersion {
     first_octet::Pvn::packet_version(&[first])
 }
@@ -96,6 +124,12 @@ pub(crate) fn length(kind: Kind, prefix: &[u8]) -> Length {
         reason = "the Encapsulation arm calls a function that is not `const`"
     )
 )]
+#[cfg(any(
+    feature = "tm",
+    feature = "aos",
+    all(feature = "uslp", feature = "epp"),
+    test
+))]
 pub(crate) fn is_idle(kind: Kind, prefix: &[u8]) -> bool {
     match (kind, prefix) {
         #[cfg(feature = "spp")]

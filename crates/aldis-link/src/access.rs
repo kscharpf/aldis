@@ -12,13 +12,15 @@
 //! ([`ACCESS_GENERATOR_MAX_ACTIONS`]). `Release` writes the data field of the VC to the output
 //! area and fails with `BufferTooSmall` when the area is shorter. The other inputs write nothing.
 
-use core::fmt::Debug;
-
 use aldis_core::engine::{Actions, OutRange};
-use aldis_core::{Error, ErrorKind, Result, field};
+#[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
+use aldis_core::ids::VcId;
+use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
 
 use crate::common::{Counter, Occupancy};
-use crate::protocol::{Protocol, Route};
+#[cfg(feature = "uslp")]
+use crate::protocol::UslpParams;
+use crate::protocol::{LinkProtocol, Route};
 
 mod kernel;
 use kernel::AccessKernel;
@@ -33,39 +35,96 @@ const PREFIX: usize = 2;
 /// The longest SDU, and zone, that the 16-bit length of a queued SDU can count.
 const MAX_SDU: usize = 0xFFFF;
 
-/// A frame protocol whose VCs carry Access SDUs (LNK-001, LNK-020): TM, AOS, and USLP.
-pub trait AccessProtocol: Protocol {
-    /// The parameters of the protocol that the generator needs: none for TM and AOS; the UPID,
-    /// MAP, and `QoS` for USLP.
-    type Params: Copy + Debug + Eq;
+/// The protocol and channel an `AccessGenerator` serves (LNK-001, LNK-020, RS-020).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessChannel {
+    /// TM Virtual Channel Access (`VCA_SDU`, 132.0 §3.2.3).
+    #[cfg(feature = "tm")]
+    Tm {
+        /// Virtual Channel Identifier (0 to 7).
+        vc: VcId<3>,
+    },
+    /// AOS Virtual Channel Access (`VCA_SDU`, 732.0 §3.2.4).
+    #[cfg(feature = "aos")]
+    Aos {
+        /// Virtual Channel Identifier (0 to 63).
+        vc: VcId<6>,
+    },
+    /// USLP MAP Access (`MAPA_SDU`, 732.1 §4.2.3).
+    #[cfg(feature = "uslp")]
+    Uslp {
+        /// Virtual Channel Identifier (0 to 63).
+        vc: VcId<6>,
+        /// UPID, MAP ID, and quality of service.
+        params: UslpParams,
+    },
+}
 
-    /// Whether an SDU may span fields (USLP): the others carry one SDU of exactly the field.
-    const SPANNING: bool;
+impl AccessChannel {
+    /// The frame protocol of this channel (LNK-001).
+    #[must_use]
+    pub const fn protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm { .. } => LinkProtocol::Tm,
+            #[cfg(feature = "aos")]
+            Self::Aos { .. } => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp { .. } => LinkProtocol::Uslp,
+        }
+    }
 
-    /// The Last Valid Octet Pointer of the protocol, in the codec's type (USLP, 732.1
-    /// §4.1.4.2.4.5–6); [`core::convert::Infallible`] where the protocol has none (TM, AOS), so that no field
-    /// of those carries one.
-    type Pointer: Copy + Debug + Eq;
+    /// The raw Virtual Channel Identifier.
+    #[must_use]
+    pub const fn vc_id(&self) -> u8 {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm { vc } => vc.get(),
+            #[cfg(feature = "aos")]
+            Self::Aos { vc } => vc.get(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp { vc, .. } => vc.get(),
+        }
+    }
 
-    /// The longest zone whose every offset has a Last Valid Octet Pointer value.
-    const MAX_ZONE_LEN: usize;
-    /// The MAP and `QoS` the fields are sent on (USLP).
-    fn route(params: &Self::Params) -> Option<Route>;
-    /// The pointer of a field whose SDU ends at offset `end` of the zone, counted from 0, or
-    /// does not end in it (`None`); `Ok(None)` where the protocol has no pointer (LNK-020).
-    ///
-    /// # Errors
-    /// `OutOfRange` (`fhp_lvo_pointer`) for an offset the pointer cannot hold, which a zone of
-    /// at most [`MAX_ZONE_LEN`](Self::MAX_ZONE_LEN) octets never has.
-    fn pointer(end: Option<usize>) -> Result<Option<Self::Pointer>>;
-    /// Writes the data field header into `header`, `SDU_HEADER_LEN` octets: rule `001`, or `010`
-    /// for a `continuation`, with the Last Valid Octet Pointer `pointer` (LNK-020).
-    fn write_header(
-        params: &Self::Params,
-        continuation: bool,
-        pointer: Self::Pointer,
-        header: &mut [u8],
-    );
+    /// Whether an SDU may span fields (USLP only).
+    const fn spanning(self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm { .. } => false,
+            #[cfg(feature = "aos")]
+            Self::Aos { .. } => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp { .. } => true,
+        }
+    }
+
+    /// Data field header length for Access SDUs.
+    const fn sdu_header_len(self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm { .. } => aldis_tm::TmFormat::SDU_HEADER_LEN,
+            #[cfg(feature = "aos")]
+            Self::Aos { .. } => aldis_aos::AosFormat::SDU_HEADER_LEN,
+            #[cfg(feature = "uslp")]
+            Self::Uslp { .. } => aldis_uslp::UslpFormat::SDU_HEADER_LEN,
+        }
+    }
+
+    /// The MAP and `QoS` the fields are sent on (USLP only).
+    const fn route(self) -> Option<Route> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm { .. } => None,
+            #[cfg(feature = "aos")]
+            Self::Aos { .. } => None,
+            #[cfg(feature = "uslp")]
+            Self::Uslp { params, .. } => Some(Route {
+                map: params.map(),
+                qos: params.qos(),
+            }),
+        }
+    }
 }
 
 /// The configuration of an `AccessGenerator` (LNK-020, LNK-078).
@@ -73,36 +132,32 @@ pub trait AccessProtocol: Protocol {
 /// Built only by [`new`](Self::new) and the `with_` methods that check the relations between
 /// parameters (API-040, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccessGeneratorConfig<P: AccessProtocol> {
-    vc: P::Vc,
-    params: P::Params,
+pub struct AccessGeneratorConfig {
+    channel: AccessChannel,
     field_len: usize,
     max_sdu_len: usize,
     idle_pattern: u8,
 }
 
-impl<P: AccessProtocol> AccessGeneratorConfig<P> {
-    /// The configuration of VC `vc` whose data field is `field_len` octets, header included
+impl AccessGeneratorConfig {
+    /// The configuration of `channel` whose data field is `field_len` octets, header included
     /// (TM data field, AOS `VCA_SDU`, USLP TFDF). The longest SDU is one zone, and the idle
     /// pattern is `0x00`.
     ///
     /// # Errors
     /// `InvalidConfig` (`field_len`) unless the field holds the header and at least one octet of
-    /// zone, the zone has at most 65 535 octets (the length of a queued SDU has 16 bits), and
-    /// the pointer of the protocol can address the last octet of the zone.
+    /// zone and the zone has at most 65 535 octets (the length of a queued SDU has 16 bits).
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub const fn new(vc: P::Vc, params: P::Params, field_len: usize) -> Result<Self> {
-        let zone = field_len.saturating_sub(P::SDU_HEADER_LEN);
-        const { assert!(MAX_SDU <= P::MAX_ZONE_LEN) };
+    pub const fn new(channel: AccessChannel, field_len: usize) -> Result<Self> {
+        let zone = field_len.saturating_sub(channel.sdu_header_len());
         // The queue holds the length of an SDU in 16 bits, so a zone above 65 535 octets could
         // take an SDU it cannot count (LNK-020: unchanged).
         if zone == 0 || zone > MAX_SDU {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FIELD_LEN));
         }
         Ok(Self {
-            vc,
-            params,
+            channel,
             field_len,
             max_sdu_len: zone,
             idle_pattern: 0,
@@ -116,7 +171,10 @@ impl<P: AccessProtocol> AccessGeneratorConfig<P> {
     /// whose SDU is exactly one field (TM, AOS) unless it is the zone.
     pub const fn with_max_sdu_len(self, max_sdu_len: usize) -> Result<Self> {
         let zone = self.zone_len();
-        if max_sdu_len == 0 || max_sdu_len > MAX_SDU || (!P::SPANNING && max_sdu_len != zone) {
+        if max_sdu_len == 0
+            || max_sdu_len > MAX_SDU
+            || (!self.channel.spanning() && max_sdu_len != zone)
+        {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_SDU_LEN))
         } else {
             Ok(Self {
@@ -138,15 +196,23 @@ impl<P: AccessProtocol> AccessGeneratorConfig<P> {
 
     /// The octets of the zone: the data field without its header.
     const fn zone_len(&self) -> usize {
-        self.field_len.saturating_sub(P::SDU_HEADER_LEN)
+        self.field_len.saturating_sub(self.channel.sdu_header_len())
     }
 
-    /// The VC (the MAP for USLP) the generator serves.
+    /// The channel (protocol and VC/MAP) the generator serves.
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn vc(&self) -> P::Vc {
-        self.vc
+    pub const fn channel(&self) -> &AccessChannel {
+        &self.channel
+    }
+
+    /// The raw VCID the generator serves.
+    ///
+    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
+    #[must_use]
+    pub const fn vc(&self) -> u8 {
+        self.channel.vc_id()
     }
 
     /// The octets of the data field, header included.
@@ -176,34 +242,35 @@ impl<P: AccessProtocol> AccessGeneratorConfig<P> {
 
 /// An input of the `AccessGenerator` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessInput<'a, P: AccessProtocol> {
+pub enum AccessInput<'a> {
     /// An SDU, whole (LNK-020).
     SubmitSdu(&'a [u8]),
     /// Give out the next field (LNK-020).
     Release,
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(AccessGeneratorConfig<P>),
+    Reconfigure(AccessGeneratorConfig),
 }
 
 /// A data field the generator gives out, for the multiplexer's `Offer` (LNK-076, API-054).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AccessField<P: AccessProtocol> {
+pub struct AccessField {
     /// The VCID of the generator.
-    pub vc: P::Vc,
+    pub vc: u8,
     /// Where the field is in the output area: the TM data field, the AOS `VCA_SDU`, the USLP
     /// TFDF (header and TFDZ).
     pub field: OutRange,
-    /// The Last Valid Octet Pointer of a USLP field; none for TM and AOS.
-    pub pointer: Option<P::Pointer>,
+    /// The raw Last Valid Octet Pointer of a USLP field (732.1 §4.1.4.2.4.5–6); `None` for TM and
+    /// AOS.
+    pub pointer: Option<u16>,
     /// The MAP and `QoS` of the field (USLP).
     pub route: Option<Route>,
 }
 
 /// An action of the `AccessGenerator` (API-057).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessOutput<P: AccessProtocol> {
+pub enum AccessOutput {
     /// A data field, in the output area (LNK-020).
-    DataField(AccessField<P>),
+    DataField(AccessField),
     /// `Reconfigure` discarded this many octets: the SDU in progress and the queue (LNK-003).
     Discarded {
         /// The octets of SDUs not yet released.
@@ -212,7 +279,7 @@ pub enum AccessOutput<P: AccessProtocol> {
 }
 
 /// The actions of one input of the `AccessGenerator` (LNK-074).
-pub type AccessActions<P> = Actions<AccessOutput<P>, ACCESS_GENERATOR_MAX_ACTIONS>;
+pub type AccessActions = Actions<AccessOutput, ACCESS_GENERATOR_MAX_ACTIONS>;
 
 /// The read-only status of an `AccessGenerator`, for housekeeping telemetry (API-056, LNK-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,8 +321,8 @@ impl AccessStatus {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccessGenerator<P: AccessProtocol, const Q: usize> {
-    head: AccessGeneratorHead<P>,
+pub struct AccessGenerator<const Q: usize> {
+    head: AccessGeneratorHead,
     bufs: AccessGeneratorBuffers<Q>,
 }
 
@@ -263,8 +330,8 @@ pub struct AccessGenerator<P: AccessProtocol, const Q: usize> {
 ///
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccessGeneratorHead<P: AccessProtocol> {
-    config: AccessGeneratorConfig<P>,
+pub struct AccessGeneratorHead {
+    config: AccessGeneratorConfig,
     kernel: AccessKernel,
 }
 
@@ -284,14 +351,14 @@ impl<const Q: usize> AccessGeneratorBuffers<Q> {
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
-impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
+impl<const Q: usize> AccessGenerator<Q> {
     /// A generator with an empty queue.
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`) if the longest SDU and its length do not fit the queue.
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub const fn new(config: AccessGeneratorConfig<P>) -> Result<Self> {
+    pub const fn new(config: AccessGeneratorConfig) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
                 head,
@@ -317,7 +384,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
-    pub const fn new_head(config: AccessGeneratorConfig<P>) -> Result<AccessGeneratorHead<P>> {
+    pub const fn new_head(config: AccessGeneratorConfig) -> Result<AccessGeneratorHead> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
         }
@@ -327,7 +394,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         })
     }
 
-    const fn check_capacity(config: &AccessGeneratorConfig<P>) -> Result<()> {
+    const fn check_capacity(config: &AccessGeneratorConfig) -> Result<()> {
         if config.max_sdu_len.saturating_add(PREFIX) > Q {
             Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_SDU_LEN))
         } else {
@@ -339,7 +406,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     ///
     /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn config(&self) -> &AccessGeneratorConfig<P> {
+    pub const fn config(&self) -> &AccessGeneratorConfig {
         &self.head.config
     }
 
@@ -359,26 +426,27 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     ///   field (TM, AOS) or an empty one (USLP), `OutOfRange` (`max_sdu_len`) for a longer SDU;
     ///   `WouldBlock` if the queue cannot take the SDU whole (API-052).
     /// - `Release`: `BufferTooSmall` if `out` is shorter than the data field (LNK-075).
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) for another protocol (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: AccessInput<'_, P>,
+        input: AccessInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<AccessActions<P>> {
+    ) -> Result<AccessActions> {
         self.step_inner(input, out.as_target())
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: AccessInput<'_, P>,
+        input: AccessInput<'_>,
         out: &mut B,
-    ) -> Result<AccessActions<P>> {
+    ) -> Result<AccessActions> {
         let mut actions = AccessActions::new();
         match input {
             AccessInput::SubmitSdu(sdu) => {
                 self.head.kernel.submit(
                     &mut self.bufs.queue,
-                    P::SPANNING,
+                    self.head.config.channel.spanning(),
                     self.head.config.field_len,
                     self.head.config.max_sdu_len,
                     sdu,
@@ -390,6 +458,11 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
                 }
             }
             AccessInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .channel
+                    .protocol()
+                    .check_same(config.channel.protocol())?;
                 Self::check_capacity(&config)?;
                 self.head.config = config;
                 let octets = self.head.kernel.reconfigure();
@@ -405,155 +478,84 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         out: &mut B,
-    ) -> Result<Option<AccessField<P>>> {
+    ) -> Result<Option<AccessField>> {
         let field_len = self.head.config.field_len;
         let zone_len = self.head.config.zone_len();
         let Some(plan) = self.head.kernel.plan_release(&self.bufs.queue, zone_len)? else {
             return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
         };
-        let pointer = P::pointer(plan.end_offset)?;
+        #[cfg(feature = "uslp")]
+        let pointer = match &self.head.config.channel {
+            AccessChannel::Uslp { .. } => Some(uslp_pointer(plan.end_offset)?),
+            #[cfg(any(feature = "tm", feature = "aos"))]
+            _ => None,
+        };
         let area = out
             .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
-            .split_at_mut_checked(P::SDU_HEADER_LEN)
+            .split_at_mut_checked(self.head.config.channel.sdu_header_len())
             .ok_or(Error::new(ErrorKind::InternalError))?;
-        if let Some(pointer) = pointer {
-            P::write_header(&self.head.config.params, plan.continuation, pointer, header);
+        #[cfg(feature = "uslp")]
+        if let (AccessChannel::Uslp { params, .. }, Some(ptr)) =
+            (&self.head.config.channel, pointer)
+        {
+            write_uslp_header(*params, plan.continuation, ptr, header);
         }
+        #[cfg(not(feature = "uslp"))]
+        let _ = header;
         self.head.kernel.write_release(
             &mut self.bufs.queue,
             plan,
             self.head.config.idle_pattern,
             zone,
         );
+        #[cfg(feature = "uslp")]
+        let raw_pointer = pointer.map(aldis_uslp::LastValidOctet::raw);
+        #[cfg(not(feature = "uslp"))]
+        let raw_pointer: Option<u16> = None;
         Ok(Some(AccessField {
-            vc: self.head.config.vc,
+            vc: self.head.config.channel.vc_id(),
             field: OutRange::new(0, field_len),
-            pointer,
-            route: P::route(&self.head.config.params),
+            pointer: raw_pointer,
+            route: self.head.config.channel.route(),
         }))
     }
 }
 
-#[cfg(feature = "tm")]
-mod tm_impl {
-    use core::convert::Infallible;
-
-    use aldis_core::Result;
-
-    use super::AccessProtocol;
-    use crate::protocol::{Route, Tm};
-
-    impl AccessProtocol for Tm {
-        type Params = ();
-        type Pointer = Infallible;
-        const SPANNING: bool = false;
-
-        const MAX_ZONE_LEN: usize = usize::MAX;
-
-        fn route(&(): &()) -> Option<Route> {
-            None
-        }
-
-        fn pointer(_: Option<usize>) -> Result<Option<Infallible>> {
-            Ok(None)
-        }
-
-        fn write_header(&(): &(), _: bool, pointer: Infallible, _: &mut [u8]) {
-            match pointer {}
-        }
-    }
-}
-
-#[cfg(feature = "aos")]
-mod aos_impl {
-    use core::convert::Infallible;
-
-    use aldis_core::Result;
-
-    use super::AccessProtocol;
-    use crate::protocol::{Aos, Route};
-
-    impl AccessProtocol for Aos {
-        type Params = ();
-        type Pointer = Infallible;
-        const SPANNING: bool = false;
-
-        const MAX_ZONE_LEN: usize = usize::MAX;
-
-        fn route(&(): &()) -> Option<Route> {
-            None
-        }
-
-        fn pointer(_: Option<usize>) -> Result<Option<Infallible>> {
-            Ok(None)
-        }
-
-        fn write_header(&(): &(), _: bool, pointer: Infallible, _: &mut [u8]) {
-            match pointer {}
-        }
+#[cfg(feature = "uslp")]
+fn uslp_pointer(end: Option<usize>) -> Result<aldis_uslp::LastValidOctet> {
+    use aldis_uslp::{LastValidOctet, TfdzOffset};
+    match end {
+        None => Ok(LastValidOctet::SduContinues),
+        Some(at) => u16::try_from(at)
+            .ok()
+            .and_then(TfdzOffset::new)
+            .map(LastValidOctet::At)
+            .ok_or(Error::out_of_range(
+                field::FHP_LVO_POINTER,
+                u64::from(TfdzOffset::MAX),
+                crate::common::len_u64(at),
+            )),
     }
 }
 
 #[cfg(feature = "uslp")]
-mod uslp_impl {
-    use aldis_core::{Error, Result, field};
-    use aldis_uslp::{LastValidOctet, TfdfHeader, TfdzOffset, TfdzRule};
-
-    use super::AccessProtocol;
-    use crate::protocol::{Route, Uslp, UslpParams};
-
-    impl AccessProtocol for Uslp {
-        type Params = UslpParams;
-        type Pointer = LastValidOctet;
-        const SPANNING: bool = true;
-
-        #[expect(
-            clippy::as_conversions,
-            reason = "lossless widening u16 -> usize on 16-bit+ targets"
-        )]
-        const MAX_ZONE_LEN: usize = (TfdzOffset::MAX as usize).saturating_add(1);
-
-        fn route(params: &UslpParams) -> Option<Route> {
-            Some(Route {
-                map: params.map(),
-                qos: params.qos(),
-            })
-        }
-
-        fn pointer(end: Option<usize>) -> Result<Option<LastValidOctet>> {
-            match end {
-                None => Ok(Some(LastValidOctet::SduContinues)),
-                Some(at) => u16::try_from(at)
-                    .ok()
-                    .and_then(TfdzOffset::new)
-                    .map(|offset| Some(LastValidOctet::At(offset)))
-                    .ok_or(Error::out_of_range(
-                        field::FHP_LVO_POINTER,
-                        u64::from(TfdzOffset::MAX),
-                        crate::common::len_u64(at),
-                    )),
-            }
-        }
-
-        fn write_header(
-            params: &UslpParams,
-            continuation: bool,
-            pointer: LastValidOctet,
-            header: &mut [u8],
-        ) {
-            let tfdf = TfdfHeader {
-                rule: if continuation {
-                    TfdzRule::SduContinuation(pointer)
-                } else {
-                    TfdzRule::SduStart(pointer)
-                },
-                upid: params.upid(),
-            };
-            for (d, s) in header.iter_mut().zip(tfdf.octets()) {
-                *d = s;
-            }
-        }
+fn write_uslp_header(
+    params: UslpParams,
+    continuation: bool,
+    pointer: aldis_uslp::LastValidOctet,
+    header: &mut [u8],
+) {
+    let tfdf = aldis_uslp::TfdfHeader {
+        rule: if continuation {
+            aldis_uslp::TfdzRule::SduContinuation(pointer)
+        } else {
+            aldis_uslp::TfdzRule::SduStart(pointer)
+        },
+        upid: params.upid(),
+    };
+    for (d, s) in header.iter_mut().zip(tfdf.octets()) {
+        *d = s;
     }
 }

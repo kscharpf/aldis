@@ -29,20 +29,19 @@
 //! slot (§4.4.1, APP-134).
 
 use core::fmt::Debug;
+use core::marker::PhantomData;
 
 use aldis::cop1::farm1::{Farm1, Farm1Config, Farm1Input, Farm1Notify, Farm1Output, Farm1Window};
 use aldis::cop1::farm1_table::{Farm1Event, Farm1State};
-use aldis::core::ids::FrameSeqNum;
+use aldis::core::ids::{FrameSeqNum, VcId};
 use aldis::core::time::Instant as CoreInstant;
 use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::protocol::{Tc, Uslp};
 use aldis::link::reassembler::{
     FduIn, MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerOutput,
-    ReassemblerProtocol, ReassemblyEvent,
+    ReassemblyEvent,
 };
 use aldis::link::receiver::{
-    CallerDiscardReason, DiscardReason, FrameReceiver, ReceiveProtocol, ReceiverInput,
-    ReceiverOutput,
+    CallerDiscardReason, DiscardReason, FrameReceiver, PlainFrame, ReceiverInput, ReceiverOutput,
 };
 use aldis::spp::SpacePacket;
 use aldis::tc::{Clcw, ClcwStatus, TcVcId};
@@ -53,6 +52,9 @@ use crate::event::APP_PACKET_REJECTED;
 
 mod tc;
 mod uslp;
+
+pub use tc::Tc;
+pub use uslp::Uslp;
 
 /// Code of the application event `frame_rejected` (§7.4): the argument is the error code of the
 /// catalogue in docs/03-api-model.md §9.
@@ -162,20 +164,22 @@ pub struct Refusal {
 /// A frame that passed the strict decode and the validation of its protocol: what the receiver,
 /// FARM-1, and the reassembler each take from it (APP-139, APP-185).
 #[derive(Debug)]
-pub struct Admitted<'a, P: UpProtocol> {
+pub struct Admitted<'a> {
     /// The frame, for the receiver (LNK-050).
-    plain: <P as ReceiveProtocol>::Plain<'a>,
+    plain: PlainFrame<'a>,
     /// The frame input FARM-1 reads, built from the checked frame (COP-031, COP-037).
     farm: Farm1Input<'a>,
-    /// The per-FDU metadata the reassembler needs alongside what FARM-1 delivers.
-    meta: <P as ReassemblerProtocol>::Meta,
+    /// The MAP identifier on USLP (0 on TC, where the Segment Header names the MAP).
+    map: u8,
+    /// Whether a gap was flagged on the field on USLP.
+    gap: bool,
 }
 
 /// What the flight uplink needs of a frame protocol (A4 D3).
 ///
 /// The application's own trait, so the library has no notion of the application's VC plan. It has
 /// the implementations [`Tc`] ([`tc`]) and [`Uslp`] ([`uslp`]).
-pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
+pub trait UpProtocol {
     /// The VCID of the one uplink VC (§4.2, §4.3.3).
     const VCID: u8;
     /// The code of the event for a `GapDiscard` of the reassembler, for the protocols that raise it
@@ -195,13 +199,13 @@ pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
     ///
     /// # Errors
     /// As [`UpProtocol::table`].
-    fn receiver() -> Result<FrameReceiver<Self, 1>>;
+    fn receiver() -> Result<FrameReceiver<1>>;
 
     /// The MAPs of the uplink VC for the reassembler (LNK-070, LNK-073).
     ///
     /// # Errors
     /// As [`UpProtocol::table`].
-    fn reassembly() -> Result<MapReassemblerConfig<Self, 2>>;
+    fn reassembly() -> Result<MapReassemblerConfig<2>>;
 
     /// Decodes `octets` strictly and validates them against `table`, and reads what the chain
     /// takes from the frame (TC-021, TC-023, USLP-014, COP-031, D7).
@@ -212,7 +216,7 @@ pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
         table: &Self::Table,
         octets: &'a [u8],
         buffer_available: bool,
-    ) -> core::result::Result<Admitted<'a, Self>, Refusal>;
+    ) -> core::result::Result<Admitted<'a>, Refusal>;
 }
 
 /// The uplink receive chain of the flight node for the frame protocol `P`: one VC (§4.2, §4.3.3).
@@ -220,15 +224,16 @@ pub trait UpProtocol: ReceiveProtocol + ReassemblerProtocol {
 pub struct FrameUplink<P: UpProtocol> {
     /// The codec's view of the channel (APP-026, APP-041, APP-181).
     table: P::Table,
-    vc: P::Vc,
-    receiver: FrameReceiver<P, 1>,
+    vc: VcId<6>,
+    receiver: FrameReceiver<1>,
     farm: Farm1,
-    reassembler: MapReassembler<P, 2, ASSEMBLY>,
+    reassembler: MapReassembler<2, ASSEMBLY>,
     /// The configuration of `reassembler`, to purge it on an Unlock (D4 c).
-    reassembler_config: MapReassemblerConfig<P, 2>,
+    reassembler_config: MapReassemblerConfig<2>,
     delivery: DeliveryBuffer,
     /// At the `cop1` level the COP-1 events and the purge apply (APP-146, APP-149).
     cop1: bool,
+    _protocol: PhantomData<P>,
 }
 
 impl<P: UpProtocol> FrameUplink<P> {
@@ -253,7 +258,7 @@ impl<P: UpProtocol> FrameUplink<P> {
 
     fn build(cop1: bool) -> Result<Self> {
         let bad = Error::new(ErrorKind::InvalidConfig);
-        let vc = P::Vc::try_from(P::VCID)?;
+        let vc = VcId::<6>::try_from(P::VCID)?;
         let farm = Farm1::new(
             Farm1Config {
                 vc_id: TcVcId::new(P::VCID).ok_or(bad)?,
@@ -273,6 +278,7 @@ impl<P: UpProtocol> FrameUplink<P> {
             reassembler_config,
             delivery: DeliveryBuffer::empty(),
             cop1,
+            _protocol: PhantomData,
         })
     }
 
@@ -308,7 +314,7 @@ impl<P: UpProtocol> FrameUplink<P> {
             .step(ReceiverInput::Frame(admitted.plain), &mut area)
         {
             Ok(actions) => {
-                if !receiver_accepts::<P>(actions.iter(), out) {
+                if !receiver_accepts(actions.iter(), out) {
                     return;
                 }
             }
@@ -344,7 +350,7 @@ impl<P: UpProtocol> FrameUplink<P> {
         }
         if let Some(range) = fdu {
             self.delivery.take();
-            self.reassemble(admitted.meta, range.slice(&area), out, deliver);
+            self.reassemble(admitted.map, admitted.gap, range.slice(&area), out, deliver);
             self.delivery.release();
         }
         if let (Some(state), true) = (new_state, self.cop1) {
@@ -403,7 +409,8 @@ impl<P: UpProtocol> FrameUplink<P> {
     /// Headers, `Segment Header ‖ User Data`, 232.0 §4.1.3.2.1.1 b; for USLP, the TFDF).
     fn reassemble(
         &mut self,
-        meta: P::Meta,
+        map: u8,
+        gap: bool,
         fdu: Option<&[u8]>,
         out: &mut dyn Output,
         deliver: &mut dyn FnMut(&[u8], &mut dyn Output),
@@ -414,7 +421,8 @@ impl<P: UpProtocol> FrameUplink<P> {
         let mut area = [0_u8; REASSEMBLY_AREA];
         let input = ReassemblerInput::Fdu(FduIn {
             vc: self.vc,
-            meta,
+            map,
+            gap,
             data,
         });
         let actions = match self.reassembler.step(input, &mut area) {
@@ -425,8 +433,7 @@ impl<P: UpProtocol> FrameUplink<P> {
             match action {
                 ReassemblerOutput::Event { event, map, .. } => {
                     if let Some(code) = reassembly_code(*event, P::GAP_DISCARD) {
-                        let map: u8 = (*map).into();
-                        out.app_event(code, &[u64::from(map)]);
+                        out.app_event(code, &[u64::from(*map)]);
                     }
                 }
                 ReassemblerOutput::Packets { run, count, .. } => {
@@ -541,8 +548,8 @@ fn deliver_run(
 /// Maps the receiver's actions for a valid frame: `true` if it gives the frame to FARM-1. A
 /// frame it discards is `frame_discarded` of layer 1 (APP-139). The receiver gives a TC frame as
 /// `TcFrame` and a USLP frame as `DataField` or, for a Type-BC frame, `ProtocolControl` (LNK-081).
-fn receiver_accepts<'a, P: UpProtocol>(
-    actions: impl Iterator<Item = &'a ReceiverOutput<P>>,
+fn receiver_accepts<'a>(
+    actions: impl Iterator<Item = &'a ReceiverOutput>,
     out: &mut dyn Output,
 ) -> bool {
     let mut accepted = false;

@@ -26,10 +26,9 @@ use aldis_cop1::{
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::common::Qos;
-use aldis_link::protocol::{Tc, Uslp};
 use aldis_link::segmenter::{
-    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmentedFdu, SegmenterInput,
-    SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
+    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmentedFdu, SegmenterChannel,
+    SegmenterInput, SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
 };
 use aldis_tc::{TcSpacecraftId, TcVcId};
 use aldis_uslp::{
@@ -97,11 +96,7 @@ impl<P: Fop1Format> Link<P> {
     }
 
     /// Hands the FDU of the segmenter to FOP-1 as the request of its service.
-    fn request<S: aldis_link::segmenter::SegmenterProtocol>(
-        &mut self,
-        f: &SegmentedFdu<S>,
-        fdu: P::Fdu<'_>,
-    ) -> (FrameKind, Vec<u8>) {
+    fn request(&mut self, f: &SegmentedFdu, fdu: P::Fdu<'_>) -> (FrameKind, Vec<u8>) {
         let input = match f.qos {
             Qos::SequenceControlled => Fop1Input::RequestAd {
                 handle: f.handle,
@@ -123,11 +118,11 @@ impl<P: Fop1Format> Link<P> {
     }
 }
 
-fn next<P: aldis_link::segmenter::SegmenterProtocol, const M: usize, const L: usize>(
-    s: &mut MapSegmenter<P, M, L>,
+fn next<const M: usize, const L: usize>(
+    s: &mut MapSegmenter<M, L>,
     handle: u32,
     qos: Qos,
-) -> (SegmentedFdu<P>, Vec<u8>) {
+) -> (SegmentedFdu, Vec<u8>) {
     let mut out = [0_u8; F];
     let a = s
         .step(SegmenterInput::NextFdu { handle, qos }, NOW, &mut out)
@@ -157,15 +152,18 @@ fn tc_fdus_are_the_requests_of_fop1() {
     // The segmenter's longest FDU is the target's: the frame length less the Primary Header and
     // the FECF.
     assert_eq!(target.max_fdu_len(), 33);
-    let config = MapSegmenterConfig::<Tc, 1>::new(
+    let config = MapSegmenterConfig::<1>::new(
         VcId::<6>::new(2).unwrap(),
-        TcSegmenterParams::without_segment_header(tc_physical(true), true),
+        SegmenterChannel::Tc(TcSegmenterParams::without_segment_header(
+            tc_physical(true),
+            true,
+        )),
         target.max_fdu_len(),
         &[],
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Tc, 1, 128>::new(config).unwrap();
-    let map = MapId::<6>::new(0).unwrap();
+    let mut seg = MapSegmenter::<1, 128>::new(config).unwrap();
+    let map = 0;
     let mut out = [0_u8; F];
     // Two packets share an FDU where blocking is permitted; a VCA_SDU is an FDU of its own.
     let (a, b, vca) = (spp(10, 1), spp(12, 2), vec![9_u8; 20]);
@@ -231,19 +229,19 @@ fn uslp_tfdfs_of_whole_sdus_are_the_requests_of_fop1() {
     };
     let target = Fop1Target::uslp(physical, vc, &[map]).unwrap();
     // The segmenter's TFDF is the target's FDU, its header, and the VCF Count lengths the same.
-    let config = MapSegmenterConfig::<Uslp, 2>::new(
+    let config = MapSegmenterConfig::<2>::new(
         VcId::<6>::new(5).unwrap(),
-        uslp_params(VcfCountLen::new(1).unwrap(), VcfCountLen::NONE),
+        SegmenterChannel::Uslp(uslp_params(VcfCountLen::new(1).unwrap(), VcfCountLen::NONE)),
         target.max_fdu_len() + 1,
-        &[MapEntry::<Uslp>::new(
+        &[MapEntry::uslp(
             MapId::<4>::new(2).unwrap(),
             SegmenterService::Sdu,
             Upid::OctetStream,
         )],
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Uslp, 2, 128>::new(config).unwrap();
-    let map = MapId::<4>::new(2).unwrap();
+    let mut seg = MapSegmenter::<2, 128>::new(config).unwrap();
+    let map = 2;
     let mut out = [0_u8; F];
     let mut link = Link::active(target);
     for (handle, qos, kind) in [
@@ -254,7 +252,7 @@ fn uslp_tfdfs_of_whole_sdus_are_the_requests_of_fop1() {
         seg.step(SegmenterInput::SubmitSdu { map, sdu: &sdu }, NOW, &mut out)
             .unwrap();
         let (f, tfdf) = next(&mut seg, handle, qos);
-        assert_eq!((f.framing, f.map.map(u8::from)), (Framing::Whole, Some(2)));
+        assert_eq!((f.framing, f.map), (Framing::Whole, Some(2)));
         // Rule 111 and the UPID of the MAP: the header FOP-1 writes for its target.
         assert_eq!(tfdf[0], (0b111 << 5) | Upid::OctetStream.bits());
         let ufdu = UslpFdu::from_tfdf(mapid, &tfdf).unwrap();
@@ -282,18 +280,18 @@ fn tc_segment_header_fdus_from_multiple_maps_and_segmentation_are_the_requests_o
     let target = Fop1Target::tc_with_segment_header(scid, vcid, physical, &[m0, m1]).unwrap();
     assert_eq!((target.min_fdu_len(), target.max_fdu_len()), (2, 17));
 
-    let entry0 = MapEntry::<Tc>::new(MapId::<6>::new(0).unwrap(), SegmenterService::Packets, ());
-    let entry1 = MapEntry::<Tc>::new(MapId::<6>::new(1).unwrap(), SegmenterService::Sdu, ())
+    let entry0 = MapEntry::tc(MapId::<6>::new(0).unwrap(), SegmenterService::Packets);
+    let entry1 = MapEntry::tc(MapId::<6>::new(1).unwrap(), SegmenterService::Sdu)
         .with_segmentation(64)
         .unwrap();
-    let seg_cfg = MapSegmenterConfig::<Tc, 2>::new(
+    let seg_cfg = MapSegmenterConfig::<2>::new(
         VcId::<6>::new(2).unwrap(),
-        TcSegmenterParams::with_segment_header(tc_physical(true)),
+        SegmenterChannel::Tc(TcSegmenterParams::with_segment_header(tc_physical(true))),
         target.max_fdu_len(),
         &[entry0, entry1],
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Tc, 2, 256>::new(seg_cfg).unwrap();
+    let mut seg = MapSegmenter::<2, 256>::new(seg_cfg).unwrap();
     let mut out = [0_u8; F];
 
     // Submit a small packet on MAP 0 and a 40-octet SDU on MAP 1 (splits into 16 + 16 + 8 user octets).
@@ -301,7 +299,7 @@ fn tc_segment_header_fdus_from_multiple_maps_and_segmentation_are_the_requests_o
     let big_sdu = vec![0xB2_u8; 40];
     seg.step(
         SegmenterInput::SubmitPacket {
-            map: MapId::<6>::new(0).unwrap(),
+            map: 0,
             packet: &pkt,
         },
         NOW,
@@ -310,7 +308,7 @@ fn tc_segment_header_fdus_from_multiple_maps_and_segmentation_are_the_requests_o
     .unwrap();
     seg.step(
         SegmenterInput::SubmitSdu {
-            map: MapId::<6>::new(1).unwrap(),
+            map: 1,
             sdu: &big_sdu,
         },
         NOW,
@@ -369,33 +367,33 @@ fn uslp_multi_map_and_segmented_tfdfs_are_the_requests_of_fop1() {
     // 28 - 7 (PH) - 1 (VCF) - 1 (TFDF hdr) - 2 (FECF) = 17 octets max TFDZ.
     assert_eq!(target.max_fdu_len(), 17);
 
-    let entry0 = MapEntry::<Uslp>::new(
+    let entry0 = MapEntry::uslp(
         MapId::<4>::new(0).unwrap(),
         SegmenterService::Packets,
         Upid::Packets,
     );
-    let entry1 = MapEntry::<Uslp>::new(
+    let entry1 = MapEntry::uslp(
         MapId::<4>::new(1).unwrap(),
         SegmenterService::Sdu,
         Upid::OctetStream,
     )
     .with_segmentation(64)
     .unwrap();
-    let seg_cfg = MapSegmenterConfig::<Uslp, 2>::new(
+    let seg_cfg = MapSegmenterConfig::<2>::new(
         VcId::<6>::new(5).unwrap(),
-        uslp_params(VcfCountLen::new(1).unwrap(), VcfCountLen::NONE),
+        SegmenterChannel::Uslp(uslp_params(VcfCountLen::new(1).unwrap(), VcfCountLen::NONE)),
         target.max_fdu_len() + 1,
         &[entry0, entry1],
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Uslp, 2, 256>::new(seg_cfg).unwrap();
+    let mut seg = MapSegmenter::<2, 256>::new(seg_cfg).unwrap();
     let mut out = [0_u8; F];
 
     let pkt = spp(10, 0xC3);
     let big_sdu = vec![0xD4_u8; 40];
     seg.step(
         SegmenterInput::SubmitPacket {
-            map: MapId::<4>::new(0).unwrap(),
+            map: 0,
             packet: &pkt,
         },
         NOW,
@@ -404,7 +402,7 @@ fn uslp_multi_map_and_segmented_tfdfs_are_the_requests_of_fop1() {
     .unwrap();
     seg.step(
         SegmenterInput::SubmitSdu {
-            map: MapId::<4>::new(1).unwrap(),
+            map: 1,
             sdu: &big_sdu,
         },
         NOW,
@@ -439,7 +437,7 @@ fn uslp_multi_map_and_segmented_tfdfs_are_the_requests_of_fop1() {
             u32::try_from(idx + 1).unwrap(),
             Qos::SequenceControlled,
         );
-        let map_id = UslpMapId::new(u8::from(f.map.unwrap())).unwrap();
+        let map_id = UslpMapId::new(f.map.unwrap()).unwrap();
         let ufdu = UslpFdu::from_tfdf(map_id, &tfdf).unwrap();
         let (kind, frame) = link.request(&f, ufdu);
         assert_eq!(kind, FrameKind::Ad);

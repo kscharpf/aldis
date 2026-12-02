@@ -23,14 +23,16 @@
 //! delivered in step 1 (§4.4.1, APP-134); it is `01 00 00 00` (`generated::tm::OCF_INITIAL`) until
 //! FARM-1 changes it.
 
+use core::marker::PhantomData;
+
 use aldis::core::engine::Actions;
 use aldis::core::{Error, ErrorKind, Result};
 use aldis::link::common::{IdlePacketKind, IdlePolicy, ValidPvns};
 use aldis::link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis::link::mux::{ChannelMux, FrameClass, MuxInput, MuxOutput, MuxProtocol, Offer};
-use aldis::link::protocol::{Aos, PacketProtocol, Tm, Uslp};
+use aldis::link::mux::{ChannelMux, FrameClass, MuxInput, MuxOfferMeta, MuxOutput, Offer};
+use aldis::link::protocol::PacketChannel;
 use refapp_scenario::generated::{self, link};
 use refapp_scenario::{Duration, Instant, Output};
 
@@ -42,6 +44,10 @@ use crate::event::APP_DOWNLINK_REFUSED;
 mod aos;
 mod tm;
 mod uslp;
+
+pub use aos::Aos;
+pub use tm::Tm;
+pub use uslp::Uslp;
 
 /// Octets of a transfer frame: `generated::tm::FRAME_LENGTH` and `generated::aos::FRAME_LENGTH`
 /// (APP-030, APP-169), asserted below.
@@ -74,8 +80,8 @@ const FIELD_CAPACITY: usize = 211;
 /// reports as `downlink_refused` (APP-142).
 const QUEUE: usize = 512;
 
-type Generator<P> = PacketGenerator<P, FIELD_CAPACITY, QUEUE>;
-type Mux<P> = ChannelMux<P, 3, FRAME>;
+type Generator = PacketGenerator<FIELD_CAPACITY, QUEUE>;
+type Mux = ChannelMux<3, FRAME>;
 
 /// The `vc_priority` of the library for a VC of the rank `rank` of the scenario, where rank 1 is
 /// served first (§4.1, §4.4.3). The multiplexer serves the offered VC with the *highest*
@@ -107,7 +113,7 @@ fn none<A: Copy, const N: usize>(actions: Actions<A, N>) -> Result<()> {
 ///
 /// The application's own trait, so the library has no notion of the application's VC plan. It has
 /// the implementations [`Tm`] ([`tm`]), [`Aos`] ([`aos`]), and [`Uslp`] ([`uslp`]).
-pub trait DownProtocol: PacketProtocol + MuxProtocol {
+pub trait DownProtocol {
     /// Octets of the data field the generators build, header included (the TM data field, the
     /// AOS `M_PDU`), at most [`FIELD_CAPACITY`].
     const FIELD_LEN: usize;
@@ -124,28 +130,29 @@ pub trait DownProtocol: PacketProtocol + MuxProtocol {
     /// The idle data octet.
     const IDLE_PATTERN: u8;
 
-    /// The parameters of a VC that the generators need.
+    /// The channel configuration of a VC that the generators need.
     ///
     /// # Errors
-    /// `InvalidConfig` of the engines, which the scenario's values rule out.
-    fn generator_params() -> Result<<Self as PacketProtocol>::Params>;
+    /// `InvalidConfig` or `OutOfRange` of the engines, which the scenario's values rule out.
+    fn channel(vc: u8) -> Result<PacketChannel>;
 
     /// The multiplexer of the master channel, with the VCs of §4.1 or §4.3.1.
     ///
     /// # Errors
     /// The engines' `InvalidConfig`, which the scenario's values rule out.
-    fn mux() -> Result<Mux<Self>>;
+    fn mux() -> Result<Mux>;
 
     /// What an offer of a field of the generator carries besides it.
-    fn offer_meta(
-        pointer: <Self as PacketProtocol>::FieldPointer,
-    ) -> <Self as MuxProtocol>::OfferMeta;
+    ///
+    /// # Errors
+    /// `InternalError` if the generator's pointer is out of range for the protocol.
+    fn offer_meta(pointer: u16) -> Result<MuxOfferMeta>;
 
     /// Sets the OCF slot of every channel that has one to `ocf` (APP-134, APP-173).
     ///
     /// # Errors
     /// The error of the multiplexer, which the configuration rules out.
-    fn set_ocf(mux: &mut Mux<Self>, ocf: [u8; 4]) -> Result<()>;
+    fn set_ocf(mux: &mut Mux, ocf: [u8; 4]) -> Result<()>;
 
     /// Writes the fields the multiplexer leaves to the caller, in the order of LNK-035: the FHEC
     /// where the protocol has one, then the FECF.
@@ -158,13 +165,12 @@ pub trait DownProtocol: PacketProtocol + MuxProtocol {
 /// The generator of a VC with the release deadline of §4.1 and the idle fill of §4.4.3. The VC
 /// of the `IdleField` policy has no deadline: it never holds a started field.
 fn generator<P: DownProtocol>(
-    vc: P::Vc,
+    vc: u8,
     deadline_us: Option<u64>,
     policy: IdlePolicy,
-) -> Result<Generator<P>> {
-    let config = PacketGeneratorConfig::<P>::new(
-        vc,
-        P::generator_params()?,
+) -> Result<Generator> {
+    let config = PacketGeneratorConfig::new(
+        P::channel(vc)?,
         P::FIELD_LEN,
         ValidPvns::SPACE,
         usize::from(P::MAX_PACKET_LEN),
@@ -178,20 +184,19 @@ fn generator<P: DownProtocol>(
 
 /// A generator and whether the multiplexer holds a field of its VC.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Lane<P: DownProtocol> {
-    vc: P::Vc,
-    generator: Generator<P>,
+struct Lane {
+    vc: u8,
+    generator: Generator,
     /// Whether the multiplexer holds a field of the VC. It mirrors the multiplexer's slot of the
     /// VC, so that an offer finds it free (the only `WouldBlock` of `Offer`, LNK-076).
     held: bool,
 }
 
-impl<P: DownProtocol> Lane<P> {
-    fn new(id: u8, deadline_us: Option<u64>, policy: IdlePolicy) -> Result<Self> {
-        let vc = P::Vc::try_from(id)?;
+impl Lane {
+    fn new<P: DownProtocol>(id: u8, deadline_us: Option<u64>, policy: IdlePolicy) -> Result<Self> {
         Ok(Self {
-            vc,
-            generator: generator(vc, deadline_us, policy)?,
+            vc: id,
+            generator: generator::<P>(id, deadline_us, policy)?,
             held: false,
         })
     }
@@ -202,7 +207,12 @@ impl<P: DownProtocol> Lane<P> {
     /// The field leaves the generator before the multiplexer takes it. The VC and field length
     /// are those the multiplexer was configured with, so the refusals of `Offer` other than
     /// `WouldBlock` cannot arise.
-    fn offer(&mut self, mux: &mut Mux<P>, now: Instant, field: &mut [u8]) -> Result<()> {
+    fn offer<P: DownProtocol>(
+        &mut self,
+        mux: &mut Mux,
+        now: Instant,
+        field: &mut [u8],
+    ) -> Result<()> {
         if self.held {
             return Ok(());
         }
@@ -217,7 +227,7 @@ impl<P: DownProtocol> Lane<P> {
                     MuxInput::Offer(Offer {
                         vc: self.vc,
                         field: octets,
-                        meta: P::offer_meta(data.pointer),
+                        meta: P::offer_meta(data.pointer)?,
                     }),
                     &mut [],
                 )?)?;
@@ -233,13 +243,14 @@ impl<P: DownProtocol> Lane<P> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameDownlink<P: DownProtocol> {
     /// VC 0 and VC 1, in the order of [`DownProtocol::DATA_VCS`].
-    lanes: [Lane<P>; 2],
+    lanes: [Lane; 2],
     /// The idle VC where the protocol has one ([`DownProtocol::IDLE_VC`]): its generator never
     /// holds a started field and always has an idle field to offer.
-    idle: Option<Lane<P>>,
-    mux: Mux<P>,
+    idle: Option<Lane>,
+    mux: Mux,
     /// The OCF of the next frames (APP-134).
     ocf: [u8; 4],
+    _protocol: PhantomData<P>,
 }
 
 impl<P: DownProtocol> FrameDownlink<P> {
@@ -252,17 +263,18 @@ impl<P: DownProtocol> FrameDownlink<P> {
         let [realtime, payload] = P::DATA_VCS;
         let [realtime_us, payload_us] = P::DEADLINES_US;
         let idle = match P::IDLE_VC {
-            Some(id) => Some(Lane::new(id, None, IdlePolicy::IdleField)?),
+            Some(id) => Some(Lane::new::<P>(id, None, IdlePolicy::IdleField)?),
             None => None,
         };
         Ok(Self {
             lanes: [
-                Lane::new(realtime, Some(realtime_us), IdlePolicy::Oid)?,
-                Lane::new(payload, Some(payload_us), IdlePolicy::Oid)?,
+                Lane::new::<P>(realtime, Some(realtime_us), IdlePolicy::Oid)?,
+                Lane::new::<P>(payload, Some(payload_us), IdlePolicy::Oid)?,
             ],
             idle,
             mux: P::mux()?,
             ocf: generated::tm::OCF_INITIAL.to_be_bytes(),
+            _protocol: PhantomData,
         })
     }
 
@@ -272,7 +284,7 @@ impl<P: DownProtocol> FrameDownlink<P> {
         let lane = self
             .lanes
             .iter_mut()
-            .find(|lane| Into::<u8>::into(lane.vc) == vc)
+            .find(|lane| lane.vc == vc)
             .ok_or(Error::new(ErrorKind::UnknownChannel))?;
         none(
             lane.generator
@@ -324,10 +336,10 @@ impl<P: DownProtocol> FrameDownlink<P> {
                         .step(GeneratorInput::Timeout, now, &mut field)?,
                 )?;
             }
-            lane.offer(&mut self.mux, now, &mut field)?;
+            lane.offer::<P>(&mut self.mux, now, &mut field)?;
         }
         if let Some(idle) = self.idle.as_mut() {
-            idle.offer(&mut self.mux, now, &mut field)?;
+            idle.offer::<P>(&mut self.mux, now, &mut field)?;
         }
         let mut frame = [0_u8; FRAME];
         P::set_ocf(&mut self.mux, self.ocf)?;

@@ -16,23 +16,12 @@
 //! buffer of `ALDIS_LINK_PACKET_QUEUE_OCTETS` octets and takes a data field of
 //! `ALDIS_LINK_MAX_FRAME_OCTETS` at most (CABI-030).
 
-use aldis::core::{Error, ErrorKind, Result, field};
+use aldis::core::Result;
 use aldis::link::extractor::{
     EXTRACTOR_MAX_ACTIONS, ExtractionError, ExtractorActions, ExtractorInput, ExtractorOutput,
-    ExtractorStatus, FieldIn, PacketExtractor, PacketExtractorBuffers, PacketExtractorConfig,
-    PacketExtractorHead,
+    FieldIn, PacketExtractor, PacketExtractorBuffers, PacketExtractorConfig, PacketExtractorHead,
 };
-#[cfg(feature = "aos")]
-use aldis::link::protocol::Aos;
-use aldis::link::protocol::PacketProtocol;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::Tm;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::TmParams;
-#[cfg(all(feature = "uslp", feature = "epp"))]
-use aldis::link::protocol::Uslp;
-#[cfg(feature = "tm")]
-use aldis::tm::FirstHeaderPointer;
+use aldis::link::protocol::PacketProtocolConfig;
 
 use super::common::{fill_actions, range};
 use crate::abi::{self, Out, flag};
@@ -43,7 +32,7 @@ use crate::link::aos_params;
 #[cfg(all(feature = "uslp", feature = "epp"))]
 use crate::link::uslp_params;
 use crate::link::{
-    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag,
+    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol,
     unsupported_protocol, valid_pvns,
 };
 use crate::mirror::{mirror, parse};
@@ -59,33 +48,15 @@ const M: usize = ALDIS_LINK_PACKET_QUEUE_OCTETS;
 pub const ALDIS_PACKET_EXTRACTOR_MAX_ACTIONS: usize = 4;
 const _: () = assert!(ALDIS_PACKET_EXTRACTOR_MAX_ACTIONS == EXTRACTOR_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_packet_extractor_t` (CABI-031): the tag and the largest of the
-/// engines of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
-pub const ALDIS_PACKET_EXTRACTOR_WORDS: usize = 1043;
+/// 64-bit words of one `aldis_packet_extractor_t` (CABI-031): the tag and the engine at the build
+/// capacities; the build fails when it outgrows it.
+pub const ALDIS_PACKET_EXTRACTOR_WORDS: usize = 1042;
 const _: () = assert!(
     size_of::<crate::handle::Slot<PacketExtractorState>>() <= ALDIS_PACKET_EXTRACTOR_WORDS * 8
 );
 
-type Pe<P> = PacketExtractor<P, M, D>;
-
-handle::engine_enum! {
-    /// The `PacketExtractor` of the protocol chosen at `aldis_packet_extractor_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum PacketExtractorState {
-        /// TM.
-        #[cfg(feature = "tm")]
-        Tm(Pe<Tm>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM),
-        /// AOS.
-        #[cfg(feature = "aos")]
-        Aos(Pe<Aos>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS),
-        /// USLP.
-        #[cfg(all(feature = "uslp", feature = "epp"))]
-        Uslp(Pe<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `PacketExtractor` of the protocol chosen at `aldis_packet_extractor_init` (LNK-001).
+pub(crate) type PacketExtractorState = PacketExtractor<M, D>;
 
 /// The kind of an `aldis_packet_extractor_input_t` (LNK-060…LNK-064, LNK-003; API-057).
 ///
@@ -286,12 +257,28 @@ pub struct aldis_packet_extractor_status_t {
     pub assembly: aldis_link_occupancy_t,
 }
 
-/// The `PacketExtractor` configuration of `c` for the protocol `P` with the parameters `params`.
-fn pe_config<P: PacketProtocol>(
-    c: &aldis_packet_extractor_config_t,
-    params: P::Params,
-) -> Result<PacketExtractorConfig<P>> {
+/// The `PacketExtractor` configuration of `c`.
+fn pe_config(c: &aldis_packet_extractor_config_t) -> Result<PacketExtractorConfig> {
     use aldis::link::extractor::{IdlePackets, IncompletePackets};
+    let proto = match protocol(&c.channel)? {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => PacketProtocolConfig::Tm,
+        #[cfg(not(feature = "tm"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+            PacketProtocolConfig::Aos(aos_params(&c.channel)?)
+        }
+        #[cfg(not(feature = "aos"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+        #[cfg(all(feature = "uslp", feature = "epp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+            PacketProtocolConfig::Uslp(uslp_params(&c.channel)?)
+        }
+        #[cfg(not(all(feature = "uslp", feature = "epp")))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+    };
     let incomplete = if flag(c.deliver_incomplete)? {
         IncompletePackets::Deliver
     } else {
@@ -302,8 +289,8 @@ fn pe_config<P: PacketProtocol>(
     } else {
         IdlePackets::Drop
     };
-    Ok(PacketExtractorConfig::<P>::new(
-        params,
+    Ok(PacketExtractorConfig::new(
+        proto,
         valid_pvns(c.space_packets, c.encapsulation_packets)?,
         c.max_packet_len,
     )?
@@ -312,95 +299,31 @@ fn pe_config<P: PacketProtocol>(
 
 // SAFETY: `head` and `bufs` are the only fields of `PacketExtractor`, offsets come from
 // `offset_of!`, and `PacketExtractorBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: PacketProtocol, const NM: usize, const ND: usize> PacketExtractor<P, NM, ND> {
-    Head = PacketExtractorHead<P>;
+handle::impl_in_place!(unsafe <const NM: usize, const ND: usize> PacketExtractor<NM, ND> {
+    Head = PacketExtractorHead;
     Buffers = PacketExtractorBuffers<NM>;
 });
 
-/// The First Header Pointer of a TM frame header: an `InvalidField` (`first_header_pointer`) for
-/// a value of more than 11 bits, as for a TM field without one (132.0 §4.1.2.7.6; LNK-060).
-#[cfg(feature = "tm")]
-fn tm_header_pointer(raw: u16) -> Result<FirstHeaderPointer> {
-    FirstHeaderPointer::new(raw)
-        .ok_or(Error::new(ErrorKind::InvalidField).with_field(field::FIRST_HEADER_POINTER))
-}
-
-/// One step of `engine`, in the protocol `P` (API-057).
-fn pe_run<P: PacketProtocol>(
-    engine: &mut Pe<P>,
+/// One step of `engine` (API-057).
+fn pe_run(
+    engine: &mut PacketExtractorState,
     input: &aldis_packet_extractor_input_t,
     data: &[u8],
-    params: Result<P::Params>,
-    header_pointer: fn(u16) -> Result<P::HeaderPointer>,
     area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<ExtractorActions> {
     let input = match parse::<aldis_packet_extractor_input>(input.kind)? {
         aldis_packet_extractor_input::ALDIS_PACKET_EXTRACTOR_INPUT_DATA_FIELD => {
             ExtractorInput::DataField(FieldIn {
                 field: data,
-                header_pointer: if flag(input.header_pointer_present)? {
-                    Some(header_pointer(input.header_pointer)?)
-                } else {
-                    None
-                },
+                header_pointer: flag(input.header_pointer_present)?.then_some(input.header_pointer),
                 gap: flag(input.gap)?,
             })
         }
         aldis_packet_extractor_input::ALDIS_PACKET_EXTRACTOR_INPUT_RECONFIGURE => {
-            ExtractorInput::Reconfigure(pe_config(&input.config, params?)?)
+            ExtractorInput::Reconfigure(pe_config(&input.config)?)
         }
     };
     engine.step(input, area)
-}
-
-impl PacketExtractorState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_packet_extractor_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<ExtractorActions> {
-        let reconfigure = parse::<aldis_packet_extractor_input>(input.kind)?
-            == aldis_packet_extractor_input::ALDIS_PACKET_EXTRACTOR_INPUT_RECONFIGURE;
-        let ch = &input.config.channel;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want| protocol(ch).map(|p| p == want);
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM)? {
-                    return Err(unsupported_protocol());
-                }
-                pe_run(e, input, data, Ok(TmParams), tm_header_pointer, area)
-            }
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS)? {
-                    return Err(unsupported_protocol());
-                }
-                pe_run(e, input, data, aos_params(ch), |_| Ok(()), area)
-            }
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                pe_run(e, input, data, uslp_params(ch), |_| Ok(()), area)
-            }
-        }
-    }
-
-    const fn status(&self) -> ExtractorStatus {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => *e.status(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => *e.status(),
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
 }
 
 fn pe_action(output: &ExtractorOutput) -> aldis_packet_extractor_action_t {
@@ -465,36 +388,10 @@ pub unsafe extern "C" fn aldis_packet_extractor_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tm")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
-                let head = Pe::new_head(pe_config(&cfg, TmParams)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pe<Tm>>(storage, head) }
-            }
-            #[cfg(not(feature = "tm"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-            #[cfg(feature = "aos")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
-                let head = Pe::new_head(pe_config(&cfg, aos_params(&cfg.channel)?)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pe<Aos>>(storage, head) }
-            }
-            #[cfg(not(feature = "aos"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                let head = Pe::new_head(pe_config(&cfg, uslp_params(&cfg.channel)?)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pe<Uslp>>(storage, head) }
-            }
-            #[cfg(not(all(feature = "uslp", feature = "epp")))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-        }
+        let head = PacketExtractor::<M, D>::new_head(pe_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -512,7 +409,7 @@ impl handle::Step for aldis_packet_extractor_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_packet_extractor_actions_t>,
     ) -> Result<()> {
-        let list = state.step(input, data, area)?;
+        let list = pe_run(state, input, data, area)?;
         let mut result = aldis_packet_extractor_actions_t::default();
         result.count = fill_actions(&list, &mut result.items, pe_action);
         actions.set(result);

@@ -6,6 +6,7 @@
     reason = "test arithmetic on small literals"
 )]
 
+use super::Aos;
 use super::tests::{
     CRC_MISMATCH, HK, PAYLOAD, Rec, Recorder, UNKNOWN_CHANNEL, event, field as tm_field,
     frame as tm_frame, packet,
@@ -23,7 +24,6 @@ use aldis::aos::{
 use aldis::core::ids::{Apid, SeqCount, VcId};
 use aldis::core::ocf::Ocf;
 use aldis::core::oid::OidGenerator;
-use aldis::link::protocol::Aos;
 use aldis::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
 use refapp_scenario::generated::SPACECRAFT_ID;
 use refapp_scenario::{Delivered, Instant, Node, Output, StepInput, Variant};

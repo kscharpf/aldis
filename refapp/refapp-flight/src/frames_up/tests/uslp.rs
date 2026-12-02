@@ -438,9 +438,7 @@ fn the_mc_ocf_of_the_downlink_carries_the_clcw_of_farm_1() {
 #[test]
 fn gap_discard_is_event_115_on_uslp_and_none_on_tc() {
     // req: APP-186
-    use aldis::link::protocol::{Tc, Uslp};
-
-    use crate::frames_up::UpProtocol;
+    use crate::frames_up::{Tc, UpProtocol, Uslp};
     // No frame of A4 raises it, so the mapping is pinned where it is made.
     assert_eq!(
         reassembly_code(

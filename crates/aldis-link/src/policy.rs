@@ -83,6 +83,7 @@ impl Selector {
         }
     }
 
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
     pub(crate) fn hash_into(&self, h: &mut aldis_core::integrity::StateHasher) {
         h.update_bool(self.last.is_some());
         h.update_usize(self.last.unwrap_or(0));

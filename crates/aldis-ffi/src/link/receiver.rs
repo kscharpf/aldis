@@ -29,14 +29,7 @@ use aldis::core::ids::{MapId, VcId};
 use aldis::core::security::NoSecurity;
 use aldis::core::{Error, ErrorKind, Result, SecuritySlices, field};
 #[cfg(feature = "aos")]
-use aldis::link::protocol::Aos;
-use aldis::link::protocol::Protocol;
-#[cfg(feature = "tc")]
-use aldis::link::protocol::Tc;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::Tm;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
+use aldis::link::protocol::LinkProtocol;
 #[cfg(feature = "aos")]
 use aldis::link::receiver::AosChannel;
 #[cfg(feature = "aos")]
@@ -59,8 +52,8 @@ use aldis::link::receiver::UslpChannel;
 use aldis::link::receiver::UslpVc;
 use aldis::link::receiver::{
     CallerDiscardReason, ChannelScope, DeliveryService, DiscardReason, FRAME_RECEIVER_MAX_ACTIONS,
-    FrameReceiver, FrameReceiverConfig, ReceiveProtocol, ReceiverInput, ReceiverOutput,
-    ReceiverStatus, VcEntry,
+    FrameReceiver, FrameReceiverConfig, PlainFrame, ReceiverChannel, ReceiverInput, ReceiverOutput,
+    VcEntry,
 };
 #[cfg(feature = "tc")]
 use aldis::tc::{
@@ -69,8 +62,7 @@ use aldis::tc::{
 };
 #[cfg(feature = "tm")]
 use aldis::tm::{
-    DataFieldContent, FirstHeaderPointer, FshLen, TmFrame, TmPhysicalChannelConfig,
-    TmVirtualChannelConfig,
+    DataFieldContent, FshLen, TmFrame, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
 #[cfg(feature = "uslp")]
 use aldis::uslp::{
@@ -89,9 +81,11 @@ use crate::capacities::ALDIS_LINK_MAX_VIRTUAL_CHANNELS;
 use crate::handle::{self, Storage};
 #[cfg(feature = "aos")]
 use crate::link::aldis_link_channel_t;
+use crate::link::aldis_link_protocol;
 #[cfg(feature = "aos")]
 use crate::link::aos_params;
-use crate::link::{aldis_link_protocol, unsupported_protocol};
+#[cfg(not(all(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")))]
+use crate::link::unsupported_protocol;
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
 
@@ -102,31 +96,16 @@ const V: usize = ALDIS_LINK_MAX_VIRTUAL_CHANNELS;
 pub const ALDIS_FRAME_RECEIVER_MAX_ACTIONS: usize = 5;
 const _: () = assert!(ALDIS_FRAME_RECEIVER_MAX_ACTIONS == FRAME_RECEIVER_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the tag and the largest of the
-/// engines of TM, TC, AOS, and USLP at the build capacities.
-pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 74;
+/// 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the handle slot and the engine at the
+/// build capacities.
+pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 76;
 const _: () =
     assert!(size_of::<crate::handle::Slot<FrameReceiverState>>() <= ALDIS_FRAME_RECEIVER_WORDS * 8);
 
-type Fr<P> = FrameReceiver<P, V>;
-
-/// The `FrameReceiver` of the protocol chosen at `aldis_frame_receiver_init` (LNK-001).
+/// The `FrameReceiver` state stored in an `aldis_frame_receiver_t` slot (LNK-001).
 ///
 /// The receiver holds no octet buffer, so its state is small and is placed by value.
-pub(crate) enum FrameReceiverState {
-    /// TM.
-    #[cfg(feature = "tm")]
-    Tm(Fr<Tm>),
-    /// TC.
-    #[cfg(feature = "tc")]
-    Tc(Fr<Tc>),
-    /// AOS.
-    #[cfg(feature = "aos")]
-    Aos(Fr<Aos>),
-    /// USLP.
-    #[cfg(feature = "uslp")]
-    Uslp(Fr<Uslp>),
-}
+pub(crate) type FrameReceiverState = FrameReceiver<V>;
 
 /// The kind of an `aldis_frame_receiver_input_t` (LNK-050, LNK-053, LNK-079, LNK-080, LNK-003;
 /// API-057).
@@ -419,103 +398,38 @@ const fn bad_content() -> Error {
     Error::new(ErrorKind::InvalidConfig).with_field(field::DATA_FIELD_CONTENT)
 }
 
-/// A protocol of the `FrameReceiver` in the C ABI: its configuration from the flat struct and its
-/// `Plain` frame from octets (RS-023).
-trait RxProtocol: ReceiveProtocol
-where
-    <Self as Protocol>::Vc: Into<u8>,
-{
-    /// The channel parameters of `c`.
-    fn channel(c: &aldis_frame_receiver_config_t) -> Result<Self::Channel>;
-
-    /// The parameters of the VC `vc` of `c`.
-    fn vc_params(vc: &aldis_frame_receiver_vc_t, id: Self::Vc) -> Result<Self::VcParams>;
-
-    /// The raw First Header Pointer of the frame header in the C action; 0 where the protocol
-    /// has none (the action then says `pointer_present` 0).
-    fn raw_header_pointer(pointer: Self::HeaderPointer) -> u16;
-
-    /// The `Plain` frame of `octets` for `config`: the codec decodes it, and it takes the `Plain`
-    /// step through `NoSecurity`. The codec knows no VC, as the receiver counts frames of
-    /// channels that are not configured too (OI-77).
-    fn plain<'a>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>>;
-}
-
-/// The receiver configuration of `c` for the protocol `P`.
-fn rx_config<P: RxProtocol>(c: &aldis_frame_receiver_config_t) -> Result<FrameReceiverConfig<P, V>>
-where
-    <P as Protocol>::Vc: Into<u8>,
-{
-    let mut parsed: [Option<VcEntry<P>>; V] = [None; V];
-    for (slot, vc) in parsed.iter_mut().zip(&c.vcs).take(c.vc_count) {
-        let id = P::Vc::try_from(vc.vc_id)?;
-        *slot = Some(VcEntry::new(id, P::vc_params(vc, id)?));
-    }
-    let channel = P::channel(c)?;
-    let config = match parsed.first().copied().flatten() {
-        // Without an entry there is nothing to list.
-        None => FrameReceiverConfig::<P, V>::new(channel, &[])?,
-        // The first entry fills the array; only the first `vc_count` of it are given on.
-        Some(filler) => {
-            let mut entries = [filler; V];
-            for (dst, src) in entries.iter_mut().zip(parsed.iter().flatten()) {
-                *dst = *src;
-            }
-            let listed = entries
-                .get(..c.vc_count)
-                .ok_or(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
-            FrameReceiverConfig::<P, V>::new(channel, listed)?
-        }
-    };
-    config.with_raw_frames(flag(c.raw_frames)?)
+#[cfg(feature = "tm")]
+fn tm_channel(c: &aldis_frame_receiver_config_t) -> Result<ReceiverChannel> {
+    let ocf = service(c.ocf_service)?;
+    let fsh = service(c.fsh_service)?;
+    let physical = TmPhysicalChannelConfig::new(c.frame_len, flag(c.fecf)?)?;
+    Ok(ReceiverChannel::Tm(TmChannel::new(physical, ocf, fsh)))
 }
 
 #[cfg(feature = "tm")]
-impl RxProtocol for Tm {
-    fn raw_header_pointer(pointer: FirstHeaderPointer) -> u16 {
-        pointer.get()
+fn tm_vc_entry(vc: &aldis_frame_receiver_vc_t) -> Result<VcEntry> {
+    let id = VcId::<3>::try_from(vc.vc_id)?;
+    let (content, served) = match parse::<aldis_link_content>(vc.content)? {
+        aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => (DataFieldContent::Packets, true),
+        aldis_link_content::ALDIS_LINK_CONTENT_VCA => (DataFieldContent::VcaSdu, true),
+        // The receiver does not serve the VC; what it carries is then of no concern.
+        aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => (DataFieldContent::Packets, false),
+        aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => return Err(bad_content()),
+    };
+    let mut config = TmVirtualChannelConfig::new(id, content);
+    if flag(vc.ocf)? {
+        config = config.with_ocf();
     }
-
-    fn channel(c: &aldis_frame_receiver_config_t) -> Result<TmChannel> {
-        let ocf = service(c.ocf_service)?;
-        let fsh = service(c.fsh_service)?;
-        let physical = TmPhysicalChannelConfig::new(c.frame_len, flag(c.fecf)?)?;
-        Ok(TmChannel::new(physical, ocf, fsh))
+    if vc.fsh_len > 0 {
+        let len = FshLen::new(vc.fsh_len)
+            .ok_or(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN))?;
+        config = config.with_fsh(len);
     }
-
-    fn vc_params(vc: &aldis_frame_receiver_vc_t, id: VcId<3>) -> Result<TmVc> {
-        let (content, served) = match parse::<aldis_link_content>(vc.content)? {
-            aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => (DataFieldContent::Packets, true),
-            aldis_link_content::ALDIS_LINK_CONTENT_VCA => (DataFieldContent::VcaSdu, true),
-            // The receiver does not serve the VC; what it carries is then of no concern.
-            aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => (DataFieldContent::Packets, false),
-            aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => return Err(bad_content()),
-        };
-        let mut config = TmVirtualChannelConfig::new(id, content);
-        if flag(vc.ocf)? {
-            config = config.with_ocf();
-        }
-        if vc.fsh_len > 0 {
-            let len = FshLen::new(vc.fsh_len)
-                .ok_or(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN))?;
-            config = config.with_fsh(len);
-        }
-        Ok(TmVc::new(config, served))
-    }
-
-    fn plain<'a>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>> {
-        TmFrame::decode(octets, config.channel().physical())?.into_plain(NoSecurity)
-    }
+    Ok(VcEntry::tm(id, TmVc::new(config, served)))
 }
 
 /// A lookup that holds no AOS virtual channel. Correct because the receiver lays the frame out
-/// itself from its own configuration (`plain_octets`); the codec only checks FECF, FHEC, and length.
+/// itself from its own configuration; the codec only checks FECF, FHEC, and length.
 #[cfg(feature = "aos")]
 struct NoAosVcs;
 
@@ -533,42 +447,31 @@ impl aldis::core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs 
 }
 
 #[cfg(feature = "aos")]
-impl RxProtocol for Aos {
-    fn raw_header_pointer((): ()) -> u16 {
-        0
+fn aos_channel(c: &aldis_frame_receiver_config_t) -> Result<ReceiverChannel> {
+    let fhec = flag(c.aos_fhec)?;
+    let fecf = flag(c.fecf)?;
+    let physical = |edition| {
+        AosPhysicalChannelConfig::new(c.frame_len, fhec, c.insert_zone_len, fecf, edition)
+    };
+    // The edition is read after the length checks, as before it was a managed parameter of
+    // the physical channel. On an invalid edition, `Issue5` is only a placeholder: it lets the
+    // length checks of `physical` run first, and the edition error is returned after them.
+    match aos_edition(c) {
+        Ok(edition) => Ok(ReceiverChannel::Aos(AosChannel::new(physical(edition)?))),
+        Err(e) => physical(AosEdition::Issue5).and(Err(e)),
     }
+}
 
-    fn channel(c: &aldis_frame_receiver_config_t) -> Result<AosChannel> {
-        let fhec = flag(c.aos_fhec)?;
-        let fecf = flag(c.fecf)?;
-        let physical = |edition| {
-            AosPhysicalChannelConfig::new(c.frame_len, fhec, c.insert_zone_len, fecf, edition)
-        };
-        // The edition is read after the length checks, as before it was a managed parameter of
-        // the physical channel. On an invalid edition, `Issue5` is only a placeholder: it lets the
-        // length checks of `physical` run first, and the edition error is returned after them.
-        match aos_edition(c) {
-            Ok(edition) => Ok(AosChannel::new(physical(edition)?)),
-            Err(e) => physical(AosEdition::Issue5).and(Err(e)),
-        }
-    }
-
-    fn vc_params(vc: &aldis_frame_receiver_vc_t, _: VcId<6>) -> Result<AosVc> {
-        let content = match parse::<aldis_link_content>(vc.content)? {
-            aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => AosContent::Packets,
-            aldis_link_content::ALDIS_LINK_CONTENT_VCA => AosContent::Vca,
-            aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => AosContent::Bitstream,
-            aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => AosContent::Unserved,
-        };
-        Ok(AosVc::new(content, flag(vc.ocf)?))
-    }
-
-    fn plain<'a>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>> {
-        AosFrame::decode(octets, config.channel().physical(), &NoAosVcs)?.into_plain(NoSecurity)
-    }
+#[cfg(feature = "aos")]
+fn aos_vc_entry(vc: &aldis_frame_receiver_vc_t) -> Result<VcEntry> {
+    let id = VcId::<6>::try_from(vc.vc_id)?;
+    let content = match parse::<aldis_link_content>(vc.content)? {
+        aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => AosContent::Packets,
+        aldis_link_content::ALDIS_LINK_CONTENT_VCA => AosContent::Vca,
+        aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => AosContent::Bitstream,
+        aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => AosContent::Unserved,
+    };
+    Ok(VcEntry::aos(id, AosVc::new(content, flag(vc.ocf)?)))
 }
 
 /// A lookup that holds no TC channel: as for AOS, the receiver reads the octets itself.
@@ -607,35 +510,23 @@ impl aldis::core::lookup::MapLookup<TcSpacecraftId, TcVcId, TcMapId> for NoTcCha
 }
 
 #[cfg(feature = "tc")]
-impl RxProtocol for Tc {
-    fn raw_header_pointer((): ()) -> u16 {
-        0
-    }
+fn tc_channel(c: &aldis_frame_receiver_config_t) -> Result<ReceiverChannel> {
+    // The C member is `frame_len` for every protocol: the TC codec names the same length
+    // `max_frame_len`.
+    let physical = TcPhysical::new(c.frame_len, flag(c.fecf)?).map_err(frame_len_member)?;
+    Ok(ReceiverChannel::Tc(TcChannel::new(physical)))
+}
 
-    fn channel(c: &aldis_frame_receiver_config_t) -> Result<TcChannel> {
-        // The C member is `frame_len` for every protocol: the TC codec names the same length
-        // `max_frame_len`.
-        let physical = TcPhysical::new(c.frame_len, flag(c.fecf)?).map_err(frame_len_member)?;
-        Ok(TcChannel::new(physical))
-    }
-
-    fn vc_params(vc: &aldis_frame_receiver_vc_t, _: VcId<6>) -> Result<TcVc> {
-        Ok(match parse::<aldis_link_content>(vc.content)? {
-            aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => TcVc::UNSERVED,
-            aldis_link_content::ALDIS_LINK_CONTENT_PACKETS
-            | aldis_link_content::ALDIS_LINK_CONTENT_VCA
-            | aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => TcVc::SERVED,
-        })
-    }
-
-    fn plain<'a>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>> {
-        // TC frames vary in length: the codec takes the length of the frame it is given.
-        let channels = NoTcChannels(TcPhysical::new(octets.len(), config.fecf())?);
-        TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)
-    }
+#[cfg(feature = "tc")]
+fn tc_vc_entry(vc: &aldis_frame_receiver_vc_t) -> Result<VcEntry> {
+    let id = VcId::<6>::try_from(vc.vc_id)?;
+    let params = match parse::<aldis_link_content>(vc.content)? {
+        aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => TcVc::UNSERVED,
+        aldis_link_content::ALDIS_LINK_CONTENT_PACKETS
+        | aldis_link_content::ALDIS_LINK_CONTENT_VCA
+        | aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => TcVc::SERVED,
+    };
+    Ok(VcEntry::tc(id, params))
 }
 
 /// A lookup that holds no USLP channel: as for AOS, the receiver reads the octets itself.
@@ -689,67 +580,135 @@ fn map_set(mask: u16) -> Result<MapSet> {
 }
 
 #[cfg(feature = "uslp")]
-impl RxProtocol for Uslp {
-    fn raw_header_pointer((): ()) -> u16 {
-        0
-    }
+fn uslp_channel(c: &aldis_frame_receiver_config_t) -> Result<ReceiverChannel> {
+    let ocf = service(c.ocf_service)?;
+    let physical = if flag(c.uslp_variable)? {
+        // A variable-length channel has no Insert Zone: the member is not read.
+        UslpPhysical::new(TransferFrameType::Variable, c.frame_len, 0, flag(c.fecf)?)
+            .map_err(frame_len_member)?
+    } else {
+        UslpPhysical::new(
+            TransferFrameType::Fixed,
+            c.frame_len,
+            c.insert_zone_len,
+            flag(c.fecf)?,
+        )?
+    };
+    Ok(ReceiverChannel::Uslp(UslpChannel::new(physical, ocf)?))
+}
 
-    fn channel(c: &aldis_frame_receiver_config_t) -> Result<UslpChannel> {
-        let ocf = service(c.ocf_service)?;
-        let physical = if flag(c.uslp_variable)? {
-            // A variable-length channel has no Insert Zone: the member is not read.
-            UslpPhysical::new(TransferFrameType::Variable, c.frame_len, 0, flag(c.fecf)?)
-                .map_err(frame_len_member)?
-        } else {
-            UslpPhysical::new(
-                TransferFrameType::Fixed,
-                c.frame_len,
-                c.insert_zone_len,
-                flag(c.fecf)?,
-            )?
-        };
-        UslpChannel::new(physical, ocf)
-    }
+#[cfg(feature = "uslp")]
+fn uslp_vc_entry(vc: &aldis_frame_receiver_vc_t) -> Result<VcEntry> {
+    use aldis::link::receiver::{CopInEffect, VcService};
+    let id = VcId::<6>::try_from(vc.vc_id)?;
+    let service = if parse::<aldis_link_content>(vc.content)?
+        == aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED
+    {
+        VcService::Unserved
+    } else {
+        VcService::Served
+    };
+    let cop = if flag(vc.cop)? {
+        CopInEffect::Enabled
+    } else {
+        CopInEffect::Disabled
+    };
+    Ok(VcEntry::uslp(
+        id,
+        UslpVc::new(map_set(vc.maps)?, cop, service),
+    ))
+}
 
-    fn vc_params(vc: &aldis_frame_receiver_vc_t, _: VcId<6>) -> Result<UslpVc> {
-        use aldis::link::receiver::{CopInEffect, VcService};
-        let service = if parse::<aldis_link_content>(vc.content)?
-            == aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED
-        {
-            VcService::Unserved
-        } else {
-            VcService::Served
+/// The receiver configuration of `c`.
+fn rx_config(c: &aldis_frame_receiver_config_t) -> Result<FrameReceiverConfig<V>> {
+    type ParseVc = fn(&aldis_frame_receiver_vc_t) -> Result<VcEntry>;
+    type ParseChannel = fn(&aldis_frame_receiver_config_t) -> Result<ReceiverChannel>;
+    let (parse_vc, parse_channel): (ParseVc, ParseChannel) =
+        match parse::<aldis_link_protocol>(c.protocol)? {
+            #[cfg(feature = "tm")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => (tm_vc_entry, tm_channel),
+            #[cfg(not(feature = "tm"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => (tc_vc_entry, tc_channel),
+            #[cfg(not(feature = "tc"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+            #[cfg(feature = "aos")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => (aos_vc_entry, aos_channel),
+            #[cfg(not(feature = "aos"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => (uslp_vc_entry, uslp_channel),
+            #[cfg(not(feature = "uslp"))]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
         };
-        let cop = if flag(vc.cop)? {
-            CopInEffect::Enabled
-        } else {
-            CopInEffect::Disabled
-        };
-        Ok(UslpVc::new(map_set(vc.maps)?, cop, service))
+    let mut parsed: [Option<VcEntry>; V] = [None; V];
+    for (slot, vc) in parsed.iter_mut().zip(&c.vcs).take(c.vc_count) {
+        *slot = Some(parse_vc(vc)?);
     }
+    let channel = parse_channel(c)?;
+    let config = match parsed.first().copied().flatten() {
+        // Without an entry there is nothing to list.
+        None => FrameReceiverConfig::<V>::new(channel, &[])?,
+        // The first entry fills the array; only the first `vc_count` of it are given on.
+        Some(filler) => {
+            let mut entries = [filler; V];
+            for (dst, src) in entries.iter_mut().zip(parsed.iter().flatten()) {
+                *dst = *src;
+            }
+            let listed = entries
+                .get(..c.vc_count)
+                .ok_or(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID))?;
+            FrameReceiverConfig::<V>::new(channel, listed)?
+        }
+    };
+    config.with_raw_frames(flag(c.raw_frames)?)
+}
 
-    fn plain<'a>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>> {
-        // The codec takes the length of the frame it is given; the receiver refuses a frame of
-        // another length than the channel's (LNK-050).
-        let physical = config.channel().physical();
-        let pc = UslpPhysical::new(
-            physical.frame_type(),
-            octets.len(),
-            physical.insert_zone_len(),
-            physical.fecf(),
-        )?;
-        UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)
+/// The `PlainFrame` of `octets` for `config`: the codec decodes it, and it takes the `Plain`
+/// step through `NoSecurity`. The codec knows no VC, as the receiver counts frames of
+/// channels that are not configured too (OI-77).
+fn decode_plain<'a>(config: &FrameReceiverConfig<V>, octets: &'a [u8]) -> Result<PlainFrame<'a>> {
+    match config.channel() {
+        #[cfg(feature = "tm")]
+        ReceiverChannel::Tm(ch) => Ok(PlainFrame::Tm(
+            TmFrame::decode(octets, ch.physical())?.into_plain(NoSecurity)?,
+        )),
+        #[cfg(feature = "tc")]
+        ReceiverChannel::Tc(_) => {
+            // TC frames vary in length: the codec takes the length of the frame it is given.
+            let channels = NoTcChannels(TcPhysical::new(octets.len(), config.fecf())?);
+            Ok(PlainFrame::Tc(
+                TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)?,
+            ))
+        }
+        #[cfg(feature = "aos")]
+        ReceiverChannel::Aos(ch) => Ok(PlainFrame::Aos(
+            AosFrame::decode(octets, ch.physical(), &NoAosVcs)?.into_plain(NoSecurity)?,
+        )),
+        #[cfg(feature = "uslp")]
+        ReceiverChannel::Uslp(ch) => {
+            // The codec takes the length of the frame it is given; the receiver refuses a frame of
+            // another length than the channel's (LNK-050).
+            let physical = ch.physical();
+            let pc = UslpPhysical::new(
+                physical.frame_type(),
+                octets.len(),
+                physical.insert_zone_len(),
+                physical.fecf(),
+            )?;
+            Ok(PlainFrame::Uslp(
+                UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)?,
+            ))
+        }
     }
 }
 
 /// A scope of an action, as the C struct writes it: the scope and the VCID.
-fn scope_of<W: Into<u8>>(scope: ChannelScope<W>) -> (u32, u8) {
+const fn scope_of(scope: ChannelScope) -> (u32, u8) {
     match scope {
         ChannelScope::MasterChannel => (ALDIS_LINK_SCOPE_MASTER_CHANNEL, 0),
-        ChannelScope::VirtualChannel(vc) => (ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL, vc.into()),
+        ChannelScope::VirtualChannel(vc) => (ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL, vc),
     }
 }
 
@@ -785,10 +744,7 @@ fn caller_reason(value: u32) -> Result<CallerDiscardReason> {
     clippy::too_many_lines,
     reason = "one arm for each of the ten actions of the receiver"
 )]
-fn rx_action<P: RxProtocol>(output: &ReceiverOutput<P>) -> aldis_frame_receiver_action_t
-where
-    <P as Protocol>::Vc: Into<u8>,
-{
+fn rx_action(output: &ReceiverOutput) -> aldis_frame_receiver_action_t {
     let none = aldis_frame_receiver_action_t::default();
     match output {
         ReceiverOutput::FrameGap { scope, missing } => {
@@ -814,7 +770,7 @@ where
             kind: ALDIS_FRAME_RECEIVER_ACTION_FRAME_DISCARDED,
             reason: discard_reason(*reason),
             vc_present: u8::from(vc.is_some()),
-            vc_id: vc.map_or(0, Into::into),
+            vc_id: vc.unwrap_or(0),
             map_present: u8::from(map.is_some()),
             map_id: map.map_or(0, MapId::get),
             ..none
@@ -834,12 +790,12 @@ where
             let (replay_present, replay) = replay_of(*replay);
             aldis_frame_receiver_action_t {
                 kind: ALDIS_FRAME_RECEIVER_ACTION_DATA_FIELD,
-                vc_id: (*vc).into(),
+                vc_id: *vc,
                 data: range(*data),
                 bit_count_present: u8::from(bit_count.is_some()),
                 bit_count: bit_count.unwrap_or(0),
                 pointer_present: u8::from(pointer.is_some()),
-                pointer: pointer.map_or(0, P::raw_header_pointer),
+                pointer: pointer.unwrap_or(0),
                 gap: u8::from(*gap),
                 replay_present,
                 replay,
@@ -881,33 +837,30 @@ where
         }
         ReceiverOutput::TcFrame { vc, frame } => aldis_frame_receiver_action_t {
             kind: ALDIS_FRAME_RECEIVER_ACTION_TC_FRAME,
-            vc_id: (*vc).into(),
+            vc_id: *vc,
             data: range(*frame),
             ..none
         },
         ReceiverOutput::ProtocolControl { vc, frame } => aldis_frame_receiver_action_t {
             kind: ALDIS_FRAME_RECEIVER_ACTION_PROTOCOL_CONTROL,
-            vc_id: (*vc).into(),
+            vc_id: *vc,
             data: range(*frame),
             ..none
         },
     }
 }
 
-/// One step of `engine`, in the protocol `P` (API-057): the actions in their C form.
-fn rx_run<P: RxProtocol>(
-    engine: &mut Fr<P>,
+/// One step of `engine` (API-057, CABI-040): the actions in their C form.
+fn rx_run(
+    engine: &mut FrameReceiverState,
     input: &aldis_frame_receiver_input_t,
     data: &[u8],
     area: &mut crate::abi::UninitBuf<'_>,
-) -> Result<aldis_frame_receiver_actions_t>
-where
-    <P as Protocol>::Vc: Into<u8>,
-{
+) -> Result<aldis_frame_receiver_actions_t> {
     let list = match parse::<aldis_frame_receiver_input>(input.kind)? {
         aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_FRAME => {
             // A frame the codec refuses is the error of the call (RS-023).
-            let plain = P::plain(engine.config(), data)?;
+            let plain = decode_plain(engine.config(), data)?;
             engine.step(ReceiverInput::Frame(plain), area)?
         }
         aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_RAW_FRAME => {
@@ -920,107 +873,21 @@ where
         aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_FRAME_LOSS => {
             engine.step(ReceiverInput::FrameLoss, area)?
         }
-        aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_RECONFIGURE => engine.step(
-            ReceiverInput::Reconfigure(rx_config::<P>(&input.config)?),
-            area,
-        )?,
+        aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_RECONFIGURE => {
+            // For AOS, the edition of the new configuration is read before its other members.
+            #[cfg(feature = "aos")]
+            if engine.config().channel().link_protocol() == LinkProtocol::Aos
+                && parse::<aldis_link_protocol>(input.config.protocol)?
+                    == aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS
+            {
+                let _ = aos_edition(&input.config)?;
+            }
+            engine.step(ReceiverInput::Reconfigure(rx_config(&input.config)?), area)?
+        }
     };
     let mut result = aldis_frame_receiver_actions_t::default();
     result.count = fill_actions(&list, &mut result.items, rx_action);
     Ok(result)
-}
-
-fn rx_state(c: &aldis_frame_receiver_config_t) -> Result<FrameReceiverState> {
-    match parse::<aldis_link_protocol>(c.protocol)? {
-        #[cfg(feature = "tm")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
-            Ok(FrameReceiverState::Tm(Fr::new(rx_config::<Tm>(c)?)))
-        }
-        #[cfg(not(feature = "tm"))]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-        #[cfg(feature = "tc")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
-            Ok(FrameReceiverState::Tc(Fr::new(rx_config::<Tc>(c)?)))
-        }
-        #[cfg(not(feature = "tc"))]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-        #[cfg(feature = "aos")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
-            Ok(FrameReceiverState::Aos(Fr::new(rx_config::<Aos>(c)?)))
-        }
-        #[cfg(not(feature = "aos"))]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-        #[cfg(feature = "uslp")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-            Ok(FrameReceiverState::Uslp(Fr::new(rx_config::<Uslp>(c)?)))
-        }
-        #[cfg(not(feature = "uslp"))]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-    }
-}
-
-impl FrameReceiverState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_frame_receiver_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_frame_receiver_actions_t> {
-        let reconfigure = parse::<aldis_frame_receiver_input>(input.kind)?
-            == aldis_frame_receiver_input::ALDIS_FRAME_RECEIVER_INPUT_RECONFIGURE;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want: aldis_link_protocol| {
-            parse::<aldis_link_protocol>(input.config.protocol).map(|p| p == want)
-        };
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM)? {
-                    return Err(unsupported_protocol());
-                }
-                rx_run(e, input, data, area)
-            }
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC)? {
-                    return Err(unsupported_protocol());
-                }
-                rx_run(e, input, data, area)
-            }
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS)? {
-                    return Err(unsupported_protocol());
-                }
-                // The edition of the new configuration is read before its other members.
-                if reconfigure {
-                    aos_edition(&input.config)?;
-                }
-                rx_run(e, input, data, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                rx_run(e, input, data, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> ReceiverStatus {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => *e.status(),
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => *e.status(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
 }
 
 /// Places a `FrameReceiver` that has seen no frame in `storage` (LNK-050, LNK-051; CABI-031,
@@ -1053,7 +920,7 @@ pub unsafe extern "C" fn aldis_frame_receiver_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        let state = rx_state(&cfg)?;
+        let state = FrameReceiverState::new(rx_config(&cfg)?);
         // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init` checks NULL
         // and alignment.
         unsafe { handle::init(storage, state) }
@@ -1074,7 +941,7 @@ impl handle::Step for aldis_frame_receiver_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_frame_receiver_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, area)?);
+        actions.set(rx_run(state, input, data, area)?);
         Ok(())
     }
 }

@@ -23,8 +23,9 @@ use aldis::core::Error;
 use aldis::core::ErrorKind;
 use aldis::core::time::{Duration, Instant};
 use aldis::link::common::Qos;
-use aldis::link::protocol::{Tc, Uslp};
 use aldis::link::segmenter::{MapSegmenter, SegmenterInput};
+use aldis::tc::TcFormat;
+use aldis::uslp::UslpFormat;
 use refapp_scenario::generated::{cop1, tc, uslp_up};
 use refapp_scenario::{Apid, Output, Variant};
 
@@ -89,7 +90,7 @@ const ACTIONS: usize = fop1_max_actions(SENT);
 /// master copies of `F` octets.
 #[derive(Debug, Clone)]
 pub(crate) struct FrameUplink<P: UplinkProtocol, const M: usize, const F: usize> {
-    segmenter: MapSegmenter<P, M, QUEUE>,
+    segmenter: MapSegmenter<M, QUEUE>,
     fop: Fop1<SENT, F, ACTIONS, P>,
     /// The octets of the longest FDU the segmenter hands out: the target's, with `P::HEADER_LEN` octets in front.
     fdu_len: usize,
@@ -105,9 +106,9 @@ pub(crate) struct FrameUplink<P: UplinkProtocol, const M: usize, const F: usize>
 #[derive(Debug, Clone)]
 pub(crate) enum Uplink {
     /// The TC uplink (§4.2).
-    Tc(Box<FrameUplink<Tc, 2, TC_FRAME>>),
+    Tc(Box<FrameUplink<TcFormat, 2, TC_FRAME>>),
     /// The USLP uplink (§4.3.3).
-    Uslp(Box<FrameUplink<Uslp, 1, USLP_FRAME>>),
+    Uslp(Box<FrameUplink<UslpFormat, 1, USLP_FRAME>>),
 }
 
 impl Uplink {
@@ -274,7 +275,7 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
     /// of another APID or one the queue cannot take whole, is counted in
     /// [`refused`](Self::refused) and raises `uplink_refused` (APP-143).
     pub(crate) fn submit(&mut self, apid: Apid, packet: &[u8], now: Instant, out: &mut dyn Output) {
-        let Some(map) = P::map_id(apid).and_then(|id| P::Map::try_from(id).ok()) else {
+        let Some(map) = P::map_id(apid) else {
             // No MAP for this APID (APP-143): the MAP argument is 0, since there is none.
             self.refuse(out, STAGE_SUBMIT, Error::new(ErrorKind::UnknownChannel), 0);
             return;
@@ -282,7 +283,7 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
         let mut unused = [0_u8; 0];
         let input = SegmenterInput::SubmitPacket { map, packet };
         if let Err(error) = self.segmenter.step(input, now, &mut unused) {
-            self.refuse(out, STAGE_SUBMIT, error, u64::from(map.into()));
+            self.refuse(out, STAGE_SUBMIT, error, u64::from(map));
         }
     }
 

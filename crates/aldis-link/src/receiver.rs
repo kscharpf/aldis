@@ -32,11 +32,8 @@
 //! `BufferTooSmall`, or an `InvalidField` from a VC whose configuration the frame contradicts)
 //! changes nothing but the `refused` counter.
 
-use core::fmt::Debug;
-
-use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
-use aldis_core::ids::MapId;
+use aldis_core::ids::{MapId, VcId};
 use aldis_core::integrity::{StateDigest, StateIntegrity};
 use aldis_core::layout::{FrameLayout, FramedBytes, LayoutSpec};
 use aldis_core::ocf::Ocf;
@@ -44,7 +41,7 @@ use aldis_core::security::SecurityLayout;
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::Counter;
-use crate::protocol::Protocol;
+use crate::protocol::LinkProtocol;
 
 mod kernel;
 use kernel::{OutWriter, ReceiverKernel, SlotState, write_raw_insert};
@@ -90,7 +87,7 @@ pub use uslp::{CopInEffect, MapSet, UslpChannel, UslpVc, VcService};
 pub const FRAME_RECEIVER_MAX_ACTIONS: usize = 5;
 
 /// The actions of one input of a `FrameReceiver` (LNK-074).
-pub type ReceiverActions<P> = Actions<ReceiverOutput<P>, FRAME_RECEIVER_MAX_ACTIONS>;
+pub type ReceiverActions = Actions<ReceiverOutput, FRAME_RECEIVER_MAX_ACTIONS>;
 
 /// Which channel a part of the frame is delivered for.
 ///
@@ -116,7 +113,7 @@ impl DeliveryService {
             reason = "only TM and USLP deliver a part by its service (GEN-009 subsets)"
         )
     )]
-    const fn scope<V: Copy>(self, vc: V) -> Option<ChannelScope<V>> {
+    const fn scope(self, vc: u8) -> Option<ChannelScope> {
         match self {
             Self::None => None,
             Self::Vc => Some(ChannelScope::VirtualChannel(vc)),
@@ -128,11 +125,11 @@ impl DeliveryService {
 /// The channel an action is about: the master channel or one virtual channel (LNK-051,
 /// LNK-053).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ChannelScope<V> {
+pub enum ChannelScope {
     /// The master channel (the MC Frame Count, the `MC_OCF`, the `MC_FSH`).
     MasterChannel,
-    /// A virtual channel.
-    VirtualChannel(V),
+    /// A virtual channel (0–7 on TM, 0–63 on TC/AOS/USLP).
+    VirtualChannel(u8),
 }
 
 /// Why a frame was discarded (LNK-050, LNK-080; docs/04-engines.md §5).
@@ -171,27 +168,88 @@ impl From<CallerDiscardReason> for DiscardReason {
     }
 }
 
+/// A validated, SDLS-processed (`Plain`) frame for [`FrameReceiver`] (LNK-050, RS-023).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlainFrame<'a> {
+    /// A TM `Plain` frame.
+    #[cfg(feature = "tm")]
+    Tm(aldis_core::Plain<aldis_tm::TmFrame<'a>>),
+    /// A TC `Plain` frame.
+    #[cfg(feature = "tc")]
+    Tc(aldis_core::Plain<aldis_tc::TcFrame<'a>>),
+    /// An AOS `Plain` frame.
+    #[cfg(feature = "aos")]
+    Aos(aldis_core::Plain<aldis_aos::AosFrame<'a>>),
+    /// A USLP `Plain` frame.
+    #[cfg(feature = "uslp")]
+    Uslp(aldis_core::Plain<aldis_uslp::UslpFrame<'a>>),
+}
+
+impl<'a> PlainFrame<'a> {
+    /// The raw octets of the frame.
+    fn octets(&self) -> &'a [u8] {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(f) => f.as_bytes(),
+            #[cfg(feature = "tc")]
+            Self::Tc(f) => f.octets(),
+            #[cfg(feature = "aos")]
+            Self::Aos(f) => f.as_bytes(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(f) => f.octets(),
+        }
+    }
+}
+
+#[cfg(feature = "tm")]
+impl<'a> From<aldis_core::Plain<aldis_tm::TmFrame<'a>>> for PlainFrame<'a> {
+    fn from(frame: aldis_core::Plain<aldis_tm::TmFrame<'a>>) -> Self {
+        Self::Tm(frame)
+    }
+}
+
+#[cfg(feature = "tc")]
+impl<'a> From<aldis_core::Plain<aldis_tc::TcFrame<'a>>> for PlainFrame<'a> {
+    fn from(frame: aldis_core::Plain<aldis_tc::TcFrame<'a>>) -> Self {
+        Self::Tc(frame)
+    }
+}
+
+#[cfg(feature = "aos")]
+impl<'a> From<aldis_core::Plain<aldis_aos::AosFrame<'a>>> for PlainFrame<'a> {
+    fn from(frame: aldis_core::Plain<aldis_aos::AosFrame<'a>>) -> Self {
+        Self::Aos(frame)
+    }
+}
+
+#[cfg(feature = "uslp")]
+impl<'a> From<aldis_core::Plain<aldis_uslp::UslpFrame<'a>>> for PlainFrame<'a> {
+    fn from(frame: aldis_core::Plain<aldis_uslp::UslpFrame<'a>>) -> Self {
+        Self::Uslp(frame)
+    }
+}
+
 /// An action of a `FrameReceiver` (API-057; docs/04-engines.md §4–§5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReceiverOutput<P: ReceiveProtocol> {
+pub enum ReceiverOutput {
     /// Frames are missing before this one: the count is ahead of the expected one (LNK-051).
     FrameGap {
         /// The MC or the VC whose count shows the gap.
-        scope: ChannelScope<P::Vc>,
+        scope: ChannelScope,
         /// The number of frames missing.
         missing: u64,
     },
     /// A count that repeats or goes backwards (LNK-051, OI-73).
     CountDiscontinuity {
         /// The MC or the VC whose count shows it.
-        scope: ChannelScope<P::Vc>,
+        scope: ChannelScope,
     },
     /// The frame was rejected (LNK-050, LNK-080). It is the last action of the frame.
     FrameDiscarded {
         /// Why.
         reason: DiscardReason,
         /// The VC of the frame, where the engine read it (not for a frame the caller discarded).
-        vc: Option<P::Vc>,
+        vc: Option<u8>,
         /// The MAP of the frame (USLP).
         map: Option<MapId<4>>,
     },
@@ -202,17 +260,17 @@ pub enum ReceiverOutput<P: ReceiveProtocol> {
     /// The data field of a frame for a VC, for its extractor, reassembler, or user (LNK-050,
     /// LNK-060, LNK-077). The octets are in the output area.
     DataField {
-        /// The VC.
-        vc: P::Vc,
+        /// The VC (0–7 on TM, 0–63 on AOS/USLP).
+        vc: u8,
         /// Where the data is: TM the data field, AOS the `M_PDU`, the data field, or the valid
         /// bits of a `B_PDU`, USLP the TFDF.
         data: OutRange,
         /// The bits of `data` that are valid, for a `B_PDU` (the rest of the last octet is
         /// zero; LNK-077).
         bit_count: Option<usize>,
-        /// The First Header Pointer of the TM frame header, for a VC that carries packets (132.0
-        /// §4.1.2.7.6; LNK-060).
-        pointer: Option<P::HeaderPointer>,
+        /// The raw 11-bit First Header Pointer of the TM frame header, for a VC that carries
+        /// packets (132.0 §4.1.2.7.6; LNK-060).
+        pointer: Option<u16>,
         /// A gap or discontinuity was detected for the VC since the last data field delivered
         /// for it (LNK-051, LNK-061).
         gap: bool,
@@ -222,7 +280,7 @@ pub enum ReceiverOutput<P: ReceiveProtocol> {
     /// The OCF of a frame (LNK-053).
     Ocf {
         /// The MC or the VC the OCF belongs to.
-        scope: ChannelScope<P::Vc>,
+        scope: ChannelScope,
         /// The report: a Type-1 Report (CLCW or PLCW) or a Type-2 Report.
         ocf: Ocf,
         /// The Replay Flag of the AOS frame (LNK-054).
@@ -232,7 +290,7 @@ pub enum ReceiverOutput<P: ReceiveProtocol> {
     /// output area.
     FshSdu {
         /// The MC or the VC the FSH belongs to.
-        scope: ChannelScope<P::Vc>,
+        scope: ChannelScope,
         /// Where the octets are.
         sdu: OutRange,
     },
@@ -246,16 +304,16 @@ pub enum ReceiverOutput<P: ReceiveProtocol> {
     },
     /// A TC frame, whole, for FARM-1 (LNK-081). The octets are in the output area.
     TcFrame {
-        /// The VC.
-        vc: P::Vc,
+        /// The VC (0–63).
+        vc: u8,
         /// Where the frame is.
         frame: OutRange,
     },
     /// A USLP frame with the Protocol Control Command Flag set, whole, for the COP (LNK-081). The
     /// octets are in the output area.
     ProtocolControl {
-        /// The VC.
-        vc: P::Vc,
+        /// The VC (0–63).
+        vc: u8,
         /// Where the frame is.
         frame: OutRange,
     },
@@ -263,9 +321,9 @@ pub enum ReceiverOutput<P: ReceiveProtocol> {
 
 /// An input of the `FrameReceiver` (docs/04-engines.md §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReceiverInput<'a, P: ReceiveProtocol, const V: usize> {
+pub enum ReceiverInput<'a, const V: usize> {
     /// A frame the codec has checked and whose SDLS processing is done (LNK-050, RS-023).
-    Frame(P::Plain<'a>),
+    Frame(PlainFrame<'a>),
     /// The octets of a frame the caller rejected, for the Insert Zone only (LNK-079).
     RawFrame(&'a [u8]),
     /// A frame the caller discarded before the engine (LNK-080).
@@ -273,7 +331,7 @@ pub enum ReceiverInput<'a, P: ReceiveProtocol, const V: usize> {
     /// The coding sublayer reports that frames were lost (LNK-053, OI-68).
     FrameLoss,
     /// Replace the configuration (LNK-003, GEN-061): the expected counts restart; no action.
-    Reconfigure(FrameReceiverConfig<P, V>),
+    Reconfigure(FrameReceiverConfig<V>),
 }
 
 /// The read-only status of a `FrameReceiver`, for housekeeping telemetry (API-056, LNK-002).
@@ -324,28 +382,285 @@ impl ReceiverStatus {
     };
 }
 
+/// Protocol-specific parameters of a physical channel served by [`FrameReceiver`] (LNK-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReceiverChannel {
+    /// TM (132.0 §4.3.3–§4.3.7).
+    #[cfg(feature = "tm")]
+    Tm(TmChannel),
+    /// TC (232.0 §4.4.5–§4.4.7).
+    #[cfg(feature = "tc")]
+    Tc(TcChannel),
+    /// AOS (732.0 §4.3.3–§4.3.7).
+    #[cfg(feature = "aos")]
+    Aos(AosChannel),
+    /// USLP (732.1 §4.3.5–§4.3.11).
+    #[cfg(feature = "uslp")]
+    Uslp(UslpChannel),
+}
+
+impl ReceiverChannel {
+    /// The link protocol of this channel (LNK-001, LNK-003).
+    #[must_use]
+    pub const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => LinkProtocol::Tm,
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => LinkProtocol::Tc,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
+
+    const fn frame_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.physical().frame_len(),
+            #[cfg(feature = "tc")]
+            Self::Tc(ch) => ch.physical().max_frame_len(),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.physical().frame_len(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.physical().frame_len(),
+        }
+    }
+
+    const fn fecf(&self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.physical().fecf(),
+            #[cfg(feature = "tc")]
+            Self::Tc(ch) => ch.physical().fecf(),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.physical().fecf(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.physical().fecf(),
+        }
+    }
+
+    const fn insert_zone_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => 0,
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => 0,
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.insert_zone_len(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.insert_zone_len(),
+        }
+    }
+
+    const fn variable_length(&self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => false,
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => true,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.is_variable(),
+        }
+    }
+
+    const fn agrees(&self, vc: u8, params: &ReceiverVcParams) -> bool {
+        let _ = vc;
+        match (self, params) {
+            #[cfg(feature = "tm")]
+            (Self::Tm(_), ReceiverVcParams::Tm(p)) => tm::agrees(vc, p),
+            #[cfg(feature = "tc")]
+            (Self::Tc(_), ReceiverVcParams::Tc(_)) => true,
+            #[cfg(feature = "aos")]
+            (Self::Aos(_), ReceiverVcParams::Aos(_)) => true,
+            #[cfg(feature = "uslp")]
+            (Self::Uslp(_), ReceiverVcParams::Uslp(_)) => true,
+            #[cfg(any(
+                all(feature = "tm", feature = "tc"),
+                all(feature = "tm", feature = "aos"),
+                all(feature = "tm", feature = "uslp"),
+                all(feature = "tc", feature = "aos"),
+                all(feature = "tc", feature = "uslp"),
+                all(feature = "aos", feature = "uslp")
+            ))]
+            _ => false,
+        }
+    }
+
+    const fn fits(&self, frame_len: usize, vc: Option<&ReceiverVcParams>) -> bool {
+        let _ = vc;
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => {
+                let p = match vc {
+                    Some(ReceiverVcParams::Tm(v)) => Some(v),
+                    _ => None,
+                };
+                tm::fits(frame_len, ch, p)
+            }
+            #[cfg(feature = "tc")]
+            Self::Tc(ch) => tc::fits(frame_len, ch),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => {
+                let p = match vc {
+                    Some(ReceiverVcParams::Aos(v)) => Some(v),
+                    _ => None,
+                };
+                aos::fits(frame_len, ch, p)
+            }
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => uslp::fits(frame_len, ch),
+        }
+    }
+
+    fn refuse_unserved(&self, octets: &[u8]) -> Result<()> {
+        let _ = octets;
+        match self {
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => uslp::refuse_unserved(octets),
+            #[cfg(any(feature = "tm", feature = "tc", feature = "aos"))]
+            _ => Ok(()),
+        }
+    }
+
+    fn raw_insert_zone_offset(&self, octets: &[u8]) -> Result<usize> {
+        let _ = octets;
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES)),
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES)),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => Ok(aos::raw_insert_zone_offset(ch)),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => uslp::raw_insert_zone_offset(octets),
+        }
+    }
+
+    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+        &self,
+        cx: &mut FrameContext<'_, V, B>,
+        frame: &PlainFrame<'_>,
+    ) -> Result<()> {
+        match (self, frame) {
+            #[cfg(feature = "tm")]
+            (Self::Tm(ch), PlainFrame::Tm(f)) => tm::receive(cx, ch, f),
+            #[cfg(feature = "tc")]
+            (Self::Tc(_), PlainFrame::Tc(f)) => tc::receive(cx, f),
+            #[cfg(feature = "aos")]
+            (Self::Aos(ch), PlainFrame::Aos(f)) => aos::receive(cx, ch, f),
+            #[cfg(feature = "uslp")]
+            (Self::Uslp(ch), PlainFrame::Uslp(f)) => uslp::receive(cx, ch, f),
+            #[cfg(any(
+                all(feature = "tm", feature = "tc"),
+                all(feature = "tm", feature = "aos"),
+                all(feature = "tm", feature = "uslp"),
+                all(feature = "tc", feature = "aos"),
+                all(feature = "tc", feature = "uslp"),
+                all(feature = "aos", feature = "uslp")
+            ))]
+            _ => Err(Error::new(ErrorKind::InvalidField).with_field(field::LINK_PROTOCOL)),
+        }
+    }
+}
+
+/// Protocol-specific parameters of one VC in a [`FrameReceiver`] (LNK-050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReceiverVcParams {
+    /// TM (132.0 §5 Table 5-2).
+    #[cfg(feature = "tm")]
+    Tm(TmVc),
+    /// TC (232.0 §5).
+    #[cfg(feature = "tc")]
+    Tc(TcVc),
+    /// AOS (732.0 §5 Table 5-2).
+    #[cfg(feature = "aos")]
+    Aos(AosVc),
+    /// USLP (732.1 §5 Table 5-2).
+    #[cfg(feature = "uslp")]
+    Uslp(UslpVc),
+}
+
+impl ReceiverVcParams {
+    const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => LinkProtocol::Tm,
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => LinkProtocol::Tc,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
+}
+
 /// One virtual channel of a receiver: its identifier and the parameters of its protocol
 /// (132.0 §5 Table 5-2; 232.0 §5; 732.0 §5 Table 5-2; 732.1 §5 Table 5-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VcEntry<P: ReceiveProtocol> {
-    vc: P::Vc,
-    params: P::VcParams,
+pub struct VcEntry {
+    vc: u8,
+    params: ReceiverVcParams,
 }
 
-impl<P: ReceiveProtocol> VcEntry<P> {
-    /// The VC `vc` with `params`.
+impl VcEntry {
+    /// A TM VC entry.
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
+    #[cfg(feature = "tm")]
     #[must_use]
-    pub const fn new(vc: P::Vc, params: P::VcParams) -> Self {
-        Self { vc, params }
+    pub const fn tm(vc: VcId<3>, params: TmVc) -> Self {
+        Self {
+            vc: vc.get(),
+            params: ReceiverVcParams::Tm(params),
+        }
     }
 
-    /// The VC.
+    /// A TC VC entry.
+    ///
+    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
+    #[cfg(feature = "tc")]
+    #[must_use]
+    pub const fn tc(vc: VcId<6>, params: TcVc) -> Self {
+        Self {
+            vc: vc.get(),
+            params: ReceiverVcParams::Tc(params),
+        }
+    }
+
+    /// An AOS VC entry.
+    ///
+    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
+    #[cfg(feature = "aos")]
+    #[must_use]
+    pub const fn aos(vc: VcId<6>, params: AosVc) -> Self {
+        Self {
+            vc: vc.get(),
+            params: ReceiverVcParams::Aos(params),
+        }
+    }
+
+    /// A USLP VC entry.
+    ///
+    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
+    #[cfg(feature = "uslp")]
+    #[must_use]
+    pub const fn uslp(vc: VcId<6>, params: UslpVc) -> Self {
+        Self {
+            vc: vc.get(),
+            params: ReceiverVcParams::Uslp(params),
+        }
+    }
+
+    /// The VCID (0–7 on TM, 0–63 on TC/AOS/USLP).
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub const fn vc(&self) -> P::Vc {
+    pub const fn vc(&self) -> u8 {
         self.vc
     }
 
@@ -353,78 +668,9 @@ impl<P: ReceiveProtocol> VcEntry<P> {
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub const fn params(&self) -> P::VcParams {
+    pub const fn params(&self) -> ReceiverVcParams {
         self.params
     }
-}
-
-/// A protocol of the `FrameReceiver` (LNK-001, D3 of the M4 plan): the parameters of its
-/// physical channel and VCs, and its procedure for one frame.
-///
-/// Implemented for [`Tm`](crate::protocol::Tm), [`Tc`](crate::protocol::Tc),
-/// [`Aos`](crate::protocol::Aos), and [`Uslp`](crate::protocol::Uslp). The procedure is not for
-/// implementation elsewhere: its context offers no operation outside this crate.
-pub trait ReceiveProtocol: Protocol {
-    /// The parameters of the physical channel that the receiver needs: plain data (API-041).
-    type Channel: Copy + Debug + Eq;
-    /// The parameters of one VC that the receiver needs: plain data (API-041).
-    type VcParams: Copy + Debug + Eq;
-    /// The codec's `Plain` frame, the only frame the receiver takes (RS-023, LNK-050).
-    type Plain<'a>: Debug + Clone + PartialEq + Eq;
-    /// The First Header Pointer of the frame header, which a data field carries to the extractor
-    /// of the VC: the 11-bit field of TM (132.0 §4.1.2.7.6), `()` where the pointer is in the data
-    /// field (TC, AOS, USLP; LNK-060).
-    type HeaderPointer: Copy + Debug + Eq;
-
-    /// The octets of a `Plain` frame.
-    fn plain_octets<'a>(frame: &Self::Plain<'a>) -> &'a [u8];
-
-    /// The managed parameters of the physical channel the channel parameters embed: the frame
-    /// length, the FECF, the Insert Zone, and whether the frames vary in length, so that the
-    /// frame length is the maximum (TC, 232.0 §2.3.1; variable-length USLP, 732.1 §4.1.2.7) and
-    /// not the length of every frame (LNK-050; M6 plan WP-2c).
-    fn physical(channel: &Self::Channel) -> &Self::Physical;
-
-    /// Whether the VC `vc` of an entry is the VC the parameters are of, for a protocol whose
-    /// parameters embed the codec's VC configuration with its identifier (TM; M6 plan WP-2c).
-    #[must_use]
-    fn agrees(_: Self::Vc, _: &Self::VcParams) -> bool {
-        true
-    }
-
-    /// Whether a frame of `frame_len` octets (with a FECF if the physical channel has one)
-    /// leaves a data field octet on the channel, with the OCF and Secondary Header of the VC
-    /// when `vc` is given (CMN-041).
-    fn fits(frame_len: usize, channel: &Self::Channel, vc: Option<&Self::VcParams>) -> bool;
-
-    /// Refuses a frame that the receiver does not serve, before its length is checked (USLP: a
-    /// truncated frame, Annex D, whose header has no Frame Length).
-    ///
-    /// # Errors
-    /// `InvalidField` (`end_of_frame_primary_header_flag`) for a truncated USLP frame.
-    fn refuse_unserved(_: &Self::Channel, _: &[u8]) -> Result<()> {
-        Ok(())
-    }
-
-    /// Where the Insert Zone starts in the octets of a raw frame (LNK-079).
-    ///
-    /// # Errors
-    /// `InvalidConfig` (`raw_frames`) for a protocol without an Insert Zone; `InvalidField`
-    /// (`vcf_count_len`) for a USLP frame whose VCF Count Length is not 0: the offset would
-    /// follow a field of a header the caller rejected (OI-78).
-    fn raw_insert_zone_offset(channel: &Self::Channel, frame: &[u8]) -> Result<usize>;
-
-    /// The procedure of one frame, of the frame length or, where frames vary in length, of a
-    /// length up to it (LNK-050…LNK-054).
-    ///
-    /// # Errors
-    /// The frame is parsed before any state changes: `Malformed`, `ReservedValue`,
-    /// `InvalidField`, `LengthMismatch`, `BufferTooSmall`. After that only `InternalError`.
-    #[doc(hidden)]
-    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
-        cx: &mut FrameContext<'_, Self, V, B>,
-        frame: &Self::Plain<'_>,
-    ) -> Result<()>;
 }
 
 /// The configuration of a `FrameReceiver` (LNK-050, LNK-079; docs/04-engines.md §3.1).
@@ -432,13 +678,13 @@ pub trait ReceiveProtocol: Protocol {
 /// Built only by [`new`](Self::new) and [`with_raw_frames`](Self::with_raw_frames), which check
 /// the relations between the parameters (API-040, RS-020). `V` is the capacity for VC entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FrameReceiverConfig<P: ReceiveProtocol, const V: usize> {
-    channel: P::Channel,
-    vcs: [Option<VcEntry<P>>; V],
+pub struct FrameReceiverConfig<const V: usize> {
+    channel: ReceiverChannel,
+    vcs: [Option<VcEntry>; V],
     raw_frames: bool,
 }
 
-impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
+impl<const V: usize> FrameReceiverConfig<V> {
     /// The configuration of the physical channel `channel`, whose frames are as long as its
     /// managed parameters say (at most that where the channel's frames vary in length), with or
     /// without a FECF as they say, serving `vcs`. It does not take raw frames (LNK-079).
@@ -447,26 +693,44 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
     /// `InvalidConfig` (`frame_len`) if a frame of that length would have no data field octet
     /// on the channel, or with the OCF and Secondary Header of a VC, or (TC) more than the 1 024
     /// octets of the Maximum Transfer Frame Length (232.0 Tables 5-1 to 5-3); `InvalidConfig`
-    /// (`vc_id`) for a VC given twice or an entry whose VC is not the one its parameters are of; `CapacityExceeded` (`vc_id`) for more than `V` VCs.
-    pub fn new(channel: P::Channel, vcs: &[VcEntry<P>]) -> Result<Self> {
+    /// (`vc_id`) for a VC given twice or an entry whose VC is not the one its parameters are of;
+    /// (`link_protocol`) if a VC's protocol differs from the channel's; `CapacityExceeded`
+    /// (`vc_id`) for more than `V` VCs.
+    pub const fn new(channel: ReceiverChannel, vcs: &[VcEntry]) -> Result<Self> {
         // The channel's constructor has checked that a frame leaves a data field octet.
         let bad_len = Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN);
-        let frame_len = P::physical(&channel).frame_len();
+        let frame_len = channel.frame_len();
         if vcs.len() > V {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
         }
+        let proto = channel.link_protocol();
         let mut table = [None; V];
-        for (slot, entry) in table.iter_mut().zip(vcs) {
-            if vcs.iter().filter(|other| other.vc == entry.vc).count() > 1 {
+        let mut dst: &mut [Option<VcEntry>] = &mut table;
+        let mut rest = vcs;
+        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            if !entry.params.link_protocol().eq(proto) {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL));
+            }
+            let mut later = e_tail;
+            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc == entry.vc {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                }
+                later = l_tail;
+            }
+            if !channel.agrees(entry.vc, &entry.params) {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
-            if !P::agrees(entry.vc, &entry.params) {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-            }
-            if !P::fits(frame_len, &channel, Some(&entry.params)) {
+            if !channel.fits(frame_len, Some(&entry.params)) {
                 return Err(bad_len);
             }
             *slot = Some(*entry);
+            dst = d_tail;
+            rest = e_tail;
         }
         Ok(Self {
             channel,
@@ -480,8 +744,8 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
     /// # Errors
     /// `InvalidConfig` (`raw_frames`) to turn it on for a protocol or a channel without an
     /// Insert Zone.
-    pub fn with_raw_frames(self, on: bool) -> Result<Self> {
-        if on && P::physical(&self.channel).insert_zone_len() == 0 {
+    pub const fn with_raw_frames(self, on: bool) -> Result<Self> {
+        if on && self.channel.insert_zone_len() == 0 {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
         }
         Ok(Self {
@@ -494,30 +758,30 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub fn frame_len(&self) -> usize {
-        P::physical(&self.channel).frame_len()
+    pub const fn frame_len(&self) -> usize {
+        self.channel.frame_len()
     }
 
     /// Whether frames carry a FECF.
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub fn fecf(&self) -> bool {
-        P::physical(&self.channel).fecf()
+    pub const fn fecf(&self) -> bool {
+        self.channel.fecf()
     }
 
     /// The parameters of the physical channel.
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub const fn channel(&self) -> &P::Channel {
+    pub const fn channel(&self) -> &ReceiverChannel {
         &self.channel
     }
 
     /// The configured VCs, in the order they were given.
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
-    pub fn vcs(&self) -> impl Iterator<Item = &VcEntry<P>> {
+    pub fn vcs(&self) -> impl Iterator<Item = &VcEntry> {
         self.vcs.iter().flatten()
     }
 
@@ -531,7 +795,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiverConfig<P, V> {
     /// length. The parts of a frame are disjoint, and a frame delivered whole (TC, USLP
     /// protocol control) is copied once, its Insert Zone being a range of that copy.
     #[must_use]
-    pub fn area_len(&self) -> usize {
+    pub const fn area_len(&self) -> usize {
         self.frame_len()
     }
 }
@@ -580,21 +844,16 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
 
 /// The context of the procedure of one frame: the configuration, the counts, the output area,
 /// and the actions so far (LNK-050…LNK-054). Its operations are for the crate.
-pub struct FrameContext<
-    'a,
-    P: ReceiveProtocol,
-    const V: usize,
-    B: aldis_core::OutputBuffer + ?Sized = [u8],
-> {
-    cfg: &'a FrameReceiverConfig<P, V>,
+pub(crate) struct FrameContext<'a, const V: usize, B: aldis_core::OutputBuffer + ?Sized = [u8]> {
+    cfg: &'a FrameReceiverConfig<V>,
     slots: &'a mut [SlotState; V],
     kernel: &'a mut ReceiverKernel,
     writer: OutWriter<'a, B>,
-    actions: ReceiverActions<P>,
+    actions: ReceiverActions,
 }
 
-impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized> core::fmt::Debug
-    for FrameContext<'_, P, V, B>
+impl<const V: usize, B: aldis_core::OutputBuffer + ?Sized> core::fmt::Debug
+    for FrameContext<'_, V, B>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FrameContext")
@@ -604,9 +863,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized> c
     }
 }
 
-impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
-    FrameContext<'_, P, V, B>
-{
+impl<const V: usize, B: aldis_core::OutputBuffer + ?Sized> FrameContext<'_, V, B> {
     /// The configuration.
     #[cfg_attr(
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
@@ -615,12 +872,12 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
             reason = "only the frame protocols with counts and an OCF read the configuration (GEN-009 subsets)"
         )
     )]
-    pub(crate) const fn cfg(&self) -> &FrameReceiverConfig<P, V> {
+    pub(crate) const fn cfg(&self) -> &FrameReceiverConfig<V> {
         self.cfg
     }
 
     /// Position of the configured VC `vc` in `cfg.vcs` / `slots`.
-    fn slot_pos(&self, vc: P::Vc) -> Option<usize> {
+    fn slot_pos(&self, vc: u8) -> Option<usize> {
         self.cfg
             .vcs
             .iter()
@@ -628,7 +885,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     }
 
     /// The parameters of the configured VC `vc`, if any.
-    pub(crate) fn params(&self, vc: P::Vc) -> Option<P::VcParams> {
+    pub(crate) fn params(&self, vc: u8) -> Option<ReceiverVcParams> {
         self.cfg
             .vcs
             .iter()
@@ -638,7 +895,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     }
 
     /// Adds an action.
-    pub(crate) fn push(&mut self, action: ReceiverOutput<P>) -> Result<()> {
+    pub(crate) fn push(&mut self, action: ReceiverOutput) -> Result<()> {
         self.actions.push(action)
     }
 
@@ -663,7 +920,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
             reason = "TC has no frame-count tracking here (GEN-009 subsets)"
         )
     )]
-    fn emit_track(&mut self, track: Track, scope: ChannelScope<P::Vc>) -> Result<bool> {
+    fn emit_track(&mut self, track: Track, scope: ChannelScope) -> Result<bool> {
         match track {
             Track::InSequence => Ok(false),
             Track::Gap(missing) => {
@@ -701,7 +958,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     )]
     pub(crate) fn count_vc(
         &mut self,
-        vc: P::Vc,
+        vc: u8,
         expedited: bool,
         value: u64,
         bits: u32,
@@ -715,7 +972,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
 
     #[cfg(feature = "aos")]
     /// Reports a `CountDiscontinuity` of the VC without a count (LNK-051).
-    pub(crate) fn discontinuity(&mut self, vc: P::Vc) -> Result<()> {
+    pub(crate) fn discontinuity(&mut self, vc: u8) -> Result<()> {
         let track = self.kernel.record_track(Track::Discontinuity);
         self.emit_track(track, ChannelScope::VirtualChannel(vc))
             .map(|_| ())
@@ -724,7 +981,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     #[cfg(feature = "aos")]
     /// Records that the Cycle Use Flag of the AOS frame is `flag`, and whether it differs from
     /// the last frame of the VC counted (OI-78). The first frame sets it.
-    pub(crate) fn change_cycle_use(&mut self, vc: P::Vc, flag: bool) -> bool {
+    pub(crate) fn change_cycle_use(&mut self, vc: u8, flag: bool) -> bool {
         let pos = self.slot_pos(vc);
         ReceiverKernel::change_cycle_use(self.slots, pos, flag)
     }
@@ -734,7 +991,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
         expect(dead_code, reason = "TC has no VC Frame Count here (GEN-009 subsets)")
     )]
-    pub(crate) fn mark_gap(&mut self, vc: P::Vc) {
+    pub(crate) fn mark_gap(&mut self, vc: u8) {
         let pos = self.slot_pos(vc);
         ReceiverKernel::mark_gap(self.slots, pos);
     }
@@ -745,7 +1002,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
         not(any(feature = "tm", feature = "aos", feature = "uslp")),
         expect(dead_code, reason = "TC has no VC Frame Count here (GEN-009 subsets)")
     )]
-    pub(crate) fn take_gap(&mut self, vc: P::Vc) -> bool {
+    pub(crate) fn take_gap(&mut self, vc: u8) -> bool {
         let pos = self.slot_pos(vc);
         ReceiverKernel::take_gap(self.slots, pos)
     }
@@ -763,7 +1020,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     pub(crate) fn discard(
         &mut self,
         reason: DiscardReason,
-        vc: Option<P::Vc>,
+        vc: Option<u8>,
         map: Option<MapId<4>>,
     ) -> Result<()> {
         self.kernel.record_discard(reason);
@@ -780,7 +1037,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     )]
     pub(crate) fn deliver_fsh(
         &mut self,
-        scope: Option<ChannelScope<P::Vc>>,
+        scope: Option<ChannelScope>,
         octets: Option<&[u8]>,
     ) -> Result<()> {
         if let (Some(scope), Some(octets)) = (scope, octets) {
@@ -807,7 +1064,7 @@ impl<P: ReceiveProtocol, const V: usize, B: aldis_core::OutputBuffer + ?Sized>
     )]
     pub(crate) fn deliver_ocf(
         &mut self,
-        scope: Option<ChannelScope<P::Vc>>,
+        scope: Option<ChannelScope>,
         ocf: Option<Ocf>,
         replay: Option<bool>,
     ) -> Result<()> {
@@ -846,22 +1103,6 @@ pub(crate) fn header<const N: usize>(frame: &[u8]) -> Result<[u8; N]> {
         .first_chunk::<N>()
         .copied()
         .ok_or(Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN))
-}
-
-/// The VC of protocol `P` whose identifier is `raw`.
-///
-/// # Errors
-/// `OutOfRange` (`vc_id`) if `raw` needs more bits than the identifier has: the callers mask
-/// the field they read, so this is not reachable from a frame.
-#[cfg_attr(
-    not(any(feature = "tm", feature = "tc")),
-    expect(
-        dead_code,
-        reason = "only TM and TC read the VCID by it (GEN-009 subsets)"
-    )
-)]
-pub(crate) fn vc_of<P: Protocol>(raw: u8) -> Result<P::Vc> {
-    P::Vc::try_from(raw)
 }
 
 /// The frame laid out with its parts, for the slices of the fields (CMN-040).
@@ -935,17 +1176,17 @@ pub(crate) fn ocf_of(part: &[u8]) -> Option<Ocf> {
 ///
 /// `V` is the capacity for VC entries (GEN-011).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FrameReceiver<P: ReceiveProtocol, const V: usize> {
-    config: FrameReceiverConfig<P, V>,
+pub struct FrameReceiver<const V: usize> {
+    config: FrameReceiverConfig<V>,
     slots: [SlotState; V],
     kernel: ReceiverKernel,
 }
 
-impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
+impl<const V: usize> FrameReceiver<V> {
     /// A receiver that has seen no frame: the first count of each channel sets its expectation
     /// (LNK-051).
     #[must_use]
-    pub const fn new(config: FrameReceiverConfig<P, V>) -> Self {
+    pub const fn new(config: FrameReceiverConfig<V>) -> Self {
         Self {
             config,
             slots: [SlotState::EMPTY; V],
@@ -957,7 +1198,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     ///
     /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
-    pub const fn config(&self) -> &FrameReceiverConfig<P, V> {
+    pub const fn config(&self) -> &FrameReceiverConfig<V> {
         &self.config
     }
 
@@ -969,7 +1210,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
 
     /// The configured VCs, in the order of the configuration: the VCs a `LossFlag` applies to
     /// (LNK-053).
-    pub fn vcs(&self) -> impl Iterator<Item = P::Vc> {
+    pub fn vcs(&self) -> impl Iterator<Item = u8> {
         self.config.vcs().map(VcEntry::vc)
     }
 
@@ -979,7 +1220,8 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     /// writes no action (API-058).
     ///
     /// # Errors
-    /// - `Frame`: `LengthMismatch` (`frame_len`) for a frame of another length than the
+    /// - `Frame`: `InvalidField` (`link_protocol`) if the frame's protocol differs from the
+    ///   channel's; `LengthMismatch` (`frame_len`) for a frame of another length than the
     ///   channel's (above the maximum, or below the shortest frame, or not the length its
     ///   header gives, where frames vary in length); `BufferTooSmall` if `out` is shorter than
     ///   the frame length (LNK-075); `Malformed` (`frame_data_field`, `bitstream_data_pointer`)
@@ -992,12 +1234,12 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     /// - `RawFrame`: `InvalidConfig` (`raw_frames`) while the option is off; `LengthMismatch`
     ///   (`frame_len`) for another length than the channel's; `InvalidField` (`vcf_count_len`)
     ///   for a USLP frame whose VCF Count Length is not 0; `BufferTooSmall`.
-    /// - `Reconfigure`: none.
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) if the protocol differs (LNK-003).
     pub fn step(
         &mut self,
-        input: ReceiverInput<'_, P, V>,
+        input: ReceiverInput<'_, V>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<ReceiverActions<P>> {
+    ) -> Result<ReceiverActions> {
         let result = self.run(input, out.as_target());
         if result.is_err() {
             self.kernel.status.refused.incr();
@@ -1007,9 +1249,9 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
 
     fn run<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: ReceiverInput<'_, P, V>,
+        input: ReceiverInput<'_, V>,
         out: &mut B,
-    ) -> Result<ReceiverActions<P>> {
+    ) -> Result<ReceiverActions> {
         match input {
             ReceiverInput::Frame(frame) => self.frame(&frame, out),
             ReceiverInput::RawFrame(octets) => self.raw_frame(octets, out),
@@ -1027,6 +1269,10 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
                 Ok(ReceiverActions::one(ReceiverOutput::LossFlag))
             }
             ReceiverInput::Reconfigure(config) => {
+                self.config
+                    .channel
+                    .link_protocol()
+                    .check_same(config.channel.link_protocol())?;
                 self.slots = [SlotState::EMPTY; V];
                 self.config = config;
                 self.kernel.mc = None;
@@ -1038,10 +1284,10 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     /// The frame length is checked before the frame is read (API-058).
     fn check_frame_len(&self, octets: &[u8]) -> Result<()> {
         let config = &self.config;
-        P::refuse_unserved(&config.channel, octets)?;
+        config.channel.refuse_unserved(octets)?;
         let len = octets.len();
-        let ok = if P::physical(&config.channel).variable_length() {
-            len <= config.frame_len() && P::fits(len, &config.channel, None)
+        let ok = if config.channel.variable_length() {
+            len <= config.frame_len() && config.channel.fits(len, None)
         } else {
             len == config.frame_len()
         };
@@ -1053,14 +1299,15 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
 
     fn frame<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        frame: &P::Plain<'_>,
+        frame: &PlainFrame<'_>,
         out: &mut B,
-    ) -> Result<ReceiverActions<P>> {
-        self.check_frame_len(P::plain_octets(frame))?;
+    ) -> Result<ReceiverActions> {
+        self.check_frame_len(frame.octets())?;
         let needed = self.config.area_len();
         if out.capacity() < needed {
             return Err(Error::buffer_too_small(needed));
         }
+        let channel = self.config.channel;
         let mut cx = FrameContext {
             cfg: &self.config,
             slots: &mut self.slots,
@@ -1068,7 +1315,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
             writer: OutWriter::new(out),
             actions: Actions::new(),
         };
-        P::receive(&mut cx, frame)?;
+        channel.receive(&mut cx, frame)?;
         let actions = cx.actions;
         self.kernel.status.frames_in.incr();
         Ok(actions)
@@ -1079,13 +1326,13 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
         &mut self,
         octets: &[u8],
         out: &mut B,
-    ) -> Result<ReceiverActions<P>> {
+    ) -> Result<ReceiverActions> {
         if !self.config.raw_frames {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
         }
         self.check_frame_len(octets)?;
-        let len = P::physical(&self.config.channel).insert_zone_len();
-        let start = P::raw_insert_zone_offset(&self.config.channel, octets)?;
+        let len = self.config.channel.insert_zone_len();
+        let start = self.config.channel.raw_insert_zone_offset(octets)?;
         let range = write_raw_insert(octets, start, len, self.config.area_len(), out)?;
         self.kernel.status.raw_frames_in.incr();
         Ok(ReceiverActions::one(ReceiverOutput::InsertSdu {
@@ -1095,7 +1342,7 @@ impl<P: ReceiveProtocol, const V: usize> FrameReceiver<P, V> {
     }
 }
 
-impl<P: ReceiveProtocol, const V: usize> StateIntegrity for FrameReceiver<P, V> {
+impl<const V: usize> StateIntegrity for FrameReceiver<V> {
     fn state_digest(&self) -> StateDigest {
         let mut h = self.kernel.hash_prefix(self.config.raw_frames);
         for (entry, slot) in self.config.vcs.iter().zip(self.slots.iter()) {
@@ -1109,13 +1356,13 @@ impl<P: ReceiveProtocol, const V: usize> StateIntegrity for FrameReceiver<P, V> 
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        FrameContext, FrameReceiver, FrameReceiverConfig, ReceiverStatus, Track, VcEntry, advance,
-        header, lay_out, ocf_of, spec, vc_of,
+        FrameContext, FrameReceiver, FrameReceiverConfig, ReceiverChannel, ReceiverStatus, Track,
+        VcEntry, advance, header, lay_out, ocf_of, spec,
     };
-    use crate::protocol::{Tc, Tm};
     use crate::receiver::{TcChannel, TcVc};
+    use aldis_core::ErrorKind;
     use aldis_core::counter::{Continuity, ModCounter};
-    use aldis_core::{ErrorKind, field};
+    use aldis_core::ids::VcId;
 
     #[test]
     fn counts_classify_as_the_core_counter_does() {
@@ -1145,7 +1392,6 @@ mod tests {
             ErrorKind::LengthMismatch
         );
         assert_eq!(header::<2>(&[1, 2, 3]), Ok([1, 2]));
-        assert_eq!(vc_of::<Tm>(8).unwrap_err().field(), Some(field::VC_ID));
         assert!(ocf_of(&[]).is_none() && ocf_of(&[0; 4]).is_some());
         let e = lay_out(&[0; 8], spec(8, 6, 2, true, true)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Malformed);
@@ -1168,12 +1414,14 @@ mod tests {
                 Ok(())
             }
         }
-        let config = FrameReceiverConfig::<Tc, 2>::new(
-            TcChannel::new(aldis_tc::PhysicalChannelConfig::new(16, false).unwrap()),
-            &[VcEntry::new(vc_of::<Tc>(1).unwrap(), TcVc::SERVED)],
+        let config = FrameReceiverConfig::<2>::new(
+            ReceiverChannel::Tc(TcChannel::new(
+                aldis_tc::PhysicalChannelConfig::new(16, false).unwrap(),
+            )),
+            &[VcEntry::tc(VcId::<6>::new(1).unwrap(), TcVc::SERVED)],
         )
         .unwrap();
-        let mut rx = FrameReceiver::<Tc, 2>::new(config);
+        let mut rx = FrameReceiver::<2>::new(config);
         let mut out = [0u8; 4];
         let mut cx = FrameContext {
             cfg: &rx.config,
@@ -1182,7 +1430,7 @@ mod tests {
             writer: super::OutWriter::new(out.as_mut_slice()),
             actions: super::Actions::new(),
         };
-        let other = vc_of::<Tc>(2).unwrap();
+        let other = 2;
         let mut sink = Sink(0);
         assert!(core::fmt::Write::write_fmt(&mut sink, format_args!("{cx:?}")).is_ok());
         assert!(sink.0 > 0);

@@ -14,13 +14,12 @@ use aldis::cop1::{Fop1Format, Fop1Target, UslpFdu};
 use aldis::core::ids::{MapId, SpacecraftId, VcId};
 use aldis::core::security::SecurityLayout;
 use aldis::core::{Error, ErrorKind};
-use aldis::link::protocol::{Tc, Uslp};
 use aldis::link::segmenter::{
-    MapEntry, MapSegmenterConfig, SegmenterProtocol, SegmenterService, TcSegmenterParams,
+    MapEntry, MapSegmenterConfig, SegmenterChannel, SegmenterService, TcSegmenterParams,
     UslpSegmenterParams,
 };
-use aldis::tc::PhysicalChannelConfig;
-use aldis::uslp;
+use aldis::tc::{PhysicalChannelConfig, TcFormat};
+use aldis::uslp::{self, UslpFormat};
 use refapp_scenario::Apid;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, tc, uslp_up};
 
@@ -29,7 +28,7 @@ const fn invalid() -> Error {
 }
 
 /// A protocol the ground uplink serves: the frame protocol of an uplink variant.
-pub(crate) trait UplinkProtocol: SegmenterProtocol + Fop1Format {
+pub(crate) trait UplinkProtocol: Fop1Format {
     /// The MAPs of the VC, the `M` of the `MapSegmenter` (APP-041, APP-181).
     const MAPS: usize;
 
@@ -68,13 +67,13 @@ pub(crate) trait UplinkProtocol: SegmenterProtocol + Fop1Format {
     /// target's lengths disagree with the scenario's.
     fn segmenter_config<const M: usize>(
         target: &Fop1Target<Self>,
-    ) -> Result<MapSegmenterConfig<Self, M>, Error>;
+    ) -> Result<MapSegmenterConfig<M>, Error>;
 }
 
 /// A MAP of the TC VC as the scenario configures it (232.0 Table 5-4; APP-136).
-fn tc_map_entry(id: u8, blocking: bool, segmentation: bool) -> Result<MapEntry<Tc>, Error> {
+fn tc_map_entry(id: u8, blocking: bool, segmentation: bool) -> Result<MapEntry, Error> {
     let id = MapId::<6>::new(id).ok_or_else(invalid)?;
-    let entry = MapEntry::<Tc>::new(id, SegmenterService::Any, ());
+    let entry = MapEntry::tc(id, SegmenterService::Any);
     let entry = if blocking {
         entry.with_blocking()
     } else {
@@ -95,7 +94,7 @@ fn tc_vc() -> Result<VcId<6>, Error> {
     VcId::<6>::new(tc::VCID).ok_or_else(invalid)
 }
 
-impl UplinkProtocol for Tc {
+impl UplinkProtocol for TcFormat {
     const MAPS: usize = 2;
     const HEADER_LEN: usize = 0;
 
@@ -122,7 +121,7 @@ impl UplinkProtocol for Tc {
 
     fn segmenter_config<const M: usize>(
         target: &Fop1Target<Self>,
-    ) -> Result<MapSegmenterConfig<Self, M>, Error> {
+    ) -> Result<MapSegmenterConfig<M>, Error> {
         // The frame data field is the FDU, Segment Header included (OI-71): the target's
         // longest FDU is the scenario's.
         let max_fdu = usize::from(tc::MAX_FDU_LENGTH);
@@ -131,7 +130,7 @@ impl UplinkProtocol for Tc {
         }
         MapSegmenterConfig::new(
             tc_vc()?,
-            TcSegmenterParams::with_segment_header(tc_physical()?),
+            SegmenterChannel::Tc(TcSegmenterParams::with_segment_header(tc_physical()?)),
             max_fdu,
             &[
                 tc_map_entry(
@@ -179,7 +178,7 @@ fn uslp_vc_params() -> Result<uslp::VcParams, Error> {
     })
 }
 
-impl UplinkProtocol for Uslp {
+impl UplinkProtocol for UslpFormat {
     const MAPS: usize = 1;
     const HEADER_LEN: usize = 1;
 
@@ -226,7 +225,7 @@ impl UplinkProtocol for Uslp {
 
     fn segmenter_config<const M: usize>(
         target: &Fop1Target<Self>,
-    ) -> Result<MapSegmenterConfig<Self, M>, Error> {
+    ) -> Result<MapSegmenterConfig<M>, Error> {
         // The target's longest FDU is the TFDZ of a Type-AD frame: the longest packet of the MAP
         // (APP-182). The segmenter's FDU is the TFDF, with the TFDF Header (one octet) in front.
         if M != Self::MAPS || target.max_fdu_len() != usize::from(uslp_up::MAX_PACKET_LENGTH) {
@@ -235,7 +234,7 @@ impl UplinkProtocol for Uslp {
         let max_fdu = target.max_fdu_len().saturating_add(Self::HEADER_LEN);
         let map = uslp::UslpMapId::new(uslp_up::MAP_ID).ok_or_else(invalid)?;
         let id = MapId::<4>::new(map.get()).ok_or_else(invalid)?;
-        let entry = MapEntry::<Self>::new(id, SegmenterService::Packets, uslp::Upid::Packets);
+        let entry = MapEntry::uslp(id, SegmenterService::Packets, uslp::Upid::Packets);
         // MAP 0 permits blocking and prohibits segmentation (APP-181, APP-184).
         let entry = if uslp_up::MAP_BLOCKING {
             entry.with_blocking()
@@ -249,7 +248,7 @@ impl UplinkProtocol for Uslp {
         };
         MapSegmenterConfig::new(
             VcId::<6>::new(uslp_up::VCID).ok_or_else(invalid)?,
-            UslpSegmenterParams::new(uslp_vc_params()?)?,
+            SegmenterChannel::Uslp(UslpSegmenterParams::new(uslp_vc_params()?)?),
             max_fdu,
             &[entry],
         )

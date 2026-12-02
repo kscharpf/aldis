@@ -8,16 +8,14 @@
     reason = "test-only harness: malformed vectors must fail loudly (RS-018)"
 )]
 
-use core::convert::Infallible;
-
-use aldis_core::ids::MapId;
+use aldis_core::ids::{MapId, VcId};
 use aldis_link::access::{
-    AccessGenerator, AccessGeneratorConfig, AccessInput, AccessOutput, AccessProtocol,
+    AccessChannel, AccessGenerator, AccessGeneratorConfig, AccessInput, AccessOutput,
 };
 use aldis_link::common::Qos;
-use aldis_link::protocol::{Aos, Tm, Uslp, UslpParams};
+use aldis_link::protocol::UslpParams;
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
-use aldis_uslp::{LastValidOctet, Upid};
+use aldis_uslp::Upid;
 use serde_json::{Map, Value, json};
 
 const FILES: [&str; 3] = [
@@ -34,53 +32,33 @@ fn num(v: &Value) -> u64 {
     v.as_u64().unwrap_or_else(|| panic!("{v} is not a number"))
 }
 
-/// A protocol of the scenarios, with its parameters from a scenario's `config`.
-trait Proto: AccessProtocol {
-    fn params(c: &Map<String, Value>) -> Self::Params;
-    /// The raw Last Valid Octet Pointer of a field.
-    fn lvo(pointer: Self::Pointer) -> u16;
-}
-
-impl Proto for Tm {
-    fn params(_: &Map<String, Value>) {}
-    fn lvo(pointer: Infallible) -> u16 {
-        match pointer {}
-    }
-}
-
-impl Proto for Aos {
-    fn params(_: &Map<String, Value>) {}
-    fn lvo(pointer: Infallible) -> u16 {
-        match pointer {}
-    }
-}
-
-impl Proto for Uslp {
-    fn lvo(pointer: LastValidOctet) -> u16 {
-        pointer.raw()
-    }
-    fn params(c: &Map<String, Value>) -> UslpParams {
-        UslpParams::new(
-            Upid::from_bits(u8::try_from(num(&c["upid"])).unwrap()).unwrap(),
-            MapId::<4>::new(u8::try_from(num(&c["map_id"])).unwrap()).unwrap(),
-            match c["qos"].as_str().unwrap() {
-                "sequence_controlled" => Qos::SequenceControlled,
-                "expedited" => Qos::Expedited,
-                other => panic!("unknown qos {other}"),
-            },
-        )
-        .unwrap()
-    }
-}
-
-fn config<P: Proto>(c: &Map<String, Value>) -> AccessGeneratorConfig<P> {
+fn config(c: &Map<String, Value>) -> AccessGeneratorConfig {
     let vc = u8::try_from(num(&c["vc"])).unwrap();
-    let mut config = AccessGeneratorConfig::<P>::new(
-        P::Vc::try_from(vc).unwrap(),
-        P::params(c),
-        usize::try_from(num(&c["field_len"])).unwrap(),
-    )
-    .unwrap();
+    let channel = match c["protocol"].as_str().unwrap() {
+        "tm" => AccessChannel::Tm {
+            vc: VcId::<3>::new(vc).unwrap(),
+        },
+        "aos" => AccessChannel::Aos {
+            vc: VcId::<6>::new(vc).unwrap(),
+        },
+        "uslp" => AccessChannel::Uslp {
+            vc: VcId::<6>::new(vc).unwrap(),
+            params: UslpParams::new(
+                Upid::from_bits(u8::try_from(num(&c["upid"])).unwrap()).unwrap(),
+                MapId::<4>::new(u8::try_from(num(&c["map_id"])).unwrap()).unwrap(),
+                match c["qos"].as_str().unwrap() {
+                    "sequence_controlled" => Qos::SequenceControlled,
+                    "expedited" => Qos::Expedited,
+                    other => panic!("unknown qos {other}"),
+                },
+            )
+            .unwrap(),
+        },
+        other => panic!("no engine for {other}"),
+    };
+    let mut config =
+        AccessGeneratorConfig::new(channel, usize::try_from(num(&c["field_len"])).unwrap())
+            .unwrap();
     if let Some(n) = c.get("max_sdu_len") {
         config = config
             .with_max_sdu_len(usize::try_from(num(n)).unwrap())
@@ -92,17 +70,17 @@ fn config<P: Proto>(c: &Map<String, Value>) -> AccessGeneratorConfig<P> {
     config
 }
 
-fn output<P: Proto>(o: &AccessOutput<P>, area: &[u8]) -> Value {
+fn output(o: &AccessOutput, area: &[u8]) -> Value {
     match o {
         AccessOutput::DataField(f) => {
             let mut v = Map::new();
-            v.insert("vc".to_owned(), json!(Into::<u8>::into(f.vc)));
+            v.insert("vc".to_owned(), json!(f.vc));
             v.insert(
                 "field_hex".to_owned(),
                 json!(hex::encode(f.field.slice(area).unwrap())),
             );
             if let Some(lvo) = f.pointer {
-                v.insert("lvo".to_owned(), json!(P::lvo(lvo)));
+                v.insert("lvo".to_owned(), json!(lvo));
             }
             if let Some(route) = f.route {
                 v.insert("map".to_owned(), json!(route.map.get()));
@@ -122,8 +100,8 @@ fn output<P: Proto>(o: &AccessOutput<P>, area: &[u8]) -> Value {
     }
 }
 
-fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
-    let mut engine = AccessGenerator::<P, Q>::new(config::<P>(scenario.config)).unwrap();
+fn run_scenario(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
+    let mut engine = AccessGenerator::<Q>::new(config(scenario.config)).unwrap();
     let mut area = vec![0xEE_u8; D];
     for (i, step) in scenario.steps.iter().enumerate() {
         let (key, v) = step.input.iter().next().unwrap();
@@ -134,9 +112,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                 AccessInput::SubmitSdu(&data)
             }
             "release" => AccessInput::Release,
-            "reconfigure" => {
-                AccessInput::Reconfigure(config::<P>(v["config"].as_object().unwrap()))
-            }
+            "reconfigure" => AccessInput::Reconfigure(config(v["config"].as_object().unwrap())),
             other => panic!("unknown input {other}"),
         };
         area.fill(0xEE);
@@ -180,12 +156,7 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             // A superseded case is kept for the record and not run (TV-021).
             continue;
         }
-        failures.extend(match scenario.config["protocol"].as_str().unwrap() {
-            "tm" => run_scenario::<Tm>(scenario),
-            "aos" => run_scenario::<Aos>(scenario),
-            "uslp" => run_scenario::<Uslp>(scenario),
-            other => panic!("no engine for {other}"),
-        });
+        failures.extend(run_scenario(scenario));
     }
     (resolved.len(), failures)
 }

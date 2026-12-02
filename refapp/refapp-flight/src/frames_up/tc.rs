@@ -9,9 +9,12 @@
 use aldis::cop1::farm1::Farm1Input;
 use aldis::core::security::{NoSecurity, SecurityLayout};
 use aldis::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
-use aldis::link::protocol::Tc;
-use aldis::link::reassembler::{MapReassemblerConfig, ReassemblerMap, TcReassemblerParams};
-use aldis::link::receiver::{FrameReceiver, FrameReceiverConfig, TcChannel, TcVc, VcEntry};
+use aldis::link::reassembler::{
+    MapReassemblerConfig, ReassemblerChannel, ReassemblerMap, TcReassemblerParams,
+};
+use aldis::link::receiver::{
+    FrameReceiver, FrameReceiverConfig, PlainFrame, ReceiverChannel, TcChannel, TcVc, VcEntry,
+};
 use aldis::tc::{
     MapConfig, PhysicalChannelConfig, Reason, SegmentHeaderUse, TcMapId, TcSpacecraftId, TcVcId,
     VcConfig, VcTable, check_frame,
@@ -19,6 +22,10 @@ use aldis::tc::{
 use refapp_scenario::generated::{SPACECRAFT_ID, tc};
 
 use super::{Admitted, Refusal, UpProtocol};
+
+/// Marker for the TC uplink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tc;
 
 /// The physical channel of the uplink: the maximum frame length and the FECF (APP-040).
 fn physical() -> Result<PhysicalChannelConfig> {
@@ -52,26 +59,26 @@ impl UpProtocol for Tc {
         )
     }
 
-    fn receiver() -> Result<FrameReceiver<Self, 1>> {
+    fn receiver() -> Result<FrameReceiver<1>> {
         let bad = Error::new(ErrorKind::InvalidConfig);
         let vc = TcVcId::new(tc::VCID).ok_or(bad)?;
         Ok(FrameReceiver::new(FrameReceiverConfig::new(
-            TcChannel::new(physical()?),
-            &[VcEntry::new(vc, TcVc::SERVED)],
+            ReceiverChannel::Tc(TcChannel::new(physical()?)),
+            &[VcEntry::tc(vc, TcVc::SERVED)],
         )?))
     }
 
-    fn reassembly() -> Result<MapReassemblerConfig<Self, 2>> {
+    fn reassembly() -> Result<MapReassemblerConfig<2>> {
         let bad = Error::new(ErrorKind::InvalidConfig);
         let vc = TcVcId::new(tc::VCID).ok_or(bad)?;
         let max_packet = usize::from(tc::MAX_PACKET_LENGTH);
         let packets = |id: u8| {
             TcMapId::new(id)
                 .ok_or(bad)
-                .and_then(|id| ReassemblerMap::packets(vc, id, max_packet))
+                .and_then(|id| ReassemblerMap::packets(vc, id.get(), max_packet))
         };
         MapReassemblerConfig::new(
-            TcReassemblerParams::with_segment_header(),
+            ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header()),
             &[packets(tc::MAP_COMMANDS)?, packets(tc::MAP_TABLE_UPLOAD)?],
         )
     }
@@ -80,7 +87,7 @@ impl UpProtocol for Tc {
         table: &Self::Table,
         octets: &'a [u8],
         buffer_available: bool,
-    ) -> core::result::Result<Admitted<'a, Self>, Refusal> {
+    ) -> core::result::Result<Admitted<'a>, Refusal> {
         let validated = check_frame(octets, table, DecodeMode::Strict)
             .map_err(|rejection| Refusal {
                 fecf: rejection.reason() == Reason::FecfMismatch,
@@ -93,9 +100,10 @@ impl UpProtocol for Tc {
         })?;
         let farm = Farm1Input::from_tc(&plain_checked, buffer_available);
         Ok(Admitted {
-            plain: plain_checked.into(),
+            plain: PlainFrame::Tc(plain_checked.into()),
             farm,
-            meta: (),
+            map: 0,
+            gap: false,
         })
     }
 }

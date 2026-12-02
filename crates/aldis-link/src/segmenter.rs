@@ -34,14 +34,13 @@
 //! header) to the output area and fails with `BufferTooSmall` when the area is shorter, whether
 //! or not an FDU is ready; the other inputs write nothing.
 
-use core::fmt::Debug;
-
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, MapService, Occupancy, Qos};
-use crate::protocol::Protocol;
+use crate::protocol::LinkProtocol;
 
 mod kernel;
 use kernel::{MapMeta, QosAllowance, SegmenterKernel};
@@ -59,11 +58,6 @@ const PREFIX: usize = 4;
 
 /// The longest entry (SDU, packet, or run of stream octets) that its 16-bit length can count.
 const MAX_ENTRY: usize = 0xFFFF;
-
-/// The raw MAP Identifier.
-fn raw<M: Into<u8>>(id: M) -> u8 {
-    id.into()
-}
 
 /// How an FDU or TFDF relates to the SDU it carries (232.0 Table 4-2; 732.1 Table 4-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,72 +109,171 @@ impl SegmenterService {
     }
 }
 
-/// A frame protocol whose VCs the `MapSegmenter` serves (LNK-001): TC and USLP.
-pub trait SegmenterProtocol: Protocol {
-    /// The MAP Identifier of the protocol: 6 bits (TC Segment Header), 4 bits (USLP).
-    type Map: Copy + Debug + Eq + TryFrom<u8, Error = Error> + Into<u8>;
-    /// The parameters of the VC that the protocol has and the others lack.
-    type Channel: Copy + Debug + Eq;
-    /// The parameters of a MAP that the protocol has and the others lack.
-    type MapParams: Copy + Debug + Eq;
+/// Protocol-specific parameters of a VC served by [`MapSegmenter`] (LNK-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SegmenterChannel {
+    /// TC Virtual Channel (232.0 §5.1, §5.3).
+    #[cfg(feature = "tc")]
+    Tc(TcSegmenterParams),
+    /// Variable-length USLP Virtual Channel (732.1 §4.1.4.2.2, §5.3).
+    #[cfg(feature = "uslp")]
+    Uslp(UslpSegmenterParams),
+}
 
-    /// Whether the protocol has octet streams (USLP).
-    const STREAMS: bool;
+impl SegmenterChannel {
+    /// The link protocol of this channel (LNK-001, LNK-003).
+    #[must_use]
+    pub const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => LinkProtocol::Tc,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
+
+    /// Whether the protocol supports octet-stream MAPs (USLP).
+    const fn supports_streams(&self) -> bool {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => true,
+        }
+    }
+
+    /// The highest MAP Identifier the protocol allows (63 on TC, 15 on USLP).
+    const fn max_map_id(&self) -> u8 {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => 63,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => 15,
+        }
+    }
 
     /// The octets in front of the user data of an FDU or TFDF.
-    fn header_len(channel: &Self::Channel) -> usize;
+    const fn header_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(p) => tc_impl::header_len(p),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => 1,
+        }
+    }
 
     /// The longest FDU or TFDF the protocol allows on the VC.
-    fn max_fdu_len(channel: &Self::Channel) -> usize;
+    const fn max_fdu_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(p) => tc_impl::max_fdu_len(p),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => uslp_impl::MAX_TFDF,
+        }
+    }
 
     /// The one MAP of a VC that has no MAP Identifier on the wire (a TC VC without a Segment
     /// Header), or `None`.
-    fn implicit_map(channel: &Self::Channel) -> Option<MapEntry<Self>>;
+    const fn implicit_map(&self) -> Option<MapEntry> {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(p) => tc_impl::implicit_map(p),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => None,
+        }
+    }
 
-    /// The checks of a MAP that depend on the protocol (LNK-078).
-    ///
-    /// # Errors
-    /// `InvalidConfig` naming the parameter.
-    fn check_map(channel: &Self::Channel, map: &MapEntry<Self>) -> Result<()>;
+    /// Protocol-specific checks of one MAP (LNK-078).
+    const fn check_map(&self, map: &MapEntry) -> Result<()> {
+        match (self, map.params) {
+            #[cfg(feature = "tc")]
+            (Self::Tc(_), SegmenterMapParams::Tc) => Ok(()),
+            #[cfg(feature = "uslp")]
+            (Self::Uslp(ch), SegmenterMapParams::Uslp(upid)) => uslp_impl::check_map(ch, map, upid),
+            #[cfg(all(feature = "tc", feature = "uslp"))]
+            _ => Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL)),
+        }
+    }
 
-    /// Whether an FDU of `framing` (`blocked`: of several packets) can be sent with `qos`: the
-    /// portions of an SDU and the packets of a block need a VCF Count of the `QoS` (LNK-078).
-    fn allows(channel: &Self::Channel, qos: Qos, framing: Framing, blocked: bool) -> bool;
+    /// Whether an FDU of `framing` (`blocked`: of several packets) can be sent with `qos`
+    /// (LNK-078).
+    const fn allows(&self, qos: Qos, framing: Framing, blocked: bool) -> bool {
+        let _ = (qos, framing, blocked);
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => true,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => uslp_impl::allows(ch, qos, framing, blocked),
+        }
+    }
 
     /// Writes the header of an FDU of `map` and `framing` into `header`, `header_len` octets.
-    fn write_header(
-        channel: &Self::Channel,
-        map: &MapEntry<Self>,
-        framing: Framing,
-        header: &mut [u8],
-    );
+    fn write_header(&self, map: &MapEntry, framing: Framing, header: &mut [u8]) {
+        match (self, map.params) {
+            #[cfg(feature = "tc")]
+            (Self::Tc(ch), SegmenterMapParams::Tc) => {
+                tc_impl::write_header(ch, map.id, framing, header);
+            }
+            #[cfg(feature = "uslp")]
+            (Self::Uslp(_), SegmenterMapParams::Uslp(upid)) => {
+                uslp_impl::write_header(upid, framing, header);
+            }
+            #[cfg(all(feature = "tc", feature = "uslp"))]
+            _ => {}
+        }
+    }
+}
+
+/// Protocol-specific parameters of one MAP in a [`MapSegmenter`] (LNK-040, LNK-042, LNK-078).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmenterMapParams {
+    /// TC (no per-MAP protocol parameters).
+    #[cfg(feature = "tc")]
+    Tc,
+    /// USLP (the UPID of the MAP's TFDFs; 732.1 §4.1.4.2.3).
+    #[cfg(feature = "uslp")]
+    Uslp(aldis_uslp::Upid),
 }
 
 /// The configuration of one MAP (232.0 §5.4 Table 5-4; 732.1 §5.5 Table 5-4; LNK-040,
 /// LNK-042, LNK-078).
 ///
-/// Built by [`new`](Self::new) and the `with_` methods that check the parameter they set
-/// (API-040, RS-020).
+/// Built by [`tc`](Self::tc) or [`uslp`](Self::uslp) and the `with_` methods that check the
+/// parameter they set (API-040, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MapEntry<P: SegmenterProtocol> {
-    id: P::Map,
+pub struct MapEntry {
+    id: u8,
     service: SegmenterService,
     max_sdu_len: Option<usize>,
     blocking: bool,
-    params: P::MapParams,
+    params: SegmenterMapParams,
 }
 
-impl<P: SegmenterProtocol> MapEntry<P> {
-    /// A MAP `id` of `service` that neither segments nor blocks: an SDU longer than one FDU is
+impl MapEntry {
+    /// A TC MAP `id` of `service` that neither segments nor blocks: an SDU longer than one FDU is
     /// refused (LNK-040).
+    #[cfg(feature = "tc")]
     #[must_use]
-    pub const fn new(id: P::Map, service: SegmenterService, params: P::MapParams) -> Self {
+    pub const fn tc(id: MapId<6>, service: SegmenterService) -> Self {
         Self {
-            id,
+            id: id.get(),
             service,
             max_sdu_len: None,
             blocking: false,
-            params,
+            params: SegmenterMapParams::Tc,
+        }
+    }
+
+    /// A USLP MAP `id` of `service` and `upid` that neither segments nor blocks (LNK-042).
+    #[cfg(feature = "uslp")]
+    #[must_use]
+    pub const fn uslp(id: MapId<4>, service: SegmenterService, upid: aldis_uslp::Upid) -> Self {
+        Self {
+            id: id.get(),
+            service,
+            max_sdu_len: None,
+            blocking: false,
+            params: SegmenterMapParams::Uslp(upid),
         }
     }
 
@@ -210,11 +303,11 @@ impl<P: SegmenterProtocol> MapEntry<P> {
         }
     }
 
-    /// The MAP Identifier.
+    /// The MAP Identifier (0–63 on TC, 0–15 on USLP).
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn id(&self) -> P::Map {
+    pub const fn id(&self) -> u8 {
         self.id
     }
 
@@ -242,12 +335,12 @@ impl<P: SegmenterProtocol> MapEntry<P> {
         self.blocking
     }
 
-    /// The parameters of the MAP that only this protocol has.
+    /// The protocol-specific parameters of the MAP.
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn params(&self) -> &P::MapParams {
-        &self.params
+    pub const fn params(&self) -> SegmenterMapParams {
+        self.params
     }
 }
 
@@ -256,14 +349,14 @@ impl<P: SegmenterProtocol> MapEntry<P> {
 /// Built only by [`new`](Self::new), which checks the relations between parameters (API-040,
 /// RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MapSegmenterConfig<P: SegmenterProtocol, const M: usize> {
-    vc: P::Vc,
-    channel: P::Channel,
+pub struct MapSegmenterConfig<const M: usize> {
+    vc: VcId<6>,
+    channel: SegmenterChannel,
     max_fdu_len: usize,
-    maps: [Option<MapEntry<P>>; M],
+    maps: [Option<MapEntry>; M],
 }
 
-impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
+impl<const M: usize> MapSegmenterConfig<M> {
     /// The configuration of VC `vc` whose FDUs (TC) or TFDFs (USLP) are at most `max_fdu_len`
     /// octets, header included, with the MAPs `maps`.
     ///
@@ -277,20 +370,21 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
     ///   given twice; `CapacityExceeded` (`map_id`) for more than `M` MAPs.
     /// - `InvalidConfig` (`data_field_content`) for an octet stream on a protocol that has none,
     ///   (`blocking`) or (`segmentation`) for a stream MAP that blocks or segments.
-    /// - those of the protocol (LNK-078): `InvalidConfig` (`vcf_count_len`, `upid`).
-    pub fn new(
-        vc: P::Vc,
-        channel: P::Channel,
+    /// - those of the protocol (LNK-078): `InvalidConfig` (`vcf_count_len`, `upid`,
+    ///   `link_protocol`).
+    pub const fn new(
+        vc: VcId<6>,
+        channel: SegmenterChannel,
         max_fdu_len: usize,
-        maps: &[MapEntry<P>],
+        maps: &[MapEntry],
     ) -> Result<Self> {
-        let header = P::header_len(&channel);
-        if max_fdu_len <= header || max_fdu_len > P::max_fdu_len(&channel) {
+        let header = channel.header_len();
+        if max_fdu_len <= header || max_fdu_len > channel.max_fdu_len() {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_FDU_LEN));
         }
         let bad_map = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
         let mut table = [None; M];
-        let implicit = P::implicit_map(&channel);
+        let implicit = channel.implicit_map();
         let given = match &implicit {
             Some(entry) if maps.is_empty() => core::slice::from_ref(entry),
             Some(_) => return Err(bad_map),
@@ -302,16 +396,29 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
         if given.len() > M {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
         }
-        for (i, (slot, map)) in table.iter_mut().zip(given).enumerate() {
-            let duplicate = given
-                .iter()
-                .take(i)
-                .any(|earlier| raw(earlier.id) == raw(map.id));
-            if duplicate {
-                return Err(bad_map);
+        let mut dst: &mut [Option<MapEntry>] = &mut table;
+        let mut rest = given;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((map, m_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.id == map.id {
+                    return Err(bad_map);
+                }
+                later = l_tail;
             }
-            Self::check_map(&channel, map)?;
+            if let Err(e) = Self::check_map_common(&channel, map) {
+                return Err(e);
+            }
+            if let Err(e) = channel.check_map(map) {
+                return Err(e);
+            }
             *slot = Some(*map);
+            dst = d_tail;
+            rest = m_tail;
         }
         Ok(Self {
             vc,
@@ -321,9 +428,9 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
         })
     }
 
-    const fn check_map_common(map: &MapEntry<P>) -> Result<()> {
+    const fn check_map_common(channel: &SegmenterChannel, map: &MapEntry) -> Result<()> {
         if let SegmenterService::OctetStream { .. } = map.service {
-            if !P::STREAMS {
+            if !channel.supports_streams() {
                 return Err(
                     Error::new(ErrorKind::InvalidConfig).with_field(field::DATA_FIELD_CONTENT)
                 );
@@ -338,24 +445,19 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
         Ok(())
     }
 
-    fn check_map(channel: &P::Channel, map: &MapEntry<P>) -> Result<()> {
-        Self::check_map_common(map)?;
-        P::check_map(channel, map)
-    }
-
     /// The VC the segmenter serves.
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn vc(&self) -> P::Vc {
+    pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
-    /// The parameters of the VC that only this protocol has.
+    /// The protocol-specific parameters of the VC.
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn channel(&self) -> &P::Channel {
+    pub const fn channel(&self) -> &SegmenterChannel {
         &self.channel
     }
 
@@ -371,58 +473,57 @@ impl<P: SegmenterProtocol, const M: usize> MapSegmenterConfig<P, M> {
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub fn zone_len(&self) -> usize {
-        self.max_fdu_len
-            .saturating_sub(P::header_len(&self.channel))
+    pub const fn zone_len(&self) -> usize {
+        self.max_fdu_len.saturating_sub(self.channel.header_len())
     }
 
     /// The MAP `id`, or `None` if it is not configured.
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub fn map(&self, id: u8) -> Option<&MapEntry<P>> {
-        self.maps.iter().flatten().find(|m| raw(m.id) == id)
+    pub fn map(&self, id: u8) -> Option<&MapEntry> {
+        self.maps.iter().flatten().find(|m| m.id == id)
     }
 
     /// The position and entry of the MAP `id` in the table.
-    fn lookup(&self, id: u8) -> Option<(usize, &MapEntry<P>)> {
+    fn lookup(&self, id: u8) -> Option<(usize, &MapEntry)> {
         self.maps
             .iter()
             .enumerate()
-            .find_map(|(i, m)| m.as_ref().filter(|m| raw(m.id) == id).map(|m| (i, m)))
+            .find_map(|(i, m)| m.as_ref().filter(|m| m.id == id).map(|m| (i, m)))
     }
 
     /// The MAPs, in the order of configuration.
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
-    pub fn maps(&self) -> impl Iterator<Item = &MapEntry<P>> {
+    pub fn maps(&self) -> impl Iterator<Item = &MapEntry> {
         self.maps.iter().flatten()
     }
 }
 
 /// An input of the `MapSegmenter` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SegmenterInput<'a, P: SegmenterProtocol, const M: usize> {
+pub enum SegmenterInput<'a, const M: usize> {
     /// A packet, whole, for a MAP (LNK-040, LNK-042). On a TC VC without a Segment Header the
     /// MAP is the implicit MAP 0.
     SubmitPacket {
-        /// The MAP.
-        map: P::Map,
+        /// The MAP (0–63 on TC, 0–15 on USLP).
+        map: u8,
         /// The packet, with its length field agreeing with the octets.
         packet: &'a [u8],
     },
     /// An SDU, whole, for a MAP (a `MAP_SDU`, a `MAPA_SDU`, or the `VCA_SDU` of a TC VC without a
     /// Segment Header) (LNK-040, LNK-042).
     SubmitSdu {
-        /// The MAP.
-        map: P::Map,
+        /// The MAP (0–63 on TC, 0–15 on USLP).
+        map: u8,
         /// The SDU.
         sdu: &'a [u8],
     },
     /// Octets of the stream of a MAP (USLP rule `011`) (LNK-042).
     SubmitOctets {
-        /// The MAP.
-        map: P::Map,
+        /// The MAP (0–15 on USLP).
+        map: u8,
         /// The octets.
         octets: &'a [u8],
     },
@@ -438,18 +539,18 @@ pub enum SegmenterInput<'a, P: SegmenterProtocol, const M: usize> {
     /// LNK-012).
     Timeout,
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(MapSegmenterConfig<P, M>),
+    Reconfigure(MapSegmenterConfig<M>),
 }
 
 /// An FDU or TFDF the segmenter hands out (LNK-043, API-054).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SegmentedFdu<P: SegmenterProtocol> {
+pub struct SegmentedFdu {
     /// The handle of the `NextFdu` request.
     pub handle: Handle,
     /// The VCID of the segmenter.
-    pub vc: P::Vc,
+    pub vc: VcId<6>,
     /// The MAP Identifier; `None` on a TC VC without a Segment Header.
-    pub map: Option<P::Map>,
+    pub map: Option<u8>,
     /// The quality of service of the request.
     pub qos: Qos,
     /// How the FDU relates to its SDU: the Sequence Flags or the TFDZ Construction Rule.
@@ -461,9 +562,9 @@ pub struct SegmentedFdu<P: SegmenterProtocol> {
 
 /// An action of the `MapSegmenter` (API-057).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SegmenterOutput<P: SegmenterProtocol> {
+pub enum SegmenterOutput {
     /// An FDU or TFDF, in the output area (LNK-043).
-    Fdu(SegmentedFdu<P>),
+    Fdu(SegmentedFdu),
     /// `Reconfigure` discarded this many octets: the unsent octets of the SDU in progress and of
     /// the queue (LNK-003).
     Discarded {
@@ -473,7 +574,7 @@ pub enum SegmenterOutput<P: SegmenterProtocol> {
 }
 
 /// The actions of one input of the `MapSegmenter` (LNK-074).
-pub type SegmenterActions<P> = Actions<SegmenterOutput<P>, MAP_SEGMENTER_MAX_ACTIONS>;
+pub type SegmenterActions = Actions<SegmenterOutput, MAP_SEGMENTER_MAX_ACTIONS>;
 
 /// The read-only status of a `MapSegmenter`, for housekeeping telemetry (API-056, LNK-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -599,8 +700,8 @@ impl StreamTimer {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapSegmenter<P: SegmenterProtocol, const M: usize, const Q: usize> {
-    head: MapSegmenterHead<P, M>,
+pub struct MapSegmenter<const M: usize, const Q: usize> {
+    head: MapSegmenterHead<M>,
     bufs: MapSegmenterBuffers<Q>,
 }
 
@@ -608,8 +709,8 @@ pub struct MapSegmenter<P: SegmenterProtocol, const M: usize, const Q: usize> {
 ///
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapSegmenterHead<P: SegmenterProtocol, const M: usize> {
-    config: MapSegmenterConfig<P, M>,
+pub struct MapSegmenterHead<const M: usize> {
+    config: MapSegmenterConfig<M>,
     kernel: SegmenterKernel,
     streams: [StreamTimer; M],
 }
@@ -629,21 +730,16 @@ impl<const Q: usize> MapSegmenterBuffers<Q> {
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
-impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q> {
+impl<const M: usize, const Q: usize> MapSegmenter<M, Q> {
     /// A segmenter with an empty queue.
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`, `max_fdu_len`) if the queue cannot hold the longest SDU
     /// of a MAP, or a TFDZ of an octet stream, with the four octets of its entry.
     ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
-    pub fn new(config: MapSegmenterConfig<P, M>) -> Result<Self> {
-        let zone = config.zone_len();
-        Self::new_with_zone(config, zone)
-    }
-
-    const fn new_with_zone(config: MapSegmenterConfig<P, M>, zone: usize) -> Result<Self> {
-        match Self::new_head_with_zone(config, zone) {
+    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003, RS-012; docs/04-engines.md §2.3.
+    pub const fn new(config: MapSegmenterConfig<M>) -> Result<Self> {
+        match Self::new_head(config) {
             Ok(head) => Ok(Self {
                 head,
                 bufs: MapSegmenterBuffers::ZERO,
@@ -667,17 +763,9 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     /// # Errors
     /// As [`Self::new`].
     ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
-    pub fn new_head(config: MapSegmenterConfig<P, M>) -> Result<MapSegmenterHead<P, M>> {
-        let zone = config.zone_len();
-        Self::new_head_with_zone(config, zone)
-    }
-
-    const fn new_head_with_zone(
-        config: MapSegmenterConfig<P, M>,
-        zone: usize,
-    ) -> Result<MapSegmenterHead<P, M>> {
-        if let Err(e) = Self::check_capacity_with_zone(&config, zone) {
+    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003, RS-012; docs/04-engines.md §2.3.
+    pub const fn new_head(config: MapSegmenterConfig<M>) -> Result<MapSegmenterHead<M>> {
+        if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
         }
         Ok(MapSegmenterHead {
@@ -687,15 +775,9 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         })
     }
 
-    fn check_capacity(config: &MapSegmenterConfig<P, M>) -> Result<()> {
-        Self::check_capacity_with_zone(config, config.zone_len())
-    }
-
-    const fn check_capacity_with_zone(
-        config: &MapSegmenterConfig<P, M>,
-        zone: usize,
-    ) -> Result<()> {
-        let mut rest: &[Option<MapEntry<P>>] = &config.maps;
+    const fn check_capacity(config: &MapSegmenterConfig<M>) -> Result<()> {
+        let zone = config.zone_len();
+        let mut rest: &[Option<MapEntry>] = &config.maps;
         // bound: at most `M` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(map) = slot {
@@ -722,7 +804,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     ///
     /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn config(&self) -> &MapSegmenterConfig<P, M> {
+    pub const fn config(&self) -> &MapSegmenterConfig<M> {
         &self.head.config
     }
 
@@ -750,7 +832,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         let held = self
             .head
             .kernel
-            .stream_entry(&self.bufs.queue, raw(map.id))
+            .stream_entry(&self.bufs.queue, map.id)
             .map_or(0, |e| e.len);
         if timer.due || held >= self.head.config.zone_len() {
             None
@@ -766,7 +848,7 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             if let Some(m) = entry
                 && timer.due
             {
-                mask |= 1_u64.unbounded_shl(u32::from(raw(m.id)));
+                mask |= 1_u64.unbounded_shl(u32::from(m.id));
             }
         }
         mask
@@ -779,47 +861,48 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
     /// refusal.
     ///
     /// # Errors
-    /// - `SubmitPacket`: `UnknownChannel` for a MAP that is not configured, `InvalidField`
-    ///   (`data_field_content`) for a MAP of another service, (`packet_version`) for a PVN
-    ///   other than 0 and 7, `LengthMismatch` (`packet_len`) if the length field disagrees with
-    ///   the octets, `OutOfRange` (`max_sdu_len`) for a packet longer than the maximum `MAP_SDU`
-    ///   length of a MAP that segments, (`max_fdu_len`) for one longer than the FDU of a MAP
-    ///   that does not (LNK-040, LNK-042); `WouldBlock` if the queue cannot take it whole
-    ///   (API-052).
+    /// - `SubmitPacket`: `OutOfRange` (`map_id`) above the protocol's MAP range, `UnknownChannel`
+    ///   for a MAP that is not configured, `InvalidField` (`data_field_content`) for a MAP of
+    ///   another service, (`packet_version`) for a PVN other than 0 and 7, `LengthMismatch`
+    ///   (`packet_len`) if the length field disagrees with the octets, `OutOfRange`
+    ///   (`max_sdu_len`) for a packet longer than the maximum `MAP_SDU` length of a MAP that
+    ///   segments, (`max_fdu_len`) for one longer than the FDU of a MAP that does not (LNK-040,
+    ///   LNK-042); `WouldBlock` if the queue cannot take it whole (API-052).
     /// - `SubmitSdu`: as for a packet without the packet checks; `LengthMismatch` (`sdu_len`)
     ///   for an empty SDU.
-    /// - `SubmitOctets`: `UnknownChannel`, `InvalidField` (`data_field_content`) for a MAP that
-    ///   is not a stream, `LengthMismatch` (`sdu_len`) for no octet, `OutOfRange`
-    ///   (`max_sdu_len`) above 65 535 octets, `WouldBlock`.
+    /// - `SubmitOctets`: `OutOfRange` (`map_id`), `UnknownChannel`, `InvalidField`
+    ///   (`data_field_content`) for a MAP that is not a stream, `LengthMismatch` (`sdu_len`) for
+    ///   no octet, `OutOfRange` (`max_sdu_len`) above 65 535 octets, `WouldBlock`.
     /// - `NextFdu`: `BufferTooSmall` if `out` is shorter than `max_fdu_len` (LNK-075);
     ///   `InvalidField` (`qos`) if the `QoS` differs from that of the SDU in progress, or if the
     ///   FDU needs a VCF Count that the `QoS` does not have (LNK-041, LNK-078).
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) if the protocol differs (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: SegmenterInput<'_, P, M>,
+        input: SegmenterInput<'_, M>,
         now: Instant,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<SegmenterActions<P>> {
+    ) -> Result<SegmenterActions> {
         self.step_inner(input, now, out.as_target())
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: SegmenterInput<'_, P, M>,
+        input: SegmenterInput<'_, M>,
         now: Instant,
         out: &mut B,
-    ) -> Result<SegmenterActions<P>> {
+    ) -> Result<SegmenterActions> {
         let mut actions = SegmenterActions::new();
         match input {
             SegmenterInput::SubmitPacket { map, packet } => {
-                self.submit(Kind::Packet, raw(map), packet, now)?;
+                self.submit(Kind::Packet, map, packet, now)?;
             }
             SegmenterInput::SubmitSdu { map, sdu } => {
-                self.submit(Kind::Sdu, raw(map), sdu, now)?;
+                self.submit(Kind::Sdu, map, sdu, now)?;
             }
             SegmenterInput::SubmitOctets { map, octets } => {
-                self.submit(Kind::Octets, raw(map), octets, now)?;
+                self.submit(Kind::Octets, map, octets, now)?;
             }
             SegmenterInput::NextFdu { handle, qos } => {
                 if let Some(fdu) = self.next_fdu(handle, qos, now, out)? {
@@ -834,6 +917,11 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 }
             }
             SegmenterInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .channel
+                    .link_protocol()
+                    .check_same(config.channel.link_protocol())?;
                 Self::check_capacity(&config)?;
                 self.head.config = config;
                 let octets = self.head.kernel.reconfigure(&mut self.head.streams);
@@ -847,11 +935,19 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
 
     /// `SubmitPacket`, `SubmitSdu`, `SubmitOctets` (LNK-040, LNK-042).
     fn submit(&mut self, kind: Kind, map: u8, data: &[u8], now: Instant) -> Result<()> {
+        let max_map = self.head.config.channel.max_map_id();
+        if map > max_map {
+            return Err(Error::out_of_range(
+                field::MAP_ID,
+                u64::from(max_map),
+                u64::from(map),
+            ));
+        }
         let found = self.head.config.lookup(map).map(|(i, m)| {
             (
                 i,
                 MapMeta {
-                    id: raw(m.id),
+                    id: m.id,
                     service: m.service,
                     max_sdu_len: m.max_sdu_len,
                     blocking: m.blocking,
@@ -877,9 +973,9 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
         qos: Qos,
         now: Instant,
         out: &mut B,
-    ) -> Result<Option<SegmentedFdu<P>>> {
+    ) -> Result<Option<SegmentedFdu>> {
         let l = self.head.config.max_fdu_len;
-        let header_len = P::header_len(&self.head.config.channel);
+        let header_len = self.head.config.channel.header_len();
         let capacity = l.saturating_sub(header_len);
         let due_mask = self.due_mask();
         let Some(head) = self
@@ -896,9 +992,9 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
             .map(|(i, m)| (i, *m))
             .ok_or(Error::new(ErrorKind::InternalError))?;
         let allows = QosAllowance {
-            whole_single: P::allows(&self.head.config.channel, qos, Framing::Whole, false),
-            whole_blocked: P::allows(&self.head.config.channel, qos, Framing::Whole, true),
-            first: P::allows(&self.head.config.channel, qos, Framing::First, false),
+            whole_single: self.head.config.channel.allows(qos, Framing::Whole, false),
+            whole_blocked: self.head.config.channel.allows(qos, Framing::Whole, true),
+            first: self.head.config.channel.allows(qos, Framing::First, false),
         };
         let plan = (head.kind != Kind::Octets)
             .then(|| {
@@ -937,12 +1033,12 @@ impl<P: SegmenterProtocol, const M: usize, const Q: usize> MapSegmenter<P, M, Q>
                 zone,
             )?,
         };
-        P::write_header(&self.head.config.channel, &map, framing, header);
+        self.head.config.channel.write_header(&map, framing, header);
         self.head.kernel.record_fdu_out();
         Ok(Some(SegmentedFdu {
             handle,
             vc: self.head.config.vc,
-            map: if P::implicit_map(&self.head.config.channel).is_some() {
+            map: if self.head.config.channel.implicit_map().is_some() {
                 None
             } else {
                 Some(map.id())
@@ -970,18 +1066,16 @@ fn set_stream_timer(streams: &mut [StreamTimer], index: usize, timer: StreamTime
 
 #[cfg(feature = "tc")]
 mod tc_impl {
+    use aldis_core::FrameFormat;
     use aldis_core::ids::MapId;
     use aldis_core::layout::FECF_LEN;
-    use aldis_core::{FrameFormat, Result};
-    use aldis_tc::{MAX_FRAME_LEN, PhysicalChannelConfig, SegmentHeader, SequenceFlags, TcMapId};
+    use aldis_tc::{MAX_FRAME_LEN, PhysicalChannelConfig, SegmentHeader, SequenceFlags, TcFormat};
 
-    use super::{Framing, MapEntry, SegmenterProtocol, SegmenterService};
-    use crate::common::Qos;
-    use crate::protocol::Tc;
+    use super::{Framing, MapEntry, SegmenterService};
 
     /// The longest Frame Data Field of a TC frame: the longest frame less its Primary Header
     /// (232.0 §4.1.3.1.2).
-    const MAX_DATA_FIELD: usize = MAX_FRAME_LEN - Tc::PRIMARY_HEADER_LEN;
+    const MAX_DATA_FIELD: usize = MAX_FRAME_LEN - TcFormat::PRIMARY_HEADER_LEN;
 
     /// The parameters of a TC VC that the `MapSegmenter` needs (232.0 §5.1 Table 5-1, §5.3
     /// Table 5-3).
@@ -1049,20 +1143,19 @@ mod tc_impl {
         }
     }
 
-    const fn tc_header_len(channel: &TcSegmenterParams) -> usize {
+    pub(super) const fn header_len(channel: &TcSegmenterParams) -> usize {
         if channel.segment_header { 1 } else { 0 }
     }
 
-    const fn tc_max_fdu_len(channel: &TcSegmenterParams) -> usize {
+    pub(super) const fn max_fdu_len(channel: &TcSegmenterParams) -> usize {
         MAX_DATA_FIELD.saturating_sub(if channel.fecf() { FECF_LEN } else { 0 })
     }
 
-    const fn tc_implicit_map(channel: &TcSegmenterParams) -> Option<MapEntry<Tc>> {
+    pub(super) const fn implicit_map(channel: &TcSegmenterParams) -> Option<MapEntry> {
         if channel.segment_header {
             return None;
         }
-        let id = MapId::<6>::from_const::<0>();
-        let entry = MapEntry::<Tc>::new(id, SegmenterService::Any, ());
+        let entry = MapEntry::tc(MapId::<6>::from_const::<0>(), SegmenterService::Any);
         Some(if channel.blocking {
             entry.with_blocking()
         } else {
@@ -1070,145 +1163,31 @@ mod tc_impl {
         })
     }
 
-    impl<const M: usize> super::MapSegmenterConfig<Tc, M> {
-        /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-040…LNK-043, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new`].
-        pub const fn new_const(
-            vc: aldis_core::ids::VcId<6>,
-            channel: TcSegmenterParams,
-            max_fdu_len: usize,
-            maps: &[MapEntry<Tc>],
-        ) -> Result<Self> {
-            let header = tc_header_len(&channel);
-            if max_fdu_len <= header || max_fdu_len > tc_max_fdu_len(&channel) {
-                return Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidConfig)
-                    .with_field(aldis_core::field::MAX_FDU_LEN));
-            }
-            let bad_map = aldis_core::Error::new(aldis_core::ErrorKind::InvalidConfig)
-                .with_field(aldis_core::field::MAP_ID);
-            let mut table = [None; M];
-            let implicit = tc_implicit_map(&channel);
-            let given = match &implicit {
-                Some(entry) if maps.is_empty() => core::slice::from_ref(entry),
-                Some(_) => return Err(bad_map),
-                None => maps,
-            };
-            if given.is_empty() {
-                return Err(bad_map);
-            }
-            if given.len() > M {
-                return Err(
-                    aldis_core::Error::new(aldis_core::ErrorKind::CapacityExceeded)
-                        .with_field(aldis_core::field::MAP_ID),
-                );
-            }
-            let mut dst: &mut [Option<MapEntry<Tc>>] = &mut table;
-            let mut rest = given;
-            // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
-            while let (Some((slot, d_tail)), Some((map, m_tail))) =
-                (dst.split_first_mut(), rest.split_first())
-            {
-                let mut later = m_tail;
-                // bound: at most `M - 1` iterations (`later` shrinks by one each step).
-                while let Some((other, l_tail)) = later.split_first() {
-                    if other.id.get() == map.id.get() {
-                        return Err(bad_map);
-                    }
-                    later = l_tail;
-                }
-                if let Err(e) = Self::check_map_common(map) {
-                    return Err(e);
-                }
-                *slot = Some(*map);
-                dst = d_tail;
-                rest = m_tail;
-            }
-            Ok(Self {
-                vc,
-                channel,
-                max_fdu_len,
-                maps: table,
-            })
+    pub(super) fn write_header(
+        channel: &TcSegmenterParams,
+        map_id: u8,
+        framing: Framing,
+        header: &mut [u8],
+    ) {
+        if !channel.segment_header {
+            return;
         }
-    }
-
-    impl<const M: usize, const Q: usize> super::MapSegmenter<Tc, M, Q> {
-        /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-040…LNK-043, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new`].
-        pub const fn new_const(config: super::MapSegmenterConfig<Tc, M>) -> Result<Self> {
-            let zone = config
-                .max_fdu_len
-                .saturating_sub(tc_header_len(&config.channel));
-            Self::new_with_zone(config, zone)
+        let Some(map_id) = MapId::<6>::new(map_id) else {
+            return;
+        };
+        let sequence_flags = match framing {
+            Framing::First => SequenceFlags::First,
+            Framing::Continuing | Framing::Stream => SequenceFlags::Continuing,
+            Framing::Last => SequenceFlags::Last,
+            Framing::Whole => SequenceFlags::Unsegmented,
+        };
+        let octet = SegmentHeader {
+            sequence_flags,
+            map_id,
         }
-
-        /// Const-evaluable counterpart of [`Self::new_head`] for TC (CABI-040, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new_head`].
-        pub const fn new_head_const(
-            config: super::MapSegmenterConfig<Tc, M>,
-        ) -> Result<super::MapSegmenterHead<Tc, M>> {
-            let zone = config
-                .max_fdu_len
-                .saturating_sub(tc_header_len(&config.channel));
-            Self::new_head_with_zone(config, zone)
-        }
-    }
-
-    impl SegmenterProtocol for Tc {
-        type Map = TcMapId;
-        type Channel = TcSegmenterParams;
-        type MapParams = ();
-        const STREAMS: bool = false;
-
-        fn header_len(channel: &TcSegmenterParams) -> usize {
-            tc_header_len(channel)
-        }
-
-        fn max_fdu_len(channel: &TcSegmenterParams) -> usize {
-            tc_max_fdu_len(channel)
-        }
-
-        fn implicit_map(channel: &TcSegmenterParams) -> Option<MapEntry<Self>> {
-            tc_implicit_map(channel)
-        }
-
-        fn check_map(_: &TcSegmenterParams, _: &MapEntry<Self>) -> Result<()> {
-            Ok(())
-        }
-
-        fn allows(_: &TcSegmenterParams, _: Qos, _: Framing, _: bool) -> bool {
-            true
-        }
-
-        fn write_header(
-            channel: &TcSegmenterParams,
-            map: &MapEntry<Self>,
-            framing: Framing,
-            header: &mut [u8],
-        ) {
-            if !channel.segment_header {
-                return;
-            }
-            let sequence_flags = match framing {
-                Framing::First => SequenceFlags::First,
-                Framing::Continuing | Framing::Stream => SequenceFlags::Continuing,
-                Framing::Last => SequenceFlags::Last,
-                Framing::Whole => SequenceFlags::Unsegmented,
-            };
-            let octet = SegmentHeader {
-                sequence_flags,
-                map_id: map.id(),
-            }
-            .octet();
-            for (d, s) in header.iter_mut().zip([octet]) {
-                *d = s;
-            }
+        .octet();
+        for (d, s) in header.iter_mut().zip([octet]) {
+            *d = s;
         }
     }
 }
@@ -1218,16 +1197,14 @@ pub use tc_impl::TcSegmenterParams;
 
 #[cfg(feature = "uslp")]
 mod uslp_impl {
-    use aldis_core::ids::MapId;
     use aldis_core::{Error, ErrorKind, Result, field};
     use aldis_uslp::{TfdfHeader, TfdzRule, TransferFrameType, Upid, VcParams, VcfCountLen};
 
-    use super::{Framing, MapEntry, SegmenterProtocol};
+    use super::{Framing, MapEntry};
     use crate::common::Qos;
-    use crate::protocol::Uslp;
 
     /// The longest TFDF the 16-bit Frame Length of a USLP frame allows (732.1 §4.1.2.7).
-    const MAX_TFDF: usize = 0xFFFF;
+    pub(super) const MAX_TFDF: usize = 0xFFFF;
 
     /// The parameters of a variable-length USLP VC that the `MapSegmenter` needs (LNK-078).
     ///
@@ -1289,8 +1266,16 @@ mod uslp_impl {
         }
     }
 
-    const fn uslp_check_map(channel: &UslpSegmenterParams, map: &MapEntry<Uslp>) -> Result<()> {
-        if matches!(*map.params(), Upid::OnlyIdleData) {
+    // A VC that segments, or a MAP that blocks, needs a VCF Count to verify that the portions
+    // are contiguous (732.1 §4.1.4.2.2.1.6, §4.2.2.2.7 note; LNK-078). The sequence-controlled
+    // service is the one COP-1 uses; a request of the expedited service for an FDU that needs
+    // the count is refused when it is made (`allows`).
+    pub(super) const fn check_map(
+        channel: &UslpSegmenterParams,
+        map: &MapEntry,
+        upid: Upid,
+    ) -> Result<()> {
+        if matches!(upid, Upid::OnlyIdleData) {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::UPID));
         }
         let counted = map.segmentation().is_some() || map.blocking();
@@ -1300,140 +1285,27 @@ mod uslp_impl {
         Ok(())
     }
 
-    impl<const M: usize> super::MapSegmenterConfig<Uslp, M> {
-        /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-040…LNK-043, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new`].
-        pub const fn new_const(
-            vc: aldis_core::ids::VcId<6>,
-            channel: UslpSegmenterParams,
-            max_fdu_len: usize,
-            maps: &[MapEntry<Uslp>],
-        ) -> Result<Self> {
-            if max_fdu_len <= 1 || max_fdu_len > MAX_TFDF {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_FDU_LEN));
-            }
-            let bad_map = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
-            if maps.is_empty() {
-                return Err(bad_map);
-            }
-            if maps.len() > M {
-                return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
-            }
-            let mut table = [None; M];
-            let mut dst: &mut [Option<MapEntry<Uslp>>] = &mut table;
-            let mut rest = maps;
-            // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
-            while let (Some((slot, d_tail)), Some((map, m_tail))) =
-                (dst.split_first_mut(), rest.split_first())
-            {
-                let mut later = m_tail;
-                // bound: at most `M - 1` iterations (`later` shrinks by one each step).
-                while let Some((other, l_tail)) = later.split_first() {
-                    if other.id.get() == map.id.get() {
-                        return Err(bad_map);
-                    }
-                    later = l_tail;
-                }
-                if let Err(e) = Self::check_map_common(map) {
-                    return Err(e);
-                }
-                if let Err(e) = uslp_check_map(&channel, map) {
-                    return Err(e);
-                }
-                *slot = Some(*map);
-                dst = d_tail;
-                rest = m_tail;
-            }
-            Ok(Self {
-                vc,
-                channel,
-                max_fdu_len,
-                maps: table,
-            })
-        }
+    pub(super) const fn allows(
+        channel: &UslpSegmenterParams,
+        qos: Qos,
+        framing: Framing,
+        blocked: bool,
+    ) -> bool {
+        let counted = !matches!(framing, Framing::Whole | Framing::Stream) || blocked;
+        !counted || channel.count_len(qos).get() != 0
     }
 
-    impl<const M: usize, const Q: usize> super::MapSegmenter<Uslp, M, Q> {
-        /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-040…LNK-043, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new`].
-        pub const fn new_const(config: super::MapSegmenterConfig<Uslp, M>) -> Result<Self> {
-            let zone = config.max_fdu_len.saturating_sub(1);
-            Self::new_with_zone(config, zone)
-        }
-
-        /// Const-evaluable counterpart of [`Self::new_head`] for USLP (CABI-040, RS-012).
-        ///
-        /// # Errors
-        /// As [`Self::new_head`].
-        pub const fn new_head_const(
-            config: super::MapSegmenterConfig<Uslp, M>,
-        ) -> Result<super::MapSegmenterHead<Uslp, M>> {
-            let zone = config.max_fdu_len.saturating_sub(1);
-            Self::new_head_with_zone(config, zone)
-        }
-    }
-
-    impl SegmenterProtocol for Uslp {
-        type Map = MapId<4>;
-        type Channel = UslpSegmenterParams;
-        type MapParams = Upid;
-        const STREAMS: bool = true;
-
-        fn header_len(_: &UslpSegmenterParams) -> usize {
-            1
-        }
-
-        fn max_fdu_len(_: &UslpSegmenterParams) -> usize {
-            MAX_TFDF
-        }
-
-        fn implicit_map(_: &UslpSegmenterParams) -> Option<MapEntry<Self>> {
-            None
-        }
-
-        // A VC that segments, or a MAP that blocks, needs a VCF Count to verify that the portions
-        // are contiguous (732.1 §4.1.4.2.2.1.6, §4.2.2.2.7 note; LNK-078). The sequence-controlled
-        // service is the one COP-1 uses; a request of the expedited service for an FDU that needs
-        // the count is refused when it is made (`allows`).
-        fn check_map(channel: &UslpSegmenterParams, map: &MapEntry<Self>) -> Result<()> {
-            uslp_check_map(channel, map)
-        }
-
-        fn allows(
-            channel: &UslpSegmenterParams,
-            qos: Qos,
-            framing: Framing,
-            blocked: bool,
-        ) -> bool {
-            let counted = !matches!(framing, Framing::Whole | Framing::Stream) || blocked;
-            !counted || channel.count_len(qos).get() != 0
-        }
-
-        fn write_header(
-            _: &UslpSegmenterParams,
-            map: &MapEntry<Self>,
-            framing: Framing,
-            header: &mut [u8],
-        ) {
-            let rule = match framing {
-                Framing::Whole => TfdzRule::NoSegmentation,
-                Framing::First => TfdzRule::StartingSegment,
-                Framing::Continuing => TfdzRule::ContinuingSegment,
-                Framing::Last => TfdzRule::LastSegment,
-                Framing::Stream => TfdzRule::OctetStream,
-            };
-            let [first, ..] = TfdfHeader {
-                rule,
-                upid: *map.params(),
-            }
-            .octets();
-            for (d, s) in header.iter_mut().zip([first]) {
-                *d = s;
-            }
+    pub(super) fn write_header(upid: Upid, framing: Framing, header: &mut [u8]) {
+        let rule = match framing {
+            Framing::Whole => TfdzRule::NoSegmentation,
+            Framing::First => TfdzRule::StartingSegment,
+            Framing::Continuing => TfdzRule::ContinuingSegment,
+            Framing::Last => TfdzRule::LastSegment,
+            Framing::Stream => TfdzRule::OctetStream,
+        };
+        let [first, ..] = TfdfHeader { rule, upid }.octets();
+        for (d, s) in header.iter_mut().zip([first]) {
+            *d = s;
         }
     }
 }
@@ -1464,20 +1336,21 @@ mod tests {
     fn first_sdu_returns_none_on_empty_queue() {
         // req: LNK-040
         use super::{
-            MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterService, TcSegmenterParams,
+            MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterService,
+            TcSegmenterParams,
         };
         use aldis_core::ids::{MapId, VcId};
-        use aldis_tc::{PhysicalChannelConfig, TcFormat};
+        use aldis_tc::PhysicalChannelConfig;
         let pc = PhysicalChannelConfig::new(64, true).unwrap();
-        let map = MapEntry::<TcFormat>::new(MapId::<6>::new(0).unwrap(), SegmenterService::Any, ());
-        let cfg = MapSegmenterConfig::<TcFormat, 1>::new(
+        let map = MapEntry::tc(MapId::<6>::new(0).unwrap(), SegmenterService::Any);
+        let cfg = MapSegmenterConfig::<1>::new(
             VcId::new(1).unwrap(),
-            TcSegmenterParams::with_segment_header(pc),
+            SegmenterChannel::Tc(TcSegmenterParams::with_segment_header(pc)),
             32,
             &[map],
         )
         .unwrap();
-        let seg = MapSegmenter::<TcFormat, 1, 64>::new(cfg).unwrap();
+        let seg = MapSegmenter::<1, 64>::new(cfg).unwrap();
         assert!(seg.head.kernel.first_sdu(&seg.bufs.queue).is_none());
     }
 }

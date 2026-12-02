@@ -6,12 +6,12 @@
     reason = "test arithmetic on small literals"
 )]
 
+use super::Tm;
 use super::{CLCW_CHANGED, FrameDownlink};
 use crate::{Call, Execution, Fop1Directive, GroundNode, OpsEntry};
 use aldis::core::ids::{Apid, VcId};
 use aldis::core::ocf::Ocf;
 use aldis::core::oid::OidGenerator;
-use aldis::link::protocol::Tm;
 use aldis::tm::{McFrameCount, TmFrameFields, VcFrameCount, encode_oid};
 use refapp_scenario::{Delivered, Instant, Node, Output, StepInput, TableId, TableLength, Variant};
 

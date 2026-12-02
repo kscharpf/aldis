@@ -18,11 +18,11 @@ use aldis_core::{ErrorKind, field};
 use aldis_link::common::Qos;
 use aldis_link::mux::{
     AosChannel, AosVc, CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxConfig, Cop, FrameClass, Fsh,
-    MuxInput, MuxOutput, MuxProtocol, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel,
-    UslpOffer, UslpVc, VcConfig,
+    MuxChannel, MuxInput, MuxOfferMeta, MuxOutput, MuxVcParams, Offer, Scope, TmChannel, TmOffer,
+    TmVc, UslpChannel, UslpOffer, UslpVc, VcConfig,
 };
 use aldis_link::policy::{MuxPolicy, Weight};
-use aldis_link::protocol::{Aos, Route, Tm, Uslp};
+use aldis_link::protocol::Route;
 use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_tm::{
@@ -42,23 +42,21 @@ const REGRESSIONS: &str = concat!(
 const V: usize = 8;
 const F: usize = 64;
 
-type TmMux = ChannelMux<Tm, V, F>;
-type AosMux = ChannelMux<Aos, V, F>;
-type UslpMux = ChannelMux<Uslp, V, F>;
+type Mux = ChannelMux<V, F>;
 
 const fn tm_config_of(id: u8, content: DataFieldContent) -> TmVirtualChannelConfig {
     TmVirtualChannelConfig::new(VcId::<3>::new(id).unwrap(), content)
 }
 
-const fn tm_vc_of(config: TmVirtualChannelConfig, priority: u8) -> VcConfig<Tm> {
-    VcConfig::<Tm>::new(TmVc::new(config)).with_priority(priority)
+const fn tm_vc_of(config: TmVirtualChannelConfig, priority: u8) -> VcConfig {
+    VcConfig::new(MuxVcParams::Tm(TmVc::new(config))).with_priority(priority)
 }
 
-const fn tm_vc(id: u8, content: DataFieldContent, priority: u8) -> VcConfig<Tm> {
+const fn tm_vc(id: u8, content: DataFieldContent, priority: u8) -> VcConfig {
     tm_vc_of(tm_config_of(id, content), priority)
 }
 
-fn tm_vcs() -> Vec<VcConfig<Tm>> {
+fn tm_vcs() -> Vec<VcConfig> {
     vec![
         tm_vc(1, DataFieldContent::Packets, 1),
         tm_vc(2, DataFieldContent::Packets, 3),
@@ -79,8 +77,8 @@ fn tm_channel() -> TmChannel {
     tm_channel_of(24, true)
 }
 
-fn tm_config(policy: MuxPolicy) -> ChannelMuxConfig<Tm, V> {
-    ChannelMuxConfig::new(tm_channel(), policy, &tm_vcs()).unwrap()
+fn tm_config(policy: MuxPolicy) -> ChannelMuxConfig<V> {
+    ChannelMuxConfig::new(MuxChannel::Tm(tm_channel()), policy, &tm_vcs()).unwrap()
 }
 
 fn aos_channel_of(frame_len: usize, insert_zone_len: usize) -> AosChannel {
@@ -103,26 +101,26 @@ fn aos_config_of(scid: u16, id: u8) -> AosVirtualChannelConfig {
     .unwrap()
 }
 
-fn aos_vc_of(scid: u16, id: u8, priority: u8) -> VcConfig<Aos> {
-    VcConfig::<Aos>::new(AosVc::new(aos_config_of(scid, id))).with_priority(priority)
+fn aos_vc_of(scid: u16, id: u8, priority: u8) -> VcConfig {
+    VcConfig::new(MuxVcParams::Aos(AosVc::new(aos_config_of(scid, id)))).with_priority(priority)
 }
 
-fn aos_vc(id: u8, priority: u8) -> VcConfig<Aos> {
+fn aos_vc(id: u8, priority: u8) -> VcConfig {
     aos_vc_of(421, id, priority)
 }
 
-fn aos_config() -> ChannelMuxConfig<Aos, V> {
+fn aos_config() -> ChannelMuxConfig<V> {
     ChannelMuxConfig::new(
-        aos_channel(),
+        MuxChannel::Aos(aos_channel()),
         MuxPolicy::FixedPriority,
         &[aos_vc(1, 1), aos_vc(2, 2)],
     )
     .unwrap()
 }
 
-fn aos_config_iz(insert_zone_len: usize) -> ChannelMuxConfig<Aos, V> {
+fn aos_config_iz(insert_zone_len: usize) -> ChannelMuxConfig<V> {
     ChannelMuxConfig::new(
-        aos_channel_of(28, insert_zone_len),
+        MuxChannel::Aos(aos_channel_of(28, insert_zone_len)),
         MuxPolicy::FixedPriority,
         &[aos_vc(1, 1), aos_vc(2, 2)],
     )
@@ -148,8 +146,8 @@ fn uslp_vc_config(id: u8, params: VcParams) -> UslpVcConfig {
     .unwrap()
 }
 
-fn uslp_vc(id: u8, cop: bool) -> VcConfig<Uslp> {
-    VcConfig::<Uslp>::new(
+fn uslp_vc(id: u8, cop: bool) -> VcConfig {
+    VcConfig::new(MuxVcParams::Uslp(
         UslpVc::new(
             uslp_vc_config(id, uslp_params(2, 1, false)),
             MapId::<4>::new(3).unwrap(),
@@ -157,7 +155,7 @@ fn uslp_vc(id: u8, cop: bool) -> VcConfig<Uslp> {
             cop,
         )
         .unwrap(),
-    )
+    ))
     .with_priority(id)
 }
 
@@ -180,9 +178,9 @@ fn uslp_channel() -> UslpChannel {
     uslp_channel_of(32)
 }
 
-fn uslp_config(cop: bool) -> ChannelMuxConfig<Uslp, V> {
+fn uslp_config(cop: bool) -> ChannelMuxConfig<V> {
     ChannelMuxConfig::new(
-        uslp_channel(),
+        MuxChannel::Uslp(uslp_channel()),
         MuxPolicy::FixedPriority,
         &[uslp_vc(1, cop), uslp_vc(2, cop)],
     )
@@ -205,37 +203,29 @@ const fn named(k: ErrorKind, f: aldis_core::FieldId) -> (ErrorKind, Option<&'sta
     (k, Some(f.name()))
 }
 
-/// The metadata of an offer of the protocol, from the First Header Pointer a TM offer carries.
-trait FromPointer {
-    fn from_pointer(pointer: Option<u16>) -> Self;
-}
-
-impl FromPointer for TmOffer {
-    fn from_pointer(pointer: Option<u16>) -> Self {
-        Self {
-            pointer: pointer.map(|p| FirstHeaderPointer::new(p).unwrap()),
-        }
-    }
-}
-
-impl FromPointer for () {
-    fn from_pointer(_: Option<u16>) -> Self {}
-}
-
-impl FromPointer for UslpOffer {
-    fn from_pointer(_: Option<u16>) -> Self {
-        Self::default()
-    }
-}
-
-fn offer<P: MuxProtocol>(vc: u8, field: &[u8], pointer: Option<u16>) -> Offer<'_, P>
-where
-    P::OfferMeta: FromPointer,
-{
+fn tm_offer(vc: u8, field: &[u8], pointer: Option<u16>) -> Offer<'_> {
     Offer {
-        vc: P::Vc::try_from(vc).unwrap(),
+        vc,
         field,
-        meta: P::OfferMeta::from_pointer(pointer),
+        meta: MuxOfferMeta::Tm(TmOffer {
+            pointer: pointer.map(|p| FirstHeaderPointer::new(p).unwrap()),
+        }),
+    }
+}
+
+const fn aos_offer(vc: u8, field: &[u8]) -> Offer<'_> {
+    Offer {
+        vc,
+        field,
+        meta: MuxOfferMeta::Aos,
+    }
+}
+
+const fn uslp_offer(vc: u8, field: &[u8], meta: UslpOffer) -> Offer<'_> {
+    Offer {
+        vc,
+        field,
+        meta: MuxOfferMeta::Uslp(meta),
     }
 }
 
@@ -247,8 +237,8 @@ where
 fn a_configuration_the_blue_books_forbid_is_refused() {
     // req: LNK-078, LNK-031, API-040, API-071
     let invalid = |f| named(ErrorKind::InvalidConfig, f);
-    let tm = |vcs: &[VcConfig<Tm>], channel: TmChannel, policy| {
-        ChannelMuxConfig::<Tm, V>::new(channel, policy, vcs)
+    let tm = |vcs: &[VcConfig], channel: TmChannel, policy| {
+        ChannelMuxConfig::<V>::new(MuxChannel::Tm(channel), policy, vcs)
     };
     let fixed = MuxPolicy::FixedPriority;
     // More VCs than the capacity.
@@ -257,8 +247,8 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
         .collect();
     assert!(tm(&many, tm_channel(), fixed).is_ok());
     assert_eq!(
-        failure(ChannelMuxConfig::<Tm, 3>::new(
-            tm_channel(),
+        failure(ChannelMuxConfig::<3>::new(
+            MuxChannel::Tm(tm_channel()),
             fixed,
             &tm_vcs()
         )),
@@ -281,7 +271,7 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
     assert!(tm(&equal, tm_channel(), MuxPolicy::RoundRobin).is_ok());
     assert!(tm(&equal, tm_channel(), MuxPolicy::WeightedRoundRobin).is_ok());
     // The VC dedicated to OID frames: configured, Packets, no SDLS (132.0 §4.1.4.6.3, §6.4.6.2).
-    let without: Vec<_> = tm_vcs().into_iter().filter(|v| v.vc().get() != 7).collect();
+    let without: Vec<_> = tm_vcs().into_iter().filter(|v| v.vc() != 7).collect();
     assert_eq!(
         failure(tm(&without, tm_channel(), fixed)),
         invalid(field::VC_ID)
@@ -306,20 +296,20 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
     let mut both_ocf = tm_channel();
     both_ocf.mc_ocf = Some([0; 4]);
     let mut vcs = tm_vcs();
-    vcs[0] = VcConfig::<Tm>::new(
+    vcs[0] = VcConfig::new(MuxVcParams::Tm(
         TmVc::new(tm_config_of(1, DataFieldContent::Packets).with_ocf())
             .with_initial_ocf([1; 4])
             .unwrap(),
-    )
+    ))
     .with_priority(1);
     assert_eq!(failure(tm(&vcs, both_ocf, fixed)), invalid(field::OCF_FLAG));
     let mut both_fsh = tm_channel();
     both_fsh.mc_fsh = Some(Fsh::new(&[1]).unwrap());
-    vcs[0] = VcConfig::<Tm>::new(
+    vcs[0] = VcConfig::new(MuxVcParams::Tm(
         TmVc::new(tm_config_of(1, DataFieldContent::Packets).with_fsh(FshLen::new(3).unwrap()))
             .with_initial_fsh(Fsh::new(&[2, 3]).unwrap())
             .unwrap(),
-    )
+    ))
     .with_priority(1);
     assert_eq!(failure(tm(&vcs, both_fsh, fixed)), invalid(field::FSH_LEN));
     // A frame that leaves no data field to some VC: 6 header + 2 FECF + 4 + 2 security.
@@ -373,14 +363,20 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
         invalid(field::FRAME_LEN)
     );
     assert!(
-        ChannelMuxConfig::<Aos, V>::new(aos_channel_of(28, 19), fixed, &[aos_vc(1, 1)])
-            .unwrap()
-            .with_insert_zone_fill(0)
-            .is_ok()
+        ChannelMuxConfig::<V>::new(
+            MuxChannel::Aos(aos_channel_of(28, 19)),
+            fixed,
+            &[aos_vc(1, 1)]
+        )
+        .unwrap()
+        .with_insert_zone_fill(0)
+        .is_ok()
     );
     // AOS and USLP: VCID 63 is the OID VC; Issue 4 has an 8-bit SCID; USLP frames are at most
     // 65 536 octets.
-    let aos = |vcs: &[VcConfig<Aos>], channel| ChannelMuxConfig::<Aos, V>::new(channel, fixed, vcs);
+    let aos = |vcs: &[VcConfig], channel| {
+        ChannelMuxConfig::<V>::new(MuxChannel::Aos(channel), fixed, vcs)
+    };
     assert_eq!(
         failure(AosVirtualChannelConfig::new(
             SpacecraftId::<10>::new(421).unwrap(),
@@ -409,8 +405,12 @@ fn a_configuration_the_blue_books_forbid_is_refused() {
         failure(TmPhysicalChannelConfig::new(4096, true)),
         invalid(field::FRAME_LEN)
     );
-    let uslp = |vcs: &[VcConfig<Uslp>], frame_len| {
-        ChannelMuxConfig::<Uslp, V>::new(try_uslp_channel_of(frame_len)?, fixed, vcs)
+    let uslp = |vcs: &[VcConfig], frame_len| {
+        ChannelMuxConfig::<V>::new(
+            MuxChannel::Uslp(try_uslp_channel_of(frame_len)?),
+            fixed,
+            vcs,
+        )
     };
     assert_eq!(
         failure(uslp(&[uslp_vc(63, false)], 32)),
@@ -446,7 +446,10 @@ fn the_configuration_reports_what_it_holds() {
     assert_eq!(config.policy(), MuxPolicy::RoundRobin);
     assert_eq!(config.vc_count(), 4);
     assert_eq!(config.insert_zone_len(), 0);
-    assert_eq!(config.channel().scid.get(), 165);
+    let MuxChannel::Tm(tm_ch) = config.channel() else {
+        panic!("expected TM channel")
+    };
+    assert_eq!(tm_ch.scid.get(), 165);
     // The data field of each VC: the frame without header, FECF, and the other fields.
     assert_eq!(config.field_len(1, Qos::SequenceControlled), Some(16));
     assert_eq!(config.field_len(9, Qos::SequenceControlled), None);
@@ -454,16 +457,23 @@ fn the_configuration_reports_what_it_holds() {
     assert_eq!(uslp.field_len(1, Qos::SequenceControlled), Some(21));
     assert_eq!(uslp.field_len(1, Qos::Expedited), Some(22));
     let vc = tm_vcs()[1];
-    assert_eq!(vc.vc().get(), 2);
+    assert_eq!(vc.vc(), 2);
     assert_eq!((vc.priority(), vc.weight()), (3, Weight::ONE));
     assert_eq!(vc.security(), SecurityLayout::NONE);
-    assert_eq!(vc.params().config().content(), DataFieldContent::Packets);
+    let MuxVcParams::Tm(tm_vc_p) = vc.params() else {
+        panic!("expected TM VC params")
+    };
+    assert_eq!(tm_vc_p.config().content(), DataFieldContent::Packets);
     assert_eq!(MuxPolicy::default(), MuxPolicy::FixedPriority);
     // The VCs are kept in ascending VCID order whatever the order given.
     let mut shuffled = tm_vcs();
     shuffled.reverse();
-    let again =
-        ChannelMuxConfig::<Tm, V>::new(tm_channel(), MuxPolicy::FixedPriority, &shuffled).unwrap();
+    let again = ChannelMuxConfig::<V>::new(
+        MuxChannel::Tm(tm_channel()),
+        MuxPolicy::FixedPriority,
+        &shuffled,
+    )
+    .unwrap();
     assert_eq!(again, tm_config(MuxPolicy::FixedPriority));
     let channel = aos_channel();
     assert_eq!(channel.scid().get(), 421);
@@ -476,16 +486,20 @@ fn the_configuration_reports_what_it_holds() {
     )
     .unwrap();
     assert!(flagged.fhec() && flagged.cycle_in_use());
-    let no_fecf = ChannelMuxConfig::<Tm, V>::new(
-        tm_channel_of(24, false),
+    let no_fecf = ChannelMuxConfig::<V>::new(
+        MuxChannel::Tm(tm_channel_of(24, false)),
         MuxPolicy::FixedPriority,
         &tm_vcs(),
     )
     .unwrap();
     assert!(!no_fecf.fecf());
-    assert!(uslp_vc(1, true).params().cop() && !uslp_vc(1, false).params().cop());
-    let aos = ChannelMuxConfig::<Aos, V>::new(
-        aos_channel_of(28, 3),
+    let (v1, v2) = (uslp_vc(1, true), uslp_vc(1, false));
+    let (MuxVcParams::Uslp(u1), MuxVcParams::Uslp(u2)) = (v1.params(), v2.params()) else {
+        panic!("expected USLP VC params")
+    };
+    assert!(u1.cop() && !u2.cop());
+    let aos = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(aos_channel_of(28, 3)),
         MuxPolicy::FixedPriority,
         &[aos_vc(1, 1)],
     )
@@ -493,7 +507,10 @@ fn the_configuration_reports_what_it_holds() {
     .with_insert_zone_fill(0xA5)
     .unwrap();
     assert_eq!(aos.insert_zone_len(), 3);
-    assert_eq!(aos.channel().physical().insert_zone_len(), 3);
+    let MuxChannel::Aos(aos_ch) = aos.channel() else {
+        panic!("expected AOS channel")
+    };
+    assert_eq!(aos_ch.physical().insert_zone_len(), 3);
     // The mux builds fixed-length frames: a variable-length USLP channel is refused.
     let variable =
         UslpPhysicalChannelConfig::new(TransferFrameType::Variable, 32, 0, true).unwrap();
@@ -513,23 +530,23 @@ fn the_configuration_reports_what_it_holds() {
 #[test]
 fn an_engine_refuses_a_frame_longer_than_its_capacity() {
     // req: GEN-011, LNK-075
-    let long = ChannelMuxConfig::<Tm, V>::new(
-        tm_channel_of(F + 1, true),
+    let long = ChannelMuxConfig::<V>::new(
+        MuxChannel::Tm(tm_channel_of(F + 1, true)),
         MuxPolicy::FixedPriority,
         &tm_vcs(),
     )
     .unwrap();
     assert_eq!(
-        failure(TmMux::new(long)),
+        failure(Mux::new(long)),
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
     // The in-place head makes the same check (#240).
     assert_eq!(
-        failure(TmMux::new_head(long)),
+        failure(Mux::new_head(long)),
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
-    assert!(TmMux::new_head(tm_config(MuxPolicy::FixedPriority)).is_ok());
-    let mut mux = TmMux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
+    assert!(Mux::new_head(tm_config(MuxPolicy::FixedPriority)).is_ok());
+    let mut mux = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     let mut out = [0; F];
     assert_eq!(
         failure(mux.step(MuxInput::Reconfigure(long), &mut out)),
@@ -541,29 +558,28 @@ fn an_engine_refuses_a_frame_longer_than_its_capacity() {
 #[test]
 fn an_offer_the_vc_cannot_have_is_refused_and_changes_nothing() {
     // req: LNK-076, LNK-082, LNK-002, API-052, API-058, OI-78
-    let mut mux = TmMux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
+    let mut mux = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     let mut out = [0; F];
     let field16 = [0x11; 16];
     let invalid = |f| named(ErrorKind::InvalidField, f);
-    let mut step =
-        |mux: &mut TmMux, o: Offer<'_, Tm>| failure(mux.step(MuxInput::Offer(o), &mut out));
+    let mut step = |mux: &mut Mux, o: Offer<'_>| failure(mux.step(MuxInput::Offer(o), &mut out));
     // A VC not configured, a field of another length.
     assert_eq!(
-        step(&mut mux, offer(5, &field16, Some(0))).0,
+        step(&mut mux, tm_offer(5, &field16, Some(0))).0,
         ErrorKind::UnknownChannel
     );
     assert_eq!(
-        step(&mut mux, offer(1, &field16[..15], Some(0))),
+        step(&mut mux, tm_offer(1, &field16[..15], Some(0))),
         named(ErrorKind::LengthMismatch, field::FIELD_LEN)
     );
     // The First Header Pointer: required for Packets, refused for `VCA_SDUs`; its type holds at
     // most 0x7FF, so a wider value never reaches the engine (API-001).
     assert_eq!(
-        step(&mut mux, offer(1, &field16, None)),
+        step(&mut mux, tm_offer(1, &field16, None)),
         invalid(field::FIRST_HEADER_POINTER)
     );
     assert_eq!(
-        step(&mut mux, offer(3, &field16, Some(0))),
+        step(&mut mux, tm_offer(3, &field16, Some(0))),
         invalid(field::FIRST_HEADER_POINTER)
     );
     assert_eq!(
@@ -577,9 +593,9 @@ fn an_offer_the_vc_cannot_have_is_refused_and_changes_nothing() {
         (0, 4, 0)
     );
     // The refusals changed nothing: the first valid offers are the first frames.
-    assert_eq!(step_ok(&mut mux, offer(1, &field16, Some(5))), 0);
+    assert_eq!(step_ok(&mut mux, tm_offer(1, &field16, Some(5))), 0);
     assert_eq!(
-        step(&mut mux, offer(1, &field16, Some(5))),
+        step(&mut mux, tm_offer(1, &field16, Some(5))),
         (ErrorKind::WouldBlock, None)
     );
     let s = mux.status();
@@ -599,7 +615,7 @@ fn an_offer_the_vc_cannot_have_is_refused_and_changes_nothing() {
     );
 }
 
-fn step_ok(mux: &mut TmMux, o: Offer<'_, Tm>) -> usize {
+fn step_ok(mux: &mut Mux, o: Offer<'_>) -> usize {
     let mut out = [0; F];
     mux.step(MuxInput::Offer(o), &mut out).unwrap().len()
 }
@@ -624,33 +640,35 @@ fn a_uslp_offer_is_checked_against_the_vc_and_its_cop() {
         qos,
     };
     // Without COP-1 in effect the VC takes no cop block.
-    let mut mux = UslpMux::new(uslp_config(false)).unwrap();
-    let with = Offer {
-        meta: UslpOffer {
+    let mut mux = Mux::new(uslp_config(false)).unwrap();
+    let with = uslp_offer(
+        1,
+        &field21,
+        UslpOffer {
             cop: Some(cop(0, false, false)),
             ..UslpOffer::default()
         },
-        ..offer(1, &field21, None)
-    };
+    );
     assert_eq!(
         failure(mux.step(MuxInput::Offer(with), &mut out)),
         invalid(field::COP_IN_EFFECT)
     );
     // A MAP the VC does not have (OI-78): UnknownChannel naming the MAP, state unchanged.
-    let wrong_map = Offer {
-        meta: UslpOffer {
+    let wrong_map = uslp_offer(
+        1,
+        &field21,
+        UslpOffer {
             route: Some(route(2, Qos::SequenceControlled)),
             ..UslpOffer::default()
         },
-        ..offer(1, &field21, None)
-    };
+    );
     assert_eq!(
         failure(mux.step(MuxInput::Offer(wrong_map), &mut out)),
         named(ErrorKind::UnknownChannel, field::MAP_ID)
     );
     // With COP-1 in effect.
-    let mut mux = UslpMux::new(uslp_config(true)).unwrap();
-    let mut refused = |o: Offer<'_, Uslp>| failure(mux.step(MuxInput::Offer(o), &mut out));
+    let mut mux = Mux::new(uslp_config(true)).unwrap();
+    let mut refused = |o: Offer<'_>| failure(mux.step(MuxInput::Offer(o), &mut out));
     // The reserved flag combination of Table 4-1 (Bypass 0, Protocol Control Command 1) cannot
     // be built, and the others are the variants.
     assert_eq!(
@@ -685,52 +703,57 @@ fn a_uslp_offer_is_checked_against_the_vc_and_its_cop() {
     );
     // The route's QoS and the block's Bypass Flag must agree.
     assert_eq!(
-        refused(Offer {
-            meta: UslpOffer {
+        refused(uslp_offer(
+            1,
+            &field21,
+            UslpOffer {
                 route: Some(route(3, Qos::Expedited)),
                 cop: Some(cop(0, false, false)),
             },
-            ..offer(1, &field21, None)
-        }),
+        )),
         invalid(field::QOS)
     );
     // A VCF Count that the count field of a sequence-controlled frame cannot hold (2 octets).
     assert_eq!(
-        refused(Offer {
-            meta: UslpOffer {
+        refused(uslp_offer(
+            1,
+            &field21,
+            UslpOffer {
                 cop: Some(cop(0x1_0000, false, false)),
                 ..UslpOffer::default()
             },
-            ..offer(1, &field21, None)
-        }),
+        )),
         named(ErrorKind::OutOfRange, field::VCF_COUNT)
     );
     // The field length follows the Bypass Flag of the block, not the VC's default QoS.
     assert_eq!(
-        refused(Offer {
-            meta: UslpOffer {
+        refused(uslp_offer(
+            1,
+            &field21,
+            UslpOffer {
                 cop: Some(cop(0, true, false)),
                 ..UslpOffer::default()
             },
-            ..offer(1, &field21, None)
-        }),
+        )),
         named(ErrorKind::LengthMismatch, field::FIELD_LEN)
     );
-    let ok = Offer {
-        meta: UslpOffer {
+    let ok = uslp_offer(
+        1,
+        &field21,
+        UslpOffer {
             cop: Some(cop(0xFFFF, false, false)),
             ..UslpOffer::default()
         },
-        ..offer(1, &field21, None)
-    };
+    );
     assert!(mux.step(MuxInput::Offer(ok), &mut out).unwrap().is_empty());
-    let ok = Offer {
-        meta: UslpOffer {
+    let ok = uslp_offer(
+        2,
+        &field22,
+        UslpOffer {
             route: Some(route(3, Qos::Expedited)),
             cop: Some(cop(99, true, true)),
         },
-        ..offer(2, &field22, None)
-    };
+    );
     assert!(mux.step(MuxInput::Offer(ok), &mut out).unwrap().is_empty());
     // Type-BC (VC 2, priority 2) first, with the expedited count; then the given count.
     let a = mux.step(MuxInput::Opportunity, &mut out).unwrap();
@@ -745,10 +768,10 @@ fn a_uslp_offer_is_checked_against_the_vc_and_its_cop() {
 fn a_slot_update_the_configuration_cannot_take_is_refused() {
     // req: LNK-033, LNK-034, LNK-076, API-058
     let mut out = [0; F];
-    let mut tm = TmMux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
+    let mut tm = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     let invalid = |f| named(ErrorKind::InvalidField, f);
     // No MC_OCF, no VC_OCF, no Secondary Header, no Insert Zone configured.
-    for scope in [Scope::Mc, Scope::Vc(VcId::<3>::from_const::<1>())] {
+    for scope in [Scope::Mc, Scope::Vc(1)] {
         assert_eq!(
             failure(tm.step(MuxInput::SetOcf { scope, ocf: [0; 4] }, &mut out)),
             invalid(field::OCF_FLAG)
@@ -765,7 +788,7 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
     assert_eq!(
         kind_of(tm.step(
             MuxInput::SetOcf {
-                scope: Scope::Vc(VcId::<3>::from_const::<5>()),
+                scope: Scope::Vc(5),
                 ocf: [0; 4]
             },
             &mut out
@@ -775,7 +798,7 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
     assert_eq!(
         kind_of(tm.step(
             MuxInput::SetFsh {
-                scope: Scope::Vc(VcId::<3>::from_const::<5>()),
+                scope: Scope::Vc(5),
                 data: &[1]
             },
             &mut out
@@ -786,8 +809,9 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
     let mut channel = tm_channel();
     channel.mc_fsh = Some(Fsh::new(&[1, 2]).unwrap());
     let config =
-        ChannelMuxConfig::<Tm, V>::new(channel, MuxPolicy::FixedPriority, &tm_vcs()).unwrap();
-    let mut tm = TmMux::new(config).unwrap();
+        ChannelMuxConfig::<V>::new(MuxChannel::Tm(channel), MuxPolicy::FixedPriority, &tm_vcs())
+            .unwrap();
+    let mut tm = Mux::new(config).unwrap();
     assert_eq!(
         failure(tm.step(
             MuxInput::SetFsh {
@@ -812,7 +836,7 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
     tm.step(MuxInput::Opportunity, &mut out).unwrap();
     assert_eq!(&out[6..9], [2, 8, 9]);
     // The Insert Zone of another length.
-    let mut aos = AosMux::new(aos_config_iz(2).with_insert_zone_fill(0xEE).unwrap()).unwrap();
+    let mut aos = Mux::new(aos_config_iz(2).with_insert_zone_fill(0xEE).unwrap()).unwrap();
     assert_eq!(
         failure(aos.step(MuxInput::SetInsert(&[1]), &mut out)),
         named(ErrorKind::LengthMismatch, field::INSERT_ZONE_LEN)
@@ -821,7 +845,7 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
     assert_eq!(
         failure(aos.step(
             MuxInput::SetOcf {
-                scope: Scope::Vc(VcId::<6>::from_const::<1>()),
+                scope: Scope::Vc(1),
                 ocf: [0; 4]
             },
             &mut out
@@ -843,9 +867,9 @@ fn a_slot_update_the_configuration_cannot_take_is_refused() {
 #[test]
 fn an_opportunity_needs_the_whole_frame_and_changes_nothing_without() {
     // req: LNK-075, LNK-030, API-058, API-054
-    let mut mux = TmMux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
+    let mut mux = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     let mut out = [0; F];
-    mux.step(MuxInput::Offer(offer(1, &[1; 16], Some(0))), &mut out)
+    mux.step(MuxInput::Offer(tm_offer(1, &[1; 16], Some(0))), &mut out)
         .unwrap();
     let mut short = [0; 23];
     let e = mux.step(MuxInput::Opportunity, &mut short).unwrap_err();
@@ -858,10 +882,7 @@ fn an_opportunity_needs_the_whole_frame_and_changes_nothing_without() {
     let Some(MuxOutput::Transmit(t)) = a.get(0) else {
         panic!("no frame")
     };
-    assert_eq!(
-        (t.class, t.vc.get(), t.frame.len()),
-        (FrameClass::Data, 1, 24)
-    );
+    assert_eq!((t.class, t.vc, t.frame.len()), (FrameClass::Data, 1, 24));
     assert_eq!(&exact[2..4], [0, 0]);
 }
 
@@ -870,7 +891,7 @@ fn the_worst_case_of_an_input_is_the_bound() {
     // req: LNK-074, LNK-075, API-057, LNK-034
     assert_eq!(CHANNEL_MUX_MAX_ACTIONS, 2);
     // An Opportunity with an Insert Zone that repeats returns the frame and the notification.
-    let mut aos = AosMux::new(aos_config_iz(3)).unwrap();
+    let mut aos = Mux::new(aos_config_iz(3)).unwrap();
     let mut out = [0; F];
     let a = aos.step(MuxInput::Opportunity, &mut out).unwrap();
     assert_eq!(a.len(), CHANNEL_MUX_MAX_ACTIONS);
@@ -881,9 +902,9 @@ fn the_worst_case_of_an_input_is_the_bound() {
     assert_eq!(aos.step(MuxInput::Opportunity, &mut out).unwrap().len(), 1);
     assert_eq!(aos.status().insert_repeated.get(), 1);
     // Every other input returns at most one action: Reconfigure with fields held.
-    aos.step(MuxInput::Offer(offer(1, &[0; 17], None)), &mut out)
+    aos.step(MuxInput::Offer(aos_offer(1, &[0; 17])), &mut out)
         .unwrap();
-    aos.step(MuxInput::Offer(offer(2, &[0; 17], None)), &mut out)
+    aos.step(MuxInput::Offer(aos_offer(2, &[0; 17])), &mut out)
         .unwrap();
     let a = aos
         .step(MuxInput::Reconfigure(aos_config_iz(3)), &mut out)
@@ -907,21 +928,26 @@ fn a_reconfiguration_keeps_the_counts_and_the_oid_generator_and_starts_the_walk_
     let weighted = |w: u16| {
         let mut vcs = tm_vcs();
         vcs[0] = vcs[0].with_weight(Weight::new(w).unwrap());
-        ChannelMuxConfig::<Tm, V>::new(tm_channel(), MuxPolicy::WeightedRoundRobin, &vcs).unwrap()
+        ChannelMuxConfig::<V>::new(
+            MuxChannel::Tm(tm_channel()),
+            MuxPolicy::WeightedRoundRobin,
+            &vcs,
+        )
+        .unwrap()
     };
-    let mut mux = TmMux::new(weighted(3)).unwrap();
+    let mut mux = Mux::new(weighted(3)).unwrap();
     let mut out = [0; F];
     // VC 1 is served once of its turn of 3.
-    mux.step(MuxInput::Offer(offer(1, &[1; 16], Some(0))), &mut out)
+    mux.step(MuxInput::Offer(tm_offer(1, &[1; 16], Some(0))), &mut out)
         .unwrap();
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     // A reconfiguration starts the walk afresh: VC 1 again is the first of a new turn, so with
     // VC 1 and VC 2 offered VC 1 goes first, though VC 2 would follow it in a continued walk.
     mux.step(MuxInput::Reconfigure(weighted(3)), &mut out)
         .unwrap();
-    mux.step(MuxInput::Offer(offer(1, &[2; 16], Some(0))), &mut out)
+    mux.step(MuxInput::Offer(tm_offer(1, &[2; 16], Some(0))), &mut out)
         .unwrap();
-    mux.step(MuxInput::Offer(offer(2, &[3; 16], Some(0))), &mut out)
+    mux.step(MuxInput::Offer(tm_offer(2, &[3; 16], Some(0))), &mut out)
         .unwrap();
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     assert_eq!((out[1] >> 1) & 7, 1);
@@ -940,10 +966,10 @@ fn a_reconfiguration_keeps_the_counts_and_the_oid_generator_and_starts_the_walk_
 #[test]
 fn the_aos_vc_frame_count_counts_up_by_one_per_frame() {
     // req: LNK-032
-    let mut mux = AosMux::new(aos_config()).unwrap();
+    let mut mux = Mux::new(aos_config()).unwrap();
     let mut out = [0; F];
     for n in 0..300_u32 {
-        mux.step(MuxInput::Offer(offer(1, &[0; 20], None)), &mut out)
+        mux.step(MuxInput::Offer(aos_offer(1, &[0; 20])), &mut out)
             .unwrap();
         mux.step(MuxInput::Opportunity, &mut out).unwrap();
         assert_eq!(u32::from_be_bytes([0, out[2], out[3], out[4]]), n);
@@ -953,11 +979,11 @@ fn the_aos_vc_frame_count_counts_up_by_one_per_frame() {
 #[test]
 fn the_status_counts_what_the_engine_did() {
     // req: LNK-002, API-056
-    let mut mux = AosMux::new(aos_config()).unwrap();
+    let mut mux = Mux::new(aos_config()).unwrap();
     let mut out = [0; F];
-    mux.step(MuxInput::Offer(offer(1, &[0; 20], None)), &mut out)
+    mux.step(MuxInput::Offer(aos_offer(1, &[0; 20])), &mut out)
         .unwrap();
-    mux.step(MuxInput::Offer(offer(2, &[0; 20], None)), &mut out)
+    mux.step(MuxInput::Offer(aos_offer(2, &[0; 20])), &mut out)
         .unwrap();
     for _ in 0..3 {
         mux.step(MuxInput::Opportunity, &mut out).unwrap();
@@ -1000,7 +1026,7 @@ proptest! {
         // req: LNK-074, LNK-075, LNK-030, LNK-032, API-057
         let policy = [MuxPolicy::FixedPriority, MuxPolicy::RoundRobin, MuxPolicy::WeightedRoundRobin]
             [usize::from(policy)];
-        let mut mux = TmMux::new(tm_config(policy)).unwrap();
+        let mut mux = Mux::new(tm_config(policy)).unwrap();
         let mut out = [0_u8; F];
         let mut frames = 0_u32;
         let mut vc_frames = [0_u32; 8];
@@ -1011,15 +1037,14 @@ proptest! {
                     let len = if right { 16 } else { 15 };
                     let pointer = if vc == 3 { None } else { Some(0) };
                     let pointer = pointer.map(|p| FirstHeaderPointer::new(p).unwrap());
-                    let vc = VcId::<3>::new(vc).unwrap();
-                    match mux.step(MuxInput::Offer(Offer { vc, field: &field[..len], meta: TmOffer { pointer } }), &mut out) {
+                    match mux.step(MuxInput::Offer(Offer { vc, field: &field[..len], meta: MuxOfferMeta::Tm(TmOffer { pointer }) }), &mut out) {
                         Ok(a) => prop_assert!(a.is_empty()),
                         Err(e) => prop_assert_ne!(e.kind(), ErrorKind::InternalError),
                     }
                     continue;
                 }
                 Op::Opportunity => MuxInput::Opportunity,
-                Op::SetOcf(vc) => MuxInput::SetOcf { scope: Scope::Vc(VcId::<3>::new(vc).unwrap()), ocf: [vc; 4] },
+                Op::SetOcf(vc) => MuxInput::SetOcf { scope: Scope::Vc(vc), ocf: [vc; 4] },
                 Op::SetInsert => MuxInput::SetInsert(&[1]),
             };
             match mux.step(input, &mut out) {
@@ -1031,7 +1056,7 @@ proptest! {
                         prop_assert!(t.data.end() <= t.security_trailer.start());
                         // The MC count is one per frame; the VC count one per frame of its VC.
                         prop_assert_eq!(out[2], u8::try_from(frames % 256).unwrap());
-                        let vc = usize::from(t.vc.get());
+                        let vc = usize::from(t.vc);
                         prop_assert_eq!(out[3], u8::try_from(vc_frames[vc] % 256).unwrap());
                         frames += 1;
                         vc_frames[vc] += 1;
@@ -1044,52 +1069,50 @@ proptest! {
 }
 
 #[test]
-fn the_protocols_without_cop_have_no_vcf_count_to_take() {
+fn the_protocols_without_cop_refuse_mismatched_offer_metadata() {
     // req: LNK-076, LNK-001
-    use aldis_core::CopFrameKind;
-    let tm = TmVc::new(tm_config_of(1, DataFieldContent::Packets));
-    let aos = AosVc::new(aos_config_of(421, 1));
-    assert!(Tm::vc_fsh(&tm).is_none() && Aos::vc_fsh(&aos).is_none());
-    let admitted = Aos::admit(&aos, &()).unwrap();
-    assert_eq!(admitted.kind, CopFrameKind::Ad);
-    assert_eq!(admitted.given_count, None);
-    let admitted = Tm::admit(
-        &tm,
-        &TmOffer {
-            pointer: FirstHeaderPointer::new(5),
-        },
-    )
-    .unwrap();
+    let mut out = [0; F];
+    let mut tm = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     assert_eq!(
-        (admitted.kind, admitted.given_count),
-        (CopFrameKind::Ad, None)
+        failure(tm.step(MuxInput::Offer(aos_offer(1, &[0; 16])), &mut out)),
+        named(ErrorKind::InvalidField, field::LINK_PROTOCOL)
     );
-    assert_eq!(admitted.pointer.get(), 5);
-    let admitted = Uslp::admit(uslp_vc(1, false).params(), &UslpOffer::default()).unwrap();
-    assert_eq!(admitted.kind, CopFrameKind::Ad);
+    let mut aos = Mux::new(aos_config()).unwrap();
+    assert_eq!(
+        failure(aos.step(MuxInput::Offer(tm_offer(1, &[0; 20], Some(0))), &mut out)),
+        named(ErrorKind::InvalidField, field::LINK_PROTOCOL)
+    );
+    let mut uslp = Mux::new(uslp_config(false)).unwrap();
+    assert_eq!(
+        failure(uslp.step(MuxInput::Offer(aos_offer(1, &[0; 21])), &mut out)),
+        named(ErrorKind::InvalidField, field::LINK_PROTOCOL)
+    );
 }
 
 #[test]
 fn a_frame_of_the_capacity_is_accepted() {
     // req: GEN-011, LNK-075
-    let tm =
-        ChannelMuxConfig::<Tm, V>::new(tm_channel_of(F, true), MuxPolicy::FixedPriority, &tm_vcs())
-            .unwrap();
-    assert!(TmMux::new(tm).is_ok() && TmMux::new_head(tm).is_ok());
-    let aos = ChannelMuxConfig::<Aos, V>::new(
-        aos_channel_of(F, 0),
+    let tm = ChannelMuxConfig::<V>::new(
+        MuxChannel::Tm(tm_channel_of(F, true)),
+        MuxPolicy::FixedPriority,
+        &tm_vcs(),
+    )
+    .unwrap();
+    assert!(Mux::new(tm).is_ok() && Mux::new_head(tm).is_ok());
+    let aos = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(aos_channel_of(F, 0)),
         MuxPolicy::FixedPriority,
         &[aos_vc(1, 1)],
     )
     .unwrap();
-    assert!(AosMux::new(aos).is_ok());
-    let uslp = ChannelMuxConfig::<Uslp, V>::new(
-        uslp_channel_of(F),
+    assert!(Mux::new(aos).is_ok());
+    let uslp = ChannelMuxConfig::<V>::new(
+        MuxChannel::Uslp(uslp_channel_of(F)),
         MuxPolicy::FixedPriority,
         &[uslp_vc(1, false)],
     )
     .unwrap();
-    assert!(UslpMux::new(uslp).is_ok());
+    assert!(Mux::new(uslp).is_ok());
 }
 
 #[test]
@@ -1101,10 +1124,11 @@ fn a_tm_frame_carries_all_ten_bits_of_the_scid() {
         VcId::<3>::new(7).unwrap(),
     );
     let config =
-        ChannelMuxConfig::<Tm, V>::new(channel, MuxPolicy::FixedPriority, &tm_vcs()).unwrap();
-    let mut mux = TmMux::new(config).unwrap();
+        ChannelMuxConfig::<V>::new(MuxChannel::Tm(channel), MuxPolicy::FixedPriority, &tm_vcs())
+            .unwrap();
+    let mut mux = Mux::new(config).unwrap();
     let mut out = [0; F];
-    step_ok(&mut mux, offer(1, &[1; 16], Some(0)));
+    step_ok(&mut mux, tm_offer(1, &[1; 16], Some(0)));
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     // Version 00, then the SCID: bits 9-4 in octet 0, bits 3-0 in the top of octet 1.
     assert_eq!((out[0], out[1] >> 4), (0x2A, 0x5));
@@ -1115,19 +1139,25 @@ fn a_uslp_frame_names_the_destination_when_the_channel_is_one() {
     // req: LNK-032
     let mut channel = uslp_channel();
     channel.source_or_destination = SourceOrDestination::Destination;
-    let config =
-        ChannelMuxConfig::<Uslp, V>::new(channel, MuxPolicy::FixedPriority, &[uslp_vc(1, false)])
-            .unwrap();
-    let mut mux = UslpMux::new(config).unwrap();
+    let config = ChannelMuxConfig::<V>::new(
+        MuxChannel::Uslp(channel),
+        MuxPolicy::FixedPriority,
+        &[uslp_vc(1, false)],
+    )
+    .unwrap();
+    let mut mux = Mux::new(config).unwrap();
     let mut out = [0; F];
-    mux.step(MuxInput::Offer(offer(1, &[0x22; 21], None)), &mut out)
-        .unwrap();
+    mux.step(
+        MuxInput::Offer(uslp_offer(1, &[0x22; 21], UslpOffer::default())),
+        &mut out,
+    )
+    .unwrap();
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     // The SCID 0x1234 ends in the top four bits of octet 2; the next bit is the flag.
     assert_eq!(out[2] >> 4, 0x4);
     assert_eq!((out[2] >> 3) & 1, 1);
-    let err = ChannelMuxConfig::<Uslp, V>::new(
-        channel,
+    let err = ChannelMuxConfig::<V>::new(
+        MuxChannel::Uslp(channel),
         MuxPolicy::FixedPriority,
         &[
             uslp_vc(1, false).with_priority(1),
@@ -1148,17 +1178,20 @@ fn an_issue_4_aos_frame_has_an_8_bit_scid_and_zero_spare_bits() {
         false,
     )
     .unwrap();
-    let config =
-        ChannelMuxConfig::<Aos, V>::new(channel, MuxPolicy::FixedPriority, &[aos_vc_of(255, 1, 1)])
-            .unwrap();
-    let mut mux = AosMux::new(config).unwrap();
+    let config = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(channel),
+        MuxPolicy::FixedPriority,
+        &[aos_vc_of(255, 1, 1)],
+    )
+    .unwrap();
+    let mut mux = Mux::new(config).unwrap();
     let mut out = [0; F];
-    mux.step(MuxInput::Offer(offer(1, &[0; 20], None)), &mut out)
+    mux.step(MuxInput::Offer(aos_offer(1, &[0; 20])), &mut out)
         .unwrap();
     mux.step(MuxInput::Opportunity, &mut out).unwrap();
     assert_eq!(&out[..6], [0x7F, 0xC1, 0, 0, 0, 0]);
-    let err = ChannelMuxConfig::<Aos, V>::new(
-        channel,
+    let err = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(channel),
         MuxPolicy::FixedPriority,
         &[aos_vc_of(255, 1, 1), aos_vc_of(255, 2, 1)],
     )
@@ -1197,9 +1230,10 @@ fn a_reconfiguration_puts_the_slots_back_to_the_configured_values() {
     let config = || {
         let mut channel = tm_channel();
         channel.mc_ocf = Some([0xA1; 4]);
-        ChannelMuxConfig::<Tm, V>::new(channel, MuxPolicy::FixedPriority, &tm_vcs()).unwrap()
+        ChannelMuxConfig::<V>::new(MuxChannel::Tm(channel), MuxPolicy::FixedPriority, &tm_vcs())
+            .unwrap()
     };
-    let mut mux = TmMux::new(config()).unwrap();
+    let mut mux = Mux::new(config()).unwrap();
     let mut out = [0; F];
     mux.step(
         MuxInput::SetOcf {
@@ -1235,9 +1269,10 @@ fn place_slots_restores_the_slots_that_new_makes() {
     let config = || {
         let mut channel = tm_channel();
         channel.mc_ocf = Some([0xA1; 4]);
-        ChannelMuxConfig::<Tm, V>::new(channel, MuxPolicy::FixedPriority, &tm_vcs()).unwrap()
+        ChannelMuxConfig::<V>::new(MuxChannel::Tm(channel), MuxPolicy::FixedPriority, &tm_vcs())
+            .unwrap()
     };
-    let mut tm = TmMux::new(config()).unwrap();
+    let mut tm = Mux::new(config()).unwrap();
     tm.step(
         MuxInput::SetOcf {
             scope: Scope::Mc,
@@ -1251,8 +1286,8 @@ fn place_slots_restores_the_slots_that_new_makes() {
     assert_eq!(&out[18..22], [0xA1; 4]);
     // The Insert Zone slot: a fresh IN_SDU is forgotten and the idle pattern repeats.
     let config = || aos_config_iz(3).with_insert_zone_fill(0xEE).unwrap();
-    let mut fresh = AosMux::new(config()).unwrap();
-    let mut aos = AosMux::new(config()).unwrap();
+    let mut fresh = Mux::new(config()).unwrap();
+    let mut aos = Mux::new(config()).unwrap();
     aos.step(MuxInput::SetInsert(&[1, 2, 3]), &mut out).unwrap();
     aos.place_slots();
     let mut expected = [0; F];
@@ -1268,9 +1303,9 @@ fn place_slots_restores_the_slots_that_new_makes() {
 fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
     // req: LNK-003, LNK-076
     let mut out = [0; F];
-    let mut aos = AosMux::new(aos_config()).unwrap();
+    let mut aos = Mux::new(aos_config()).unwrap();
     let field = [7_u8; 20];
-    aos.step(MuxInput::Offer(offer(1, &field, None)), &mut out)
+    aos.step(MuxInput::Offer(aos_offer(1, &field)), &mut out)
         .unwrap();
     let actions = aos
         .step(MuxInput::Reconfigure(aos_config()), &mut out)
@@ -1279,10 +1314,13 @@ fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
         actions.iter().copied().collect::<Vec<_>>(),
         [MuxOutput::Discarded { octets: 20 }]
     );
-    let mut uslp = UslpMux::new(uslp_config(false)).unwrap();
+    let mut uslp = Mux::new(uslp_config(false)).unwrap();
     let field = [7_u8; 21];
-    uslp.step(MuxInput::Offer(offer(1, &field, None)), &mut out)
-        .unwrap();
+    uslp.step(
+        MuxInput::Offer(uslp_offer(1, &field, UslpOffer::default())),
+        &mut out,
+    )
+    .unwrap();
     let actions = uslp
         .step(MuxInput::Reconfigure(uslp_config(false)), &mut out)
         .unwrap();
@@ -1291,8 +1329,8 @@ fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
         [MuxOutput::Discarded { octets: 21 }]
     );
     // An oversize configuration is refused whatever the protocol, and changes nothing.
-    let oversize = ChannelMuxConfig::<Aos, V>::new(
-        aos_channel_of(F + 1, 0),
+    let oversize = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(aos_channel_of(F + 1, 0)),
         MuxPolicy::FixedPriority,
         &[aos_vc(1, 1)],
     )
@@ -1302,11 +1340,11 @@ fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
     assert_eq!(
-        failure(AosMux::new(oversize)),
+        failure(Mux::new(oversize)),
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
-    let oversize = ChannelMuxConfig::<Uslp, V>::new(
-        uslp_channel_of(F + 1),
+    let oversize = ChannelMuxConfig::<V>::new(
+        MuxChannel::Uslp(uslp_channel_of(F + 1)),
         MuxPolicy::FixedPriority,
         &[uslp_vc(1, false)],
     )
@@ -1316,7 +1354,7 @@ fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
     assert_eq!(
-        failure(UslpMux::new(oversize)),
+        failure(Mux::new(oversize)),
         named(ErrorKind::CapacityExceeded, field::FRAME_LEN)
     );
 }
@@ -1324,35 +1362,23 @@ fn an_aos_and_a_uslp_mux_reconfigure_and_report_what_they_drop() {
 #[test]
 fn a_uslp_frame_length_beyond_the_header_field_is_an_error_not_a_clamped_length() {
     // req: LNK-032, LNK-082
-    use aldis_core::{CopFrameKind, FrameFormat};
-    use aldis_link::mux::FrameFields;
-    let mut fields = FrameFields::<Uslp> {
-        vc: VcId::<6>::new(1).unwrap(),
-        oid: false,
-        frame_len: aldis_uslp::MAX_FRAME_LEN,
-        mc_count: 0,
-        vc_count: 0,
-        ocf: false,
-        secondary: false,
-        pointer: None,
-        kind: CopFrameKind::Ad,
-    };
-    let vc = uslp_vc(1, false);
-    let mut header = [0_u8; 16];
-    // The largest legal frame fills the field: 65 536 octets is the value 0xFFFF.
-    let h = Uslp::primary_header(&uslp_channel(), Some(vc.params()), &fields).unwrap();
-    Uslp::write_primary_header(&h, &mut header).unwrap();
-    assert_eq!(header[4..6], [0xFF, 0xFF]);
-    fields.frame_len = aldis_uslp::MAX_FRAME_LEN + 1;
-    let e = Uslp::primary_header(&uslp_channel(), Some(vc.params()), &fields).unwrap_err();
-    assert_eq!(e.kind(), ErrorKind::OutOfRange);
+    // The largest legal frame fills the field: 65 536 octets is accepted, one more is refused.
+    let max_cfg = ChannelMuxConfig::<V>::new(
+        MuxChannel::Uslp(uslp_channel_of(aldis_uslp::MAX_FRAME_LEN)),
+        MuxPolicy::FixedPriority,
+        &[uslp_vc(1, false)],
+    )
+    .unwrap();
+    assert_eq!(max_cfg.frame_len(), aldis_uslp::MAX_FRAME_LEN);
+    let e = try_uslp_channel_of(aldis_uslp::MAX_FRAME_LEN + 1).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidConfig);
     assert_eq!(e.field(), Some(field::FRAME_LEN));
 }
 
 #[test]
 fn an_offer_the_adapter_refuses_is_counted_and_returned() {
     // req: LNK-002, LNK-076
-    let mut mux = TmMux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
+    let mut mux = Mux::new(tm_config(MuxPolicy::FixedPriority)).unwrap();
     let e = aldis_core::Error::new(ErrorKind::InvalidField).with_field(field::MAP_ID);
     assert_eq!(mux.refuse(e), e);
     assert_eq!(mux.status().refused.get(), 1);
@@ -1367,7 +1393,6 @@ fn a_tm_vc_takes_its_slots_from_the_codecs_configuration() {
     // Without a `VC_OCF` or `VC_FSH` in the configuration there is no slot to start.
     let vc = TmVc::new(plain);
     assert_eq!(vc.config(), &plain);
-    assert!(Tm::vc_ocf(&vc).is_none() && Tm::vc_fsh(&vc).is_none());
     assert_eq!(
         failure(vc.with_initial_ocf([1; 4])),
         invalid(field::OCF_FLAG)
@@ -1378,22 +1403,28 @@ fn a_tm_vc_takes_its_slots_from_the_codecs_configuration() {
     );
     // With them, the slots start as 0 and take the initial values of the right length.
     let configured = plain.with_ocf().with_fsh(FshLen::new(3).unwrap());
-    let vc = TmVc::new(configured);
-    assert_eq!(Tm::vc_ocf(&vc), Some([0; 4]));
-    assert_eq!(
-        Tm::vc_fsh(&vc).unwrap().octets().collect::<Vec<_>>(),
-        [0, 0]
-    );
-    let vc = vc
+    let vc = TmVc::new(configured)
         .with_initial_ocf([7; 4])
         .unwrap()
         .with_initial_fsh(Fsh::new(&[8, 9]).unwrap())
         .unwrap();
-    assert_eq!(Tm::vc_ocf(&vc), Some([7; 4]));
-    assert_eq!(
-        Tm::vc_fsh(&vc).unwrap().octets().collect::<Vec<_>>(),
-        [8, 9]
-    );
+    // Verify the initial OCF and FSH appear in the emitted frame.
+    let cfg = ChannelMuxConfig::<V>::new(
+        MuxChannel::Tm(tm_channel()),
+        MuxPolicy::FixedPriority,
+        &[
+            VcConfig::new(MuxVcParams::Tm(vc)).with_priority(1),
+            tm_vc(7, DataFieldContent::Packets, 0),
+        ],
+    )
+    .unwrap();
+    let mut mux = Mux::new(cfg).unwrap();
+    let mut out = [0; F];
+    mux.step(MuxInput::Offer(tm_offer(1, &[0x55; 9], Some(0))), &mut out)
+        .unwrap();
+    mux.step(MuxInput::Opportunity, &mut out).unwrap();
+    assert_eq!(&out[6..9], [2, 8, 9]);
+    assert_eq!(&out[18..22], [7; 4]);
     // A Secondary Header of another length than the configuration's.
     assert_eq!(
         failure(TmVc::new(configured).with_initial_fsh(Fsh::new(&[8]).unwrap())),
@@ -1402,8 +1433,8 @@ fn a_tm_vc_takes_its_slots_from_the_codecs_configuration() {
     assert_eq!(Fsh::new(&[1, 2, 3]).unwrap().fsh_len(), FshLen::new(4));
     // The VC and the SDLS lengths are the configuration's.
     let secured = TmVc::new(configured.with_security(SecurityLayout::new(2, 1).unwrap()));
-    let vc = VcConfig::<Tm>::new(secured);
-    assert_eq!(vc.vc().get(), 1);
+    let vc = VcConfig::new(MuxVcParams::Tm(secured));
+    assert_eq!(vc.vc(), 1);
     assert_eq!(vc.security(), SecurityLayout::new(2, 1).unwrap());
 }
 
@@ -1413,22 +1444,32 @@ fn an_aos_vc_takes_its_slot_from_the_codecs_configuration() {
     let plain = aos_config_of(421, 3);
     let vc = AosVc::new(plain);
     assert_eq!(vc.config(), &plain);
-    assert!(Aos::vc_ocf(&vc).is_none());
     assert_eq!(
         failure(vc.with_initial_ocf([1; 4])),
         named(ErrorKind::InvalidConfig, field::OCF_FLAG)
     );
-    let vc = AosVc::new(plain.with_ocf());
-    assert_eq!(Aos::vc_ocf(&vc), Some([0; 4]));
+    let vc = AosVc::new(plain.with_ocf())
+        .with_initial_ocf([5; 4])
+        .unwrap();
+    let vc_cfg = VcConfig::new(MuxVcParams::Aos(vc));
+    assert_eq!(vc_cfg.vc(), 3);
+    let cfg = ChannelMuxConfig::<V>::new(
+        MuxChannel::Aos(aos_channel()),
+        MuxPolicy::FixedPriority,
+        &[vc_cfg],
+    )
+    .unwrap();
+    let mut mux = Mux::new(cfg).unwrap();
+    let mut out = [0; F];
+    mux.step(MuxInput::Offer(aos_offer(3, &[0x44; 16])), &mut out)
+        .unwrap();
+    mux.step(MuxInput::Opportunity, &mut out).unwrap();
+    assert_eq!(&out[22..26], [5; 4]);
     assert_eq!(
-        Aos::vc_ocf(&vc.with_initial_ocf([5; 4]).unwrap()),
-        Some([5; 4])
-    );
-    assert_eq!(Aos::vc_id(&vc).get(), 3);
-    assert_eq!(
-        Aos::security(&AosVc::new(
+        VcConfig::new(MuxVcParams::Aos(AosVc::new(
             plain.with_security(SecurityLayout::new(1, 2).unwrap())
-        )),
+        )))
+        .security(),
         SecurityLayout::new(1, 2).unwrap()
     );
 }
@@ -1462,8 +1503,11 @@ fn a_uslp_vc_and_its_channel_agree_with_the_codecs_configuration() {
         invalid(field::SECURITY_HEADER_LEN)
     );
     let vc = uslp_vc(2, true);
-    assert_eq!(vc.params().config().vc_id().get(), 2);
-    assert_eq!(vc.vc().get(), 2);
+    let MuxVcParams::Uslp(u) = vc.params() else {
+        panic!("expected USLP VC params")
+    };
+    assert_eq!(u.config().vc_id().get(), 2);
+    assert_eq!(vc.vc(), 2);
     assert_eq!(vc.security(), SecurityLayout::NONE);
     // Each VC belongs to the master channel of the channel's SCID.
     let channel = uslp_channel();
@@ -1479,16 +1523,16 @@ fn a_uslp_vc_and_its_channel_agree_with_the_codecs_configuration() {
         false,
     )
     .unwrap();
-    let uslp = |channel, vcs: &[VcConfig<Uslp>]| {
-        ChannelMuxConfig::<Uslp, V>::new(channel, MuxPolicy::FixedPriority, vcs)
+    let uslp = |channel, vcs: &[VcConfig]| {
+        ChannelMuxConfig::<V>::new(MuxChannel::Uslp(channel), MuxPolicy::FixedPriority, vcs)
     };
     assert_eq!(
-        failure(uslp(channel, &[VcConfig::new(other)])),
+        failure(uslp(channel, &[VcConfig::new(MuxVcParams::Uslp(other))])),
         invalid(field::SPACECRAFT_ID)
     );
     // "Inclusion of OCF Required" is the master channel's, and so every VC's (732.1 §4.1.5.3).
     let required = |id| {
-        VcConfig::<Uslp>::new(
+        VcConfig::new(MuxVcParams::Uslp(
             UslpVc::new(
                 uslp_vc_config(id, uslp_params(2, 1, true)),
                 map,
@@ -1496,7 +1540,7 @@ fn a_uslp_vc_and_its_channel_agree_with_the_codecs_configuration() {
                 false,
             )
             .unwrap(),
-        )
+        ))
     };
     let with_ocf = |ocf| {
         UslpChannel::new(

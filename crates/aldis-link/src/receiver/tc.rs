@@ -1,13 +1,12 @@
 //! The `FrameReceiver` procedure for TC frames (232.0 §4.4.5–§4.4.7; LNK-050, LNK-081).
 
-use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
-use aldis_tc::PhysicalChannelConfig;
+use aldis_core::{FrameFormat, Plain, Result};
+use aldis_tc::{PhysicalChannelConfig, TcFormat, TcFrame};
 
-use super::{DiscardReason, FrameContext, ReceiveProtocol, ReceiverOutput, header, vc_of};
-use crate::protocol::Tc;
+use super::{DiscardReason, FrameContext, ReceiverOutput, ReceiverVcParams, header};
 
 /// The octets of the TC Primary Header and the Frame Sequence Number (232.0 §4.1.2).
-const HEADER_LEN: usize = Tc::PRIMARY_HEADER_LEN;
+const HEADER_LEN: usize = TcFormat::PRIMARY_HEADER_LEN;
 
 /// The fields of the TC Primary Header the receiver reads, by bit position (232.0 §4.1.2;
 /// GEN-051).
@@ -70,7 +69,7 @@ impl TcVc {
     }
 }
 
-const fn tc_fits(frame_len: usize, channel: &TcChannel) -> bool {
+pub(super) const fn fits(frame_len: usize, channel: &TcChannel) -> bool {
     let fecf = channel.physical.fecf();
     // At least one data octet (CMN-041, OI-41); the Maximum Transfer Frame Length (232.0
     // Tables 5-1 to 5-3) bounds the physical channel's frame length, which no frame exceeds.
@@ -80,96 +79,27 @@ const fn tc_fits(frame_len: usize, channel: &TcChannel) -> bool {
             .saturating_add(1)
 }
 
-impl<const V: usize> super::FrameReceiverConfig<Tc, V> {
-    /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-050…LNK-054, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(channel: TcChannel, vcs: &[super::VcEntry<Tc>]) -> Result<Self> {
-        if vcs.len() > V {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::VC_ID));
-        }
-        let mut table = [None; V];
-        let mut dst: &mut [Option<super::VcEntry<Tc>>] = &mut table;
-        let mut rest = vcs;
-        // bound: at most `V` iterations (`dst` and `rest` shrink by one each step).
-        while let (Some((slot, d_tail)), Some((entry, e_tail))) =
-            (dst.split_first_mut(), rest.split_first())
-        {
-            let mut later = e_tail;
-            // bound: at most `V - 1` iterations (`later` shrinks by one each step).
-            while let Some((other, l_tail)) = later.split_first() {
-                if other.vc.get() == entry.vc.get() {
-                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-                }
-                later = l_tail;
-            }
-            *slot = Some(*entry);
-            dst = d_tail;
-            rest = e_tail;
-        }
-        Ok(Self {
-            channel,
-            vcs: table,
-            raw_frames: false,
-        })
-    }
-
-    /// Const-evaluable counterpart of [`Self::with_raw_frames`] for TC (LNK-079, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::with_raw_frames`].
-    pub const fn with_raw_frames_const(self, on: bool) -> Result<Self> {
-        if on {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES));
-        }
-        Ok(Self {
-            raw_frames: false,
-            ..self
-        })
-    }
-}
-
-impl ReceiveProtocol for Tc {
-    type Channel = TcChannel;
-    type VcParams = TcVc;
-    type Plain<'a> = aldis_core::Plain<aldis_tc::TcFrame<'a>>;
-    type HeaderPointer = ();
-
-    fn plain_octets<'a>(frame: &Self::Plain<'a>) -> &'a [u8] {
-        frame.octets()
-    }
-
-    fn physical(channel: &TcChannel) -> &PhysicalChannelConfig {
-        &channel.physical
-    }
-
-    fn fits(frame_len: usize, channel: &TcChannel, _: Option<&TcVc>) -> bool {
-        tc_fits(frame_len, channel)
-    }
-
-    fn raw_insert_zone_offset(_: &TcChannel, _: &[u8]) -> Result<usize> {
-        Err(Error::new(ErrorKind::InvalidConfig).with_field(field::RAW_FRAMES))
-    }
-
-    fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
-        cx: &mut FrameContext<'_, Self, V, B>,
-        plain: &Self::Plain<'_>,
-    ) -> Result<()> {
-        let frame = Self::plain_octets(plain);
-        // The Frame Length field gives the length of this frame, which varies up to the
-        // channel's maximum (232.0 §2.3.1, §4.1.2.7); the codec has checked that it is the
-        // length of the octets, a property of a `Plain<TcFrame>` (RS-023).
-        let h = header::<HEADER_LEN>(frame)?;
-        // The VCID is the six bits above the 10-bit Frame Length (232.0 §4.1.2.7).
-        let vc = vc_of::<Self>(layout::Vcid::get_u8(&h))?;
-        match cx.params(vc) {
-            None => cx.discard(DiscardReason::UnknownChannel, Some(vc), None),
-            Some(p) if !p.served => cx.discard(DiscardReason::NotServed, Some(vc), None),
-            Some(_) => {
-                let frame = cx.put(frame)?;
-                cx.push(ReceiverOutput::TcFrame { vc, frame })
-            }
+pub(super) fn receive<const V: usize, B: aldis_core::OutputBuffer + ?Sized>(
+    cx: &mut FrameContext<'_, V, B>,
+    plain: &Plain<TcFrame<'_>>,
+) -> Result<()> {
+    let frame = plain.octets();
+    // The Frame Length field gives the length of this frame, which varies up to the
+    // channel's maximum (232.0 §2.3.1, §4.1.2.7); the codec has checked that it is the
+    // length of the octets, a property of a `Plain<TcFrame>` (RS-023).
+    let h = header::<HEADER_LEN>(frame)?;
+    // The VCID is the six bits above the 10-bit Frame Length (232.0 §4.1.2.7).
+    let vc = layout::Vcid::get_u8(&h);
+    let params = match cx.params(vc) {
+        Some(ReceiverVcParams::Tc(p)) => Some(p),
+        _ => None,
+    };
+    match params {
+        None => cx.discard(DiscardReason::UnknownChannel, Some(vc), None),
+        Some(p) if !p.served => cx.discard(DiscardReason::NotServed, Some(vc), None),
+        Some(_) => {
+            let frame = cx.put(frame)?;
+            cx.push(ReceiverOutput::TcFrame { vc, frame })
         }
     }
 }

@@ -24,17 +24,22 @@ use aldis::core::ids::{MapId, SpacecraftId, VcId};
 use aldis::core::{Error, ErrorKind, Result};
 use aldis::link::common::Qos;
 use aldis::link::mux::{
-    ChannelMux, ChannelMuxConfig, MuxInput, Scope, UslpChannel, UslpOffer, UslpVc, VcConfig,
+    ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta, MuxVcParams, Scope,
+    UslpChannel, UslpOffer, UslpVc, VcConfig,
 };
 use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{Uslp, UslpParams};
+use aldis::link::protocol::{PacketChannel, UslpParams};
 use aldis::uslp::{
-    FirstHeaderPointer, OcfUse, PhysicalChannelConfig, SourceOrDestination, TransferFrameType,
-    Upid, VcConfig as CodecVcConfig, VcParams, VcfCountLen,
+    OcfUse, PhysicalChannelConfig, SourceOrDestination, TransferFrameType, Upid,
+    VcConfig as CodecVcConfig, VcParams, VcfCountLen,
 };
 use refapp_scenario::generated::{SPACECRAFT_ID, tm, uslp_down as down};
 
 use super::{DownProtocol, Mux, mux_priority, none};
+
+/// Marker for the USLP downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uslp;
 
 /// Octets of the field handed to the generator: the TFDF, its header of 3 and the TFDZ of 206.
 /// The frame is the primary header (7), the VCF Count (1), the TFDF (209), the OCF (4), and the
@@ -59,7 +64,7 @@ const _: () = {
 
 /// The VC `id` with the MC OCF required, the expedited count of one octet and none for the
 /// sequence-controlled service, and MAP 0 (APP-175, APP-176; OI-99).
-fn vc(scid: SpacecraftId<16>, id: u8, rank: u8) -> Result<VcConfig<Uslp>> {
+fn vc(scid: SpacecraftId<16>, id: u8, rank: u8) -> Result<VcConfig> {
     let mut codec = VcParams::new(TransferFrameType::Fixed);
     codec.vcf_count_len_sequence = VcfCountLen::new(down::VCF_COUNT_LENGTH_SEQUENCE)?;
     codec.vcf_count_len_expedited = VcfCountLen::new(down::VCF_COUNT_LENGTH_EXPEDITED)?;
@@ -71,7 +76,7 @@ fn vc(scid: SpacecraftId<16>, id: u8, rank: u8) -> Result<VcConfig<Uslp>> {
         Qos::Expedited,
         false,
     )?;
-    Ok(VcConfig::<Uslp>::new(params).with_priority(mux_priority(rank)))
+    Ok(VcConfig::new(MuxVcParams::Uslp(params)).with_priority(mux_priority(rank)))
 }
 
 impl DownProtocol for Uslp {
@@ -87,18 +92,21 @@ impl DownProtocol for Uslp {
 
     /// MAP 0, expedited, and the UPID of Space Packets and Encapsulation packets, by its name in
     /// the SANA table (OI-06; APP-176).
-    fn generator_params() -> Result<UslpParams> {
-        UslpParams::new(
-            Upid::Packets,
-            MapId::<4>::try_from(down::MAP_ID)?,
-            Qos::Expedited,
-        )
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Uslp {
+            vc: VcId::<6>::try_from(vc)?,
+            params: UslpParams::new(
+                Upid::Packets,
+                MapId::<4>::try_from(down::MAP_ID)?,
+                Qos::Expedited,
+            )?,
+        })
     }
 
     /// The multiplexer: one master channel with the SCID of §3.4 as the Source, frames of 223
     /// octets with the FECF and no Insert Zone, the MC OCF in every frame, OID frames without a
     /// VCF Count, and VCs 0 and 1 with VC 0 first (APP-175, APP-176, APP-178).
-    fn mux() -> Result<Mux<Self>> {
+    fn mux() -> Result<Mux> {
         let scid =
             SpacecraftId::<16>::new(SPACECRAFT_ID).ok_or(Error::new(ErrorKind::InvalidConfig))?;
         let physical = PhysicalChannelConfig::new(
@@ -118,17 +126,18 @@ impl DownProtocol for Uslp {
             vc(scid, down::VCID_REALTIME, down::PRIORITY_REALTIME)?,
             vc(scid, down::VCID_PAYLOAD, down::PRIORITY_PAYLOAD)?,
         ];
-        let config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let config =
+            ChannelMuxConfig::<3>::new(MuxChannel::Uslp(channel), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(config)
     }
 
     /// The route of a USLP field is the VC's own (MAP 0, expedited).
-    fn offer_meta(_: FirstHeaderPointer) -> UslpOffer {
-        UslpOffer::default()
+    fn offer_meta(_: u16) -> Result<MuxOfferMeta> {
+        Ok(MuxOfferMeta::Uslp(UslpOffer::default()))
     }
 
     /// The one OCF source of the master channel (APP-179).
-    fn set_ocf(mux: &mut Mux<Self>, ocf: [u8; 4]) -> Result<()> {
+    fn set_ocf(mux: &mut Mux, ocf: [u8; 4]) -> Result<()> {
         none(mux.step(
             MuxInput::SetOcf {
                 scope: Scope::Mc,

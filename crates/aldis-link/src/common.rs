@@ -295,6 +295,7 @@ impl IdlePacketKind {
 
 /// Checks that an output buffer of `capacity` octets fits `needed` octets without initializing it
 /// (LNK-075).
+#[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
 pub(crate) const fn check_empty_area(capacity: usize, needed: usize) -> aldis_core::Result<()> {
     if capacity < needed {
         Err(aldis_core::Error::buffer_too_small(needed))
@@ -305,6 +306,7 @@ pub(crate) const fn check_empty_area(capacity: usize, needed: usize) -> aldis_co
 
 /// Removes `n` octets starting at `at` from `buf[..used]` and closes the gap octet by octet
 /// (panic-free, GEN-020); returns the new length.
+#[cfg(any(feature = "tm", feature = "aos", feature = "uslp", test))]
 pub(crate) fn remove_range(buf: &mut [u8], used: usize, at: usize, n: usize) -> usize {
     let left = used.saturating_sub(at.saturating_add(n));
     for i in 0..left {
@@ -319,7 +321,10 @@ pub(crate) fn remove_range(buf: &mut [u8], used: usize, at: usize, n: usize) -> 
 
 /// Inserts `data` at `at` in `buf[..used]`, shifting trailing octets up octet by octet
 /// (panic-free, GEN-020); returns the new length clamped to `buf.len()`.
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(feature = "tc", feature = "uslp", test)
+))]
 pub(crate) fn insert_at(buf: &mut [u8], used: usize, at: usize, data: &[u8]) -> usize {
     let n = data.len();
     let tail = used.saturating_sub(at);

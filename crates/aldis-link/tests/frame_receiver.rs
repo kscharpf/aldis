@@ -17,12 +17,11 @@ use aldis_core::field;
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::ocf::Ocf;
 use aldis_core::{ErrorKind, PhysicalChannel};
-use aldis_link::protocol::{Aos, Tc, Tm, Uslp};
 use aldis_link::receiver::{
     AosChannel, AosContent, AosVc, CallerDiscardReason, ChannelScope, CopInEffect, DeliveryService,
     DiscardReason, FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver, FrameReceiverConfig, MapSet,
-    ReceiveProtocol, ReceiverInput, ReceiverOutput, TcChannel, TcVc, TmChannel, TmContent, TmVc,
-    UslpChannel, UslpVc, VcEntry, VcService,
+    PlainFrame, ReceiverChannel, ReceiverInput, ReceiverOutput, ReceiverVcParams, TcChannel, TcVc,
+    TmChannel, TmContent, TmVc, UslpChannel, UslpVc, VcEntry, VcService,
 };
 use aldis_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
 use aldis_tm::{DataFieldContent, FshLen, TmPhysicalChannelConfig, TmVirtualChannelConfig};
@@ -32,7 +31,6 @@ mod support;
 use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_testkit::strategies::proptest::test_runner::RngSeed;
-use support::Plained;
 
 /// Failing cases are saved here and replayed first.
 const REGRESSIONS: &str = concat!(
@@ -175,10 +173,7 @@ fn truncated_uslp(
 
 // ---- receivers ----
 
-type TmRx = FrameReceiver<Tm, 8>;
-type AosRx = FrameReceiver<Aos, 8>;
-type UslpRx = FrameReceiver<Uslp, 8>;
-type TcRx = FrameReceiver<Tc, 8>;
+type Rx = FrameReceiver<8>;
 
 fn vc<const B: u32>(n: u8) -> VcId<B> {
     VcId::<B>::new(n).unwrap()
@@ -235,17 +230,17 @@ fn tm_vc(id: u8, content: TmContent, ocf: bool, fsh: Option<u8>) -> TmVc {
     TmVc::new(config, content != TmContent::Unserved)
 }
 
-fn tm_entry(id: u8, content: TmContent, ocf: bool, fsh: Option<u8>) -> VcEntry<Tm> {
-    VcEntry::new(vc(id), tm_vc(id, content, ocf, fsh))
+fn tm_entry(id: u8, content: TmContent, ocf: bool, fsh: Option<u8>) -> VcEntry {
+    VcEntry::tm(vc(id), tm_vc(id, content, ocf, fsh))
 }
 
 fn tc_channel(len: usize, fecf: bool) -> TcChannel {
     TcChannel::new(TcPhysicalChannelConfig::new(len, fecf).unwrap())
 }
 
-fn tm_config(ocf: DeliveryService, fsh: DeliveryService) -> FrameReceiverConfig<Tm, 8> {
+fn tm_config(ocf: DeliveryService, fsh: DeliveryService) -> FrameReceiverConfig<8> {
     FrameReceiverConfig::new(
-        tm_channel(LEN, false, ocf, fsh),
+        ReceiverChannel::Tm(tm_channel(LEN, false, ocf, fsh)),
         &[
             tm_entry(0, TmContent::Packets, false, None),
             tm_entry(1, TmContent::Vca, false, None),
@@ -255,28 +250,28 @@ fn tm_config(ocf: DeliveryService, fsh: DeliveryService) -> FrameReceiverConfig<
     .unwrap()
 }
 
-fn tm() -> TmRx {
-    TmRx::new(tm_config(DeliveryService::Vc, DeliveryService::Vc))
+fn tm() -> Rx {
+    Rx::new(tm_config(DeliveryService::Vc, DeliveryService::Vc))
 }
 
-fn aos_config(fhec: bool) -> FrameReceiverConfig<Aos, 8> {
+fn aos_config(fhec: bool) -> FrameReceiverConfig<8> {
     FrameReceiverConfig::new(
-        aos_channel(LEN, 2, fhec, false),
+        ReceiverChannel::Aos(aos_channel(LEN, 2, fhec, false)),
         &[
-            VcEntry::new(vc(1), AosVc::new(AosContent::Packets, true)),
-            VcEntry::new(vc(2), AosVc::new(AosContent::Vca, false)),
-            VcEntry::new(vc(3), AosVc::new(AosContent::Bitstream, false)),
-            VcEntry::new(vc(5), AosVc::new(AosContent::Unserved, false)),
+            VcEntry::aos(vc(1), AosVc::new(AosContent::Packets, true)),
+            VcEntry::aos(vc(2), AosVc::new(AosContent::Vca, false)),
+            VcEntry::aos(vc(3), AosVc::new(AosContent::Bitstream, false)),
+            VcEntry::aos(vc(5), AosVc::new(AosContent::Unserved, false)),
         ],
     )
     .unwrap()
 }
 
-fn aos() -> AosRx {
-    AosRx::new(aos_config(false))
+fn aos() -> Rx {
+    Rx::new(aos_config(false))
 }
 
-fn uslp_config() -> FrameReceiverConfig<Uslp, 8> {
+fn uslp_config() -> FrameReceiverConfig<8> {
     let maps = |m: &[u8]| {
         MapSet::new(
             &m.iter()
@@ -285,17 +280,17 @@ fn uslp_config() -> FrameReceiverConfig<Uslp, 8> {
         )
     };
     FrameReceiverConfig::new(
-        uslp_channel(LEN, 2, false, DeliveryService::Mc),
+        ReceiverChannel::Uslp(uslp_channel(LEN, 2, false, DeliveryService::Mc)),
         &[
-            VcEntry::new(
+            VcEntry::uslp(
                 vc(1),
                 UslpVc::new(maps(&[0, 2]), CopInEffect::Disabled, VcService::Served),
             ),
-            VcEntry::new(
+            VcEntry::uslp(
                 vc(2),
                 UslpVc::new(maps(&[0]), CopInEffect::Enabled, VcService::Served),
             ),
-            VcEntry::new(
+            VcEntry::uslp(
                 vc(3),
                 UslpVc::new(maps(&[0]), CopInEffect::Disabled, VcService::Unserved),
             ),
@@ -304,56 +299,50 @@ fn uslp_config() -> FrameReceiverConfig<Uslp, 8> {
     .unwrap()
 }
 
-fn uslp() -> UslpRx {
-    UslpRx::new(uslp_config())
+fn uslp() -> Rx {
+    Rx::new(uslp_config())
 }
 
-fn tc() -> TcRx {
-    TcRx::new(
+fn tc() -> Rx {
+    Rx::new(
         FrameReceiverConfig::new(
-            tc_channel(LEN, false),
+            ReceiverChannel::Tc(tc_channel(LEN, false)),
             &[
-                VcEntry::new(vc(1), TcVc::SERVED),
-                VcEntry::new(vc(2), TcVc::UNSERVED),
+                VcEntry::tc(vc(1), TcVc::SERVED),
+                VcEntry::tc(vc(2), TcVc::UNSERVED),
             ],
         )
         .unwrap(),
     )
 }
 
-type Out<P> = Vec<ReceiverOutput<P>>;
+type Out = Vec<ReceiverOutput>;
 
 /// The `Plain` frame of `octets` for `rx`: the codec decodes it first (RS-023).
-fn plain_of<'a, P: Plained, const V: usize>(
-    rx: &FrameReceiver<P, V>,
-    octets: &'a [u8],
-) -> ReceiverInput<'a, P, V> {
-    ReceiverInput::Frame(P::plain(rx.config(), octets).unwrap())
+fn plain_of<'a, const V: usize>(rx: &FrameReceiver<V>, octets: &'a [u8]) -> ReceiverInput<'a, V> {
+    ReceiverInput::Frame(support::plain(rx.config(), octets).unwrap())
 }
 
-fn feed<P: Plained, const V: usize>(rx: &mut FrameReceiver<P, V>, frame: &[u8]) -> Out<P> {
+fn feed<const V: usize>(rx: &mut FrameReceiver<V>, frame: &[u8]) -> Out {
     try_feed(rx, frame).unwrap()
 }
 
 /// The outputs of the frame, or the error of the codec or of the receiver.
-fn try_feed<P: Plained, const V: usize>(
-    rx: &mut FrameReceiver<P, V>,
+fn try_feed<const V: usize>(
+    rx: &mut FrameReceiver<V>,
     frame: &[u8],
-) -> Result<Out<P>, aldis_core::Error> {
+) -> Result<Out, aldis_core::Error> {
     let mut area = vec![0u8; rx.config().area_len()];
-    let plain = P::plain(rx.config(), frame)?;
+    let plain = support::plain(rx.config(), frame)?;
     rx.step(ReceiverInput::Frame(plain), area.as_mut_slice())
         .map(|a| a.iter().copied().collect())
 }
 
-fn refused<P: Plained, const V: usize>(
-    rx: &mut FrameReceiver<P, V>,
-    frame: &[u8],
-) -> aldis_core::Error {
+fn refused<const V: usize>(rx: &mut FrameReceiver<V>, frame: &[u8]) -> aldis_core::Error {
     try_feed(rx, frame).unwrap_err()
 }
 
-const fn is_gap<P: ReceiveProtocol>(o: &ReceiverOutput<P>, missing: u64) -> bool {
+const fn is_gap(o: &ReceiverOutput, missing: u64) -> bool {
     matches!(o, ReceiverOutput::FrameGap { missing: m, .. } if *m == missing)
 }
 
@@ -384,12 +373,17 @@ fn the_worst_case_of_each_protocol_returns_exactly_the_bound() {
         }
     ));
     // A served TM frame has five too: two gaps, FSH, OCF, field.
-    let config = FrameReceiverConfig::<Tm, 8>::new(
-        tm_channel(LEN, false, DeliveryService::Vc, DeliveryService::Vc),
+    let config = FrameReceiverConfig::<8>::new(
+        ReceiverChannel::Tm(tm_channel(
+            LEN,
+            false,
+            DeliveryService::Vc,
+            DeliveryService::Vc,
+        )),
         &[tm_entry(0, TmContent::Packets, true, Some(2))],
     )
     .unwrap();
-    let mut rx = TmRx::new(config);
+    let mut rx = Rx::new(config);
     feed(&mut rx, &tm_frame(0, 0, 0, 0, false, &[1, 9], Some(CLCW)));
     let out = feed(&mut rx, &tm_frame(0, 2, 2, 0, false, &[1, 9], Some(CLCW)));
     assert_eq!(out.len(), 5);
@@ -736,13 +730,13 @@ fn frame_loss_changes_no_count() {
 #[test]
 fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     // req: LNK-079; OI-78
-    let raw = |rx: &mut AosRx, f: &[u8]| {
+    let raw = |rx: &mut Rx, f: &[u8]| {
         let mut area = vec![0u8; rx.config().area_len()];
         let out = rx.step(ReceiverInput::RawFrame(f), area.as_mut_slice())?;
         Ok::<_, aldis_core::Error>((out, area))
     };
     // AOS: the replay flag of a header the caller rejected is not passed on.
-    let mut rx = AosRx::new(aos_config(false).with_raw_frames(true).unwrap());
+    let mut rx = Rx::new(aos_config(false).with_raw_frames(true).unwrap());
     let (out, area) = raw(&mut rx, &aos_frame(1, 0, None, true, None, &[])).unwrap();
     let Some(ReceiverOutput::InsertSdu { sdu, replay }) = out.get(0) else {
         panic!()
@@ -753,7 +747,7 @@ fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     );
     assert_eq!(rx.status().raw_frames_in.get(), 1);
     // ... after the FHEC when the channel has one.
-    let mut rx = AosRx::new(aos_config(true).with_raw_frames(true).unwrap());
+    let mut rx = Rx::new(aos_config(true).with_raw_frames(true).unwrap());
     let mut frame = aos_frame(1, 0, None, false, None, &[]);
     frame.splice(6..6, [0xEE, 0xEE]);
     frame.truncate(LEN);
@@ -764,7 +758,7 @@ fn a_raw_frame_gives_its_insert_zone_at_the_fixed_offset() {
     assert_eq!(sdu.slice(&area).unwrap(), &[0xA1, 0xA2]);
     // USLP: the Insert Zone follows a header of 7 octets; a frame that has a VCF Count is
     // refused, because its offset would follow a field of the rejected header (OI-78).
-    let mut rx = UslpRx::new(uslp_config().with_raw_frames(true).unwrap());
+    let mut rx = Rx::new(uslp_config().with_raw_frames(true).unwrap());
     let frame = uslp_frame(1, 0, false, false, None, None);
     let mut area = vec![0u8; rx.config().area_len()];
     let out = rx
@@ -801,7 +795,7 @@ fn a_raw_frame_is_refused_when_the_option_is_off_or_the_length_is_wrong() {
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::RAW_FRAMES))
     );
-    let mut rx = AosRx::new(aos_config(false).with_raw_frames(true).unwrap());
+    let mut rx = Rx::new(aos_config(false).with_raw_frames(true).unwrap());
     let e = rx
         .step(ReceiverInput::RawFrame(&frame[1..]), area.as_mut_slice())
         .unwrap_err();
@@ -821,28 +815,31 @@ fn a_raw_frame_is_refused_when_the_option_is_off_or_the_length_is_wrong() {
 #[test]
 fn a_channel_without_an_insert_zone_delivers_none() {
     // req: LNK-053
-    let config = FrameReceiverConfig::<Aos, 2>::new(
-        aos_channel(LEN, 0, false, false),
-        &[VcEntry::new(vc(1), AosVc::new(AosContent::Vca, false))],
+    let config = FrameReceiverConfig::<2>::new(
+        ReceiverChannel::Aos(aos_channel(LEN, 0, false, false)),
+        &[VcEntry::aos(vc(1), AosVc::new(AosContent::Vca, false))],
     )
     .unwrap();
-    let mut rx = FrameReceiver::<Aos, 2>::new(config);
+    let mut rx = FrameReceiver::<2>::new(config);
     let out = feed(&mut rx, &aos_frame(1, 0, None, false, None, &[]));
     assert!(matches!(out[..], [ReceiverOutput::DataField { .. }]));
     assert!(config.with_raw_frames(true).is_err());
     // Only a protocol with an Insert Zone has an offset for a raw frame.
     let rx_tm = tm_channel(LEN, false, DeliveryService::None, DeliveryService::None);
     let rx_tc = tc_channel(LEN, false);
-    for e in [
-        Tm::raw_insert_zone_offset(&rx_tm, &[]).unwrap_err(),
-        Tc::raw_insert_zone_offset(&rx_tc, &[]).unwrap_err(),
-    ] {
-        assert_eq!(e.field(), Some(field::RAW_FRAMES));
-    }
-    assert!(!Tm::physical(&rx_tm).variable_length());
-    assert!(Tc::physical(&rx_tc).variable_length());
-    assert_eq!(Tm::physical(&rx_tm).insert_zone_len(), 0);
-    assert_eq!(Tc::physical(&rx_tc).insert_zone_len(), 0);
+    assert!(!rx_tm.physical().variable_length());
+    assert!(rx_tc.physical().variable_length());
+    assert_eq!(rx_tm.physical().insert_zone_len(), 0);
+    assert_eq!(rx_tc.physical().insert_zone_len(), 0);
+    let tc_cfg = FrameReceiverConfig::<2>::new(
+        ReceiverChannel::Tc(rx_tc),
+        &[VcEntry::tc(vc(1), TcVc::SERVED)],
+    )
+    .unwrap();
+    assert_eq!(
+        tc_cfg.with_raw_frames(true).unwrap_err().field(),
+        Some(field::RAW_FRAMES)
+    );
 }
 
 // ---- LNK-050: frames of varying length ----
@@ -879,7 +876,7 @@ fn tc_frames_vary_in_length_up_to_the_maximum() {
         f.pop();
         f
     }] {
-        assert!(Tc::plain(rx.config(), &frame).is_err());
+        assert!(support::plain(rx.config(), &frame).is_err());
     }
 }
 
@@ -889,9 +886,9 @@ fn a_tc_configuration_needs_a_data_field_and_stays_within_the_maximum() {
     // The physical channel's managed parameters check the length (WP-2c): 232.0 Table 5-1.
     let build = |len: usize, fecf: bool| {
         TcPhysicalChannelConfig::new(len, fecf).map(|physical| {
-            FrameReceiverConfig::<Tc, 2>::new(
-                TcChannel::new(physical),
-                &[VcEntry::new(vc(1), TcVc::SERVED)],
+            FrameReceiverConfig::<2>::new(
+                ReceiverChannel::Tc(TcChannel::new(physical)),
+                &[VcEntry::tc(vc(1), TcVc::SERVED)],
             )
             .unwrap()
         })
@@ -913,15 +910,15 @@ fn a_tc_configuration_needs_a_data_field_and_stays_within_the_maximum() {
 fn a_truncated_uslp_frame_is_not_served() {
     // req: LNK-050, API-058; 732.1 §4.1.2.6, Annex D; OI-48
     let maps = MapSet::new(&[MapId::<4>::new(0).unwrap()]);
-    let config = FrameReceiverConfig::<Uslp, 4>::new(
-        uslp_variable(LEN, DeliveryService::Mc),
-        &[VcEntry::new(
+    let config = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Uslp(uslp_variable(LEN, DeliveryService::Mc)),
+        &[VcEntry::uslp(
             vc(1),
             UslpVc::new(maps, CopInEffect::Disabled, VcService::Served),
         )],
     )
     .unwrap();
-    let mut rx = FrameReceiver::<Uslp, 4>::new(config);
+    let mut rx = FrameReceiver::<4>::new(config);
     // Any length, from the 6 octets of the shortest truncated frame (Table 5-3).
     for len in [6, 12] {
         // The 4-octet header with the End of Frame Primary Header Flag, then the TFDF Header
@@ -932,7 +929,7 @@ fn a_truncated_uslp_frame_is_not_served() {
         frame.resize(len, 0x44);
         let mut twin = rx.clone();
         // The codec decodes it on a VC with a truncated frame length of its own.
-        let plain = truncated_uslp(&frame).unwrap();
+        let plain = PlainFrame::Uslp(truncated_uslp(&frame).unwrap());
         let mut area = vec![0u8; rx.config().area_len()];
         let e = rx
             .step(ReceiverInput::Frame(plain), area.as_mut_slice())
@@ -946,7 +943,7 @@ fn a_truncated_uslp_frame_is_not_served() {
         );
         // The refusal changed nothing but its counter: a twin that refused another input is
         // equal (API-058).
-        let again = ReceiverInput::Frame(truncated_uslp(&frame).unwrap());
+        let again = ReceiverInput::Frame(PlainFrame::Uslp(truncated_uslp(&frame).unwrap()));
         assert!(twin.step(again, &mut []).is_err());
         assert_eq!(twin, rx);
     }
@@ -956,17 +953,20 @@ fn a_truncated_uslp_frame_is_not_served() {
 fn variable_length_uslp_frames_are_routed_by_their_own_length() {
     // req: LNK-050, LNK-051; 732.1 §4.1.2.7
     let maps = MapSet::new(&[MapId::<4>::new(0).unwrap()]);
-    let config = FrameReceiverConfig::<Uslp, 4>::new(
-        uslp_variable(LEN, DeliveryService::Mc),
-        &[VcEntry::new(
+    let config = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Uslp(uslp_variable(LEN, DeliveryService::Mc)),
+        &[VcEntry::uslp(
             vc(1),
             UslpVc::new(maps, CopInEffect::Disabled, VcService::Served),
         )],
     )
     .unwrap();
-    assert!(config.channel().is_variable() && config.channel().insert_zone_len() == 0);
+    let ReceiverChannel::Uslp(uslp_ch) = config.channel() else {
+        panic!("expected USLP channel")
+    };
+    assert!(uslp_ch.is_variable() && uslp_ch.insert_zone_len() == 0);
     assert!(config.with_raw_frames(true).is_err());
-    let mut rx = FrameReceiver::<Uslp, 4>::new(config);
+    let mut rx = FrameReceiver::<4>::new(config);
     let out = feed(&mut rx, &uslp_variable_frame(1, 0, 12, 4));
     let Some(ReceiverOutput::DataField { data, .. }) = out.first() else {
         panic!("{out:?}")
@@ -1003,7 +1003,7 @@ fn variable_length_uslp_frames_are_routed_by_their_own_length() {
             f
         },
     ] {
-        assert!(Uslp::plain(rx.config(), &bad).is_err());
+        assert!(support::plain(rx.config(), &bad).is_err());
     }
 }
 
@@ -1033,7 +1033,7 @@ fn the_replay_flag_is_passed_on_every_delivered_part() {
 #[test]
 fn the_ocf_is_classified_and_delivered_for_its_scope() {
     // req: LNK-053
-    let mut rx = TmRx::new(tm_config(DeliveryService::Mc, DeliveryService::None));
+    let mut rx = Rx::new(tm_config(DeliveryService::Mc, DeliveryService::None));
     let out = feed(&mut rx, &tm_frame(5, 0, 0, 0, true, &[1, 9], Some(REPORT2)));
     // The FSH is not delivered (no service); the OCF is a Type-2 Report of the master channel.
     assert!(matches!(
@@ -1126,7 +1126,7 @@ fn a_tc_frame_is_delivered_whole() {
     let Some(ReceiverOutput::TcFrame { vc: v, frame: r }) = out.get(0) else {
         panic!()
     };
-    assert_eq!((u8::from(*v), r.slice(&area).unwrap()), (1, &frame[..]));
+    assert_eq!((*v, r.slice(&area).unwrap()), (1, &frame[..]));
     assert_eq!(*r, OutRange::new(0, LEN));
 }
 
@@ -1135,10 +1135,7 @@ fn a_tc_frame_is_delivered_whole() {
 #[test]
 fn a_frame_of_an_unconfigured_channel_is_decoded_and_counted() {
     // req: LNK-050, API-017, RS-023
-    fn last_is_unknown<P: Plained, const V: usize>(
-        rx: &mut FrameReceiver<P, V>,
-        frame: &[u8],
-    ) -> bool {
+    fn last_is_unknown<const V: usize>(rx: &mut FrameReceiver<V>, frame: &[u8]) -> bool {
         matches!(
             feed(rx, frame).last(),
             Some(ReceiverOutput::FrameDiscarded {
@@ -1212,14 +1209,19 @@ fn counters_count_and_persist_across_a_reconfiguration() {
     assert_eq!(rx.status().frames_in.get(), 4);
     assert_eq!(rx.status().unknown_channel.get(), 1);
     // Reconfiguring to another channel serves it at once.
-    let other = FrameReceiverConfig::<Tm, 8>::new(
-        tm_channel(LEN, false, DeliveryService::None, DeliveryService::None),
+    let other = FrameReceiverConfig::<8>::new(
+        ReceiverChannel::Tm(tm_channel(
+            LEN,
+            false,
+            DeliveryService::None,
+            DeliveryService::None,
+        )),
         &[tm_entry(4, TmContent::Vca, false, None)],
     )
     .unwrap();
     rx.step(ReceiverInput::Reconfigure(other), area.as_mut_slice())
         .unwrap();
-    assert_eq!(rx.vcs().map(u8::from).collect::<Vec<_>>(), [4]);
+    assert_eq!(rx.vcs().collect::<Vec<_>>(), [4]);
     assert!(matches!(
         feed(&mut rx, &tm_frame(4, 0, 0, 0, true, &[], None))[..],
         [ReceiverOutput::DataField { .. }]
@@ -1229,35 +1231,37 @@ fn counters_count_and_persist_across_a_reconfiguration() {
 // ---- LNK-078-style configuration errors ----
 
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "flat configuration validation assertion matrix"
-)]
 fn a_configuration_is_checked_where_it_is_built() {
     // req: API-040, RS-020, LNK-079
     let wide_vc = tm_vc(1, TmContent::Vca, false, None);
-    let channel_of =
-        |len, fecf| tm_channel(len, fecf, DeliveryService::None, DeliveryService::None);
+    let channel_of = |len, fecf| {
+        ReceiverChannel::Tm(tm_channel(
+            len,
+            fecf,
+            DeliveryService::None,
+            DeliveryService::None,
+        ))
+    };
     let channel = channel_of(LEN, false);
-    let one = [VcEntry::<Tm>::new(vc(1), wide_vc)];
+    let one = [VcEntry::tm(vc(1), wide_vc)];
     // The physical channel's managed parameters refuse a frame with no data field.
     let e = TmPhysicalChannelConfig::new(7, true).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::FRAME_LEN))
     );
-    assert!(FrameReceiverConfig::<Tm, 8>::new(channel_of(9, true), &one).is_ok());
+    assert!(FrameReceiverConfig::<8>::new(channel_of(9, true), &one).is_ok());
     let twice = [one[0], one[0]];
-    let e = FrameReceiverConfig::<Tm, 8>::new(channel, &twice).unwrap_err();
+    let e = FrameReceiverConfig::<8>::new(channel, &twice).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::VC_ID))
     );
-    let e = FrameReceiverConfig::<Tm, 1>::new(
+    let e = FrameReceiverConfig::<1>::new(
         channel,
         &[
             one[0],
-            VcEntry::new(vc(2), tm_vc(2, TmContent::Vca, false, None)),
+            VcEntry::tm(vc(2), tm_vc(2, TmContent::Vca, false, None)),
         ],
     )
     .unwrap_err();
@@ -1267,7 +1271,7 @@ fn a_configuration_is_checked_where_it_is_built() {
     );
     // A VC whose OCF and Secondary Header do not fit.
     let wide = tm_vc(1, TmContent::Vca, true, Some(64));
-    let e = FrameReceiverConfig::<Tm, 8>::new(channel_of(60, false), &[VcEntry::new(vc(1), wide)])
+    let e = FrameReceiverConfig::<8>::new(channel_of(60, false), &[VcEntry::tm(vc(1), wide)])
         .unwrap_err();
     assert_eq!(e.field(), Some(field::FRAME_LEN));
     let v = tm_vc(1, TmContent::Packets, true, Some(64));
@@ -1277,7 +1281,7 @@ fn a_configuration_is_checked_where_it_is_built() {
     );
     // The entry's VC is the VC of the codec's configuration the parameters embed.
     assert_eq!(v.config().vcid(), vc(1));
-    let e = FrameReceiverConfig::<Tm, 8>::new(channel, &[VcEntry::new(vc(2), v)]).unwrap_err();
+    let e = FrameReceiverConfig::<8>::new(channel, &[VcEntry::tm(vc(2), v)]).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::VC_ID))
@@ -1295,21 +1299,24 @@ fn a_configuration_is_checked_where_it_is_built() {
             .with_raw_frames(false)
             .is_ok()
     );
-    // Accessors.
+    assert_config_accessors();
+}
+
+fn assert_config_accessors() {
     let config = aos_config(true).with_raw_frames(true).unwrap();
     assert!(config.raw_frames() && !config.fecf());
     assert_eq!((config.frame_len(), config.area_len()), (LEN, LEN));
-    assert_eq!(
-        (config.channel().insert_zone_len(), config.channel().fhec()),
-        (2, true)
-    );
+    assert!(matches!(
+        config.channel(),
+        ReceiverChannel::Aos(aos_ch) if (aos_ch.insert_zone_len(), aos_ch.fhec()) == (2, true)
+    ));
     assert_eq!(config.vcs().count(), 4);
     let entry = config.vcs().next().unwrap();
-    assert_eq!(u8::from(entry.vc()), 1);
-    assert_eq!(
-        (entry.params().content(), entry.params().ocf()),
-        (AosContent::Packets, true)
-    );
+    assert_eq!(entry.vc(), 1);
+    assert!(matches!(
+        entry.params(),
+        ReceiverVcParams::Aos(aos_vc) if (aos_vc.content(), aos_vc.ocf()) == (AosContent::Packets, true)
+    ));
     let channel = tm_channel(LEN, false, DeliveryService::Mc, DeliveryService::Vc);
     assert_eq!(
         (channel.ocf(), channel.fsh()),
@@ -1330,7 +1337,10 @@ fn a_configuration_is_checked_where_it_is_built() {
     assert!(TcVc::SERVED.served() && !TcVc::UNSERVED.served());
     // The other value of each flag.
     assert!(!aos_config(true).raw_frames());
-    assert!(!config.vcs().nth(1).unwrap().params().ocf());
+    assert!(matches!(
+        config.vcs().nth(1).unwrap().params(),
+        ReceiverVcParams::Aos(aos_vc1) if !aos_vc1.ocf()
+    ));
     assert!(!tm_vc(1, TmContent::Vca, false, None).ocf());
     let q = UslpVc::new(MapSet::default(), CopInEffect::Disabled, VcService::Served);
     assert!(!q.cop() && q.served());
@@ -1346,9 +1356,9 @@ fn a_frame_too_short_for_its_parts_is_refused_by_the_configuration() {
     // physical channel's managed parameters (WP-2c); the OCF of a VC by the receiver.
     let aos = |len, fecf, ocf| {
         let physical = AosPhysicalChannelConfig::new(len, false, 0, fecf, AosEdition::Issue5)?;
-        FrameReceiverConfig::<Aos, 8>::new(
-            AosChannel::new(physical),
-            &[VcEntry::new(vc(1), AosVc::new(AosContent::Packets, ocf))],
+        FrameReceiverConfig::<8>::new(
+            ReceiverChannel::Aos(AosChannel::new(physical)),
+            &[VcEntry::aos(vc(1), AosVc::new(AosContent::Packets, ocf))],
         )
     };
     assert_eq!(frame_len(aos(6, false, false).unwrap_err()), refused);
@@ -1361,9 +1371,9 @@ fn a_frame_too_short_for_its_parts_is_refused_by_the_configuration() {
     // codec's minimum frame is 9 octets (732.1 Table 5-1).
     let uslp = |len, fecf| {
         let physical = UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, len, 0, fecf)?;
-        FrameReceiverConfig::<Uslp, 8>::new(
-            UslpChannel::new(physical, DeliveryService::None)?,
-            &[VcEntry::new(
+        FrameReceiverConfig::<8>::new(
+            ReceiverChannel::Uslp(UslpChannel::new(physical, DeliveryService::None)?),
+            &[VcEntry::uslp(
                 vc(1),
                 UslpVc::new(MapSet::default(), CopInEffect::Disabled, VcService::Served),
             )],
@@ -1391,12 +1401,9 @@ fn a_uslp_frame_without_a_count_leaves_the_expected_count_alone() {
 
 // ---- API-058, API-053, GEN-020: any input, no panic, no InternalError ----
 
-fn check_out<P: Plained, const V: usize>(
-    rx: &mut FrameReceiver<P, V>,
-    frame: &[u8],
-) -> Result<(), TestCaseError> {
+fn check_out<const V: usize>(rx: &mut FrameReceiver<V>, frame: &[u8]) -> Result<(), TestCaseError> {
     // A frame the codec refuses never reaches the engine (RS-023).
-    let Ok(plain) = P::plain(rx.config(), frame) else {
+    let Ok(plain) = support::plain(rx.config(), frame) else {
         return Ok(());
     };
     let before = rx.clone();
@@ -1428,7 +1435,7 @@ fn check_out<P: Plained, const V: usize>(
             // The refusal leaves the engine as it was but for its counter: a twin that
             // refused the frame for an output area of no octet equals it (API-058).
             let mut twin = before;
-            let again = ReceiverInput::Frame(P::plain(twin.config(), frame).unwrap());
+            let again = ReceiverInput::Frame(support::plain(twin.config(), frame).unwrap());
             prop_assert!(twin.step(again, &mut []).is_err());
             prop_assert!(twin == *rx);
         }
@@ -1609,21 +1616,28 @@ fn sdls_verified_tm_frame_recovers_data_field() {
     })
     .unwrap();
 
-    let cfg = FrameReceiverConfig::<Tm, 4>::new(
-        TmChannel::new(pc, DeliveryService::None, DeliveryService::None),
-        &[VcEntry::new(vcid, TmVc::new(vc_cfg, true))],
+    let cfg = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Tm(TmChannel::new(
+            pc,
+            DeliveryService::None,
+            DeliveryService::None,
+        )),
+        &[VcEntry::tm(vcid, TmVc::new(vc_cfg, true))],
     )
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
     let actions = rx
-        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .step(
+            ReceiverInput::Frame(PlainFrame::Tm(plain)),
+            out.as_mut_slice(),
+        )
         .unwrap();
     let delivered = actions
         .iter()
         .find_map(|a| {
             if let ReceiverOutput::DataField { vc, data, .. } = a
-                && *vc == vcid
+                && *vc == vcid.get()
             {
                 Some(data.slice(&out).unwrap())
             } else {
@@ -1686,15 +1700,18 @@ fn sdls_verified_aos_frame_recovers_data_field() {
     })
     .unwrap();
 
-    let cfg = FrameReceiverConfig::<Aos, 4>::new(
-        AosChannel::new(pc),
-        &[VcEntry::new(vcid, AosVc::new(AosContent::Packets, false))],
+    let cfg = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Aos(AosChannel::new(pc)),
+        &[VcEntry::aos(vcid, AosVc::new(AosContent::Packets, false))],
     )
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
     let actions = rx
-        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .step(
+            ReceiverInput::Frame(PlainFrame::Aos(plain)),
+            out.as_mut_slice(),
+        )
         .unwrap();
     let insert = actions
         .iter()
@@ -1711,7 +1728,7 @@ fn sdls_verified_aos_frame_recovers_data_field() {
         .iter()
         .find_map(|a| {
             if let ReceiverOutput::DataField { vc, data, .. } = a
-                && *vc == vcid
+                && *vc == vcid.get()
             {
                 Some(data.slice(&out).unwrap())
             } else {
@@ -1793,9 +1810,9 @@ fn sdls_verified_uslp_frame_recovers_data_field() {
     })
     .unwrap();
 
-    let cfg = FrameReceiverConfig::<Uslp, 4>::new(
-        UslpChannel::new(pc, DeliveryService::None).unwrap(),
-        &[VcEntry::new(
+    let cfg = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Uslp(UslpChannel::new(pc, DeliveryService::None).unwrap()),
+        &[VcEntry::uslp(
             vcid,
             UslpVc::new(
                 MapSet::new(&[map_id]),
@@ -1808,13 +1825,16 @@ fn sdls_verified_uslp_frame_recovers_data_field() {
     let mut rx = FrameReceiver::new(cfg);
     let mut out = vec![0_u8; 128];
     let actions = rx
-        .step(ReceiverInput::Frame(plain), out.as_mut_slice())
+        .step(
+            ReceiverInput::Frame(PlainFrame::Uslp(plain)),
+            out.as_mut_slice(),
+        )
         .unwrap();
     let delivered = actions
         .iter()
         .find_map(|a| {
             if let ReceiverOutput::DataField { vc, data, .. } = a
-                && *vc == vcid
+                && *vc == vcid.get()
             {
                 Some(data.slice(&out).unwrap())
             } else {
@@ -1872,31 +1892,34 @@ fn aos_fhec_corrected_header_drives_routing_and_counting() {
         buf
     };
 
-    let cfg = FrameReceiverConfig::<Aos, 4>::new(
-        AosChannel::new(pc),
+    let cfg = FrameReceiverConfig::<4>::new(
+        ReceiverChannel::Aos(AosChannel::new(pc)),
         &[
-            VcEntry::new(vc1, AosVc::new(AosContent::Vca, false)),
-            VcEntry::new(vc2, AosVc::new(AosContent::Vca, false)),
+            VcEntry::aos(vc1, AosVc::new(AosContent::Vca, false)),
+            VcEntry::aos(vc2, AosVc::new(AosContent::Vca, false)),
         ],
     )
     .unwrap();
     let mut rx = FrameReceiver::new(cfg);
 
-    let step = |rx: &mut FrameReceiver<Aos, 4>, wire: &[u8]| {
+    let step = |rx: &mut FrameReceiver<4>, wire: &[u8]| {
         let decoded = AosFrame::decode(wire, &pc, &vcs).unwrap();
         assert_eq!(decoded.vcid(), vc1);
         let plain = decoded.into_plain(NoSecurity).unwrap();
         let mut area = vec![0_u8; rx.config().area_len()];
-        rx.step(ReceiverInput::Frame(plain), area.as_mut_slice())
-            .unwrap()
+        rx.step(
+            ReceiverInput::Frame(PlainFrame::Aos(plain)),
+            area.as_mut_slice(),
+        )
+        .unwrap()
     };
 
     let delivered_vc1 = |out: &aldis_core::engine::Actions<
-        ReceiverOutput<Aos>,
+        ReceiverOutput,
         FRAME_RECEIVER_MAX_ACTIONS,
     >| {
         out.iter().any(|a| {
-                matches!(a, ReceiverOutput::DataField { vc, gap: false, replay: Some(false), .. } if *vc == vc1)
+                matches!(a, ReceiverOutput::DataField { vc, gap: false, replay: Some(false), .. } if *vc == vc1.get())
             })
     };
 
@@ -1933,7 +1956,7 @@ fn aos_fhec_corrected_header_drives_routing_and_counting() {
         out4.iter().any(|a| matches!(
             a,
             ReceiverOutput::FrameGap { scope: ChannelScope::VirtualChannel(vc), missing: 1 }
-                if *vc == vc1
+                if *vc == vc1.get()
         )),
         "expected 1-frame gap on VC 1 after count 2 -> 4, got {out4:?}"
     );

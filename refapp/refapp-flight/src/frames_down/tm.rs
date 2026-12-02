@@ -9,16 +9,21 @@ use aldis::core::crc::write_fecf;
 use aldis::core::ids::{SpacecraftId, VcId};
 use aldis::core::{Error, ErrorKind, Result};
 use aldis::link::mux::{
-    ChannelMux, ChannelMuxConfig, MuxInput, Scope, TmChannel, TmOffer, TmVc, VcConfig,
+    ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta, MuxVcParams, Scope,
+    TmChannel, TmOffer, TmVc, VcConfig,
 };
 use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{Tm, TmParams};
+use aldis::link::protocol::PacketChannel;
 use aldis::tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
 use refapp_scenario::generated::{SPACECRAFT_ID, tm};
 
 use super::{DownProtocol, Mux, mux_priority, none};
+
+/// Marker for the TM downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tm;
 
 /// Octets of the data field: the frame less the primary header (6), the OCF (4), and the FECF
 /// (2) (§4.1, CMN-040).
@@ -37,14 +42,16 @@ impl DownProtocol for Tm {
     const MAX_PACKET_LEN: u16 = tm::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = tm::IDLE_PATTERN;
 
-    fn generator_params() -> Result<TmParams> {
-        Ok(TmParams)
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Tm {
+            vc: VcId::<3>::try_from(vc)?,
+        })
     }
 
     /// The multiplexer: one master channel with the SCID of §3.4 and the OCF in every frame, VCs
     /// 0, 1, and 7 carrying Packets, fixed priority with VC 0 first, and VC 7 for OID frames
     /// (§4.1, §4.4.3).
-    fn mux() -> Result<Mux<Self>> {
+    fn mux() -> Result<Mux> {
         let scid =
             SpacecraftId::<10>::new(SPACECRAFT_ID).ok_or(Error::new(ErrorKind::InvalidConfig))?;
         let physical = TmPhysicalChannelConfig::new(usize::from(tm::FRAME_LENGTH), tm::FECF)?;
@@ -52,10 +59,10 @@ impl DownProtocol for Tm {
             TmChannel::new(physical, scid, VcId::<3>::from_const::<{ tm::VCID_IDLE }>());
         channel.mc_ocf = Some(tm::OCF_INITIAL.to_be_bytes());
         let vc = |id: VcId<3>| {
-            VcConfig::<Self>::new(TmVc::new(TmVirtualChannelConfig::new(
+            VcConfig::new(MuxVcParams::Tm(TmVc::new(TmVirtualChannelConfig::new(
                 id,
                 DataFieldContent::Packets,
-            )))
+            ))))
         };
         let vcs = [
             vc(VcId::<3>::from_const::<{ tm::VCID_REALTIME }>())
@@ -64,18 +71,21 @@ impl DownProtocol for Tm {
                 .with_priority(mux_priority(tm::PRIORITY_PAYLOAD)),
             vc(VcId::<3>::from_const::<{ tm::VCID_IDLE }>()),
         ];
-        let config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let config =
+            ChannelMuxConfig::<3>::new(MuxChannel::Tm(channel), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(config)
     }
 
-    fn offer_meta(pointer: FirstHeaderPointer) -> TmOffer {
-        TmOffer {
+    fn offer_meta(pointer: u16) -> Result<MuxOfferMeta> {
+        let pointer =
+            FirstHeaderPointer::new(pointer).ok_or(Error::new(ErrorKind::InternalError))?;
+        Ok(MuxOfferMeta::Tm(TmOffer {
             pointer: Some(pointer),
-        }
+        }))
     }
 
     /// The one OCF source of the master channel (§4.4.1).
-    fn set_ocf(mux: &mut Mux<Self>, ocf: [u8; 4]) -> Result<()> {
+    fn set_ocf(mux: &mut Mux, ocf: [u8; 4]) -> Result<()> {
         none(mux.step(
             MuxInput::SetOcf {
                 scope: Scope::Mc,

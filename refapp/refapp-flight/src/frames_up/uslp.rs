@@ -20,12 +20,13 @@
 //! unit of whole packets, blocked (LNK-071).
 
 use aldis::cop1::farm1::Farm1Input;
+use aldis::core::ids::VcId;
 use aldis::core::security::{NoSecurity, SecurityLayout};
 use aldis::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
-use aldis::link::protocol::{Protocol, Uslp};
-use aldis::link::reassembler::{MapReassemblerConfig, ReassemblerMap, UslpFdu};
+use aldis::link::reassembler::{MapReassemblerConfig, ReassemblerChannel, ReassemblerMap};
 use aldis::link::receiver::{
-    DeliveryService, FrameReceiver, FrameReceiverConfig, MapSet, UslpChannel, UslpVc, VcEntry,
+    DeliveryService, FrameReceiver, FrameReceiverConfig, MapSet, PlainFrame, ReceiverChannel,
+    UslpChannel, UslpVc, VcEntry,
 };
 use aldis::uslp::{
     MapConfig, OcfUse, PhysicalChannelConfig, Reason, TransferFrameType, UslpMapId,
@@ -34,6 +35,10 @@ use aldis::uslp::{
 use refapp_scenario::generated::{SPACECRAFT_ID, uslp_up as up};
 
 use super::{Admitted, Refusal, UpProtocol};
+
+/// Marker for the USLP uplink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uslp;
 
 /// The geometry below is that of APP-181 to APP-183: the FECF, no OCF, a one-octet
 /// sequence-controlled count and no expedited count, VC 0 and MAP 0 with blocking and without
@@ -98,9 +103,9 @@ impl UpProtocol for Uslp {
         )
     }
 
-    fn receiver() -> Result<FrameReceiver<Self, 1>> {
+    fn receiver() -> Result<FrameReceiver<1>> {
         let ids = ids()?;
-        let vc = <Self as Protocol>::Vc::try_from(up::VCID)?;
+        let vc = VcId::<6>::try_from(up::VCID)?;
         // One MAP: the FOP-1 target of the ground node takes one (issue #719, D6).
         // COP-1 is in effect, so FARM-1 decides the sequence and the receiver counts nothing
         // (732.1 §4.3.7.2, LNK-051). No OCF is delivered: the uplink has none (APP-181).
@@ -110,18 +115,18 @@ impl UpProtocol for Uslp {
             aldis::link::receiver::VcService::Served,
         );
         Ok(FrameReceiver::new(FrameReceiverConfig::new(
-            UslpChannel::new(physical()?, DeliveryService::None)?,
-            &[VcEntry::new(vc, params)],
+            ReceiverChannel::Uslp(UslpChannel::new(physical()?, DeliveryService::None)?),
+            &[VcEntry::uslp(vc, params)],
         )?))
     }
 
-    fn reassembly() -> Result<MapReassemblerConfig<Self, 2>> {
+    fn reassembly() -> Result<MapReassemblerConfig<2>> {
         let ids = ids()?;
         MapReassemblerConfig::new(
-            (),
+            ReassemblerChannel::Uslp,
             &[ReassemblerMap::packets(
-                <Self as Protocol>::Vc::try_from(up::VCID)?,
-                ids.map,
+                VcId::<6>::try_from(up::VCID)?,
+                ids.map.get(),
                 usize::from(up::MAX_PACKET_LENGTH),
             )?],
         )
@@ -131,7 +136,7 @@ impl UpProtocol for Uslp {
         table: &Self::Table,
         octets: &'a [u8],
         buffer_available: bool,
-    ) -> core::result::Result<Admitted<'a, Self>, Refusal> {
+    ) -> core::result::Result<Admitted<'a>, Refusal> {
         let refuse = |kind| Refusal { fecf: false, kind };
         let validated = check_frame(octets, table, DecodeMode::Strict)
             .map_err(|rejection| Refusal {
@@ -149,15 +154,13 @@ impl UpProtocol for Uslp {
             .as_frame()
             .full()
             .ok_or_else(|| refuse(ErrorKind::InvalidField))?;
-        let meta = UslpFdu {
-            map: full.header().map_id(),
+        let map = full.header().map_id().get();
+        Ok(Admitted {
+            plain: PlainFrame::Uslp(plain_checked.into()),
+            farm,
+            map,
             // FARM-1 lets no gap through, so no frame follows a gap (APP-186).
             gap: false,
-        };
-        Ok(Admitted {
-            plain: plain_checked.into(),
-            farm,
-            meta,
         })
     }
 }

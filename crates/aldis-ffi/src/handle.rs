@@ -388,7 +388,7 @@ pub(crate) unsafe fn place<E: InPlace>(engine: *mut E, head: E::Head) {
 ///
 /// # Safety
 /// As for [`init_with`].
-#[cfg(any(feature = "sync", all(feature = "link", feature = "aos")))]
+#[cfg(any(feature = "sync", feature = "link"))]
 #[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
 pub(crate) unsafe fn init_engine<S: Storage>(
     storage: *mut S,
@@ -741,7 +741,7 @@ pub(crate) unsafe fn next_deadline<S: Storage>(
 #[cfg(feature = "link")]
 macro_rules! impl_in_place {
     (
-        unsafe <$p:ident: $proto:path, $(const $c:ident: usize),+ $(,)?>
+        unsafe <$(const $c:ident: usize),+ $(,)?>
         $engine:ty {
             Head = $head:ty;
             Buffers = $buffers:ty;
@@ -755,7 +755,7 @@ macro_rules! impl_in_place {
         // SAFETY: caller attests the `InPlace` preconditions (`HEAD_OFFSET` and `BUFFERS_OFFSET`
         // come from `core::mem::offset_of!` on `$engine`, and every non-head field, including
         // `$buffers`, is valid when all of its bytes are zero; OI-91).
-        unsafe impl<$p: $proto, $(const $c: usize),+> $crate::handle::InPlace for $engine {
+        unsafe impl<$(const $c: usize),+> $crate::handle::InPlace for $engine {
             type Head = $head;
             type Buffers = $buffers;
             const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;

@@ -10,15 +10,16 @@ use aldis_core::ErrorKind;
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::cltu::{
-    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuPacker, CltuPackerConfig, FrameIn, Repetitions,
+    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuPacker, CltuPackerConfig, CltuProtocol, FrameIn,
+    Repetitions,
 };
 use aldis_link::common::Qos;
-use aldis_link::protocol::Uslp;
 use aldis_link::reassembler::{
-    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerMap, UslpFdu,
+    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerChannel, ReassemblerInput,
+    ReassemblerMap,
 };
 use aldis_link::segmenter::{
-    MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterInput, SegmenterService,
+    MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterInput, SegmenterService,
     UslpSegmenterParams,
 };
 use aldis_uslp::{Upid, VcfCountLen};
@@ -54,7 +55,7 @@ fn data(u: &mut Unstructured<'_>, max: usize) -> Result<Vec<u8>> {
 fn segmenter(u: &mut Unstructured<'_>) -> Result<()> {
     let two = VcfCountLen::new(2).unwrap();
     let map = |id: u8, service, upid: u8| {
-        MapEntry::<Uslp>::new(
+        MapEntry::uslp(
             MapId::<4>::new(id).unwrap(),
             service,
             Upid::from_bits(upid).unwrap(),
@@ -76,19 +77,19 @@ fn segmenter(u: &mut Unstructured<'_>) -> Result<()> {
             4,
         ),
     ];
-    let config = MapSegmenterConfig::<Uslp, 4>::new(
+    let config = MapSegmenterConfig::<4>::new(
         vc(),
-        uslp_params(two, VcfCountLen::NONE),
+        SegmenterChannel::Uslp(uslp_params(two, VcfCountLen::NONE)),
         u.int_in_range(2..=12)?,
         &maps,
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Uslp, 4, 96>::new(config).unwrap();
+    let mut seg = MapSegmenter::<4, 96>::new(config).unwrap();
     let mut area = [0_u8; 12];
     let mut now = 0_u64;
     for _ in 0..u.int_in_range(1..=60)? {
         now += u.int_in_range(0..=400)?;
-        let m = MapId::<4>::new(u.int_in_range(0..=3)?).unwrap();
+        let m = u.int_in_range(0..=3)?;
         let bytes = data(u, 24)?;
         let input = match u.int_in_range(0..=5)? {
             0 => SegmenterInput::SubmitSdu {
@@ -122,25 +123,22 @@ fn segmenter(u: &mut Unstructured<'_>) -> Result<()> {
 
 fn reassembler(u: &mut Unstructured<'_>) -> Result<()> {
     let maps = [
-        ReassemblerMap::<Uslp>::packets(vc(), MapId::<4>::new(1).unwrap(), 20).unwrap(),
-        ReassemblerMap::<Uslp>::sdu(vc(), MapId::<4>::new(2).unwrap(), 12).unwrap(),
-        ReassemblerMap::<Uslp>::octet_stream(vc(), MapId::<4>::new(3).unwrap()),
+        ReassemblerMap::packets(vc(), 1, 20).unwrap(),
+        ReassemblerMap::sdu(vc(), 2, 12).unwrap(),
+        ReassemblerMap::octet_stream(vc(), 3),
     ];
-    let config = MapReassemblerConfig::<Uslp, 4>::new((), &maps).unwrap();
-    let mut reas = MapReassembler::<Uslp, 4, 20>::new(config).unwrap();
+    let config = MapReassemblerConfig::<4>::new(ReassemblerChannel::Uslp, &maps).unwrap();
+    let mut reas = MapReassembler::<4, 20>::new(config).unwrap();
     let mut area = [0_u8; 64];
     for _ in 0..u.int_in_range(1..=60)? {
         let tfdf = data(u, 24)?;
-        let meta = UslpFdu {
-            map: MapId::<4>::new(u.int_in_range(0..=3)?).unwrap(),
-            gap: u.arbitrary()?,
-        };
         let input = if u.int_in_range(0..=9)? == 0 {
             ReassemblerInput::Reconfigure(config)
         } else {
             ReassemblerInput::Fdu(FduIn {
                 vc: vc(),
-                meta,
+                map: u.int_in_range(0..=3)?,
+                gap: u.arbitrary()?,
                 data: &tfdf,
             })
         };
@@ -155,8 +153,8 @@ fn reassembler(u: &mut Unstructured<'_>) -> Result<()> {
 }
 
 fn packer(u: &mut Unstructured<'_>) -> Result<()> {
-    let config = CltuPackerConfig::<Uslp>::new(3, 20).unwrap();
-    let mut packer = CltuPacker::<Uslp, 20>::new(config).unwrap();
+    let config = CltuPackerConfig::new(CltuProtocol::Uslp, 3, 20).unwrap();
+    let mut packer = CltuPacker::<20>::new(config).unwrap();
     let mut area = [0_u8; 40];
     for _ in 0..u.int_in_range(1..=60)? {
         let frame = vec![u.arbitrary::<u8>()?; u.int_in_range(0..=14)?];

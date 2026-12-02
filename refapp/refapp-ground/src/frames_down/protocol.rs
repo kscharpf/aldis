@@ -17,10 +17,10 @@ use aldis::core::security::{NoSecurity, SecurityLayout};
 use aldis::core::{Check, DecodeMode, Error, ErrorKind, SecuritySlices};
 use aldis::link::common::{Qos, ValidPvns};
 use aldis::link::extractor::PacketExtractorConfig;
-use aldis::link::protocol::{Aos, AosParams, PacketProtocol, Tm, TmParams, Uslp, UslpParams};
+use aldis::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
 use aldis::link::receiver::{
-    AosChannel, AosContent, AosVc, DeliveryService, FrameReceiverConfig, MapSet, ReceiveProtocol,
-    TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
+    AosChannel, AosContent, AosVc, DeliveryService, FrameReceiverConfig, MapSet, PlainFrame,
+    ReceiverChannel, TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
 };
 use aldis::tm::{
     DataFieldContent, TmFrame, TmMasterChannelConfig, TmPhysicalChannelConfig,
@@ -41,13 +41,20 @@ const USLP_DELIVER_IDLE_PACKETS: bool = false;
 /// Capacity of the managed MAPs: MAP 0 of VC 0 and of VC 1 (APP-176).
 const USLP_MAPS: usize = 2;
 
+/// Marker for the TM downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tm;
+
+/// Marker for the AOS downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Aos;
+
+/// Marker for the USLP downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Uslp;
+
 /// A protocol the ground downlink serves: the frame protocol of a downlink variant.
-///
-/// The two `HeaderPointer` types of the receiver and the extractor are one: the pointer a data
-/// field hands from the first to the second (LNK-060).
-pub(crate) trait DownlinkProtocol:
-    PacketProtocol + ReceiveProtocol<HeaderPointer = <Self as PacketProtocol>::HeaderPointer>
-{
+pub(crate) trait DownlinkProtocol {
     /// The managed parameters of the strict decode (APP-036, APP-174).
     type Managed: Clone + Debug;
 
@@ -84,13 +91,13 @@ pub(crate) trait DownlinkProtocol:
     ///
     /// # Errors
     /// As [`managed`](Self::managed).
-    fn receiver_config() -> Result<FrameReceiverConfig<Self, VC_CAPACITY>, Error>;
+    fn receiver_config() -> Result<FrameReceiverConfig<VC_CAPACITY>, Error>;
 
     /// The configuration of the extractor of each VC that has one (APP-136, APP-172).
     ///
     /// # Errors
     /// As [`managed`](Self::managed).
-    fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error>;
+    fn extractor_config() -> Result<PacketExtractorConfig, Error>;
 
     /// The strict decode of `unit` and the check against the managed parameters: the frame the
     /// receiver takes (TM-001…TM-011; AOS-010…AOS-017; LNK-050).
@@ -98,7 +105,7 @@ pub(crate) trait DownlinkProtocol:
     /// # Errors
     /// The codec's refusal, `CrcMismatch` for the FECF, `HeaderUncorrectable` for the AOS FHEC,
     /// `UnknownChannel` for a channel that is not configured.
-    fn decode<'a>(managed: &Self::Managed, unit: &'a [u8]) -> Result<Self::Plain<'a>, Error>;
+    fn decode<'a>(managed: &Self::Managed, unit: &'a [u8]) -> Result<PlainFrame<'a>, Error>;
 }
 
 const fn invalid() -> Error {
@@ -131,12 +138,12 @@ impl DownlinkProtocol for Tm {
         Ok(channel)
     }
 
-    fn receiver_config() -> Result<FrameReceiverConfig<Self, VC_CAPACITY>, Error> {
+    fn receiver_config() -> Result<FrameReceiverConfig<VC_CAPACITY>, Error> {
         // The receiver checks a frame's OCF Flag against its VC's configuration: the frames carry the
         // MC_OCF, so each received VC expects the flag set (`ocf = true` of the former constructor).
-        let entry = |id: u8| -> Result<VcEntry<Self>, Error> {
+        let entry = |id: u8| -> Result<VcEntry, Error> {
             let id = VcId::<3>::new(id).ok_or_else(invalid)?;
-            Ok(VcEntry::new(
+            Ok(VcEntry::tm(
                 id,
                 TmVc::new(
                     TmVirtualChannelConfig::new(id, DataFieldContent::Packets).with_ocf(),
@@ -146,19 +153,19 @@ impl DownlinkProtocol for Tm {
         };
         let [realtime, payload, idle] = Self::vcids();
         FrameReceiverConfig::new(
-            TmChannel::new(
+            ReceiverChannel::Tm(TmChannel::new(
                 TmPhysicalChannelConfig::new(usize::from(tm::FRAME_LENGTH), tm::FECF)?,
                 DeliveryService::Mc,
                 DeliveryService::None,
-            ),
+            )),
             &[entry(realtime)?, entry(payload)?, entry(idle)?],
         )
     }
 
-    fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error> {
+    fn extractor_config() -> Result<PacketExtractorConfig, Error> {
         use aldis::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
-            TmParams,
+            PacketProtocolConfig::Tm,
             ValidPvns::from_versions(&[tm::PACKET_VERSION])?,
             usize::from(tm::MAX_PACKET_LENGTH),
         )?
@@ -179,11 +186,12 @@ impl DownlinkProtocol for Tm {
     fn decode<'a>(
         managed: &TmMasterChannelConfig,
         unit: &'a [u8],
-    ) -> Result<<Self as ReceiveProtocol>::Plain<'a>, Error> {
+    ) -> Result<PlainFrame<'a>, Error> {
         TmFrame::decode_with(unit, managed.pc(), managed)?
             .check(managed)?
             .into_frame()
             .into_plain(NoSecurity)
+            .map(PlainFrame::from)
     }
 }
 
@@ -209,26 +217,26 @@ impl DownlinkProtocol for Aos {
         VcTable::new(physical()?, &[vc(realtime)?, vc(payload)?, vc(idle)?])
     }
 
-    fn receiver_config() -> Result<FrameReceiverConfig<Self, VC_CAPACITY>, Error> {
-        let entry = |id: u8| -> Result<VcEntry<Self>, Error> {
-            Ok(VcEntry::new(
+    fn receiver_config() -> Result<FrameReceiverConfig<VC_CAPACITY>, Error> {
+        let entry = |id: u8| -> Result<VcEntry, Error> {
+            Ok(VcEntry::aos(
                 VcId::<6>::new(id).ok_or_else(invalid)?,
                 AosVc::new(AosContent::Packets, aos::VC_OCF),
             ))
         };
         let [realtime, payload, idle] = Self::vcids();
         FrameReceiverConfig::new(
-            AosChannel::new(physical()?),
+            ReceiverChannel::Aos(AosChannel::new(physical()?)),
             &[entry(realtime)?, entry(payload)?, entry(idle)?],
         )
     }
 
-    fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error> {
+    fn extractor_config() -> Result<PacketExtractorConfig, Error> {
         use aldis::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
-            AosParams {
+            PacketProtocolConfig::Aos(AosParams {
                 edition: AosEdition::Issue5,
-            },
+            }),
             ValidPvns::from_versions(&[aos::PACKET_VERSION])?,
             usize::from(aos::MAX_PACKET_LENGTH),
         )?
@@ -246,14 +254,12 @@ impl DownlinkProtocol for Aos {
         ))
     }
 
-    fn decode<'a>(
-        managed: &VcTable<VC_CAPACITY>,
-        unit: &'a [u8],
-    ) -> Result<<Self as ReceiveProtocol>::Plain<'a>, Error> {
+    fn decode<'a>(managed: &VcTable<VC_CAPACITY>, unit: &'a [u8]) -> Result<PlainFrame<'a>, Error> {
         AosFrame::decode(unit, &managed.physical_channel(), managed)?
             .check(managed.slots())?
             .into_frame()
             .into_plain(NoSecurity)
+            .map(PlainFrame::from)
     }
 }
 
@@ -304,12 +310,12 @@ impl DownlinkProtocol for Uslp {
         )
     }
 
-    fn receiver_config() -> Result<FrameReceiverConfig<Self, VC_CAPACITY>, Error> {
+    fn receiver_config() -> Result<FrameReceiverConfig<VC_CAPACITY>, Error> {
         let maps = MapSet::new(&[MapId::<4>::new(uslp_down::MAP_ID).ok_or_else(invalid)?]);
         // The COP is not in effect on the downlink: the receiver counts the frames of the VC
         // (LNK-051).
-        let entry = |id: u8| -> Result<VcEntry<Self>, Error> {
-            Ok(VcEntry::new(
+        let entry = |id: u8| -> Result<VcEntry, Error> {
+            Ok(VcEntry::uslp(
                 VcId::<6>::new(id).ok_or_else(invalid)?,
                 UslpVc::new(
                     maps,
@@ -320,18 +326,18 @@ impl DownlinkProtocol for Uslp {
         };
         let [realtime, payload, _] = Self::vcids();
         FrameReceiverConfig::new(
-            UslpChannel::new(physical_uslp()?, DeliveryService::Mc)?,
+            ReceiverChannel::Uslp(UslpChannel::new(physical_uslp()?, DeliveryService::Mc)?),
             &[entry(realtime)?, entry(payload)?],
         )
     }
 
-    fn extractor_config() -> Result<PacketExtractorConfig<Self>, Error> {
+    fn extractor_config() -> Result<PacketExtractorConfig, Error> {
         Ok(PacketExtractorConfig::new(
-            UslpParams::new(
+            PacketProtocolConfig::Uslp(UslpParams::new(
                 uslp::Upid::Packets,
                 MapId::<4>::new(uslp_down::MAP_ID).ok_or_else(invalid)?,
                 Qos::Expedited,
-            )?,
+            )?),
             ValidPvns::from_versions(&[
                 uslp_down::PACKET_VERSION,
                 uslp_down::ENCAPSULATION_PACKET_VERSION,
@@ -352,16 +358,14 @@ impl DownlinkProtocol for Uslp {
         ))
     }
 
-    fn decode<'a>(
-        managed: &Self::Managed,
-        unit: &'a [u8],
-    ) -> Result<<Self as ReceiveProtocol>::Plain<'a>, Error> {
+    fn decode<'a>(managed: &Self::Managed, unit: &'a [u8]) -> Result<PlainFrame<'a>, Error> {
         // The strict decode of APP-180: the FECF (732.1 §4.3.11.1.2) and the checks of
         // §4.3.11.3.4, which the Blue Book mandates only under TC coding (§4.3.11.3.1).
         uslp::check_frame(unit, managed, DecodeMode::Strict)?
             .into_view()
             .into_frame()
             .into_plain(NoSecurity)
+            .map(PlainFrame::from)
     }
 }
 

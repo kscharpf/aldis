@@ -24,14 +24,14 @@ use aldis_link::generator::{
     PacketGeneratorConfig,
 };
 use aldis_link::protocol::{
-    Aos, AosParams, IdleField, LinkProtocol, PacketProtocol, Pointer, Protocol, Tc, Tm, TmParams,
-    Uslp, UslpParams,
+    AosParams, IdleField, LinkProtocol, PacketChannel, PacketProtocolConfig, Pointer, Route,
+    UslpParams,
 };
 use aldis_link::receiver::{
     AosChannel, AosContent, AosVc, CallerDiscardReason, DeliveryService, DiscardReason,
-    FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver, FrameReceiverConfig, MapSet, ReceiveProtocol,
-    ReceiverActions, ReceiverInput, ReceiverOutput, TcChannel, TcVc, TmChannel, TmVc, UslpChannel,
-    UslpVc, VcEntry,
+    FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver, FrameReceiverConfig, MapSet, PlainFrame,
+    ReceiverActions, ReceiverChannel, ReceiverInput, ReceiverOutput, ReceiverVcParams, TcChannel,
+    TcVc, TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
 };
 use aldis_tm::{DataFieldContent, FshLen, TmVirtualChannelConfig};
 use aldis_uslp::{PhysicalChannelConfig as UslpPhysicalChannelConfig, TransferFrameType, Upid};
@@ -82,21 +82,17 @@ fn encapsulation(total: usize, fill: u8) -> Packet {
     Packet { octets, len: total }
 }
 
-/// Generator to extractor over `P`: packets that span fields, a field released at the deadline
-/// and completed with idle packets, the refusals, `Reconfigure`, and the status.
-fn trip<P: PacketProtocol>(
+/// Generator to extractor over `channel`: packets that span fields, a field released at the
+/// deadline and completed with idle packets, the refusals, `Reconfigure`, and the status.
+fn trip(
     t: &mut Tally,
-    params: P::Params,
+    channel: PacketChannel,
     field_len: usize,
     kind: IdlePacketKind,
     policy: IdlePolicy,
 ) {
-    let Ok(vc) = P::Vc::try_from(bb(1)) else {
-        t.check(false);
-        return;
-    };
-    let Ok(base) =
-        PacketGeneratorConfig::<P>::new(vc, params, bb(field_len), bb(ValidPvns::BOTH), bb(48))
+    let proto = channel.protocol_config();
+    let Ok(base) = PacketGeneratorConfig::new(channel, bb(field_len), bb(ValidPvns::BOTH), bb(48))
     else {
         t.check(false);
         return;
@@ -106,17 +102,21 @@ fn trip<P: PacketProtocol>(
         return;
     };
     let config = config.with_release_deadline(Duration::from_micros(bb(100)));
-    t.check(config.vc() == vc && config.field_len() == field_len);
+    t.check(config.vc() == channel.vc_id() && config.field_len() == field_len);
     t.check(config.valid_pvns() == ValidPvns::BOTH && config.max_packet_len() == 48);
     t.check(config.release_deadline() == Some(Duration::from_micros(100)));
     t.check(config.idle_policy() == policy && config.idle_pattern() == 0xA5);
-    t.check(config.idle_packet_kind() == P::IDLE_KIND.unwrap_or(kind));
-    let Ok(mut generator) = PacketGenerator::<P, D, Q>::new(config) else {
+    let expected_kind = match proto {
+        PacketProtocolConfig::Uslp(_) => IdlePacketKind::Encapsulation,
+        PacketProtocolConfig::Tm | PacketProtocolConfig::Aos(_) => kind,
+    };
+    t.check(config.idle_packet_kind() == expected_kind);
+    let Ok(mut generator) = PacketGenerator::<D, Q>::new(config) else {
         t.check(false);
         return;
     };
     t.check(generator.config() == &config && generator.next_deadline().is_none());
-    let Ok(ext_config) = PacketExtractorConfig::<P>::new(params, ValidPvns::BOTH, bb(48)) else {
+    let Ok(ext_config) = PacketExtractorConfig::new(proto, ValidPvns::BOTH, bb(48)) else {
         t.check(false);
         return;
     };
@@ -124,10 +124,11 @@ fn trip<P: PacketProtocol>(
         bb(aldis_link::extractor::IncompletePackets::Deliver),
         bb(aldis_link::extractor::IdlePackets::Drop),
     );
+    t.check(ext_config.protocol() == proto);
     t.check(ext_config.valid_pvns() == ValidPvns::BOTH && ext_config.max_packet_len() == 48);
     t.check(ext_config.deliver_incomplete() && !ext_config.deliver_idle());
     t.check(ext_config.min_packet_len() == 3);
-    let Ok(mut extractor) = PacketExtractor::<P, M, D>::new(ext_config) else {
+    let Ok(mut extractor) = PacketExtractor::<M, D>::new(ext_config) else {
         t.check(false);
         return;
     };
@@ -145,23 +146,31 @@ fn trip<P: PacketProtocol>(
     }
     // The first field is full, so no deadline runs.
     t.check(generator.next_deadline().is_none());
-    flow(t, &mut generator, &mut extractor, &packets, params);
+    flow(t, &mut generator, &mut extractor, &packets, proto);
 
     refusals(t, &mut generator, config);
-    let no_start = P::encode_pointer(&params, Pointer::NoStart)
-        .ok()
-        .and_then(P::header_pointer);
+    let no_start = match proto {
+        PacketProtocolConfig::Tm => Some(0x7FF),
+        PacketProtocolConfig::Aos(_) | PacketProtocolConfig::Uslp(_) => None,
+    };
     extractor_refusals(t, &mut extractor, ext_config, no_start);
 }
 
 /// Releases fields until the packets are out, and feeds each to the extractor.
-fn flow<P: PacketProtocol>(
+fn flow(
     t: &mut Tally,
-    generator: &mut PacketGenerator<P, D, Q>,
-    extractor: &mut PacketExtractor<P, M, D>,
+    generator: &mut PacketGenerator<D, Q>,
+    extractor: &mut PacketExtractor<M, D>,
     packets: &[Packet; 3],
-    params: P::Params,
+    proto: PacketProtocolConfig,
 ) {
+    let expected_route = match proto {
+        PacketProtocolConfig::Uslp(p) => Some(Route {
+            map: p.map(),
+            qos: p.qos(),
+        }),
+        PacketProtocolConfig::Tm | PacketProtocolConfig::Aos(_) => None,
+    };
     let mut out = [0u8; D];
     let mut area = [0u8; M + D];
     let mut delivered = 0usize;
@@ -186,10 +195,10 @@ fn flow<P: PacketProtocol>(
                 t.check(false);
                 continue;
             };
-            t.check(Into::<u8>::into(f.vc) == 1 && f.route == P::route(&params));
+            t.check(f.vc == 1 && f.route == expected_route);
             let input = ExtractorInput::DataField(FieldIn {
                 field: bb(field),
-                header_pointer: P::header_pointer(f.pointer),
+                header_pointer: matches!(proto, PacketProtocolConfig::Tm).then_some(f.pointer),
                 gap: false,
             });
             let Ok(got) = extractor.step(input, &mut area) else {
@@ -214,11 +223,7 @@ fn flow<P: PacketProtocol>(
 }
 
 /// The refusals of a generator leave it as it was; `Reconfigure` discards what it holds.
-fn refusals<P: PacketProtocol>(
-    t: &mut Tally,
-    generator: &mut PacketGenerator<P, D, Q>,
-    config: PacketGeneratorConfig<P>,
-) {
+fn refusals(t: &mut Tally, generator: &mut PacketGenerator<D, Q>, config: PacketGeneratorConfig) {
     let mut out = [0u8; D];
     let at = Instant::from_micros(2_000);
     let invalid = space(7, 0);
@@ -228,7 +233,7 @@ fn refusals<P: PacketProtocol>(
     }
     let mut mismatch = space(8, 0);
     mismatch.len = 9;
-    let refused = |g: &mut PacketGenerator<P, D, Q>, p: &[u8], out: &mut [u8; D]| {
+    let refused = |g: &mut PacketGenerator<D, Q>, p: &[u8], out: &mut [u8; D]| {
         g.step(GeneratorInput::SubmitPacket(bb(p)), at, out)
             .err()
             .map(|e| e.kind())
@@ -284,11 +289,11 @@ fn refusals<P: PacketProtocol>(
 }
 
 /// The extractor takes a gap, refuses an area that is too small, counts, and reconfigures.
-fn extractor_refusals<P: PacketProtocol>(
+fn extractor_refusals(
     t: &mut Tally,
-    extractor: &mut PacketExtractor<P, M, D>,
-    ext_config: PacketExtractorConfig<P>,
-    no_start: Option<P::HeaderPointer>,
+    extractor: &mut PacketExtractor<M, D>,
+    ext_config: PacketExtractorConfig,
+    no_start: Option<u16>,
 ) {
     let mut area = [0u8; M + D];
     let field = [0u8; D];
@@ -324,43 +329,6 @@ fn extractor_refusals<P: PacketProtocol>(
     t.check(EXTRACTOR_MAX_ACTIONS == 4 && MIN_ASSEMBLY == 8);
 }
 
-/// The pointer values and the data field headers of `P` (docs/04-engines.md §2.1).
-fn pointers<P: PacketProtocol>(t: &mut Tally, params: P::Params, none: u16, idle: Option<u16>) {
-    let raw = |pointer: Pointer| P::encode_pointer(&params, pointer).ok().map(P::raw_pointer);
-    t.check(raw(Pointer::NoStart) == Some(none));
-    t.check(raw(Pointer::OnlyIdle) == idle);
-    t.check(raw(Pointer::StartsAt(bb(3))) == Some(3));
-    t.check(P::encode_pointer(&params, Pointer::StartsAt(bb(usize::MAX))).is_err());
-    t.check(P::max_zone_len(&params) > 1);
-    let three = P::encode_pointer(&params, Pointer::StartsAt(bb(3))).ok();
-    let mut header = [0u8; 3];
-    if let (Some(h), Some(three)) = (header.get_mut(..P::PACKET_HEADER_LEN), three) {
-        P::write_header(&params, three, h);
-    }
-    let mut field = [0u8; 8];
-    let zone = field.get_mut(P::PACKET_HEADER_LEN..).unwrap_or_default();
-    for (d, s) in zone.iter_mut().zip([9u8, 8, 7]) {
-        *d = s;
-    }
-    for (d, s) in field
-        .iter_mut()
-        .zip(header.iter().take(P::PACKET_HEADER_LEN))
-    {
-        *d = *s;
-    }
-    let parsed = P::parse(&params, three.and_then(P::header_pointer), &field);
-    t.check(parsed.is_ok_and(|p| p.pointer == Pointer::StartsAt(3)));
-    let no_start = P::encode_pointer(&params, Pointer::NoStart)
-        .ok()
-        .and_then(P::header_pointer);
-    t.check(P::parse(&params, no_start, &[]).is_err() || P::PACKET_HEADER_LEN == 0);
-    t.check(P::DELIMITS_IDLE_EIP == (P::ID == LinkProtocol::Uslp));
-    t.check(matches!(
-        P::IDLE_FIELD,
-        IdleField::Packets | IdleField::Pattern
-    ));
-}
-
 /// The shared types.
 fn common(t: &mut Tally) {
     let mut c = Counter::new();
@@ -392,10 +360,11 @@ fn common(t: &mut Tally) {
     t.check(IdlePacketKind::SpacePacket.is_valid_in(ValidPvns::SPACE));
     t.check(!IdlePacketKind::Encapsulation.is_valid_in(ValidPvns::SPACE));
     t.check(IdlePolicy::default() == IdlePolicy::Oid);
-    t.check(Tm::ID == LinkProtocol::Tm && Tc::ID == LinkProtocol::Tc);
-    t.check(Aos::ID == LinkProtocol::Aos && Uslp::ID == LinkProtocol::Uslp);
-    t.check(<Tm as Protocol>::Vc::try_from(bb(8)).is_err());
-    t.check(<Tc as Protocol>::Vc::try_from(bb(63)).is_ok());
+    t.check(PacketProtocolConfig::Tm.protocol() == LinkProtocol::Tm);
+    t.check(PacketProtocolConfig::Aos(AosParams::default()).protocol() == LinkProtocol::Aos);
+    t.check(Pointer::NoStart != Pointer::OnlyIdle && IdleField::Packets != IdleField::Pattern);
+    t.check(VcId::<3>::try_from(bb(8)).is_err());
+    t.check(VcId::<6>::try_from(bb(63)).is_ok());
     t.check(ExtractionError::PacketTooLong != ExtractionError::InvalidPvn);
 }
 
@@ -408,19 +377,13 @@ fn frame(len: usize, head: &[u8], fill: u8) -> [u8; 40] {
     octets
 }
 
-/// A protocol whose `Plain` frame the exerciser builds from octets (RS-023): the codec decodes
-/// them as the one frame of a physical channel of their length, knows no virtual channel, checks
-/// no FECF, and takes the `NoSecurity` step.
-trait PlainOf: ReceiveProtocol {
-    /// The `Plain` frame, or the codec's refusal.
-    fn plain(octets: &[u8]) -> Result<Self::Plain<'_>, Error>;
-}
-
-impl PlainOf for Tm {
-    fn plain(octets: &[u8]) -> Result<Self::Plain<'_>, Error> {
-        let pc = aldis_tm::TmPhysicalChannelConfig::new(octets.len(), false)?;
-        aldis_tm::TmFrame::decode(octets, &pc)?.into_plain(NoSecurity)
-    }
+/// Decodes a TM `Plain` frame from octets (RS-023): one physical channel of their length, no
+/// virtual channel, no FECF, `NoSecurity`.
+fn plain_tm(octets: &[u8]) -> Result<PlainFrame<'_>, Error> {
+    let pc = aldis_tm::TmPhysicalChannelConfig::new(octets.len(), false)?;
+    Ok(PlainFrame::Tm(
+        aldis_tm::TmFrame::decode(octets, &pc)?.into_plain(NoSecurity)?,
+    ))
 }
 
 /// A lookup that holds no AOS virtual channel.
@@ -438,20 +401,19 @@ impl aldis_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
     }
 }
 
-impl PlainOf for Aos {
-    fn plain(octets: &[u8]) -> Result<Self::Plain<'_>, Error> {
-        let pc = aldis_aos::AosPhysicalChannelConfig::new(
-            octets.len(),
-            false,
-            2,
-            false,
-            AosEdition::Issue5,
-        )?;
-        let frame = aldis_aos::AosFrame::decode(octets, &pc, &NoAosVcs)?;
-        // The step a caller takes to reject the frame of a channel it does not hold.
-        t_check(&frame);
-        frame.into_plain(NoSecurity)
-    }
+/// Decodes an AOS `Plain` frame from octets.
+fn plain_aos(octets: &[u8]) -> Result<PlainFrame<'_>, Error> {
+    let pc = aldis_aos::AosPhysicalChannelConfig::new(
+        octets.len(),
+        false,
+        2,
+        false,
+        AosEdition::Issue5,
+    )?;
+    let frame = aldis_aos::AosFrame::decode(octets, &pc, &NoAosVcs)?;
+    // The step a caller takes to reject the frame of a channel it does not hold.
+    t_check(&frame);
+    Ok(PlainFrame::Aos(frame.into_plain(NoSecurity)?))
 }
 
 /// Calls `check`, which rejects a frame of a channel the lookup does not hold.
@@ -499,11 +461,12 @@ impl aldis_core::lookup::MapLookup<aldis_tc::TcSpacecraftId, aldis_tc::TcVcId, a
     }
 }
 
-impl PlainOf for Tc {
-    fn plain(octets: &[u8]) -> Result<Self::Plain<'_>, Error> {
-        let channels = NoTcChannels(aldis_tc::PhysicalChannelConfig::new(octets.len(), false)?);
-        aldis_tc::TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)
-    }
+/// Decodes a TC `Plain` frame from octets.
+fn plain_tc(octets: &[u8]) -> Result<PlainFrame<'_>, Error> {
+    let channels = NoTcChannels(aldis_tc::PhysicalChannelConfig::new(octets.len(), false)?);
+    Ok(PlainFrame::Tc(
+        aldis_tc::TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)?,
+    ))
 }
 
 /// A lookup that holds no USLP channel.
@@ -554,25 +517,27 @@ impl
     }
 }
 
-impl PlainOf for Uslp {
-    fn plain(octets: &[u8]) -> Result<Self::Plain<'_>, Error> {
-        let pc = aldis_uslp::PhysicalChannelConfig::new(
-            aldis_uslp::TransferFrameType::Fixed,
-            octets.len(),
-            2,
-            false,
-        )?;
-        aldis_uslp::UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)
-    }
+/// Decodes a USLP `Plain` frame from octets.
+fn plain_uslp(octets: &[u8]) -> Result<PlainFrame<'_>, Error> {
+    let pc = aldis_uslp::PhysicalChannelConfig::new(
+        aldis_uslp::TransferFrameType::Fixed,
+        octets.len(),
+        2,
+        false,
+    )?;
+    Ok(PlainFrame::Uslp(
+        aldis_uslp::UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)?,
+    ))
 }
 
 /// One frame into a receiver: the codec decodes it first, and its refusal is the error.
-fn feed<P: PlainOf, const V: usize>(
-    rx: &mut FrameReceiver<P, V>,
+fn feed<const V: usize>(
+    rx: &mut FrameReceiver<V>,
     octets: &[u8],
+    decode: fn(&[u8]) -> Result<PlainFrame<'_>, Error>,
     area: &mut [u8],
-) -> Result<ReceiverActions<P>, Error> {
-    let plain = P::plain(bb(octets))?;
+) -> Result<ReceiverActions, Error> {
+    let plain = decode(bb(octets))?;
     rx.step(ReceiverInput::Frame(plain), area)
 }
 
@@ -582,15 +547,19 @@ fn receivers(t: &mut Tally) {
     const LEN: usize = 40;
     let mut area = [0u8; LEN + 4];
     // TM: VC 1 with an OCF and a Secondary Header of 2 octets.
-    let config = <Tm as Protocol>::Vc::try_from(bb(1)).and_then(|vcid| {
+    let config = VcId::<3>::try_from(bb(1)).and_then(|vcid| {
         let fsh = FshLen::new(bb(2)).ok_or(Error::new(ErrorKind::InvalidConfig))?;
         let content = TmVirtualChannelConfig::new(vcid, bb(DataFieldContent::Packets))
             .with_ocf()
             .with_fsh(fsh);
         let physical = aldis_tm::TmPhysicalChannelConfig::new(bb(LEN), bb(false))?;
-        FrameReceiverConfig::<Tm, 4>::new(
-            TmChannel::new(physical, DeliveryService::Vc, DeliveryService::Mc),
-            &[VcEntry::new(vcid, TmVc::new(content, bb(true)))],
+        FrameReceiverConfig::<4>::new(
+            ReceiverChannel::Tm(TmChannel::new(
+                physical,
+                DeliveryService::Vc,
+                DeliveryService::Mc,
+            )),
+            &[VcEntry::tm(vcid, TmVc::new(content, bb(true)))],
         )
     });
     let Ok(config) = config else {
@@ -599,11 +568,11 @@ fn receivers(t: &mut Tally) {
     };
     t.check(config.frame_len() == LEN && !config.fecf() && !config.raw_frames());
     t.check(config.area_len() == LEN && config.vcs().count() == 1);
-    t.check(
-        config.channel().ocf() == DeliveryService::Vc
-            && config.channel().fsh() == DeliveryService::Mc,
-    );
-    let mut tm = FrameReceiver::<Tm, 4>::new(config);
+    t.check(matches!(
+        config.channel(),
+        ReceiverChannel::Tm(c) if c.ocf() == DeliveryService::Vc && c.fsh() == DeliveryService::Mc
+    ));
+    let mut tm = FrameReceiver::<4>::new(config);
     // VC 1, OCF flag, Secondary Header flag, the FHP 0, then the header 0x01 0xAA, the data, the
     // OCF.
     let mut head = [0u8; LEN];
@@ -623,8 +592,8 @@ fn receivers(t: &mut Tally) {
             *b = d;
         }
     }
-    t.check(feed(&mut tm, &first, &mut area).is_ok_and(|a| a.len() == 3));
-    let gapped = feed(&mut tm, &next, &mut area);
+    t.check(feed(&mut tm, &first, plain_tm, &mut area).is_ok_and(|a| a.len() == 3));
+    let gapped = feed(&mut tm, &next, plain_tm, &mut area);
     t.check(gapped.is_ok_and(|a| {
         a.len() == FRAME_RECEIVER_MAX_ACTIONS
             && matches!(a.get(0), Some(ReceiverOutput::FrameGap { missing: 2, .. }))
@@ -633,7 +602,7 @@ fn receivers(t: &mut Tally) {
     if let Some(b) = unknown.get_mut(1) {
         *b = 0x1B;
     }
-    t.check(feed(&mut tm, &unknown, &mut area).is_ok_and(|a| {
+    t.check(feed(&mut tm, &unknown, plain_tm, &mut area).is_ok_and(|a| {
         matches!(
             a.iter().last(),
             Some(ReceiverOutput::FrameDiscarded {
@@ -642,7 +611,7 @@ fn receivers(t: &mut Tally) {
             })
         )
     }));
-    t.check(feed(&mut tm, &first[1..], &mut area).is_err());
+    t.check(feed(&mut tm, &first[1..], plain_tm, &mut area).is_err());
     t.check(tm.step(ReceiverInput::FrameLoss, &mut area).is_ok());
     t.check(
         tm.step(
@@ -677,12 +646,12 @@ fn receiver_aos(t: &mut Tally) {
     const LEN: usize = 40;
     let mut area = [0u8; LEN + 4];
     // AOS: an Insert Zone of 2 octets, VC 1 of bitstream, raw frames accepted.
-    let aos_config = <Aos as Protocol>::Vc::try_from(bb(1)).and_then(|vcid| {
+    let aos_config = VcId::<6>::try_from(bb(1)).and_then(|vcid| {
         let physical =
             AosPhysicalChannelConfig::new(bb(LEN), bb(false), bb(2), bb(true), AosEdition::Issue5)?;
-        FrameReceiverConfig::<Aos, 4>::new(
-            AosChannel::new(physical),
-            &[VcEntry::new(
+        FrameReceiverConfig::<4>::new(
+            ReceiverChannel::Aos(AosChannel::new(physical)),
+            &[VcEntry::aos(
                 vcid,
                 AosVc::new(bb(AosContent::Bitstream), bb(false)),
             )],
@@ -693,13 +662,13 @@ fn receiver_aos(t: &mut Tally) {
         t.check(false);
         return;
     };
-    let mut aos = FrameReceiver::<Aos, 4>::new(aos_config);
+    let mut aos = FrameReceiver::<4>::new(aos_config);
     let aos_in = frame(
         LEN,
         &[0x40, 0x01, 0, 0, 0, 0x00, 0xC1, 0xC2, 0x00, 0x13],
         0x00,
     );
-    t.check(feed(&mut aos, &aos_in, &mut area).is_ok_and(|o| o.len() == 2));
+    t.check(feed(&mut aos, &aos_in, plain_aos, &mut area).is_ok_and(|o| o.len() == 2));
     t.check(
         aos.step(ReceiverInput::RawFrame(&aos_in), &mut area)
             .is_ok_and(|o| {
@@ -709,15 +678,25 @@ fn receiver_aos(t: &mut Tally) {
                 )
             }),
     );
-    t.check(aos_config.raw_frames() && aos_config.channel().insert_zone_len() == 2);
+    t.check(
+        aos_config.raw_frames()
+            && matches!(
+                aos_config.channel(),
+                ReceiverChannel::Aos(c) if c.insert_zone_len() == 2
+            ),
+    );
     let beyond = frame(
         LEN,
         &[0x40, 0x01, 0, 0, 1, 0x00, 0xC1, 0xC2, 0x3F, 0x00],
         0x00,
     );
-    t.check(feed(&mut aos, &beyond, &mut area).is_err());
-    let content = aos_config.vcs().next().map(|e| e.params().content());
-    t.check(content == Some(AosContent::Bitstream));
+    t.check(feed(&mut aos, &beyond, plain_aos, &mut area).is_err());
+    t.check(aos_config.vcs().next().is_some_and(|e| {
+        matches!(
+            e.params(),
+            ReceiverVcParams::Aos(p) if p.content() == AosContent::Bitstream
+        )
+    }));
 }
 
 /// USLP receiver.
@@ -727,15 +706,15 @@ fn receiver_uslp(t: &mut Tally) {
     // USLP: an unserved VC 3 and a COP VC 2, MAP 0 only.
     let uslp_config = MapId::<4>::new(bb(0)).and_then(|map| {
         let maps = MapSet::new(&[map]);
-        let one = <Uslp as Protocol>::Vc::try_from(bb(1)).ok()?;
-        let two = <Uslp as Protocol>::Vc::try_from(bb(3)).ok()?;
+        let one = VcId::<6>::try_from(bb(1)).ok()?;
+        let two = VcId::<6>::try_from(bb(3)).ok()?;
         let physical =
             UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, bb(LEN), bb(2), bb(false))
                 .ok()?;
-        FrameReceiverConfig::<Uslp, 4>::new(
-            UslpChannel::new(physical, DeliveryService::Mc).ok()?,
+        FrameReceiverConfig::<4>::new(
+            ReceiverChannel::Uslp(UslpChannel::new(physical, DeliveryService::Mc).ok()?),
             &[
-                VcEntry::new(
+                VcEntry::uslp(
                     one,
                     UslpVc::new(
                         maps,
@@ -743,7 +722,7 @@ fn receiver_uslp(t: &mut Tally) {
                         bb(aldis_link::receiver::VcService::Served),
                     ),
                 ),
-                VcEntry::new(
+                VcEntry::uslp(
                     two,
                     UslpVc::new(
                         maps,
@@ -759,16 +738,16 @@ fn receiver_uslp(t: &mut Tally) {
         t.check(false);
         return;
     };
-    let mut uslp = FrameReceiver::<Uslp, 4>::new(uslp_config);
+    let mut uslp = FrameReceiver::<4>::new(uslp_config);
     // VC 1, MAP 0, a VCF Count of one octet, then the Insert Zone and the TFDF.
     let uslp_in = frame(
         LEN,
         &[0xC0, 0x00, 0x00, 0x20, 0x00, 0x27, 0x01, 0x05, 0xD1, 0xD2],
         0x00,
     );
-    t.check(feed(&mut uslp, &uslp_in, &mut area).is_ok_and(|o| o.len() == 2));
+    t.check(feed(&mut uslp, &uslp_in, plain_uslp, &mut area).is_ok_and(|o| o.len() == 2));
     t.check(
-        feed(&mut uslp, &uslp_in, &mut area)
+        feed(&mut uslp, &uslp_in, plain_uslp, &mut area)
             .is_ok_and(|o| matches!(o.get(0), Some(ReceiverOutput::CountDiscontinuity { .. }))),
     );
     let control = frame(LEN, &[0xC0, 0x00, 0x00, 0x20, 0x00, 0x27, 0xC0, 0x01], 0x00);
@@ -776,27 +755,39 @@ fn receiver_uslp(t: &mut Tally) {
     if let Some(b) = protocol_control.get_mut(6) {
         *b = 0xC1;
     }
-    t.check(feed(&mut uslp, &protocol_control, &mut area).is_ok());
+    t.check(feed(&mut uslp, &protocol_control, plain_uslp, &mut area).is_ok());
     let mut reserved = control;
     if let Some(b) = reserved.get_mut(6) {
         *b = 0x41;
     }
-    t.check(feed(&mut uslp, &reserved, &mut area).is_err());
+    t.check(feed(&mut uslp, &reserved, plain_uslp, &mut area).is_err());
     let mut wrong_map = control;
     if let Some(b) = wrong_map.get_mut(3) {
         *b = 0x22;
     }
-    t.check(feed(&mut uslp, &wrong_map, &mut area).is_ok_and(|o| {
+    t.check(
+        feed(&mut uslp, &wrong_map, plain_uslp, &mut area).is_ok_and(|o| {
+            matches!(
+                o.iter().last(),
+                Some(ReceiverOutput::FrameDiscarded { map: Some(_), .. })
+            )
+        }),
+    );
+    t.check(
         matches!(
-            o.iter().last(),
-            Some(ReceiverOutput::FrameDiscarded { map: Some(_), .. })
-        )
-    }));
-    t.check(uslp_config.channel().ocf() == DeliveryService::Mc && uslp_config.vcs().count() == 2);
+            uslp_config.channel(),
+            ReceiverChannel::Uslp(c) if c.ocf() == DeliveryService::Mc
+        ) && uslp_config.vcs().count() == 2,
+    );
     t.check(uslp.status().count_discontinuities.get() == 1);
     t.check(uslp_config.vcs().any(|e| {
-        let p = e.params();
-        p.cop() && !p.served() && MapId::<4>::new(bb(0)).is_some_and(|m| p.maps().contains(m))
+        matches!(
+            e.params(),
+            ReceiverVcParams::Uslp(p)
+                if p.cop()
+                    && !p.served()
+                    && MapId::<4>::new(bb(0)).is_some_and(|m| p.maps().contains(m))
+        )
     }));
 }
 
@@ -805,14 +796,14 @@ fn receiver_tc(t: &mut Tally) {
     const LEN: usize = 40;
     let mut area = [0u8; LEN + 4];
     // TC: VC 1 is served, VC 2 is not.
-    let tc_config = <Tc as Protocol>::Vc::try_from(bb(1)).and_then(|one| {
-        let two = <Tc as Protocol>::Vc::try_from(bb(2))?;
+    let tc_config = VcId::<6>::try_from(bb(1)).and_then(|one| {
+        let two = VcId::<6>::try_from(bb(2))?;
         let physical = aldis_tc::PhysicalChannelConfig::new(bb(LEN), bb(false))?;
-        FrameReceiverConfig::<Tc, 4>::new(
-            TcChannel::new(physical),
+        FrameReceiverConfig::<4>::new(
+            ReceiverChannel::Tc(TcChannel::new(physical)),
             &[
-                VcEntry::new(one, TcVc::SERVED),
-                VcEntry::new(two, TcVc::UNSERVED),
+                VcEntry::tc(one, TcVc::SERVED),
+                VcEntry::tc(two, TcVc::UNSERVED),
             ],
         )
     });
@@ -820,25 +811,27 @@ fn receiver_tc(t: &mut Tally) {
         t.check(false);
         return;
     };
-    let mut tc = FrameReceiver::<Tc, 4>::new(tc_config);
+    let mut tc = FrameReceiver::<4>::new(tc_config);
     let tc_in = frame(LEN, &[0x00, 0x2A, 0x04, 0x27, 0x00], 0x00);
     t.check(
-        feed(&mut tc, &tc_in, &mut area)
+        feed(&mut tc, &tc_in, plain_tc, &mut area)
             .is_ok_and(|o| matches!(o.get(0), Some(ReceiverOutput::TcFrame { .. }))),
     );
     let mut served_not = tc_in;
     if let Some(b) = served_not.get_mut(2) {
         *b = 0x08;
     }
-    t.check(feed(&mut tc, &served_not, &mut area).is_ok_and(|o| {
-        matches!(
-            o.get(0),
-            Some(ReceiverOutput::FrameDiscarded {
-                reason: DiscardReason::NotServed,
-                ..
-            })
-        )
-    }));
+    t.check(
+        feed(&mut tc, &served_not, plain_tc, &mut area).is_ok_and(|o| {
+            matches!(
+                o.get(0),
+                Some(ReceiverOutput::FrameDiscarded {
+                    reason: DiscardReason::NotServed,
+                    ..
+                })
+            )
+        }),
+    );
     t.check(tc.status().not_served.get() == 1 && TcVc::SERVED.served());
 }
 
@@ -850,52 +843,58 @@ pub fn run(t: &mut Tally) {
     receiver_aos(t);
     receiver_uslp(t);
     receiver_tc(t);
+    let (Some(vc3), Some(vc6)) = (VcId::<3>::new(bb(1)), VcId::<6>::new(bb(1))) else {
+        t.check(false);
+        return;
+    };
     let uslp = MapId::<4>::new(bb(2))
         .and_then(|map| UslpParams::new(Upid::Packets, map, Qos::Expedited).ok());
     let aos4 = AosParams {
         edition: AosEdition::Issue4Compatible,
     };
-    trip::<Tm>(
+    trip(
         t,
-        TmParams,
+        PacketChannel::Tm { vc: vc3 },
         24,
         IdlePacketKind::SpacePacket,
         IdlePolicy::Oid,
     );
-    trip::<Tm>(
+    trip(
         t,
-        TmParams,
+        PacketChannel::Tm { vc: vc3 },
         24,
         IdlePacketKind::Encapsulation,
         IdlePolicy::IdleField,
     );
-    trip::<Aos>(
+    trip(
         t,
-        AosParams::default(),
+        PacketChannel::Aos {
+            vc: vc6,
+            params: AosParams::default(),
+        },
         26,
         IdlePacketKind::SpacePacket,
         IdlePolicy::Oid,
     );
-    trip::<Aos>(
+    trip(
         t,
-        aos4,
+        PacketChannel::Aos {
+            vc: vc6,
+            params: aos4,
+        },
         26,
         IdlePacketKind::Encapsulation,
         IdlePolicy::IdleField,
     );
-    pointers::<Tm>(t, TmParams, 0x7FF, Some(0x7FE));
-    pointers::<Aos>(t, AosParams::default(), 0xFFFF, Some(0xFFFE));
-    pointers::<Aos>(t, aos4, 0x7FF, Some(0x7FE));
     if let Some(params) = uslp {
-        trip::<Uslp>(
+        trip(
             t,
-            params,
+            PacketChannel::Uslp { vc: vc6, params },
             27,
             IdlePacketKind::Encapsulation,
             IdlePolicy::Oid,
         );
-        pointers::<Uslp>(t, params, 0xFFFF, None);
-        t.check(Uslp::route(&params).is_some_and(|r| r.map.get() == 2 && r.qos == Qos::Expedited));
+        t.check(params.map().get() == 2 && params.qos() == Qos::Expedited);
     } else {
         t.check(false);
     }

@@ -11,7 +11,6 @@ use aldis_link::cltu::CltuPacker;
 use aldis_link::extractor::PacketExtractor;
 use aldis_link::generator::PacketGenerator;
 use aldis_link::mux::ChannelMux;
-use aldis_link::protocol::{Aos, Tc, Tm, Uslp};
 use aldis_link::reassembler::MapReassembler;
 use aldis_link::receiver::FrameReceiver;
 use aldis_link::segmenter::MapSegmenter;
@@ -23,24 +22,13 @@ const fn plain_engine<T: Send + Sync + Clone + 'static>() {}
 #[test]
 fn engines_move_between_threads_and_have_no_interior_mutability() {
     // req: GEN-033, RS-013
-    plain_engine::<PacketGenerator<Tm, 24, 64>>();
-    plain_engine::<PacketGenerator<Aos, 24, 64>>();
-    plain_engine::<PacketGenerator<Uslp, 24, 64>>();
-    plain_engine::<AccessGenerator<Aos, 64>>();
-    plain_engine::<AccessGenerator<Uslp, 64>>();
-    plain_engine::<BitstreamGenerator<Aos, 64>>();
-    plain_engine::<ChannelMux<Tm, 4, 64>>();
-    plain_engine::<ChannelMux<Aos, 4, 64>>();
-    plain_engine::<ChannelMux<Uslp, 4, 64>>();
-    plain_engine::<MapSegmenter<Tc, 4, 128>>();
-    plain_engine::<MapSegmenter<Uslp, 4, 128>>();
-    plain_engine::<CltuPacker<Tc, 64>>();
-    plain_engine::<CltuPacker<Uslp, 64>>();
-    plain_engine::<FrameReceiver<Tm, 8>>();
-    plain_engine::<FrameReceiver<Aos, 8>>();
-    plain_engine::<FrameReceiver<Tc, 8>>();
-    plain_engine::<FrameReceiver<Uslp, 8>>();
-    plain_engine::<PacketExtractor<Tm, 100, 24>>();
-    plain_engine::<MapReassembler<Tc, 4, 64>>();
-    plain_engine::<MapReassembler<Uslp, 4, 64>>();
+    plain_engine::<PacketGenerator<24, 64>>();
+    plain_engine::<AccessGenerator<64>>();
+    plain_engine::<BitstreamGenerator<64>>();
+    plain_engine::<ChannelMux<4, 64>>();
+    plain_engine::<MapSegmenter<4, 128>>();
+    plain_engine::<CltuPacker<64>>();
+    plain_engine::<FrameReceiver<8>>();
+    plain_engine::<PacketExtractor<100, 24>>();
+    plain_engine::<MapReassembler<4, 64>>();
 }

@@ -16,11 +16,12 @@ use aldis_core::security::SecurityLayout;
 use aldis_core::{Error, ErrorKind, field};
 use aldis_link::common::Qos;
 use aldis_link::mux::{
-    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, Cop, FrameClass, Fsh, MuxInput, MuxOutput,
-    MuxProtocol, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel, UslpOffer, UslpVc, VcConfig,
+    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, Cop, FrameClass, Fsh, MuxChannel, MuxInput,
+    MuxOfferMeta, MuxOutput, MuxVcParams, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel,
+    UslpOffer, UslpVc, VcConfig,
 };
 use aldis_link::policy::{MuxPolicy, Weight};
-use aldis_link::protocol::{Aos, Route, Tm, Uslp};
+use aldis_link::protocol::{LinkProtocol, Route};
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
 use aldis_tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
@@ -81,9 +82,9 @@ fn policy(c: &Map<String, Value>) -> MuxPolicy {
 }
 
 /// The VC of `c`'s entry `v`, with the multiplexing parameters every protocol has.
-fn vc<P: MuxProtocol>(v: &Value, params: P::VcParams) -> VcConfig<P> {
+fn vc(v: &Value, params: MuxVcParams) -> VcConfig {
     let c = v.as_object().unwrap();
-    VcConfig::<P>::new(params)
+    VcConfig::new(params)
         .with_priority(small(&c["priority"]))
         .with_weight(Weight::new(u16::try_from(num(&c["weight"])).unwrap()).unwrap())
 }
@@ -92,23 +93,6 @@ fn vc<P: MuxProtocol>(v: &Value, params: P::VcParams) -> VcConfig<P> {
 fn security(c: &Map<String, Value>) -> SecurityLayout {
     let get = |k: &str| c.get(k).map_or(0, |n| usize::try_from(num(n)).unwrap());
     SecurityLayout::new(get("sec_header_len"), get("sec_trailer_len")).unwrap()
-}
-
-/// A protocol of the scenarios, with its configuration from a scenario's `config`.
-trait Proto: MuxProtocol {
-    /// The configuration; COP-1 is in effect on the USLP VCs whose entry has `"cop": true`.
-    fn config(c: &Map<String, Value>) -> ChannelMuxConfig<Self, V>;
-    /// The default MAP and `QoS` of VC `vcid` (USLP).
-    fn route(_: &Map<String, Value>, _: u8) -> Option<Route> {
-        None
-    }
-    /// The metadata of an offer of the scenario's members: those the protocol has. A route or a
-    /// COP-1 block that TM or AOS frames cannot have is the step's error (`InvalidField`).
-    fn meta(
-        pointer: Option<u16>,
-        route: Option<Route>,
-        cop: Option<Cop>,
-    ) -> Result<Self::OfferMeta, Error>;
 }
 
 /// `InvalidField` for a route or a COP-1 block, which a protocol without them refuses (LNK-076).
@@ -122,123 +106,13 @@ const fn refuse_route_and_cop(route: Option<Route>, cop: Option<Cop>) -> Result<
     }
 }
 
-fn finish<P: MuxProtocol>(
-    c: &Map<String, Value>,
-    channel: P::Channel,
-    vcs: &[VcConfig<P>],
-) -> ChannelMuxConfig<P, V> {
-    let config = ChannelMuxConfig::<P, V>::new(channel, policy(c), vcs).unwrap();
+fn finish(c: &Map<String, Value>, channel: MuxChannel, vcs: &[VcConfig]) -> ChannelMuxConfig<V> {
+    let config = ChannelMuxConfig::<V>::new(channel, policy(c), vcs).unwrap();
     if insert_zone_len(c) > 0 {
         let fill = octets(c, "insert_init_hex").unwrap();
         config.with_insert_zone_fill(fill[0]).unwrap()
     } else {
         config
-    }
-}
-
-impl Proto for Tm {
-    fn config(c: &Map<String, Value>) -> ChannelMuxConfig<Self, V> {
-        let physical = TmPhysicalChannelConfig::new(frame_len(c), fecf(c)).unwrap();
-        let mut channel = TmChannel::new(
-            physical,
-            SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
-            VcId::<3>::new(small(&c["oid_vc"])).unwrap(),
-        );
-        channel.mc_ocf = ocf(c, "mc_ocf_init_hex");
-        channel.mc_fsh = octets(c, "mc_fsh_init_hex").map(|d| Fsh::new(&d).unwrap());
-        let vcs: Vec<_> = c["vcs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| {
-                let o = v.as_object().unwrap();
-                let mut config = TmVirtualChannelConfig::new(
-                    VcId::<3>::new(small(&o["vcid"])).unwrap(),
-                    match o["role"].as_str().unwrap() {
-                        "packets" => DataFieldContent::Packets,
-                        "vca" => DataFieldContent::VcaSdu,
-                        other => panic!("unknown role {other}"),
-                    },
-                )
-                .with_security(security(o));
-                let ocf = ocf(o, "ocf_init_hex");
-                let fsh = octets(o, "fsh_init_hex").map(|d| Fsh::new(&d).unwrap());
-                if ocf.is_some() {
-                    config = config.with_ocf();
-                }
-                if let Some(fsh) = &fsh {
-                    config = config.with_fsh(fsh.fsh_len().unwrap());
-                }
-                let mut params = TmVc::new(config);
-                if let Some(ocf) = ocf {
-                    params = params.with_initial_ocf(ocf).unwrap();
-                }
-                if let Some(fsh) = fsh {
-                    params = params.with_initial_fsh(fsh).unwrap();
-                }
-                vc::<Self>(v, params)
-            })
-            .collect();
-        finish(c, channel, &vcs)
-    }
-
-    fn meta(
-        pointer: Option<u16>,
-        route: Option<Route>,
-        cop: Option<Cop>,
-    ) -> Result<TmOffer, Error> {
-        refuse_route_and_cop(route, cop)?;
-        Ok(TmOffer {
-            pointer: pointer.map(FirstHeaderPointer::try_from).transpose()?,
-        })
-    }
-}
-
-impl Proto for Aos {
-    fn config(c: &Map<String, Value>) -> ChannelMuxConfig<Self, V> {
-        let physical = AosPhysicalChannelConfig::new(
-            frame_len(c),
-            c["fhec"].as_bool().unwrap(),
-            insert_zone_len(c),
-            fecf(c),
-            AosEdition::Issue5,
-        )
-        .unwrap();
-        let channel = AosChannel::new(
-            physical,
-            SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
-            c["cycle_in_use"].as_bool().unwrap(),
-        )
-        .unwrap();
-        let vcs: Vec<_> = c["vcs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| {
-                let o = v.as_object().unwrap();
-                let mut config = AosVirtualChannelConfig::new(
-                    SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
-                    VcId::<6>::new(small(&o["vcid"])).unwrap(),
-                    AosContent::VcaSdu,
-                )
-                .unwrap()
-                .with_security(security(o));
-                let ocf = ocf(o, "ocf_init_hex");
-                if ocf.is_some() {
-                    config = config.with_ocf();
-                }
-                let mut params = AosVc::new(config);
-                if let Some(ocf) = ocf {
-                    params = params.with_initial_ocf(ocf).unwrap();
-                }
-                vc::<Self>(v, params)
-            })
-            .collect();
-        finish(c, channel, &vcs)
-    }
-
-    fn meta(_: Option<u16>, route: Option<Route>, cop: Option<Cop>) -> Result<(), Error> {
-        refuse_route_and_cop(route, cop)
     }
 }
 
@@ -260,79 +134,188 @@ fn qos(name: &str) -> Qos {
     }
 }
 
-impl Proto for Uslp {
-    fn config(c: &Map<String, Value>) -> ChannelMuxConfig<Self, V> {
-        let physical = UslpPhysicalChannelConfig::new(
-            TransferFrameType::Fixed,
-            frame_len(c),
-            insert_zone_len(c),
-            fecf(c),
-        )
-        .unwrap();
-        let scid = SpacecraftId::<16>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap();
-        let mc_ocf = ocf(c, "mc_ocf_init_hex");
-        let channel = UslpChannel::new(
-            physical,
-            scid,
-            SourceOrDestination::from_bit(num(&c["source_or_destination"]) == 1),
-            VcfCountLen::new(small(&c["oid"]["vcf_len"])).unwrap(),
-            mc_ocf,
-        )
-        .unwrap();
-        let vcs: Vec<_> = c["vcs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| {
-                let o = v.as_object().unwrap();
-                let mut codec = VcParams::new(TransferFrameType::Fixed);
-                codec.vcf_count_len_sequence = VcfCountLen::new(small(&o["vcf_len_sc"])).unwrap();
-                codec.vcf_count_len_expedited = VcfCountLen::new(small(&o["vcf_len_exp"])).unwrap();
-                codec.security = SecurityScope::Vc(security(o));
-                if mc_ocf.is_some() {
-                    codec.ocf = OcfUse::Required;
-                }
-                let config =
-                    UslpVcConfig::new(scid, VcId::<6>::new(small(&o["vcid"])).unwrap(), codec)
-                        .unwrap();
-                let params = UslpVc::new(
-                    config,
-                    MapId::<4>::new(small(&o["map_id"])).unwrap(),
-                    qos(o["qos"].as_str().unwrap()),
-                    o.get("cop").and_then(Value::as_bool).unwrap_or(false),
-                )
-                .unwrap();
-                vc::<Self>(v, params)
-            })
-            .collect();
-        finish(c, channel, &vcs)
-    }
+fn tm_config(c: &Map<String, Value>) -> ChannelMuxConfig<V> {
+    let physical = TmPhysicalChannelConfig::new(frame_len(c), fecf(c)).unwrap();
+    let mut channel = TmChannel::new(
+        physical,
+        SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
+        VcId::<3>::new(small(&c["oid_vc"])).unwrap(),
+    );
+    channel.mc_ocf = ocf(c, "mc_ocf_init_hex");
+    channel.mc_fsh = octets(c, "mc_fsh_init_hex").map(|d| Fsh::new(&d).unwrap());
+    let vcs: Vec<_> = c["vcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let o = v.as_object().unwrap();
+            let mut config = TmVirtualChannelConfig::new(
+                VcId::<3>::new(small(&o["vcid"])).unwrap(),
+                match o["role"].as_str().unwrap() {
+                    "packets" => DataFieldContent::Packets,
+                    "vca" => DataFieldContent::VcaSdu,
+                    other => panic!("unknown role {other}"),
+                },
+            )
+            .with_security(security(o));
+            let ocf = ocf(o, "ocf_init_hex");
+            let fsh = octets(o, "fsh_init_hex").map(|d| Fsh::new(&d).unwrap());
+            if ocf.is_some() {
+                config = config.with_ocf();
+            }
+            if let Some(fsh) = &fsh {
+                config = config.with_fsh(fsh.fsh_len().unwrap());
+            }
+            let mut params = TmVc::new(config);
+            if let Some(ocf) = ocf {
+                params = params.with_initial_ocf(ocf).unwrap();
+            }
+            if let Some(fsh) = fsh {
+                params = params.with_initial_fsh(fsh).unwrap();
+            }
+            vc(v, MuxVcParams::Tm(params))
+        })
+        .collect();
+    finish(c, MuxChannel::Tm(channel), &vcs)
+}
 
-    fn route(c: &Map<String, Value>, vcid: u8) -> Option<Route> {
+fn aos_config(c: &Map<String, Value>) -> ChannelMuxConfig<V> {
+    let physical = AosPhysicalChannelConfig::new(
+        frame_len(c),
+        c["fhec"].as_bool().unwrap(),
+        insert_zone_len(c),
+        fecf(c),
+        AosEdition::Issue5,
+    )
+    .unwrap();
+    let channel = AosChannel::new(
+        physical,
+        SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
+        c["cycle_in_use"].as_bool().unwrap(),
+    )
+    .unwrap();
+    let vcs: Vec<_> = c["vcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let o = v.as_object().unwrap();
+            let mut config = AosVirtualChannelConfig::new(
+                SpacecraftId::<10>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap(),
+                VcId::<6>::new(small(&o["vcid"])).unwrap(),
+                AosContent::VcaSdu,
+            )
+            .unwrap()
+            .with_security(security(o));
+            let ocf = ocf(o, "ocf_init_hex");
+            if ocf.is_some() {
+                config = config.with_ocf();
+            }
+            let mut params = AosVc::new(config);
+            if let Some(ocf) = ocf {
+                params = params.with_initial_ocf(ocf).unwrap();
+            }
+            vc(v, MuxVcParams::Aos(params))
+        })
+        .collect();
+    finish(c, MuxChannel::Aos(channel), &vcs)
+}
+
+fn uslp_config(c: &Map<String, Value>) -> ChannelMuxConfig<V> {
+    let physical = UslpPhysicalChannelConfig::new(
+        TransferFrameType::Fixed,
+        frame_len(c),
+        insert_zone_len(c),
+        fecf(c),
+    )
+    .unwrap();
+    let scid = SpacecraftId::<16>::new(u16::try_from(num(&c["scid"])).unwrap()).unwrap();
+    let mc_ocf = ocf(c, "mc_ocf_init_hex");
+    let channel = UslpChannel::new(
+        physical,
+        scid,
+        SourceOrDestination::from_bit(num(&c["source_or_destination"]) == 1),
+        VcfCountLen::new(small(&c["oid"]["vcf_len"])).unwrap(),
+        mc_ocf,
+    )
+    .unwrap();
+    let vcs: Vec<_> = c["vcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let o = v.as_object().unwrap();
+            let mut codec = VcParams::new(TransferFrameType::Fixed);
+            codec.vcf_count_len_sequence = VcfCountLen::new(small(&o["vcf_len_sc"])).unwrap();
+            codec.vcf_count_len_expedited = VcfCountLen::new(small(&o["vcf_len_exp"])).unwrap();
+            codec.security = SecurityScope::Vc(security(o));
+            if mc_ocf.is_some() {
+                codec.ocf = OcfUse::Required;
+            }
+            let config =
+                UslpVcConfig::new(scid, VcId::<6>::new(small(&o["vcid"])).unwrap(), codec).unwrap();
+            let params = UslpVc::new(
+                config,
+                MapId::<4>::new(small(&o["map_id"])).unwrap(),
+                qos(o["qos"].as_str().unwrap()),
+                o.get("cop").and_then(Value::as_bool).unwrap_or(false),
+            )
+            .unwrap();
+            vc(v, MuxVcParams::Uslp(params))
+        })
+        .collect();
+    finish(c, MuxChannel::Uslp(channel), &vcs)
+}
+
+fn config(c: &Map<String, Value>) -> ChannelMuxConfig<V> {
+    match c["protocol"].as_str().unwrap() {
+        "tm" => tm_config(c),
+        "aos" => aos_config(c),
+        "uslp" => uslp_config(c),
+        other => panic!("no engine for {other}"),
+    }
+}
+
+fn default_route(proto: LinkProtocol, c: &Map<String, Value>, vcid: u8) -> Option<Route> {
+    if proto == LinkProtocol::Uslp {
         let o = vc_entry(c, vcid);
         Some(Route {
             map: MapId::<4>::new(small(&o["map_id"])).unwrap(),
             qos: qos(o["qos"].as_str().unwrap()),
         })
-    }
-
-    fn meta(_: Option<u16>, route: Option<Route>, cop: Option<Cop>) -> Result<UslpOffer, Error> {
-        Ok(UslpOffer { route, cop })
+    } else {
+        None
     }
 }
 
-/// The scope of an input; a VCID the protocol cannot hold names no VC the engine has, so the
-/// step is `UnknownChannel` (LNK-033), which `early` takes.
-fn scope<P: Proto>(v: &Value, early: &mut Option<Error>) -> Scope<P::Vc> {
+fn meta(
+    proto: LinkProtocol,
+    pointer: Option<u16>,
+    route: Option<Route>,
+    cop: Option<Cop>,
+) -> Result<MuxOfferMeta, Error> {
+    match proto {
+        LinkProtocol::Tm => {
+            refuse_route_and_cop(route, cop)?;
+            Ok(MuxOfferMeta::Tm(TmOffer {
+                pointer: pointer.map(FirstHeaderPointer::try_from).transpose()?,
+            }))
+        }
+        LinkProtocol::Aos => {
+            refuse_route_and_cop(route, cop)?;
+            Ok(MuxOfferMeta::Aos)
+        }
+        LinkProtocol::Uslp => Ok(MuxOfferMeta::Uslp(UslpOffer { route, cop })),
+        LinkProtocol::Tc => {
+            Err(Error::new(ErrorKind::InvalidField).with_field(field::LINK_PROTOCOL))
+        }
+    }
+}
+
+fn scope(v: &Value) -> Scope {
     match v["scope"].as_str().unwrap() {
         "mc" => Scope::Mc,
-        "vc" => P::Vc::try_from(small(&v["vc"])).map_or_else(
-            |_| {
-                *early = Some(Error::new(ErrorKind::UnknownChannel));
-                Scope::Mc
-            },
-            Scope::Vc,
-        ),
+        "vc" => Scope::Vc(small(&v["vc"])),
         other => panic!("unknown scope {other}"),
     }
 }
@@ -341,11 +324,11 @@ fn range(r: aldis_core::engine::OutRange) -> Value {
     json!([r.start(), r.end()])
 }
 
-fn output<P: Proto>(o: &MuxOutput<P>, area: &[u8]) -> Value {
+fn output(o: &MuxOutput, area: &[u8]) -> Value {
     match o {
         MuxOutput::Transmit(t) => json!({"transmit": {
             "kind": match t.class { FrameClass::Data => "data", FrameClass::Oid => "oid" },
-            "vc": Into::<u8>::into(t.vc),
+            "vc": t.vc,
             "frame_hex": hex::encode(t.frame.slice(area).unwrap()),
             "security_header": range(t.security_header),
             "data": range(t.data),
@@ -358,9 +341,11 @@ fn output<P: Proto>(o: &MuxOutput<P>, area: &[u8]) -> Value {
     }
 }
 
-fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
-    let mut engine = ChannelMux::<P, V, F>::new(P::config(scenario.config)).unwrap();
-    let mut config = scenario.config.clone();
+fn run_scenario(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
+    let cfg = config(scenario.config);
+    let proto = cfg.channel().link_protocol();
+    let mut engine = ChannelMux::<V, F>::new(cfg).unwrap();
+    let mut cfg_json = scenario.config.clone();
     let mut area = vec![0xEE_u8; F];
     for (i, step) in scenario.steps.iter().enumerate() {
         let (key, v) = step.input.iter().next().unwrap();
@@ -374,7 +359,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                 let named = v.get("map").is_some() || v.get("qos").is_some();
                 // TM and AOS have no default route: a `map` key is a route they refuse.
                 let route = named.then(|| {
-                    let d = P::route(&config, vcid);
+                    let d = default_route(proto, &cfg_json, vcid);
                     Route {
                         map: v
                             .get("map")
@@ -396,24 +381,19 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                     .ok()
                 });
                 let pointer = v.get("fhp").map(|p| u16::try_from(num(p)).unwrap());
-                let meta = P::meta(pointer, route, cop).unwrap_or_else(|e| {
+                let offer_meta = meta(proto, pointer, route, cop).unwrap_or_else(|e| {
                     early = early.or(Some(e));
-                    <P::OfferMeta>::default()
-                });
-                // A VCID the protocol cannot hold names no configured VC (LNK-076).
-                let vc = P::Vc::try_from(vcid).unwrap_or_else(|_| {
-                    early = Some(Error::new(ErrorKind::UnknownChannel));
-                    P::Vc::try_from(0).unwrap()
+                    MuxOfferMeta::Aos
                 });
                 MuxInput::Offer(Offer {
-                    vc,
+                    vc: vcid,
                     field: &field,
-                    meta,
+                    meta: offer_meta,
                 })
             }
             "opportunity" => MuxInput::Opportunity,
             "set_ocf" => MuxInput::SetOcf {
-                scope: scope::<P>(v, &mut early),
+                scope: scope(v),
                 ocf: hex::decode(v["ocf_hex"].as_str().unwrap())
                     .unwrap()
                     .try_into()
@@ -422,7 +402,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
             "set_fsh" => {
                 data = hex::decode(v["data_hex"].as_str().unwrap()).unwrap();
                 MuxInput::SetFsh {
-                    scope: scope::<P>(v, &mut early),
+                    scope: scope(v),
                     data: &data,
                 }
             }
@@ -431,8 +411,8 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                 MuxInput::SetInsert(&data)
             }
             "reconfigure" => {
-                config.clone_from(v["config"].as_object().unwrap());
-                MuxInput::Reconfigure(P::config(&config))
+                cfg_json.clone_from(v["config"].as_object().unwrap());
+                MuxInput::Reconfigure(config(&cfg_json))
             }
             other => panic!("unknown input {other}"),
         };
@@ -480,12 +460,7 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             continue;
         }
         run = usize::saturating_add(run, 1);
-        failures.extend(match scenario.config["protocol"].as_str().unwrap() {
-            "tm" => run_scenario::<Tm>(scenario),
-            "aos" => run_scenario::<Aos>(scenario),
-            "uslp" => run_scenario::<Uslp>(scenario),
-            other => panic!("no engine for {other}"),
-        });
+        failures.extend(run_scenario(scenario));
     }
     (run, failures)
 }

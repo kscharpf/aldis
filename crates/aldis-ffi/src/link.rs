@@ -22,10 +22,10 @@ use aldis::link::common::{IdlePacketKind, ValidPvns};
 use aldis::link::common::{IdlePolicy, Occupancy, Qos};
 #[cfg(all(feature = "link", feature = "aos"))]
 use aldis::link::protocol::AosParams;
+#[cfg(feature = "link")]
+use aldis::link::protocol::Route;
 #[cfg(all(feature = "link", feature = "uslp"))]
 use aldis::link::protocol::UslpParams;
-#[cfg(feature = "link")]
-use aldis::link::protocol::{Protocol, Route};
 #[cfg(all(feature = "link", feature = "uslp"))]
 use aldis::uslp::Upid;
 
@@ -122,18 +122,6 @@ mirror!(pub aldis_link_protocol: u32 {
     ALDIS_LINK_PROTOCOL_AOS,
     ALDIS_LINK_PROTOCOL_USLP
 });
-
-/// The discriminant of the engine variant of a protocol: the protocol's own constant, so that the
-/// tag of an engine enum is named for the protocol it serves, never numbered by hand (CABI-040).
-#[cfg(feature = "link")]
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    reason = "the constants of `aldis_link_protocol` are 0 to 3"
-)]
-pub(crate) const fn protocol_tag(p: aldis_link_protocol) -> u8 {
-    p as u32 as u8
-}
 
 /// The quality of service of a USLP MAP (732.1 §4.1.2.8; LNK-043).
 ///
@@ -289,16 +277,6 @@ pub(crate) fn protocol(channel: &aldis_link_channel_t) -> Result<aldis_link_prot
 #[cfg(feature = "link")]
 pub(crate) const fn unsupported_protocol() -> Error {
     Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL)
-}
-
-/// The VC of `channel` in the protocol `P` (132.0 §4.1.2.5; 232.0 §4.1.2.6; 732.0 §4.1.2.3;
-/// 732.1 §4.1.2.5).
-///
-/// # Errors
-/// `OutOfRange` (`vc_id`) above the VCID of the protocol.
-#[cfg(feature = "link")]
-pub(crate) fn vc<P: Protocol>(channel: &aldis_link_channel_t) -> Result<P::Vc> {
-    P::Vc::try_from(channel.vc_id)
 }
 
 /// The AOS parameters of `channel` (AOS-003).

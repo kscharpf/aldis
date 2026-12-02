@@ -41,14 +41,13 @@
 //! FDU: the SDU in progress and the data of this FDU; an area shorter than that fails the input
 //! with `BufferTooSmall`. `Reconfigure` writes nothing.
 
-use core::fmt::Debug;
-
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::ids::VcId;
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, MapService, Occupancy};
 use crate::packet::{self, Length};
-use crate::protocol::Protocol;
+use crate::protocol::LinkProtocol;
 
 mod kernel;
 use kernel::{KernelAction, MapMeta, ReassemblerKernel};
@@ -66,7 +65,7 @@ use kernel::{KernelAction, MapMeta, ReassemblerKernel};
 pub const MAP_REASSEMBLER_MAX_ACTIONS: usize = 2;
 
 /// The actions of one input of a `MapReassembler` (LNK-074).
-pub type ReassemblerActions<P> = Actions<ReassemblerOutput<P>, MAP_REASSEMBLER_MAX_ACTIONS>;
+pub type ReassemblerActions = Actions<ReassemblerOutput, MAP_REASSEMBLER_MAX_ACTIONS>;
 
 /// How an FDU relates to its SDU, whichever rule or flags said so (232.0 Table 4-2; 732.1
 /// Table 4-3).
@@ -90,9 +89,9 @@ pub enum Unit<'a> {
 
 /// An FDU or TFDF read by the protocol (LNK-070).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Parsed<'a, P: ReassemblerProtocol> {
+pub struct Parsed<'a> {
     /// The MAP Identifier: from the Segment Header (TC), or given with the frame (USLP).
-    pub map: P::Map,
+    pub map: u8,
     /// A gap was flagged on the field (LNK-051); always false on TC.
     pub gap: bool,
     /// Whether the user data is a fixed-length TFDZ (rules `001` and `010`), which only
@@ -102,44 +101,71 @@ pub struct Parsed<'a, P: ReassemblerProtocol> {
     pub unit: Unit<'a>,
 }
 
-/// A frame protocol whose VCs the `MapReassembler` serves (LNK-001): TC and USLP.
-pub trait ReassemblerProtocol: Protocol {
-    /// The MAP Identifier of the protocol: 6 bits (TC Segment Header), 4 bits (USLP).
-    type Map: Copy + Debug + Eq + TryFrom<u8, Error = Error> + Into<u8>;
-    /// The parameters of the VCs that the protocol has and the others lack.
-    type Channel: Copy + Debug + Eq;
-    /// What the caller adds to the data of an FDU: nothing on TC, whose Segment Header names the
-    /// MAP; the MAP and the gap flag on USLP, which the frame header and the receiver give.
-    type Meta: Copy + Debug + Eq;
+/// Protocol-specific parameters of the VCs served by [`MapReassembler`] (LNK-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReassemblerChannel {
+    /// TC (232.0 §5.3).
+    #[cfg(feature = "tc")]
+    Tc(TcReassemblerParams),
+    /// USLP (732.1 §4.3.2–4).
+    #[cfg(feature = "uslp")]
+    Uslp,
+}
+
+impl ReassemblerChannel {
+    /// The link protocol of this channel (LNK-001, LNK-003).
+    #[must_use]
+    pub const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => LinkProtocol::Tc,
+            #[cfg(feature = "uslp")]
+            Self::Uslp => LinkProtocol::Uslp,
+        }
+    }
+
+    /// The highest MAP Identifier the protocol allows (63 on TC, 15 on USLP).
+    const fn max_map_id(self) -> u8 {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(_) => 63,
+            #[cfg(feature = "uslp")]
+            Self::Uslp => 15,
+        }
+    }
 
     /// Reads an FDU or TFDF.
     ///
     /// # Errors
     /// `InvalidField` (`frame_data_field`) for no user data, (`tfdz_construction_rule`) for rule
     /// `000`; `Malformed` (`fhp_lvo_pointer`) for a Last Valid Octet Pointer beyond the TFDZ.
-    fn parse<'a>(
-        channel: &Self::Channel,
-        meta: &Self::Meta,
-        data: &'a [u8],
-    ) -> Result<Parsed<'a, Self>>;
+    fn parse(self, map: u8, gap: bool, data: &[u8]) -> Result<Parsed<'_>> {
+        let _ = (map, gap);
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc(params) => tc_impl::parse(params, data),
+            #[cfg(feature = "uslp")]
+            Self::Uslp => uslp_impl::parse(map, gap, data),
+        }
+    }
 }
 
 /// One MAP of a `MapReassembler` (232.0 §5.4 Table 5-4; 732.1 §5.5 Table 5-4; LNK-070, LNK-073).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReassemblerMap<P: ReassemblerProtocol> {
-    vc: P::Vc,
-    id: P::Map,
+pub struct ReassemblerMap {
+    vc: VcId<6>,
+    id: u8,
     service: MapService,
     max_sdu_len: usize,
 }
 
-impl<P: ReassemblerProtocol> ReassemblerMap<P> {
+impl ReassemblerMap {
     /// A packet MAP whose segmented packets are at most `max_sdu_len` octets (the Maximum Packet
     /// Length, 132.0-like Table 5-4) (LNK-073).
     ///
     /// # Errors
     /// `InvalidConfig` (`max_sdu_len`) for 0.
-    pub const fn packets(vc: P::Vc, id: P::Map, max_sdu_len: usize) -> Result<Self> {
+    pub const fn packets(vc: VcId<6>, id: u8, max_sdu_len: usize) -> Result<Self> {
         Self::checked(vc, id, MapService::Packets, max_sdu_len)
     }
 
@@ -148,7 +174,7 @@ impl<P: ReassemblerProtocol> ReassemblerMap<P> {
     ///
     /// # Errors
     /// `InvalidConfig` (`max_sdu_len`) for 0.
-    pub const fn sdu(vc: P::Vc, id: P::Map, max_sdu_len: usize) -> Result<Self> {
+    pub const fn sdu(vc: VcId<6>, id: u8, max_sdu_len: usize) -> Result<Self> {
         Self::checked(vc, id, MapService::Sdu, max_sdu_len)
     }
 
@@ -156,7 +182,7 @@ impl<P: ReassemblerProtocol> ReassemblerMap<P> {
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
-    pub const fn octet_stream(vc: P::Vc, id: P::Map) -> Self {
+    pub const fn octet_stream(vc: VcId<6>, id: u8) -> Self {
         Self {
             vc,
             id,
@@ -165,12 +191,7 @@ impl<P: ReassemblerProtocol> ReassemblerMap<P> {
         }
     }
 
-    const fn checked(
-        vc: P::Vc,
-        id: P::Map,
-        service: MapService,
-        max_sdu_len: usize,
-    ) -> Result<Self> {
+    const fn checked(vc: VcId<6>, id: u8, service: MapService, max_sdu_len: usize) -> Result<Self> {
         if max_sdu_len == 0 {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_SDU_LEN))
         } else {
@@ -187,15 +208,15 @@ impl<P: ReassemblerProtocol> ReassemblerMap<P> {
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
-    pub const fn vc(&self) -> P::Vc {
+    pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
-    /// The MAP Identifier.
+    /// The MAP Identifier (0–63 on TC, 0–15 on USLP).
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
-    pub const fn id(&self) -> P::Map {
+    pub const fn id(&self) -> u8 {
         self.id
     }
 
@@ -224,20 +245,21 @@ impl<P: ReassemblerProtocol> ReassemblerMap<P> {
 /// Built only by [`new`](Self::new), which checks the relations between parameters (API-040,
 /// RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MapReassemblerConfig<P: ReassemblerProtocol, const M: usize> {
-    channel: P::Channel,
-    maps: [Option<ReassemblerMap<P>>; M],
+pub struct MapReassemblerConfig<const M: usize> {
+    channel: ReassemblerChannel,
+    maps: [Option<ReassemblerMap>; M],
 }
 
-impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
+impl<const M: usize> MapReassemblerConfig<M> {
     /// The configuration of the MAPs `maps`, of the VCs `channel` describes.
     ///
     /// # Errors
     /// `InvalidConfig` (`map_id`) for no MAP and for two MAPs of one VC with one Identifier;
-    /// `CapacityExceeded` (`map_id`) for more than `M` MAPs.
+    /// `OutOfRange` (`map_id`) for a MAP Identifier above the protocol's range (63 on TC, 15 on
+    /// USLP); `CapacityExceeded` (`map_id`) for more than `M` MAPs.
     ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
-    pub fn new(channel: P::Channel, maps: &[ReassemblerMap<P>]) -> Result<Self> {
+    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003, RS-012; docs/04-engines.md §3.3.
+    pub const fn new(channel: ReassemblerChannel, maps: &[ReassemblerMap]) -> Result<Self> {
         let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
         if maps.is_empty() {
             return Err(bad);
@@ -245,13 +267,36 @@ impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
         if maps.len() > M {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
         }
+        let max_map = channel.max_map_id();
         let mut table = [None; M];
-        for (i, (slot, map)) in table.iter_mut().zip(maps).enumerate() {
-            let same = |m: &ReassemblerMap<P>| m.vc == map.vc && m.id == map.id;
-            if maps.iter().take(i).any(same) {
-                return Err(bad);
+        let mut dst: &mut [Option<ReassemblerMap>] = &mut table;
+        let mut rest = maps;
+        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
+        while let (Some((slot, d_tail)), Some((map, m_tail))) =
+            (dst.split_first_mut(), rest.split_first())
+        {
+            if map.id > max_map {
+                #[expect(
+                    clippy::as_conversions,
+                    reason = "lossless widening u8 -> u64 in const context"
+                )]
+                return Err(Error::out_of_range(
+                    field::MAP_ID,
+                    max_map as u64,
+                    map.id as u64,
+                ));
+            }
+            let mut later = m_tail;
+            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
+            while let Some((other, l_tail)) = later.split_first() {
+                if other.vc.get() == map.vc.get() && other.id == map.id {
+                    return Err(bad);
+                }
+                later = l_tail;
             }
             *slot = Some(*map);
+            dst = d_tail;
+            rest = m_tail;
         }
         Ok(Self {
             channel,
@@ -259,23 +304,23 @@ impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
         })
     }
 
-    /// The parameters of the VCs that only this protocol has.
+    /// The protocol-specific parameters of the VCs.
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
-    pub const fn channel(&self) -> &P::Channel {
+    pub const fn channel(&self) -> &ReassemblerChannel {
         &self.channel
     }
 
     /// The MAPs, in the order of configuration.
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
-    pub fn maps(&self) -> impl Iterator<Item = &ReassemblerMap<P>> {
+    pub fn maps(&self) -> impl Iterator<Item = &ReassemblerMap> {
         self.maps.iter().flatten()
     }
 
     /// The index and entry of the MAP `id` of the VC `vc`.
-    fn lookup(&self, vc: P::Vc, id: P::Map) -> Option<(usize, ReassemblerMap<P>)> {
+    fn lookup(&self, vc: VcId<6>, id: u8) -> Option<(usize, ReassemblerMap)> {
         self.maps
             .iter()
             .enumerate()
@@ -283,118 +328,34 @@ impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
     }
 }
 
-#[cfg(feature = "tc")]
-impl<const M: usize> MapReassemblerConfig<crate::protocol::Tc, M> {
-    /// Const-evaluable counterpart of [`Self::new`] for TC (LNK-070…LNK-073, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(
-        channel: TcReassemblerParams,
-        maps: &[ReassemblerMap<crate::protocol::Tc>],
-    ) -> Result<Self> {
-        let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
-        if maps.is_empty() {
-            return Err(bad);
-        }
-        if maps.len() > M {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
-        }
-        let mut table = [None; M];
-        let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Tc>>] = &mut table;
-        let mut rest = maps;
-        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
-        while let (Some((slot, d_tail)), Some((map, m_tail))) =
-            (dst.split_first_mut(), rest.split_first())
-        {
-            let mut later = m_tail;
-            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
-            while let Some((other, l_tail)) = later.split_first() {
-                if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
-                    return Err(bad);
-                }
-                later = l_tail;
-            }
-            *slot = Some(*map);
-            dst = d_tail;
-            rest = m_tail;
-        }
-        Ok(Self {
-            channel,
-            maps: table,
-        })
-    }
-}
-
-#[cfg(feature = "uslp")]
-impl<const M: usize> MapReassemblerConfig<crate::protocol::Uslp, M> {
-    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-070…LNK-073, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(
-        channel: (),
-        maps: &[ReassemblerMap<crate::protocol::Uslp>],
-    ) -> Result<Self> {
-        let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
-        if maps.is_empty() {
-            return Err(bad);
-        }
-        if maps.len() > M {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
-        }
-        let mut table = [None; M];
-        let mut dst: &mut [Option<ReassemblerMap<crate::protocol::Uslp>>] = &mut table;
-        let mut rest = maps;
-        // bound: at most `M` iterations (`dst` and `rest` shrink by one each step).
-        while let (Some((slot, d_tail)), Some((map, m_tail))) =
-            (dst.split_first_mut(), rest.split_first())
-        {
-            let mut later = m_tail;
-            // bound: at most `M - 1` iterations (`later` shrinks by one each step).
-            while let Some((other, l_tail)) = later.split_first() {
-                if other.vc.get() == map.vc.get() && other.id.get() == map.id.get() {
-                    return Err(bad);
-                }
-                later = l_tail;
-            }
-            *slot = Some(*map);
-            dst = d_tail;
-            rest = m_tail;
-        }
-        Ok(Self {
-            channel,
-            maps: table,
-        })
-    }
-}
-
 /// An FDU or TFDF for the reassembler, as the `FrameReceiver` delivers it (docs/04-engines.md
 /// §3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FduIn<'a, P: ReassemblerProtocol> {
+pub struct FduIn<'a> {
     /// The VC of the frame.
-    pub vc: P::Vc,
-    /// The MAP and the gap flag on USLP; nothing on TC.
-    pub meta: P::Meta,
+    pub vc: VcId<6>,
+    /// The MAP Identifier on USLP (0–15); ignored on TC (where the Segment Header names the MAP,
+    /// or MAP 0 is implicit).
+    pub map: u8,
+    /// A gap was flagged on the field on USLP (LNK-051); ignored on TC.
+    pub gap: bool,
     /// TC: the Frame Data Unit — `SegmentHeader::octet` followed by User Data if the VC has
     /// Segment Headers, or User Data alone otherwise (232.0 §4.1.3.2.1.1). USLP: the TFDF (the
     /// TFDF Header and the TFDZ). `Farm1Output::Deliver` delivers this directly, ready to pass to
-    /// `MapReassembler<Tc>` or `MapReassembler<Uslp>`. On a TC VC with Segment Headers, if the
-    /// Segment Header octet is omitted, the MAP is read from the first data octet: for a MAP that
-    /// is not configured the result is [`ReassemblyEvent::UnknownMap`] and the `unknown_maps`
-    /// counter of [`ReassemblerStatus`], with no error; for a MAP that is configured the data is
-    /// reassembled into the wrong MAP.
+    /// `MapReassembler`. On a TC VC with Segment Headers, if the Segment Header octet is omitted,
+    /// the MAP is read from the first data octet: for a MAP that is not configured the result is
+    /// [`ReassemblyEvent::UnknownMap`] and the `unknown_maps` counter of [`ReassemblerStatus`],
+    /// with no error; for a MAP that is configured the data is reassembled into the wrong MAP.
     pub data: &'a [u8],
 }
 
 /// An input of the `MapReassembler` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReassemblerInput<'a, P: ReassemblerProtocol, const M: usize> {
+pub enum ReassemblerInput<'a, const M: usize> {
     /// An FDU or TFDF of a VC (LNK-070).
-    Fdu(FduIn<'a, P>),
+    Fdu(FduIn<'a>),
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(MapReassemblerConfig<P, M>),
+    Reconfigure(MapReassemblerConfig<M>),
 }
 
 /// A reassembly event (LNK-070; docs/04-engines.md §5).
@@ -412,22 +373,22 @@ pub enum ReassemblyEvent {
 
 /// An action of the `MapReassembler` (API-057).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReassemblerOutput<P: ReassemblerProtocol> {
+pub enum ReassemblerOutput {
     /// A reassembly event (LNK-070).
     Event {
         /// What happened.
         event: ReassemblyEvent,
         /// The VC of the FDU.
-        vc: P::Vc,
+        vc: VcId<6>,
         /// The MAP the event concerns.
-        map: P::Map,
+        map: u8,
     },
     /// An SDU, whole, in the output area (LNK-070).
     Sdu {
         /// The VC.
-        vc: P::Vc,
+        vc: VcId<6>,
         /// The MAP.
-        map: P::Map,
+        map: u8,
         /// Where the SDU is in the output area.
         sdu: OutRange,
     },
@@ -436,9 +397,9 @@ pub enum ReassemblerOutput<P: ReassemblerProtocol> {
     /// length of each come from its own header (API-061).
     Packets {
         /// The VC.
-        vc: P::Vc,
+        vc: VcId<6>,
         /// The MAP.
-        map: P::Map,
+        map: u8,
         /// Where the run is in the output area.
         run: OutRange,
         /// How many packets it holds.
@@ -447,9 +408,9 @@ pub enum ReassemblerOutput<P: ReassemblerProtocol> {
     /// Octets of a stream, as they arrived (LNK-072).
     StreamData {
         /// The VC.
-        vc: P::Vc,
+        vc: VcId<6>,
         /// The MAP.
-        map: P::Map,
+        map: u8,
         /// Where the octets are in the output area.
         data: OutRange,
         /// A gap was flagged on the field that carried them.
@@ -530,8 +491,8 @@ impl Assembly {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapReassembler<P: ReassemblerProtocol, const M: usize, const S: usize> {
-    head: MapReassemblerHead<P, M>,
+pub struct MapReassembler<const M: usize, const S: usize> {
+    head: MapReassemblerHead<M>,
     bufs: MapReassemblerBuffers<M, S>,
 }
 
@@ -540,8 +501,8 @@ pub struct MapReassembler<P: ReassemblerProtocol, const M: usize, const S: usize
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
 /// LNK-003; docs/04-engines.md §3.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapReassemblerHead<P: ReassemblerProtocol, const M: usize> {
-    config: MapReassemblerConfig<P, M>,
+pub struct MapReassemblerHead<const M: usize> {
+    config: MapReassemblerConfig<M>,
     slots: [Assembly; M],
     kernel: ReassemblerKernel,
 }
@@ -564,12 +525,12 @@ impl<const M: usize, const S: usize> MapReassemblerBuffers<M, S> {
     pub const ZERO: Self = Self { maps: [[0; S]; M] };
 }
 
-impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M, S> {
+impl<const M: usize, const S: usize> MapReassembler<M, S> {
     /// A reassembler with no SDU in progress.
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`) if a MAP's maximum SDU length exceeds `S` (LNK-073).
-    pub const fn new(config: MapReassemblerConfig<P, M>) -> Result<Self> {
+    pub const fn new(config: MapReassemblerConfig<M>) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
                 head,
@@ -596,7 +557,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
     /// LNK-003; docs/04-engines.md §3.3.
-    pub const fn new_head(config: MapReassemblerConfig<P, M>) -> Result<MapReassemblerHead<P, M>> {
+    pub const fn new_head(config: MapReassemblerConfig<M>) -> Result<MapReassemblerHead<M>> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
         }
@@ -607,8 +568,8 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
         })
     }
 
-    const fn check_capacity(config: &MapReassemblerConfig<P, M>) -> Result<()> {
-        let mut rest: &[Option<ReassemblerMap<P>>] = &config.maps;
+    const fn check_capacity(config: &MapReassemblerConfig<M>) -> Result<()> {
+        let mut rest: &[Option<ReassemblerMap>] = &config.maps;
         // bound: at most `M` iterations (`rest` shrinks by one each step).
         while let Some((slot, tail)) = rest.split_first() {
             if let Some(m) = slot
@@ -626,7 +587,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     ///
     /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
-    pub const fn config(&self) -> &MapReassemblerConfig<P, M> {
+    pub const fn config(&self) -> &MapReassemblerConfig<M> {
         &self.head.config
     }
 
@@ -641,31 +602,38 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     /// An input that fails leaves the engine as it was and writes no action (API-058).
     ///
     /// # Errors
-    /// - `Fdu`: the errors of the protocol's reading ([`ReassemblerProtocol::parse`]);
-    ///   `InvalidField` (`tfdz_construction_rule`) for a rule that the service of the MAP does
-    ///   not use (rule `011` on a MAP that is not a stream, rules `001` and `010` on a MAP that
-    ///   is not `MAPA_SDUs`, a segment or a whole SDU on a stream); `InvalidField`
-    ///   (`packet_version`) for a packet of a PVN other than 0 and 7; `LengthMismatch`
-    ///   (`packet_len`) if the length fields do not tile the packets of a blocked FDU or do not
-    ///   give the length of a segmented packet; `BufferTooSmall` if `out` is shorter than
-    ///   `max_sdu_len − 1` plus the user data (LNK-075).
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Fdu`: `OutOfRange` (`map_id`) on USLP above 15; `InvalidField` (`frame_data_field`) for
+    ///   no user data, (`tfdz_construction_rule`) for rule `000` or a rule that the service of
+    ///   the MAP does not use (rule `011` on a MAP that is not a stream, rules `001` and `010` on
+    ///   a MAP that is not `MAPA_SDUs`, a segment or a whole SDU on a stream), (`packet_version`)
+    ///   for a packet of a PVN other than 0 and 7; `Malformed` (`fhp_lvo_pointer`) for a Last
+    ///   Valid Octet Pointer beyond the TFDZ; `LengthMismatch` (`packet_len`) if the length
+    ///   fields do not tile the packets of a blocked FDU or do not give the length of a segmented
+    ///   packet; `BufferTooSmall` if `out` is shorter than `max_sdu_len − 1` plus the user data
+    ///   (LNK-075).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) if the protocol differs (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: ReassemblerInput<'_, P, M>,
+        input: ReassemblerInput<'_, M>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<ReassemblerActions<P>> {
+    ) -> Result<ReassemblerActions> {
         self.step_inner(input, out.as_target())
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: ReassemblerInput<'_, P, M>,
+        input: ReassemblerInput<'_, M>,
         out: &mut B,
-    ) -> Result<ReassemblerActions<P>> {
+    ) -> Result<ReassemblerActions> {
         match input {
             ReassemblerInput::Fdu(fdu) => self.fdu(&fdu, out),
             ReassemblerInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .channel
+                    .link_protocol()
+                    .check_same(config.channel.link_protocol())?;
                 Self::check_capacity(&config)?;
                 self.head.config = config;
                 let octets = self.head.kernel.reconfigure(&mut self.head.slots);
@@ -683,10 +651,18 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     /// `Fdu` (LNK-070…LNK-072).
     fn fdu<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: &FduIn<'_, P>,
+        input: &FduIn<'_>,
         out: &mut B,
-    ) -> Result<ReassemblerActions<P>> {
-        let parsed = match P::parse(&self.head.config.channel, &input.meta, input.data) {
+    ) -> Result<ReassemblerActions> {
+        if self.head.config.channel.link_protocol() == LinkProtocol::Uslp && input.map > 15 {
+            return Err(Error::out_of_range(field::MAP_ID, 15, u64::from(input.map)));
+        }
+        let parsed = match self
+            .head
+            .config
+            .channel
+            .parse(input.map, input.gap, input.data)
+        {
             Ok(parsed) => parsed,
             Err(e) => {
                 self.head.kernel.record_refused();
@@ -782,7 +758,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     }
 
     /// Clears all partial SDUs on `vc` after a gap; returns `(total_octets, named_map)`.
-    fn sweep_vc_gap(&mut self, vc: P::Vc, map: P::Map, found: Option<usize>) -> (usize, P::Map) {
+    fn sweep_vc_gap(&mut self, vc: VcId<6>, map: u8, found: Option<usize>) -> (usize, u8) {
         let field_had = found
             .and_then(|i| self.head.slots.get(i))
             .is_some_and(|s| s.held() > 0);
@@ -897,10 +873,9 @@ mod tc_impl {
     }
 
     use aldis_core::{Error, ErrorKind, Result, field};
-    use aldis_tc::{SequenceFlags, TcMapId};
+    use aldis_tc::SequenceFlags;
 
-    use super::{Parsed, ReassemblerProtocol, Unit};
-    use crate::protocol::Tc;
+    use super::{Parsed, Unit};
 
     /// The parameters of the TC VCs of a `MapReassembler`: whether their FDUs have a Segment Header
     /// (232.0 §5.3 Table 5-3; the setting is the same for all VCs of the reassembler).
@@ -930,46 +905,36 @@ mod tc_impl {
         }
     }
 
-    impl ReassemblerProtocol for Tc {
-        type Map = TcMapId;
-        type Channel = TcReassemblerParams;
-        type Meta = ();
-
-        fn parse<'a>(
-            channel: &TcReassemblerParams,
-            (): &(),
-            data: &'a [u8],
-        ) -> Result<Parsed<'a, Self>> {
-            let no_data = Error::new(ErrorKind::InvalidField).with_field(field::FRAME_DATA_FIELD);
-            if !channel.segment_header {
-                return if data.is_empty() {
-                    Err(no_data)
-                } else {
-                    Ok(Parsed {
-                        map: TcMapId::from_const::<0>(),
-                        gap: false,
-                        fixed_length: false,
-                        unit: Unit::Whole(data),
-                    })
-                };
-            }
-            let (&header, user) = data.split_first().ok_or(no_data)?;
-            if user.is_empty() {
-                return Err(no_data);
-            }
-            let unit = match SequenceFlags::from_bits(segment::Flags::get_u8(&[header])) {
-                SequenceFlags::First => Unit::First(user),
-                SequenceFlags::Continuing => Unit::Continuing(user),
-                SequenceFlags::Last => Unit::Last(user),
-                SequenceFlags::Unsegmented => Unit::Whole(user),
+    pub(super) fn parse(channel: TcReassemblerParams, data: &[u8]) -> Result<Parsed<'_>> {
+        let no_data = Error::new(ErrorKind::InvalidField).with_field(field::FRAME_DATA_FIELD);
+        if !channel.segment_header {
+            return if data.is_empty() {
+                Err(no_data)
+            } else {
+                Ok(Parsed {
+                    map: 0,
+                    gap: false,
+                    fixed_length: false,
+                    unit: Unit::Whole(data),
+                })
             };
-            Ok(Parsed {
-                map: segment::MapId::map_id(&[header]),
-                gap: false,
-                fixed_length: false,
-                unit,
-            })
         }
+        let (&header, user) = data.split_first().ok_or(no_data)?;
+        if user.is_empty() {
+            return Err(no_data);
+        }
+        let unit = match SequenceFlags::from_bits(segment::Flags::get_u8(&[header])) {
+            SequenceFlags::First => Unit::First(user),
+            SequenceFlags::Continuing => Unit::Continuing(user),
+            SequenceFlags::Last => Unit::Last(user),
+            SequenceFlags::Unsegmented => Unit::Whole(user),
+        };
+        Ok(Parsed {
+            map: segment::MapId::get_u8(&[header]),
+            gap: false,
+            fixed_length: false,
+            unit,
+        })
     }
 }
 
@@ -985,92 +950,64 @@ mod uslp_impl {
         pub(super) type Rule = Field<1, 0, 3>;
     }
 
-    use aldis_core::ids::MapId;
     use aldis_core::{Error, ErrorKind, Result, field};
     use aldis_uslp::{ConstructionRule, LastValidOctet, Upid};
 
-    use super::{Parsed, ReassemblerProtocol, Unit};
-    use crate::protocol::Uslp;
+    use super::{Parsed, Unit};
 
-    /// What the frame header and the receiver give with the TFDF of a USLP FDU (LNK-050, LNK-051).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct UslpFdu {
-        /// The MAP ID of the frame.
-        pub map: MapId<4>,
-        /// A gap was flagged on the field (LNK-051).
-        pub gap: bool,
-    }
-
-    impl ReassemblerProtocol for Uslp {
-        type Map = MapId<4>;
-        type Channel = ();
-        type Meta = UslpFdu;
-
-        fn parse<'a>(&(): &(), meta: &UslpFdu, data: &'a [u8]) -> Result<Parsed<'a, Self>> {
-            let invalid = |f| Error::new(ErrorKind::InvalidField).with_field(f);
-            let &first = data.first().ok_or(invalid(field::FRAME_DATA_FIELD))?;
-            let map = meta.map;
-            let (gap, rule) = (
-                meta.gap,
-                ConstructionRule::from_bits(tfdf::Rule::get_u8(&[first])),
-            );
-            let parsed = |fixed_length, unit| Parsed {
-                map,
-                gap,
-                fixed_length,
-                unit,
-            };
-            // The TFDZ of an OID frame is idle data whatever its rule (732.1 §4.1.4.1.9).
-            if Upid::from_bits(first & 0x1F) == Some(Upid::OnlyIdleData) {
-                return Ok(parsed(false, Unit::Idle));
+    pub(super) fn parse(map: u8, gap: bool, data: &[u8]) -> Result<Parsed<'_>> {
+        let invalid = |f| Error::new(ErrorKind::InvalidField).with_field(f);
+        let &first = data.first().ok_or(invalid(field::FRAME_DATA_FIELD))?;
+        let rule = ConstructionRule::from_bits(tfdf::Rule::get_u8(&[first]));
+        let parsed = |fixed_length, unit| Parsed {
+            map,
+            gap,
+            fixed_length,
+            unit,
+        };
+        // The TFDZ of an OID frame is idle data whatever its rule (732.1 §4.1.4.1.9).
+        if Upid::from_bits(first & 0x1F) == Some(Upid::OnlyIdleData) {
+            return Ok(parsed(false, Unit::Idle));
+        }
+        // The data after a header of `skip` octets.
+        let user = |skip: usize| {
+            data.get(skip..)
+                .filter(|u| !u.is_empty())
+                .ok_or(invalid(field::FRAME_DATA_FIELD))
+        };
+        match rule {
+            ConstructionRule::PacketsSpanningFrames => Err(invalid(field::TFDZ_CONSTRUCTION_RULE)),
+            ConstructionRule::SduStart | ConstructionRule::SduContinuation => {
+                let (&[_, a, b], zone) = data
+                    .split_first_chunk::<3>()
+                    .filter(|(_, u)| !u.is_empty())
+                    .ok_or(invalid(field::FRAME_DATA_FIELD))?;
+                let pointer = u16::from_be_bytes([a, b]);
+                let (data, ends) = match LastValidOctet::from_raw(pointer) {
+                    LastValidOctet::SduContinues => (zone, false),
+                    LastValidOctet::At(at) => (
+                        zone.get(..=usize::from(at.get())).ok_or(
+                            Error::new(ErrorKind::Malformed).with_field(field::FHP_LVO_POINTER),
+                        )?,
+                        true,
+                    ),
+                };
+                let unit = match (rule, ends) {
+                    (ConstructionRule::SduStart, true) => Unit::Whole(data),
+                    (ConstructionRule::SduStart, false) => Unit::First(data),
+                    (_, true) => Unit::Last(data),
+                    (_, false) => Unit::Continuing(data),
+                };
+                Ok(parsed(true, unit))
             }
-            // The data after a header of `skip` octets.
-            let user = |skip: usize| {
-                data.get(skip..)
-                    .filter(|u| !u.is_empty())
-                    .ok_or(invalid(field::FRAME_DATA_FIELD))
-            };
-            match rule {
-                ConstructionRule::PacketsSpanningFrames => {
-                    Err(invalid(field::TFDZ_CONSTRUCTION_RULE))
-                }
-                ConstructionRule::SduStart | ConstructionRule::SduContinuation => {
-                    let (&[_, a, b], zone) = data
-                        .split_first_chunk::<3>()
-                        .filter(|(_, u)| !u.is_empty())
-                        .ok_or(invalid(field::FRAME_DATA_FIELD))?;
-                    let pointer = u16::from_be_bytes([a, b]);
-                    let (data, ends) = match LastValidOctet::from_raw(pointer) {
-                        LastValidOctet::SduContinues => (zone, false),
-                        LastValidOctet::At(at) => (
-                            zone.get(..=usize::from(at.get())).ok_or(
-                                Error::new(ErrorKind::Malformed).with_field(field::FHP_LVO_POINTER),
-                            )?,
-                            true,
-                        ),
-                    };
-                    let unit = match (rule, ends) {
-                        (ConstructionRule::SduStart, true) => Unit::Whole(data),
-                        (ConstructionRule::SduStart, false) => Unit::First(data),
-                        (_, true) => Unit::Last(data),
-                        (_, false) => Unit::Continuing(data),
-                    };
-                    Ok(parsed(true, unit))
-                }
-                ConstructionRule::OctetStream => Ok(parsed(false, Unit::Stream(user(1)?))),
-                ConstructionRule::StartingSegment => Ok(parsed(false, Unit::First(user(1)?))),
-                ConstructionRule::ContinuingSegment => {
-                    Ok(parsed(false, Unit::Continuing(user(1)?)))
-                }
-                ConstructionRule::LastSegment => Ok(parsed(false, Unit::Last(user(1)?))),
-                ConstructionRule::NoSegmentation => Ok(parsed(false, Unit::Whole(user(1)?))),
-            }
+            ConstructionRule::OctetStream => Ok(parsed(false, Unit::Stream(user(1)?))),
+            ConstructionRule::StartingSegment => Ok(parsed(false, Unit::First(user(1)?))),
+            ConstructionRule::ContinuingSegment => Ok(parsed(false, Unit::Continuing(user(1)?))),
+            ConstructionRule::LastSegment => Ok(parsed(false, Unit::Last(user(1)?))),
+            ConstructionRule::NoSegmentation => Ok(parsed(false, Unit::Whole(user(1)?))),
         }
     }
 }
-
-#[cfg(feature = "uslp")]
-pub use uslp_impl::UslpFdu;
 
 /// Sets assembly slot `index` to `value`, ignoring an out-of-range index (panic-free, GEN-020).
 fn set_assembly(slots: &mut [Assembly], index: usize, value: Assembly) {

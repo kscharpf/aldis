@@ -8,25 +8,145 @@
 
 // req: VER-022, LNK-050, LNK-051, LNK-052, LNK-053, LNK-054, LNK-074, LNK-075, API-057, API-058, GEN-020
 
-#[path = "../../crates/aldis-link/tests/support/mod.rs"]
-mod support;
-
-use aldis_aos::{AosEdition, AosPhysicalChannelConfig};
-use aldis_core::ErrorKind;
-use aldis_core::ids::{MapId, VcId};
-use aldis_link::protocol::{Aos, Tc, Tm, Uslp};
+use aldis_aos::{AosEdition, AosFrame, AosPhysicalChannelConfig, AosVirtualChannelConfig};
+use aldis_core::ids::{MapId, SpacecraftId, VcId};
+use aldis_core::security::NoSecurity;
+use aldis_core::{ErrorKind, Result, SecuritySlices};
 use aldis_link::receiver::{
     AosChannel, AosContent, AosVc, DeliveryService, FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver,
-    FrameReceiverConfig, MapSet, ReceiverInput, ReceiverOutput, TcChannel, TcVc, TmChannel, TmVc,
-    UslpChannel, UslpVc, VcEntry,
+    FrameReceiverConfig, MapSet, PlainFrame, ReceiverChannel, ReceiverInput, ReceiverOutput,
+    TcChannel, TcVc, TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
 };
-use aldis_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
-use aldis_tm::{DataFieldContent, FshLen, TmPhysicalChannelConfig, TmVirtualChannelConfig};
-use aldis_uslp::{PhysicalChannelConfig as UslpPhysicalChannelConfig, TransferFrameType};
+use aldis_tc::{
+    MapConfig as TcMapConfig, PhysicalChannelConfig as TcPhysicalChannelConfig, TcFrame, TcMapId,
+    TcSpacecraftId, TcVcId,
+};
+use aldis_tm::{
+    DataFieldContent, FshLen, TmFrame, TmPhysicalChannelConfig, TmVirtualChannelConfig,
+};
+use aldis_uslp::{
+    MapConfig as UslpMapConfig, PhysicalChannelConfig as UslpPhysicalChannelConfig,
+    TransferFrameType, UslpFrame, UslpMapId, UslpSpacecraftId, UslpVcId,
+};
 use libfuzzer_sys::fuzz_target;
-use support::Plained;
 
 const LEN: usize = 40;
+
+struct NoAosVcs;
+
+impl aldis_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
+    type Vc = AosVirtualChannelConfig;
+
+    fn has_spacecraft(&self, _: SpacecraftId<10>) -> bool {
+        false
+    }
+
+    fn vc(&self, _: SpacecraftId<10>, _: VcId<6>) -> Option<AosVirtualChannelConfig> {
+        None
+    }
+}
+
+struct NoTcChannels(TcPhysicalChannelConfig);
+
+impl aldis_core::lookup::PhysicalLookup for NoTcChannels {
+    type Physical = TcPhysicalChannelConfig;
+
+    fn physical_channel(&self) -> TcPhysicalChannelConfig {
+        self.0
+    }
+}
+
+impl aldis_core::lookup::ChannelLookup<TcSpacecraftId, TcVcId> for NoTcChannels {
+    type Vc = aldis_tc::VcConfig;
+
+    fn has_spacecraft(&self, _: TcSpacecraftId) -> bool {
+        false
+    }
+
+    fn vc(&self, _: TcSpacecraftId, _: TcVcId) -> Option<aldis_tc::VcConfig> {
+        None
+    }
+}
+
+impl aldis_core::lookup::MapLookup<TcSpacecraftId, TcVcId, TcMapId> for NoTcChannels {
+    type Map = TcMapConfig;
+
+    fn map(&self, _: TcSpacecraftId, _: TcVcId, _: TcMapId) -> Option<TcMapConfig> {
+        None
+    }
+}
+
+struct NoUslpChannels(UslpPhysicalChannelConfig);
+
+impl aldis_core::lookup::PhysicalLookup for NoUslpChannels {
+    type Physical = UslpPhysicalChannelConfig;
+
+    fn physical_channel(&self) -> UslpPhysicalChannelConfig {
+        self.0
+    }
+}
+
+impl aldis_core::lookup::ChannelLookup<UslpSpacecraftId, UslpVcId> for NoUslpChannels {
+    type Vc = aldis_uslp::VcConfig;
+
+    fn has_spacecraft(&self, _: UslpSpacecraftId) -> bool {
+        false
+    }
+
+    fn vc(&self, _: UslpSpacecraftId, _: UslpVcId) -> Option<aldis_uslp::VcConfig> {
+        None
+    }
+}
+
+impl aldis_core::lookup::MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId> for NoUslpChannels {
+    type Map = UslpMapConfig;
+
+    fn map(&self, _: UslpSpacecraftId, _: UslpVcId, _: UslpMapId) -> Option<UslpMapConfig> {
+        None
+    }
+}
+
+fn plain<'a, const V: usize>(
+    config: &FrameReceiverConfig<V>,
+    octets: &'a [u8],
+) -> Result<PlainFrame<'a>> {
+    let frame_len = octets.len();
+    match config.channel() {
+        ReceiverChannel::Tm(_) => {
+            let pc = TmPhysicalChannelConfig::new(frame_len, config.fecf())?;
+            Ok(TmFrame::decode(octets, &pc)?.into_plain(NoSecurity)?.into())
+        }
+        ReceiverChannel::Aos(channel) => {
+            let pc = AosPhysicalChannelConfig::new(
+                frame_len,
+                channel.fhec(),
+                channel.insert_zone_len(),
+                config.fecf(),
+                AosEdition::Issue5,
+            )?;
+            Ok(AosFrame::decode(octets, &pc, &NoAosVcs)?
+                .into_plain(NoSecurity)?
+                .into())
+        }
+        ReceiverChannel::Tc(_) => {
+            let channels = NoTcChannels(TcPhysicalChannelConfig::new(frame_len, config.fecf())?);
+            Ok(TcFrame::decode(octets, &channels)?
+                .into_plain(NoSecurity)?
+                .into())
+        }
+        ReceiverChannel::Uslp(channel) => {
+            let (frame_type, iz) = if channel.is_variable() {
+                (TransferFrameType::Variable, 0)
+            } else {
+                (TransferFrameType::Fixed, channel.insert_zone_len())
+            };
+            let pc = UslpPhysicalChannelConfig::new(frame_type, frame_len, iz, config.fecf())?;
+            Ok(UslpFrame::decode(octets, &NoUslpChannels(pc))?
+                .into_plain(NoSecurity)?
+                .into())
+        }
+    }
+}
 
 fn vc<const B: u32>(n: u8) -> VcId<B> {
     VcId::<B>::new(n).unwrap()
@@ -45,21 +165,21 @@ fn tm_vc(id: u8, content: DataFieldContent, served: bool, ocf: bool, fsh: Option
     TmVc::new(config, served)
 }
 
-fn tm() -> FrameReceiver<Tm, 8> {
+fn tm() -> FrameReceiver<8> {
     FrameReceiver::new(
         FrameReceiverConfig::new(
-            TmChannel::new(
+            ReceiverChannel::Tm(TmChannel::new(
                 TmPhysicalChannelConfig::new(LEN, false).unwrap(),
                 DeliveryService::Vc,
                 DeliveryService::Vc,
-            ),
+            )),
             &[
-                VcEntry::new(
+                VcEntry::tm(
                     vc(0),
                     tm_vc(0, DataFieldContent::Packets, true, false, None),
                 ),
-                VcEntry::new(vc(1), tm_vc(1, DataFieldContent::VcaSdu, true, false, None)),
-                VcEntry::new(
+                VcEntry::tm(vc(1), tm_vc(1, DataFieldContent::VcaSdu, true, false, None)),
+                VcEntry::tm(
                     vc(5),
                     tm_vc(5, DataFieldContent::Packets, false, true, Some(2)),
                 ),
@@ -69,24 +189,24 @@ fn tm() -> FrameReceiver<Tm, 8> {
     )
 }
 
-fn aos() -> FrameReceiver<Aos, 8> {
+fn aos() -> FrameReceiver<8> {
     FrameReceiver::new(
         FrameReceiverConfig::new(
-            AosChannel::new(
+            ReceiverChannel::Aos(AosChannel::new(
                 AosPhysicalChannelConfig::new(LEN, false, 2, false, AosEdition::Issue5).unwrap(),
-            ),
+            )),
             &[
-                VcEntry::new(vc(1), AosVc::new(AosContent::Packets, true)),
-                VcEntry::new(vc(2), AosVc::new(AosContent::Vca, false)),
-                VcEntry::new(vc(3), AosVc::new(AosContent::Bitstream, false)),
-                VcEntry::new(vc(5), AosVc::new(AosContent::Unserved, false)),
+                VcEntry::aos(vc(1), AosVc::new(AosContent::Packets, true)),
+                VcEntry::aos(vc(2), AosVc::new(AosContent::Vca, false)),
+                VcEntry::aos(vc(3), AosVc::new(AosContent::Bitstream, false)),
+                VcEntry::aos(vc(5), AosVc::new(AosContent::Unserved, false)),
             ],
         )
         .unwrap(),
     )
 }
 
-fn uslp() -> FrameReceiver<Uslp, 8> {
+fn uslp() -> FrameReceiver<8> {
     let maps = |m: &[u8]| {
         MapSet::new(
             &m.iter()
@@ -96,13 +216,16 @@ fn uslp() -> FrameReceiver<Uslp, 8> {
     };
     FrameReceiver::new(
         FrameReceiverConfig::new(
-            UslpChannel::new(
-                UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, LEN, 2, false).unwrap(),
-                DeliveryService::Mc,
-            )
-            .unwrap(),
+            ReceiverChannel::Uslp(
+                UslpChannel::new(
+                    UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, LEN, 2, false)
+                        .unwrap(),
+                    DeliveryService::Mc,
+                )
+                .unwrap(),
+            ),
             &[
-                VcEntry::new(
+                VcEntry::uslp(
                     vc(1),
                     UslpVc::new(
                         maps(&[0, 2]),
@@ -110,7 +233,7 @@ fn uslp() -> FrameReceiver<Uslp, 8> {
                         aldis_link::receiver::VcService::Served,
                     ),
                 ),
-                VcEntry::new(
+                VcEntry::uslp(
                     vc(2),
                     UslpVc::new(
                         maps(&[0]),
@@ -118,7 +241,7 @@ fn uslp() -> FrameReceiver<Uslp, 8> {
                         aldis_link::receiver::VcService::Served,
                     ),
                 ),
-                VcEntry::new(
+                VcEntry::uslp(
                     vc(3),
                     UslpVc::new(
                         maps(&[0]),
@@ -132,27 +255,29 @@ fn uslp() -> FrameReceiver<Uslp, 8> {
     )
 }
 
-fn tc() -> FrameReceiver<Tc, 8> {
+fn tc() -> FrameReceiver<8> {
     FrameReceiver::new(
         FrameReceiverConfig::new(
-            TcChannel::new(TcPhysicalChannelConfig::new(LEN, false).unwrap()),
+            ReceiverChannel::Tc(TcChannel::new(
+                TcPhysicalChannelConfig::new(LEN, false).unwrap(),
+            )),
             &[
-                VcEntry::new(vc(1), TcVc::SERVED),
-                VcEntry::new(vc(2), TcVc::UNSERVED),
+                VcEntry::tc(vc(1), TcVc::SERVED),
+                VcEntry::tc(vc(2), TcVc::UNSERVED),
             ],
         )
         .unwrap(),
     )
 }
 
-fn check<P: Plained, const V: usize>(rx: &mut FrameReceiver<P, V>, frame: &[u8]) {
+fn check<const V: usize>(rx: &mut FrameReceiver<V>, frame: &[u8]) {
     // A frame the codec refuses never reaches the engine (RS-023).
-    let Ok(plain) = P::plain(rx.config(), frame) else {
+    let Ok(plain_frame) = plain(rx.config(), frame) else {
         return;
     };
     let before = rx.clone();
     let mut area = vec![0u8; rx.config().area_len()];
-    match rx.step(ReceiverInput::Frame(plain), area.as_mut_slice()) {
+    match rx.step(ReceiverInput::Frame(plain_frame), area.as_mut_slice()) {
         Ok(actions) => {
             assert!(actions.len() <= FRAME_RECEIVER_MAX_ACTIONS);
             for o in actions.iter() {
@@ -174,7 +299,7 @@ fn check<P: Plained, const V: usize>(rx: &mut FrameReceiver<P, V>, frame: &[u8])
             assert_ne!(e.kind(), ErrorKind::InternalError);
             // A twin that refused the frame for an output area of no octet equals it.
             let mut twin = before;
-            let again = ReceiverInput::Frame(P::plain(twin.config(), frame).unwrap());
+            let again = ReceiverInput::Frame(plain(twin.config(), frame).unwrap());
             assert!(twin.step(again, &mut []).is_err());
             assert_eq!(twin, *rx);
         }

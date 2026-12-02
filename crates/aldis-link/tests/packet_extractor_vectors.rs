@@ -15,9 +15,8 @@ use aldis_link::extractor::{
     ExtractionError, ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor,
     PacketExtractorConfig, PacketRun,
 };
-use aldis_link::protocol::{Aos, Tm, Uslp};
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
-use common::{Proto, num, pvns};
+use common::{num, packet_protocol_config, pvns};
 use serde_json::{Map, Value, json};
 
 const FILES: [&str; 3] = [
@@ -31,11 +30,11 @@ const M: usize = 100;
 /// The packet zone: the longest of the files is 24 octets.
 const D: usize = 32;
 
-type Engine<P> = PacketExtractor<P, M, D>;
+type Engine = PacketExtractor<M, D>;
 
-fn config<P: Proto>(c: &Map<String, Value>) -> PacketExtractorConfig<P> {
-    PacketExtractorConfig::<P>::new(
-        P::params(c),
+fn config(c: &Map<String, Value>) -> PacketExtractorConfig {
+    PacketExtractorConfig::new(
+        packet_protocol_config(c),
         ValidPvns::from_versions(&pvns(c)).unwrap(),
         usize::try_from(num(&c["max_packet_len"])).unwrap(),
     )
@@ -89,7 +88,7 @@ fn outputs(o: &ExtractorOutput, area: &[u8]) -> Vec<Value> {
 }
 
 /// The value of the counter `name` of the vectors (04 §5, and `idle_packets`).
-fn counter<P: Proto>(engine: &Engine<P>, name: &str) -> u64 {
+fn counter(engine: &Engine, name: &str) -> u64 {
     let s = engine.status();
     match name {
         "PacketTooLong" => s.packet_too_long.get(),
@@ -100,8 +99,8 @@ fn counter<P: Proto>(engine: &Engine<P>, name: &str) -> u64 {
     }
 }
 
-fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Option<String> {
-    let mut engine = Engine::<P>::new(config::<P>(scenario.config)).unwrap();
+fn run_scenario(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Option<String> {
+    let mut engine = Engine::new(config(scenario.config)).unwrap();
     let mut area = vec![0u8; M + D];
     for (i, step) in scenario.steps.iter().enumerate() {
         let (key, v) = step.input.iter().next().unwrap();
@@ -111,9 +110,7 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Opt
                 data = hex::decode(v["data_hex"].as_str().unwrap()).unwrap();
                 let input = ExtractorInput::DataField(FieldIn {
                     field: &data,
-                    header_pointer: v
-                        .get("fhp")
-                        .and_then(|f| P::header_pointer_of(u16::try_from(num(f)).unwrap())),
+                    header_pointer: v.get("fhp").map(|f| u16::try_from(num(f)).unwrap()),
                     gap: v["gap"].as_bool().unwrap(),
                 });
                 match engine.step(input, area.as_mut_slice()) {
@@ -170,12 +167,7 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             // A superseded case is kept for the record and not run (TV-021).
             continue;
         }
-        failures.extend(match scenario.config["protocol"].as_str().unwrap() {
-            p if p == Tm::NAME => run_scenario::<Tm>(scenario),
-            p if p == Aos::NAME => run_scenario::<Aos>(scenario),
-            p if p == Uslp::NAME => run_scenario::<Uslp>(scenario),
-            other => panic!("no engine for {other}"),
-        });
+        failures.extend(run_scenario(scenario));
     }
     (resolved.len(), failures)
 }
