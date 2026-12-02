@@ -20,6 +20,9 @@ use aldis_core::{Error, ErrorKind, Result, field};
 use crate::common::{Counter, Occupancy};
 use crate::protocol::{Protocol, Route};
 
+mod kernel;
+use kernel::AccessKernel;
+
 /// The most actions one input of the `AccessGenerator` returns: `Release` returns at most one
 /// `DataField`, `Reconfigure` at most one `Discarded` (LNK-074, docs/04-engines.md §4).
 pub const ACCESS_GENERATOR_MAX_ACTIONS: usize = 1;
@@ -262,10 +265,7 @@ pub struct AccessGenerator<P: AccessProtocol, const Q: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGeneratorHead<P: AccessProtocol> {
     config: AccessGeneratorConfig<P>,
-    queue_len: usize,
-    sent: usize,
-    octets: usize,
-    status: AccessStatus,
+    kernel: AccessKernel,
 }
 
 /// The SDU queue of an [`AccessGenerator`]: `Q` octets, valid when all zero, which is the empty
@@ -323,10 +323,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         }
         Ok(AccessGeneratorHead {
             config,
-            queue_len: 0,
-            sent: 0,
-            octets: 0,
-            status: AccessStatus::ZERO,
+            kernel: AccessKernel::new(),
         })
     }
 
@@ -349,7 +346,7 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &AccessStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// Runs one input (API-057).
@@ -378,7 +375,15 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
     ) -> Result<AccessActions<P>> {
         let mut actions = AccessActions::new();
         match input {
-            AccessInput::SubmitSdu(sdu) => self.submit(sdu)?,
+            AccessInput::SubmitSdu(sdu) => {
+                self.head.kernel.submit(
+                    &mut self.bufs.queue,
+                    P::SPANNING,
+                    self.head.config.field_len,
+                    self.head.config.max_sdu_len,
+                    sdu,
+                )?;
+            }
             AccessInput::Release => {
                 if let Some(field) = self.release(out)? {
                     actions = AccessActions::one(AccessOutput::DataField(field));
@@ -386,13 +391,8 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
             }
             AccessInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let octets = self.head.octets;
                 self.head.config = config;
-                self.head.queue_len = 0;
-                self.head.sent = 0;
-                self.head.octets = 0;
-                self.head.status.discarded_octets.add(octets);
-                self.head.status.queue.set(0);
+                let octets = self.head.kernel.reconfigure();
                 if octets > 0 {
                     actions = AccessActions::one(AccessOutput::Discarded { octets });
                 }
@@ -401,87 +401,17 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
         Ok(actions)
     }
 
-    /// `SubmitSdu` (LNK-020).
-    fn submit(&mut self, sdu: &[u8]) -> Result<()> {
-        if let Err(e) = self.check_sdu(sdu) {
-            self.head.status.refused.incr();
-            return Err(e);
-        }
-        let needed = sdu.len().saturating_add(PREFIX);
-        if needed > Q.saturating_sub(self.head.queue_len) {
-            self.head.status.would_block.incr();
-            return Err(Error::new(ErrorKind::WouldBlock));
-        }
-        // The length fits 16 bits: `new` limits the zone and `with_max_sdu_len` the SDU to
-        // `MAX_SDU`, and `check_sdu` has refused a longer one.
-        let [.., a, b] = sdu.len().to_be_bytes();
-        let queued = [a, b].into_iter().chain(sdu.iter().copied());
-        for (d, s) in self
-            .bufs
-            .queue
-            .iter_mut()
-            .skip(self.head.queue_len)
-            .zip(queued)
-        {
-            *d = s;
-        }
-        self.head.queue_len = self.head.queue_len.saturating_add(needed);
-        self.head.octets = self.head.octets.saturating_add(sdu.len());
-        self.head.status.sdus_in.incr();
-        self.head.status.queue.set(self.head.octets);
-        Ok(())
-    }
-
-    /// The checks of `SubmitSdu` that depend on the SDU only (LNK-020).
-    const fn check_sdu(&self, sdu: &[u8]) -> Result<()> {
-        let mismatch = Error::new(ErrorKind::LengthMismatch).with_field(field::SDU_LEN);
-        let wrong_len = if P::SPANNING {
-            sdu.is_empty()
-        } else {
-            sdu.len() != self.head.config.field_len
-        };
-        if wrong_len {
-            return Err(mismatch);
-        }
-        if sdu.len() > self.head.config.max_sdu_len {
-            return Err(Error::out_of_range(
-                field::MAX_SDU_LEN,
-                crate::common::len_u64(self.head.config.max_sdu_len),
-                crate::common::len_u64(sdu.len()),
-            ));
-        }
-        Ok(())
-    }
-
-    /// The length of the SDU at the head of the queue (LNK-020).
-    fn head_len(&self) -> Result<Option<usize>> {
-        if self.head.queue_len == 0 {
-            return Ok(None);
-        }
-        let prefix = self
-            .bufs
-            .queue
-            .first_chunk::<PREFIX>()
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        Ok(Some(usize::from(u16::from_be_bytes(*prefix))))
-    }
-
     /// `Release` (LNK-020).
     fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         out: &mut B,
     ) -> Result<Option<AccessField<P>>> {
         let field_len = self.head.config.field_len;
-        let Some(len) = self.head_len()? else {
+        let zone_len = self.head.config.zone_len();
+        let Some(plan) = self.head.kernel.plan_release(&self.bufs.queue, zone_len)? else {
             return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
         };
-        let zone_len = self.head.config.zone_len();
-        let remaining = len.saturating_sub(self.head.sent);
-        let done = remaining <= zone_len;
-        let take = remaining.min(zone_len);
-        // The offset of the last octet of the SDU in the zone; it fits where a pointer is
-        // written (USLP, `max_zone_len`), and the other protocols have none.
-        let pointer = P::pointer(done.then(|| remaining.saturating_sub(1)))?;
+        let pointer = P::pointer(plan.end_offset)?;
         let area = out
             .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
@@ -489,48 +419,20 @@ impl<P: AccessProtocol, const Q: usize> AccessGenerator<P, Q> {
             .split_at_mut_checked(P::SDU_HEADER_LEN)
             .ok_or(Error::new(ErrorKind::InternalError))?;
         if let Some(pointer) = pointer {
-            P::write_header(
-                &self.head.config.params,
-                self.head.sent > 0,
-                pointer,
-                header,
-            );
+            P::write_header(&self.head.config.params, plan.continuation, pointer, header);
         }
-        let from = PREFIX.saturating_add(self.head.sent);
-        let sdu = self
-            .bufs
-            .queue
-            .iter()
-            .skip(from)
-            .take(take)
-            .copied()
-            .chain(core::iter::repeat(self.head.config.idle_pattern));
-        // bound: the zone has `zone_len` octets, and `zip` stops at its end.
-        for (d, s) in zone.iter_mut().zip(sdu) {
-            *d = s;
-        }
-        if done {
-            self.pop(len);
-        } else {
-            self.head.sent = self.head.sent.saturating_add(take);
-        }
-        self.head.octets = self.head.octets.saturating_sub(take);
-        self.head.status.fields_out.incr();
-        self.head.status.queue.set(self.head.octets);
+        self.head.kernel.write_release(
+            &mut self.bufs.queue,
+            plan,
+            self.head.config.idle_pattern,
+            zone,
+        );
         Ok(Some(AccessField {
             vc: self.head.config.vc,
             field: OutRange::new(0, field_len),
             pointer,
             route: P::route(&self.head.config.params),
         }))
-    }
-
-    /// Removes the SDU of `len` octets at the head of the queue and closes the gap.
-    fn pop(&mut self, len: usize) {
-        let gone = len.saturating_add(PREFIX);
-        self.head.queue_len =
-            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, 0, gone);
-        self.head.sent = 0;
     }
 }
 

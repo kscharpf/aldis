@@ -28,9 +28,8 @@ use core::ops::Range;
 
 use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
-use aldis_core::integrity::{StateDigest, StateHasher, StateIntegrity};
+use aldis_core::integrity::{StateDigest, StateIntegrity};
 use aldis_core::layout::{FrameLayout, LayoutSpec, OCF_LEN};
-use aldis_core::oid::OidGenerator;
 use aldis_core::security::SecurityLayout;
 use aldis_core::writer::{Fixed, FrameWriter, Unsealed};
 use aldis_core::{BypassFlag, ControlCommandFlag, CopFrameKind, Error, ErrorKind, Result, field};
@@ -40,6 +39,9 @@ use aldis_tm::FshLen;
 use crate::common::{Counter, Occupancy, Qos};
 use crate::policy::{MuxPolicy, Selector, Weight};
 use crate::protocol::Protocol;
+
+mod kernel;
+use kernel::MuxKernel;
 
 /// The most actions one input of the `ChannelMux` returns (LNK-074).
 ///
@@ -919,13 +921,7 @@ pub struct ChannelMuxHead<P: MuxProtocol, const V: usize> {
     held: [Option<Held<P::Pointer>>; V],
     vc_ocf: [Option<[u8; OCF_LEN]>; V],
     vc_fsh: [Option<Fsh>; V],
-    mc_ocf: Option<[u8; OCF_LEN]>,
-    mc_fsh: Option<Fsh>,
-    insert_fresh: bool,
-    mc_count: u64,
-    selector: Selector,
-    oid: OidGenerator,
-    status: MuxStatus,
+    kernel: MuxKernel,
 }
 
 /// The buffers of a [`ChannelMux`]: the field slots, the Insert Zone slot, and the frame counts.
@@ -960,8 +956,8 @@ impl<const V: usize, const F: usize> ChannelMuxBuffers<V, F> {
 impl<P: MuxProtocol, const V: usize> ChannelMuxHead<P, V> {
     /// Sets the OCF and Secondary Header slots to their configured values.
     fn init_slots(&mut self) {
-        self.mc_ocf = P::mc_ocf(&self.config.channel);
-        self.mc_fsh = P::mc_fsh(&self.config.channel);
+        self.kernel.mc_ocf = P::mc_ocf(&self.config.channel);
+        self.kernel.mc_fsh = P::mc_fsh(&self.config.channel);
         for ((v, ocf), fsh) in self
             .config
             .vcs
@@ -973,7 +969,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxHead<P, V> {
             *ocf = params.and_then(|p| P::vc_ocf(&p));
             *fsh = params.and_then(|p| P::vc_fsh(&p));
         }
-        self.insert_fresh = false;
+        self.kernel.insert_fresh = false;
     }
 }
 
@@ -1018,13 +1014,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             held: [None; V],
             vc_ocf,
             vc_fsh,
-            mc_ocf,
-            mc_fsh,
-            insert_fresh: false,
-            mc_count: 0,
-            selector: Selector::new(),
-            oid: OidGenerator::new(),
-            status: MuxStatus::ZERO,
+            kernel: MuxKernel::new(mc_ocf, mc_fsh),
         })
     }
 
@@ -1061,13 +1051,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             held: [None; V],
             vc_ocf: [None; V],
             vc_fsh: [None; V],
-            mc_ocf: None,
-            mc_fsh: None,
-            insert_fresh: false,
-            mc_count: 0,
-            selector: Selector::new(),
-            oid: OidGenerator::new(),
-            status: MuxStatus::ZERO,
+            kernel: MuxKernel::new(None, None),
         };
         head.init_slots();
         Ok(head)
@@ -1110,7 +1094,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &MuxStatus {
-        &self.head.status
+        &self.head.kernel.status
     }
 
     /// Counts a refused offer that an adapter could not form as an [`Offer`] of this protocol
@@ -1118,7 +1102,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     /// `error`, so that `refused` counts what the engine would have refused (LNK-002, LNK-076).
     #[must_use]
     pub const fn refuse(&mut self, error: Error) -> Error {
-        self.head.status.refused.incr();
+        self.head.kernel.status.refused.incr();
         error
     }
 
@@ -1155,19 +1139,28 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     ) -> Result<MuxActions<P>> {
         let mut actions = MuxActions::new();
         match input {
-            MuxInput::Offer(offer) => self.offer(&offer)?,
-            MuxInput::SetOcf { scope, ocf } => self.set_ocf(scope, ocf)?,
-            MuxInput::SetFsh { scope, data } => self.set_fsh(scope, data)?,
-            MuxInput::SetInsert(data) => self.set_insert(data)?,
+            MuxInput::Offer(offer) => {
+                let res = self.try_offer(&offer);
+                self.head.kernel.record_offer(res)?;
+            }
+            MuxInput::SetOcf { scope, ocf } => {
+                let pos = self.scope_pos(scope)?;
+                self.head.kernel.set_ocf(&mut self.head.vc_ocf, pos, ocf)?;
+            }
+            MuxInput::SetFsh { scope, data } => {
+                let pos = self.scope_pos(scope)?;
+                self.head.kernel.set_fsh(&mut self.head.vc_fsh, pos, data)?;
+            }
+            MuxInput::SetInsert(data) => {
+                let len = self.head.config.insert_zone_len();
+                self.head
+                    .kernel
+                    .set_insert(&mut self.bufs.insert, len, data)?;
+            }
             MuxInput::Opportunity => self.opportunity(out, &mut actions)?,
             MuxInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let octets = self
-                    .head
-                    .held
-                    .iter()
-                    .flatten()
-                    .fold(0_usize, |n, h| n.saturating_add(h.len));
+                let octets = self.held_octets();
                 let mut new_counts = [VcCounts::ZERO; V];
                 for (dst, vc_cfg) in new_counts.iter_mut().zip(config.vcs()) {
                     for (old_vc, &old_count) in self.head.config.vcs().zip(&self.bufs.counts) {
@@ -1179,10 +1172,8 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                 self.bufs.counts = new_counts;
                 self.head.config = config;
                 self.head.held = [None; V];
-                self.head.selector = Selector::new();
                 self.init_slots();
-                self.head.status.discarded_octets.add(octets);
-                self.head.status.slots.set(0);
+                self.head.kernel.record_reconfigure(octets);
                 if octets > 0 {
                     actions = MuxActions::one(MuxOutput::Discarded { octets });
                 }
@@ -1191,22 +1182,12 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         Ok(actions)
     }
 
-    /// `Offer` (LNK-076, LNK-082).
-    fn offer(&mut self, offer: &Offer<'_, P>) -> Result<()> {
-        match self.try_offer(offer) {
-            Ok(()) => {
-                self.head.status.offers.incr();
-                Ok(())
-            }
-            Err(e) => {
-                if e.kind() == ErrorKind::WouldBlock {
-                    self.head.status.would_block.incr();
-                } else {
-                    self.head.status.refused.incr();
-                }
-                Err(e)
-            }
-        }
+    fn held_octets(&self) -> usize {
+        self.head
+            .held
+            .iter()
+            .flatten()
+            .fold(0_usize, |n, h| n.saturating_add(h.len))
     }
 
     fn try_offer(&mut self, offer: &Offer<'_, P>) -> Result<()> {
@@ -1241,18 +1222,9 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             pointer: admitted.pointer,
             given_count: admitted.given_count,
         });
-        self.refresh_occupancy();
+        let octets = self.held_octets();
+        self.head.kernel.status.slots.set(octets);
         Ok(())
-    }
-
-    fn refresh_occupancy(&mut self) {
-        let octets = self
-            .head
-            .held
-            .iter()
-            .flatten()
-            .fold(0_usize, |n, h| n.saturating_add(h.len));
-        self.head.status.slots.set(octets);
     }
 
     /// The position of the VC of `scope` (`None` for the MC).
@@ -1266,53 +1238,6 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                 .map(|(pos, _)| Some(pos))
                 .ok_or(Error::new(ErrorKind::UnknownChannel)),
         }
-    }
-
-    /// `SetOcf` (LNK-033).
-    fn set_ocf(&mut self, scope: Scope<P::Vc>, ocf: [u8; OCF_LEN]) -> Result<()> {
-        let slot = match self.scope_pos(scope)? {
-            None => Some(&mut self.head.mc_ocf),
-            Some(pos) => self.head.vc_ocf.get_mut(pos),
-        };
-        match slot {
-            Some(slot @ Some(_)) => {
-                *slot = Some(ocf);
-                Ok(())
-            }
-            _ => Err(Error::new(ErrorKind::InvalidField).with_field(field::OCF_FLAG)),
-        }
-    }
-
-    /// `SetFsh` (LNK-033).
-    fn set_fsh(&mut self, scope: Scope<P::Vc>, data: &[u8]) -> Result<()> {
-        let slot = match self.scope_pos(scope)? {
-            None => Some(&mut self.head.mc_fsh),
-            Some(pos) => self.head.vc_fsh.get_mut(pos),
-        };
-        match slot {
-            Some(Some(old)) if old.len() == data.len() => {
-                old.overwrite(data);
-                Ok(())
-            }
-            Some(Some(_)) => Err(Error::new(ErrorKind::LengthMismatch).with_field(field::FSH_LEN)),
-            _ => Err(Error::new(ErrorKind::InvalidField).with_field(field::FSH_FLAG)),
-        }
-    }
-
-    /// `SetInsert` (LNK-034).
-    fn set_insert(&mut self, data: &[u8]) -> Result<()> {
-        let len = self.head.config.insert_zone_len();
-        if len == 0 {
-            return Err(Error::new(ErrorKind::InvalidField).with_field(field::INSERT_ZONE_LEN));
-        }
-        if data.len() != len {
-            return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::INSERT_ZONE_LEN));
-        }
-        for (d, s) in self.bufs.insert.iter_mut().zip(data) {
-            *d = *s;
-        }
-        self.head.insert_fresh = true;
-        Ok(())
     }
 
     /// `Opportunity` (LNK-030…LNK-036).
@@ -1339,7 +1264,23 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         self.write_frame(&mut writer, &pick, &fields)?;
         let written = writer.leave_unsealed().len();
         // The frame is built: commit the state (API-058).
-        self.commit(selector, &pick, &fields);
+        if let Some(slot) = pick.selected.and_then(|p| self.head.held.get_mut(p)) {
+            *slot = None;
+        }
+        let remaining_octets = self.held_octets();
+        let given_count = pick.held.is_some_and(|h| h.given_count.is_some());
+        let repeated = self.head.kernel.commit_opportunity(
+            &mut self.bufs.counts,
+            &mut self.bufs.oid_counts,
+            selector,
+            pick.vc_pos,
+            given_count,
+            fields.kind.bypass_flag(),
+            P::MC_COUNT,
+            fields.oid,
+            remaining_octets,
+            self.head.config.insert_zone_len(),
+        );
         let transmit = MuxOutput::Transmit(Transmit {
             class: if fields.oid {
                 FrameClass::Oid
@@ -1352,16 +1293,6 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             data: out_range(&layout.data()),
             security_trailer: out_range(&layout.security_trailer()),
         });
-        let repeated = if self.head.config.insert_zone_len() > 0 {
-            let r = !self.head.insert_fresh;
-            if r {
-                self.head.status.insert_repeated.incr();
-            }
-            self.head.insert_fresh = false;
-            r
-        } else {
-            false
-        };
         *actions = if repeated {
             MuxActions::two(transmit, MuxOutput::InsertSduRepeated)
         } else {
@@ -1374,7 +1305,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     fn pick(&self) -> (Selector, Pick<P>) {
         let cfg = &self.head.config;
         let held = &self.head.held;
-        let mut selector = self.head.selector;
+        let mut selector = self.head.kernel.selector;
         let selected = selector.select(
             cfg.policy,
             cfg.count,
@@ -1428,37 +1359,12 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             vc,
             oid: pick.held.is_none(),
             frame_len: cfg.frame_len(),
-            mc_count: self.head.mc_count,
+            mc_count: self.head.kernel.mc_count,
             vc_count: pick.held.and_then(|h| h.given_count).unwrap_or(counted),
             ocf: cfg.has_ocf(pick.vc.as_ref()),
             secondary: cfg.has_fsh(pick.vc.as_ref()),
             pointer: pick.held.map(|h| h.pointer),
             kind,
-        }
-    }
-
-    /// Takes the offered field, counts the frame, and keeps the policy state (LNK-032).
-    fn commit(&mut self, selector: Selector, pick: &Pick<P>, fields: &FrameFields<P>) {
-        self.head.selector = selector;
-        if let Some(slot) = pick.selected.and_then(|p| self.head.held.get_mut(p)) {
-            *slot = None;
-        }
-        let given = pick.held.is_some_and(|h| h.given_count.is_some());
-        if !given {
-            let c = pick
-                .vc_pos
-                .and_then(|p| self.bufs.counts.get_mut(p))
-                .unwrap_or(&mut self.bufs.oid_counts);
-            c.bump(fields.kind.bypass_flag());
-        }
-        if P::MC_COUNT {
-            // wrap: modular, 8-bit Master Channel Frame Count modulo 256 (132.0 §4.1.2.4; LNK-032)
-            self.head.mc_count = self.head.mc_count.wrapping_add(1);
-        }
-        self.refresh_occupancy();
-        self.head.status.frames_out.incr();
-        if fields.oid {
-            self.head.status.oid_frames.incr();
         }
     }
 
@@ -1478,24 +1384,13 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             )?,
             writer.primary_header_mut(),
         )?;
-        let fsh = pick
-            .vc_pos
-            .and_then(|p| self.head.vc_fsh.get(p).copied().flatten())
-            .or(self.head.mc_fsh);
-        let secondary = writer.secondary_mut();
-        if let Some(fsh) = fsh {
-            let (id, rest) = secondary
-                .split_first_mut()
-                .ok_or(Error::new(ErrorKind::InternalError))?;
-            *id = fsh.id_octet();
-            for (d, s) in rest.iter_mut().zip(fsh.octets()) {
-                *d = s;
-            }
-        } else {
-            for (d, s) in secondary.iter_mut().zip(self.bufs.insert.iter()) {
-                *d = *s;
-            }
-        }
+        self.head.kernel.write_secondary_and_ocf(
+            writer,
+            &self.head.vc_fsh,
+            &self.head.vc_ocf,
+            &self.bufs.insert,
+            pick.vc_pos,
+        )?;
         let data_len = writer.layout().data().len();
         let data = writer.data_field_mut();
         if fields.oid {
@@ -1503,24 +1398,13 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
                 .split_at_mut_checked(P::SDU_HEADER_LEN)
                 .ok_or(Error::new(ErrorKind::InternalError))?;
             P::write_oid_data_header(data_len, head);
-            self.head.oid.fill(zone);
+            self.head.kernel.oid.fill(zone);
         } else {
             let slot = pick
                 .vc_pos
                 .and_then(|p| self.bufs.slots.get(p))
-                .ok_or(Error::new(ErrorKind::InternalError))?;
-            for (d, s) in data.iter_mut().zip(slot) {
-                *d = *s;
-            }
-        }
-        let ocf = pick
-            .vc_pos
-            .and_then(|p| self.head.vc_ocf.get(p).copied().flatten())
-            .or(self.head.mc_ocf);
-        if let Some(ocf) = ocf {
-            for (d, s) in writer.ocf_mut().iter_mut().zip(ocf) {
-                *d = s;
-            }
+                .map(<[u8; F]>::as_slice);
+            MuxKernel::write_slot_data(data, slot)?;
         }
         Ok(())
     }
@@ -1563,20 +1447,10 @@ pub use uslp::{UslpChannel, UslpOffer, UslpVc};
 
 impl<P: MuxProtocol, const V: usize, const F: usize> StateIntegrity for ChannelMux<P, V, F> {
     fn state_digest(&self) -> StateDigest {
-        let mut h = StateHasher::new();
-        h.update_u64(self.head.mc_count);
-        h.update_bool(self.head.insert_fresh);
-        self.head.selector.hash_into(&mut h);
-        h.update_bool(self.head.mc_ocf.is_some());
-        h.update_bytes(&self.head.mc_ocf.unwrap_or([0; OCF_LEN]));
-        h.update_bool(self.head.mc_fsh.is_some());
-        for ocf in &self.head.vc_ocf {
-            h.update_bool(ocf.is_some());
-            h.update_bytes(&ocf.unwrap_or([0; OCF_LEN]));
-        }
-        for fsh in &self.head.vc_fsh {
-            h.update_bool(fsh.is_some());
-        }
+        let mut h = self
+            .head
+            .kernel
+            .hash_prefix(&self.head.vc_ocf, &self.head.vc_fsh);
         for slot in &self.head.held {
             if let Some(held) = slot {
                 h.update_u8(1);
@@ -1588,19 +1462,9 @@ impl<P: MuxProtocol, const V: usize, const F: usize> StateIntegrity for ChannelM
                 h.update_u8(0);
             }
         }
-        h.update_u64(self.bufs.oid_counts.sequence_controlled);
-        h.update_u64(self.bufs.oid_counts.expedited);
-        for c in &self.bufs.counts {
-            h.update_u64(c.sequence_controlled);
-            h.update_u64(c.expedited);
-        }
-        h.update_u64(self.head.status.frames_out.get());
-        h.update_u64(self.head.status.oid_frames.get());
-        h.update_u64(self.head.status.refused.get());
-        h.update_u64(self.head.status.would_block.get());
-        h.update_u64(self.head.status.discarded_octets.get());
-        h.update_u64(self.head.status.insert_repeated.get());
-        h.finish()
+        self.head
+            .kernel
+            .finish_digest(h, &self.bufs.counts, self.bufs.oid_counts)
     }
 }
 
