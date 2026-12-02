@@ -1457,6 +1457,30 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1<Q, F, N
         self.decide_inner(input, now, out.as_target())
     }
 
+    /// Decides and commits one input in place, passing the resulting actions by reference to `f`
+    /// without moving [`Fop1Decision`] or [`Fop1Actions`] across stack frames (232.1 §5.3,
+    /// Table 5-1; COP-005, COP-011, API-058, VER-011).
+    ///
+    /// # Errors
+    /// As [`decide`](Self::decide). On an error, `f` is not called and the engine is unchanged.
+    pub fn step_with<R>(
+        &mut self,
+        input: Fop1Input<'_, P::Fdu<'_>>,
+        now: Instant,
+        out: &mut (impl aldis_core::OutputBuffer + ?Sized),
+        f: impl FnOnce(&Fop1Actions<N>) -> R,
+    ) -> Result<R> {
+        let out = out.as_target();
+        let classified = self.classify(input, now)?;
+        let fdu = classified.as_ref().map_or(&[][..], |(_, ctx)| ctx.fdu);
+        let mut decision = Fop1Decision::start(self, fdu);
+        if let Some((event, ctx)) = &classified {
+            decision.run(*event, ctx, out)?;
+        }
+        decision.apply_in_place();
+        Ok(f(&decision.draft.actions))
+    }
+
     fn decide_inner<'e, 'a, B: aldis_core::OutputBuffer + ?Sized>(
         &'e mut self,
         input: Fop1Input<'a, P::Fdu<'a>>,
@@ -1957,6 +1981,60 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidState);
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn step_with_commits_in_place_and_leaves_state_unchanged_on_error() {
+        // req: COP-005, COP-011, API-058
+        let mut f = active();
+        let mut out = [0u8; F];
+        let fdu = [0xA0u8, 9];
+        let run = |engine: &mut Engine, input, t, buf: &mut [u8]| {
+            engine.step_with(input, Instant::from_micros(t), buf, Fop1Actions::len)
+        };
+        // Success path: commits in place and passes the actions to the closure.
+        let count = run(
+            &mut f,
+            Fop1Input::RequestAd {
+                handle: 1,
+                fdu: &fdu,
+            },
+            1,
+            &mut out,
+        )
+        .unwrap();
+        assert!(count > 0);
+        assert_eq!(f.sent_queue_len(), 1);
+        // No-op classified path (early timeout before T1 expires): closure runs with 0 actions.
+        assert_eq!(run(&mut f, Fop1Input::Timeout, 2, &mut out).unwrap(), 0);
+        // Error in `classify` (empty FDU): closure is not called and state is unchanged.
+        let before = f.clone();
+        let err = run(
+            &mut f,
+            Fop1Input::RequestAd {
+                handle: 2,
+                fdu: &[],
+            },
+            3,
+            &mut out,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidField);
+        assert_eq!(f, before);
+        // Error inside `decision.run` (buffer too small): state is unchanged.
+        let mut tiny = [0u8; 2];
+        let err = run(
+            &mut f,
+            Fop1Input::RequestBd {
+                handle: 3,
+                fdu: &fdu,
+            },
+            4,
+            &mut tiny,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::BufferTooSmall);
         assert_eq!(f, before);
     }
 

@@ -1144,6 +1144,7 @@ fn wrapping_storage_pointers_are_rejected() {
             usize::MAX & !(align_of::<aldis_ffi::fop1::aldis_fop1_t>() - 1),
         );
         let fop1_cfg = aldis_ffi::fop1::aldis_fop1_config_t {
+            protocol: aldis_ffi::fop1::ALDIS_FOP1_PROTOCOL_TC,
             scid: 1,
             vc_id: 1,
             fecf: 1,
@@ -1154,6 +1155,8 @@ fn wrapping_storage_pointers_are_rejected() {
             sliding_window_k: 2,
             ad_repetitions: 1,
             bc_repetitions: 1,
+            map_count: 0,
+            map_ids: [0; aldis_ffi::fop1::ALDIS_FOP1_USLP_MAX_MAPS],
         };
         // SAFETY: aligned wrapping pointer is rejected before any read or write.
         unsafe {

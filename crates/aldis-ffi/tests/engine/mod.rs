@@ -126,6 +126,7 @@ mod fop1_runner {
         fn new(c: &Map<String, Value>) -> Self {
             assert_eq!(c["frame_target"], "tc");
             let cfg = aldis_fop1_config_t {
+                protocol: ALDIS_FOP1_PROTOCOL_TC,
                 scid: u16::try_from(num(&c["scid"])).unwrap(),
                 vc_id: byte(&c["vcid"]),
                 fecf: u8::from(c["fecf"].as_bool().unwrap()),
@@ -136,6 +137,8 @@ mod fop1_runner {
                 sliding_window_k: byte(&c["k"]),
                 ad_repetitions: 1,
                 bc_repetitions: 1,
+                map_count: 0,
+                map_ids: [0; ALDIS_FOP1_USLP_MAX_MAPS],
             };
             #[expect(
                 clippy::large_stack_arrays,
@@ -227,6 +230,9 @@ mod fop1_runner {
             value: 0,
             frame_kind: 0,
             accepted: 0,
+            map_id: 0,
+            tfdf_rule: 0,
+            tfdf_upid: 0,
             data: core::ptr::null(),
             data_len: 0,
         }

@@ -9,28 +9,43 @@
 //! `aldis_fop1_status`); the caller feeds the `TIMEOUT` input when the deadline has passed (API-053).
 //! There is no `poll_*` call and no callback (CABI-040).
 //!
-//! The engine builds TC Transfer Frames of one Virtual Channel without Segment Header and SDLS
-//! (232.0 §4.1). The USLP target of `Fop1Target::uslp` (COP-010, USLP-013) has no C form yet.
-//! The `Sent_Queue` and the frame size are fixed when the library is built:
-//! `ALDIS_FOP1_SENT_QUEUE_FRAMES` and `ALDIS_FOP1_MAX_FRAME_OCTETS` (CABI-030).
+//! The engine builds TC Transfer Frames (232.0 §4.1, without Segment Header or SDLS) or
+//! variable-length USLP Transfer Frames (732.1 §4.1, §4.2.7.3; COP-010, USLP-013, without SDLS)
+//! as selected by `aldis_fop1_config_t::protocol` (`ALDIS_FOP1_PROTOCOL_TC` or
+//! `ALDIS_FOP1_PROTOCOL_USLP`). The `Sent_Queue` and the frame size are fixed when the library is
+//! built: `ALDIS_FOP1_SENT_QUEUE_FRAMES` and `ALDIS_FOP1_MAX_FRAME_OCTETS` (CABI-030).
 
 use core::num::NonZeroU8;
 
+#[cfg(feature = "uslp")]
+use aldis::cop1::UslpFdu;
 use aldis::cop1::{
-    Alert, AlertReason, Directive, DirectiveNotification, Fop1, Fop1Config, Fop1Event, Fop1Head,
-    Fop1Input, Fop1Output, Fop1State as EngineState, Fop1Store, Fop1Target, FrameKind,
+    Alert, AlertReason, Directive, DirectiveNotification, Fop1, Fop1Config, Fop1Event, Fop1Format,
+    Fop1Head, Fop1Input, Fop1Output, Fop1State as EngineState, Fop1Store, Fop1Target, FrameKind,
     SuspendState, TimeoutType, TransferNotification, fop1_max_actions,
 };
 use aldis::core::ids::FrameSeqNum;
+#[cfg(feature = "uslp")]
+use aldis::core::security::SecurityLayout;
 use aldis::core::time::{Duration, Instant};
 use aldis::core::{Error, ErrorKind, FieldId, Result, field};
-use aldis::tc::{Clcw, PhysicalChannelConfig, TcSpacecraftId, TcVcId};
+use aldis::tc::{Clcw, PhysicalChannelConfig, TcFormat, TcSpacecraftId, TcVcId};
+#[cfg(feature = "uslp")]
+use aldis::uslp::{
+    ConstructionRule, MapConfig, PhysicalChannelConfig as UslpPhysical, TfdfHeader, TfdzRule,
+    TransferFrameType, Upid, UslpFormat, UslpMapId, UslpSpacecraftId, UslpVcId,
+    VcConfig as UslpVcConfig, VcParams, VcfCountLen,
+};
 
+#[cfg(feature = "uslp")]
+use crate::abi::invalid_argument;
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_FOP1_MAX_FRAME_OCTETS, ALDIS_FOP1_SENT_QUEUE_FRAMES};
 use crate::handle::{self, InPlace, Storage};
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
+#[cfg(feature = "uslp")]
+use crate::uslp::{ALDIS_USLP_RULE_NO_SEGMENTATION, ALDIS_USLP_UPID_MAX};
 
 /// The most actions one `aldis_fop1_step` returns (COP-006): `fop1_max_actions` of the
 /// `Sent_Queue` capacity, computed from Table 5-1.
@@ -40,32 +55,80 @@ use crate::range::aldis_range_t;
 /// it differs from the engine's bound.
 pub const ALDIS_FOP1_MAX_ACTIONS: usize = 35;
 
+/// The most USLP MAP IDs one `aldis_fop1_config_t` may configure (732.1 §4.1.2.5: 4-bit MAP IDs
+/// 0 to 15).
+pub const ALDIS_FOP1_USLP_MAX_MAPS: usize = 16;
+
 const _: () = assert!(ALDIS_FOP1_MAX_ACTIONS == fop1_max_actions(ALDIS_FOP1_SENT_QUEUE_FRAMES));
 
 /// 64-bit words of one `aldis_fop1_t` (CABI-031; 232.1 §5).
 ///
 /// The tag and the engine state at `ALDIS_FOP1_SENT_QUEUE_FRAMES` frames of
 /// `ALDIS_FOP1_MAX_FRAME_OCTETS` octets; the build fails when the state outgrows it.
-pub const ALDIS_FOP1_WORDS: usize = 2283;
+pub const ALDIS_FOP1_WORDS: usize = 2315;
 
-/// The engine at the build capacities (CABI-030).
-type Engine = Fop1<
+/// The TC engine at the build capacities (CABI-030).
+type TcEngine = Fop1<
     { ALDIS_FOP1_SENT_QUEUE_FRAMES },
     { ALDIS_FOP1_MAX_FRAME_OCTETS },
     { ALDIS_FOP1_MAX_ACTIONS },
+    TcFormat,
 >;
 
-/// The small part of the engine at the build capacities: built by value from the configuration
-/// and written in place (CABI-040).
-type Head = Fop1Head<
+/// The USLP engine at the build capacities (CABI-030, USLP-013).
+#[cfg(feature = "uslp")]
+type UslpEngine = Fop1<
     { ALDIS_FOP1_SENT_QUEUE_FRAMES },
     { ALDIS_FOP1_MAX_FRAME_OCTETS },
     { ALDIS_FOP1_MAX_ACTIONS },
+    UslpFormat,
 >;
 
-/// The octets of the queues at the build capacities: valid when zeroed, and never built by
-/// value here (CABI-040).
-type Store = Fop1Store<{ ALDIS_FOP1_SENT_QUEUE_FRAMES }, { ALDIS_FOP1_MAX_FRAME_OCTETS }>;
+/// The frame protocol of a FOP-1 instance (232.1 §5; COP-010, USLP-013).
+///
+/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
+/// header (OI-57 convention 2; CABI-010).
+///
+/// cbindgen:prefix-with-name=false
+/// cbindgen:rename-all=None
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    non_camel_case_types,
+    reason = "the variants are the C constants (OI-57 convention 2)"
+)]
+pub enum aldis_fop1_protocol {
+    /// TC Transfer Frames (CCSDS 232.0-B-4); the default for zero-initialized configs.
+    ALDIS_FOP1_PROTOCOL_TC = 0,
+    /// Variable-length USLP Transfer Frames (CCSDS 732.1-B-3; USLP-013).
+    ALDIS_FOP1_PROTOCOL_USLP = 1,
+}
+mirror!(pub aldis_fop1_protocol: u32 {
+    ALDIS_FOP1_PROTOCOL_TC,
+    ALDIS_FOP1_PROTOCOL_USLP
+});
+
+handle::engine_enum! {
+    /// The FOP-1 engine of the protocol chosen at `aldis_fop1_init` (COP-001, COP-010, USLP-013).
+    #[expect(
+        dead_code,
+        reason = "the variants are written in place by the init function, not constructed"
+    )]
+    #[cfg_attr(
+        feature = "uslp",
+        expect(
+            clippy::large_enum_variant,
+            reason = "no heap in no_std; variants are placed in caller storage via handle::init_variant (CABI-040)"
+        )
+    )]
+    pub(crate) enum Engine {
+        /// TC (CCSDS 232.0-B-4).
+        Tc(TcEngine) = 0,
+        /// USLP (CCSDS 732.1-B-3).
+        #[cfg(feature = "uslp")]
+        Uslp(UslpEngine) = 1,
+    }
+}
 
 #[expect(
     unsafe_code,
@@ -76,11 +139,23 @@ type Store = Fop1Store<{ ALDIS_FOP1_SENT_QUEUE_FRAMES }, { ALDIS_FOP1_MAX_FRAME_
 // store, its only fields; the store is plain arrays of octets, valid when zeroed
 // (`Fop1Store`). `aldis_fop1_init` writes the head in place, and `aldis_fop1_step` decides and
 // commits in place, so the 18 KB of the store are never copied (D11, API-058, CABI-040).
-unsafe impl InPlace for Engine {
-    type Head = Head;
-    type Buffers = Store;
-    const HEAD_OFFSET: usize = Engine::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = Engine::BUFFERS_OFFSET;
+unsafe impl<P: Fop1Format> InPlace
+    for Fop1<
+        { ALDIS_FOP1_SENT_QUEUE_FRAMES },
+        { ALDIS_FOP1_MAX_FRAME_OCTETS },
+        { ALDIS_FOP1_MAX_ACTIONS },
+        P,
+    >
+{
+    type Head = Fop1Head<
+        { ALDIS_FOP1_SENT_QUEUE_FRAMES },
+        { ALDIS_FOP1_MAX_FRAME_OCTETS },
+        { ALDIS_FOP1_MAX_ACTIONS },
+        P,
+    >;
+    type Buffers = Fop1Store<{ ALDIS_FOP1_SENT_QUEUE_FRAMES }, { ALDIS_FOP1_MAX_FRAME_OCTETS }>;
+    const HEAD_OFFSET: usize = Self::HEAD_OFFSET;
+    const BUFFERS_OFFSET: usize = Self::BUFFERS_OFFSET;
 }
 
 /// The kind of an `aldis_fop1_input_t` (232.1 §5.3.2, Table 5-1; API-057).
@@ -349,17 +424,24 @@ impl Storage for aldis_fop1_t {
 }
 
 /// The managed parameters of one FOP-1 at start-up (232.1 §7.2 Table 7-1; COP-010, COP-015,
-/// COP-016). FOP-1 starts in S6 (Initial).
+/// COP-016, USLP-013). FOP-1 starts in S6 (Initial).
+///
+/// Zero-initialize the struct before setting members: `protocol` 0 selects TC and USLP-only
+/// fields (`map_count`, `map_ids`) are ignored for TC (OI-92).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct aldis_fop1_config_t {
-    /// The Spacecraft Identifier, 0 to 1023 (232.0 §4.1.2.5).
+    /// `ALDIS_FOP1_PROTOCOL_TC` (0) or `ALDIS_FOP1_PROTOCOL_USLP` (1).
+    pub protocol: u32,
+    /// The Spacecraft Identifier: 0 to 1023 for TC (232.0 §4.1.2.5), 0 to 65535 for USLP
+    /// (732.1 §4.1.2.2).
     pub scid: u16,
-    /// The Virtual Channel Identifier, 0 to 63 (232.0 §4.1.2.6).
+    /// The Virtual Channel Identifier, 0 to 63 (232.0 §4.1.2.6; 732.1 §4.1.2.4).
     pub vc_id: u8,
-    /// 1 when the frames carry the Frame Error Control Field, 0 when not (232.0 §4.1.4).
+    /// 1 when the frames carry the Frame Error Control Field, 0 when not (232.0 §4.1.4;
+    /// 732.1 §4.1.6).
     pub fecf: u8,
-    /// The Maximum Transfer Frame Length, 6 to `ALDIS_FOP1_MAX_FRAME_OCTETS` octets, the most
+    /// The Maximum Transfer Frame Length, at most `ALDIS_FOP1_MAX_FRAME_OCTETS` octets, the most
     /// that one input writes to `out`.
     pub max_frame_len: usize,
     /// `T1_Initial` in microseconds, at least 1 (232.1 §5.1.9).
@@ -376,10 +458,16 @@ pub struct aldis_fop1_config_t {
     /// The Repetitions value of Type-BC frames, at least 1 (232.0 §2.4.2; 231.0 Annex A3;
     /// COP-016).
     pub bc_repetitions: u8,
+    /// For USLP: number of configured MAP IDs in `map_ids`, 1 to `ALDIS_FOP1_USLP_MAX_MAPS`.
+    /// Ignored for TC.
+    pub map_count: u8,
+    /// For USLP: configured MAP IDs (0 to 15), no duplicates; `map_ids[0]` is used for Type-BC
+    /// Protocol Control Command frames (732.1 §4.1.2.5). Ignored for TC.
+    pub map_ids: [u8; ALDIS_FOP1_USLP_MAX_MAPS],
 }
 
 /// One input of FOP-1 (232.1 §5.3.3, Table 5-1 events; API-057, CABI-040). A field that the
-/// kind does not use is ignored.
+/// kind or protocol does not use is ignored.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct aldis_fop1_input_t {
@@ -399,8 +487,17 @@ pub struct aldis_fop1_input_t {
     pub frame_kind: u32,
     /// For `TRANSMIT_DONE`: 1 for an Accept Response, 0 for a Reject Response.
     pub accepted: u8,
-    /// For `REQUEST_AD` and `REQUEST_BD`: the FDU, 1 to the Maximum Transfer Frame Length less
-    /// the frame overhead octets, read once and copied (API-060); `NULL` only with `data_len` 0.
+    /// For USLP `REQUEST_AD` and `REQUEST_BD`: destination MAP ID (0 to 15, must be configured).
+    /// Ignored for TC.
+    pub map_id: u8,
+    /// For USLP `REQUEST_AD` and `REQUEST_BD`: 3-bit TFDZ Construction Rule (`ALDIS_USLP_RULE_*`,
+    /// variable-length rules `011` to `111`; 732.1 §4.1.4.2). Ignored for TC.
+    pub tfdf_rule: u8,
+    /// For USLP `REQUEST_AD` and `REQUEST_BD`: 5-bit user-data UPID (`ALDIS_USLP_UPID_*`, 0 to
+    /// 31; 732.1 §4.1.4.2). Ignored for TC.
+    pub tfdf_upid: u8,
+    /// For `REQUEST_AD` and `REQUEST_BD`: the FDU (TC) or TFDZ (USLP), read once and copied
+    /// (API-060); `NULL` only with `data_len` 0.
     pub data: *const u8,
     /// The octets at `data`.
     pub data_len: usize,
@@ -675,15 +772,11 @@ fn nonzero(value: u8, parameter: FieldId) -> Result<NonZeroU8> {
     NonZeroU8::new(value).ok_or_else(|| Error::new(ErrorKind::InvalidConfig).with_field(parameter))
 }
 
-/// The engine configuration of `cfg` (232.1 §7.2; COP-010, COP-015).
-///
-/// A K of 0, a Repetitions value of 0 (231.0 Annex A3: at least 1), and a `Transmission_Limit` of 0
-/// are `InvalidConfig`.
-fn config(cfg: &aldis_fop1_config_t) -> Result<Fop1Config> {
-    let scid = TcSpacecraftId::try_from(cfg.scid)?;
-    let vc_id = TcVcId::try_from(cfg.vc_id)?;
-    let physical = PhysicalChannelConfig::new(cfg.max_frame_len, flag(cfg.fecf)?)?;
-    let target = Fop1Target::tc(scid, vc_id, physical)?;
+/// Shared COP-1 parameters of `cfg` for any target `P` (232.1 §7.2; COP-015, COP-016).
+fn fop1_config<P: Fop1Format>(
+    cfg: &aldis_fop1_config_t,
+    target: Fop1Target<P>,
+) -> Result<Fop1Config<P>> {
     let timeout_type = match parse::<aldis_fop1_timeout>(cfg.timeout_type)? {
         aldis_fop1_timeout::ALDIS_FOP1_TIMEOUT_TT0 => TimeoutType::Tt0,
         aldis_fop1_timeout::ALDIS_FOP1_TIMEOUT_TT1 => TimeoutType::Tt1,
@@ -697,6 +790,57 @@ fn config(cfg: &aldis_fop1_config_t) -> Result<Fop1Config> {
         ad_repetitions: nonzero(cfg.ad_repetitions, field::AD_REPETITIONS)?,
         bc_repetitions: nonzero(cfg.bc_repetitions, field::BC_REPETITIONS)?,
     })
+}
+
+/// The TC engine configuration of `cfg` (232.1 §7.2; COP-010, COP-015).
+fn config_tc(cfg: &aldis_fop1_config_t) -> Result<Fop1Config<TcFormat>> {
+    let scid = TcSpacecraftId::try_from(cfg.scid)?;
+    let vc_id = TcVcId::try_from(cfg.vc_id)?;
+    let physical = PhysicalChannelConfig::new(cfg.max_frame_len, flag(cfg.fecf)?)?;
+    let target = Fop1Target::tc(scid, vc_id, physical)?;
+    fop1_config(cfg, target)
+}
+
+/// The USLP engine configuration of `cfg` (732.1 §4.1, §4.2.7.3; COP-010, USLP-013).
+#[cfg(feature = "uslp")]
+fn config_uslp(cfg: &aldis_fop1_config_t) -> Result<Fop1Config<UslpFormat>> {
+    let scid = UslpSpacecraftId::try_from(cfg.scid)?;
+    let vc_id = UslpVcId::try_from(cfg.vc_id)?;
+    let physical = UslpPhysical::new(
+        TransferFrameType::Variable,
+        cfg.max_frame_len,
+        0,
+        flag(cfg.fecf)?,
+    )?;
+    let vcf_seq = VcfCountLen::new(1)?;
+    let vc = UslpVcConfig::new(
+        scid,
+        vc_id,
+        VcParams {
+            vcf_count_len_sequence: vcf_seq,
+            ..VcParams::new(TransferFrameType::Variable)
+        },
+    )?;
+    let count = usize::from(cfg.map_count);
+    if count > ALDIS_FOP1_USLP_MAX_MAPS {
+        return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID));
+    }
+    let placeholder = MapConfig::new(
+        scid,
+        vc_id,
+        UslpMapId::try_from(0_u8)?,
+        SecurityLayout::NONE,
+    );
+    let mut maps = [placeholder; ALDIS_FOP1_USLP_MAX_MAPS];
+    for (dst, &raw_id) in maps.iter_mut().zip(cfg.map_ids.iter()).take(count) {
+        let map_id = UslpMapId::try_from(raw_id)?;
+        *dst = MapConfig::new(scid, vc_id, map_id, SecurityLayout::NONE);
+    }
+    let listed = maps
+        .get(..count)
+        .ok_or_else(|| Error::new(ErrorKind::CapacityExceeded).with_field(field::MAP_ID))?;
+    let target = Fop1Target::uslp(physical, vc, listed)?;
+    fop1_config(cfg, target)
 }
 
 /// The directive of `kind` with the qualifier `value`, or `None` when the value does not fit its
@@ -744,8 +888,12 @@ fn directive(kind: aldis_fop1_directive, value: u64) -> Option<Directive> {
     })
 }
 
-/// The engine input of `input`, with the FDU it borrows (CABI-040: parsed once).
-fn engine_input<'a>(input: &aldis_fop1_input_t, data: &'a [u8]) -> Result<Fop1Input<'a>> {
+/// The engine input of `input` with a protocol-specific FDU constructor (CABI-040: parsed once).
+fn engine_input<'a, Fdu>(
+    input: &aldis_fop1_input_t,
+    data: &'a [u8],
+    make_fdu: impl FnOnce(&aldis_fop1_input_t, &'a [u8]) -> Result<Fdu>,
+) -> Result<Fop1Input<'a, Fdu>> {
     Ok(match parse::<aldis_fop1_input>(input.kind)? {
         aldis_fop1_input::ALDIS_FOP1_INPUT_CLCW => match Clcw::decode(input.clcw.to_be_bytes()) {
             Ok(clcw) => Fop1Input::Clcw(clcw),
@@ -758,11 +906,11 @@ fn engine_input<'a>(input: &aldis_fop1_input_t, data: &'a [u8]) -> Result<Fop1In
         aldis_fop1_input::ALDIS_FOP1_INPUT_TIMEOUT => Fop1Input::Timeout,
         aldis_fop1_input::ALDIS_FOP1_INPUT_REQUEST_AD => Fop1Input::RequestAd {
             handle: input.handle,
-            fdu: data,
+            fdu: make_fdu(input, data)?,
         },
         aldis_fop1_input::ALDIS_FOP1_INPUT_REQUEST_BD => Fop1Input::RequestBd {
             handle: input.handle,
-            fdu: data,
+            fdu: make_fdu(input, data)?,
         },
         aldis_fop1_input::ALDIS_FOP1_INPUT_DIRECTIVE => {
             let kind = parse::<aldis_fop1_directive>(input.directive)?;
@@ -786,6 +934,26 @@ fn engine_input<'a>(input: &aldis_fop1_input_t, data: &'a [u8]) -> Result<Fop1In
     })
 }
 
+/// Parses a USLP FDU (MAP ID, 1-octet TFDF Header, and TFDZ) from `input` and `data` (732.1
+/// §4.1.4.2; COP-010, USLP-013, RS-020).
+#[cfg(feature = "uslp")]
+fn uslp_fdu<'a>(input: &aldis_fop1_input_t, data: &'a [u8]) -> Result<UslpFdu<'a>> {
+    let map_id = UslpMapId::try_from(input.map_id)?;
+    if input.tfdf_rule > ALDIS_USLP_RULE_NO_SEGMENTATION {
+        return Err(invalid_argument());
+    }
+    let upid = Upid::from_bits(input.tfdf_upid).ok_or(Error::out_of_range(
+        aldis::uslp::field::UPID,
+        u64::from(ALDIS_USLP_UPID_MAX),
+        u64::from(input.tfdf_upid),
+    ))?;
+    let tfdf = TfdfHeader {
+        rule: TfdzRule::new(ConstructionRule::from_bits(input.tfdf_rule), 0),
+        upid,
+    };
+    Ok(UslpFdu::new(map_id, tfdf, data))
+}
+
 /// The number of the suspend state: SS 0 to 4.
 const fn suspend_number(s: SuspendState) -> u8 {
     match s {
@@ -797,15 +965,44 @@ const fn suspend_number(s: SuspendState) -> u8 {
     }
 }
 
+/// Builds the TC FOP-1 head and writes it in place into `storage` (VER-011: separate frame from
+/// USLP).
+///
+/// # Safety
+/// As for `handle::init_variant`.
+#[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
+#[inline(never)]
+unsafe fn init_tc(storage: *mut aldis_fop1_t, cfg: &aldis_fop1_config_t) -> Result<()> {
+    let head = Fop1Head::new(config_tc(cfg)?)?;
+    // SAFETY: forwarded from the caller.
+    unsafe { handle::init_variant::<_, TcEngine>(storage, head) }
+}
+
+/// Builds the USLP FOP-1 head and writes it in place into `storage` (VER-011: separate frame from
+/// TC).
+///
+/// # Safety
+/// As for `handle::init_variant`.
+#[cfg(feature = "uslp")]
+#[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
+#[inline(never)]
+unsafe fn init_uslp(storage: *mut aldis_fop1_t, cfg: &aldis_fop1_config_t) -> Result<()> {
+    let head = Fop1Head::new(config_uslp(cfg)?)?;
+    // SAFETY: forwarded from the caller.
+    unsafe { handle::init_variant::<_, UslpEngine>(storage, head) }
+}
+
 /// Places a FOP-1 in State S6 (Initial) in `storage`, with V(S) = NN(R) = 0, every Out flag
-/// Ready, and no timer (232.1 §5.1; COP-001, OI-59; CABI-031, CABI-032).
+/// Ready, and no timer (232.1 §5.1; COP-001, COP-010, USLP-013, OI-59; CABI-031, CABI-032).
 ///
 /// # Errors
 /// `ALDIS_ERR_INVALID_FIELD` for `NULL` or misaligned `storage` or `cfg`, a flag that is not 0 or
-/// 1, or a `timeout_type` with no constant; `ALDIS_ERR_OUT_OF_RANGE` (`spacecraft_id`, `vc_id`);
-/// `ALDIS_ERR_INVALID_CONFIG` (`max_frame_len`, `sliding_window_k`, `t1_initial`,
-/// `transmission_limit`, `ad_repetitions`, `bc_repetitions`) for a value outside its range or a
-/// frame length above `ALDIS_FOP1_MAX_FRAME_OCTETS`.
+/// 1, or a `protocol` or `timeout_type` with no constant; `ALDIS_ERR_OUT_OF_RANGE`
+/// (`spacecraft_id`, `vc_id`, `map_id`); `ALDIS_ERR_CAPACITY_EXCEEDED` (`map_id`) for USLP
+/// `map_count` above `ALDIS_FOP1_USLP_MAX_MAPS`; `ALDIS_ERR_INVALID_CONFIG` (`link_protocol` if
+/// USLP is not enabled in this build, `map_id` for 0 or duplicate USLP MAPs, `max_frame_len`,
+/// `sliding_window_k`, `t1_initial`, `transmission_limit`, `ad_repetitions`, `bc_repetitions`)
+/// for a value outside its range or a frame length above `ALDIS_FOP1_MAX_FRAME_OCTETS`.
 ///
 /// # Safety
 /// `storage` is valid for writes of one `aldis_fop1_t` and outlives its use; `cfg` is valid for a
@@ -826,11 +1023,85 @@ pub unsafe extern "C" fn aldis_fop1_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        let head = Head::new(config(&cfg)?)?;
-        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
-        // NULL and alignment.
-        unsafe { handle::init_engine(storage, head) }
+        match parse::<aldis_fop1_protocol>(cfg.protocol)? {
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_TC => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+                // checks NULL and alignment.
+                unsafe { init_tc(storage, &cfg) }
+            }
+            #[cfg(feature = "uslp")]
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => {
+                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+                // checks NULL and alignment.
+                unsafe { init_uslp(storage, &cfg) }
+            }
+            #[cfg(not(feature = "uslp"))]
+            aldis_fop1_protocol::ALDIS_FOP1_PROTOCOL_USLP => {
+                Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL))
+            }
+        }
     })
+}
+
+/// Writes `list` in place into `actions`, zeroing unused slots (CABI-040: the struct is 1.7 KB,
+/// too large for the stack twice).
+#[expect(
+    unsafe_code,
+    reason = "writes the actions in place, a struct too large for the stack twice (CABI-040, GEN-071)"
+)]
+fn write_actions(
+    list: &aldis::cop1::Actions<Fop1Output, { ALDIS_FOP1_MAX_ACTIONS }>,
+    actions: &Out<'_, aldis_fop1_actions_t>,
+) {
+    let dest = actions.as_ptr();
+    // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+    let count_ptr = unsafe { &raw mut (*dest).count };
+    // SAFETY: `count_ptr` is aligned and valid for writes of `usize`.
+    unsafe { count_ptr.write(list.len()) };
+    // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
+    let items = unsafe { &raw mut (*dest).items }.cast::<aldis_fop1_action_t>();
+    // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
+    for i in 0..ALDIS_FOP1_MAX_ACTIONS {
+        // SAFETY: `i < ALDIS_FOP1_MAX_ACTIONS`, so `items.add(i)` stays within the `items` array.
+        let item_ptr = unsafe { items.add(i) };
+        let value = list
+            .get(i)
+            .map_or_else(aldis_fop1_action_t::default, action);
+        // SAFETY: `item_ptr` is aligned and valid for writes of `aldis_fop1_action_t`.
+        unsafe { item_ptr.write(value) };
+    }
+}
+
+/// Runs one step of a TC FOP-1 engine (VER-011: not inlined so TC and USLP frames do not sum).
+#[inline(never)]
+fn step_tc(
+    engine: &mut TcEngine,
+    input: &aldis_fop1_input_t,
+    now: Instant,
+    data: &[u8],
+    area: &mut crate::abi::UninitBuf<'_>,
+    actions: &Out<'_, aldis_fop1_actions_t>,
+) -> Result<()> {
+    let input = engine_input(input, data, |_, d| Ok(d))?;
+    // Decide and commit in place without moving `Fop1Decision` or `Fop1Actions` across stack
+    // frames: an error leaves the state unchanged and writes no actions (API-058, CABI-040,
+    // VER-011).
+    engine.step_with(input, now, area, |list| write_actions(list, actions))
+}
+
+/// Runs one step of a USLP FOP-1 engine (VER-011: not inlined so TC and USLP frames do not sum).
+#[cfg(feature = "uslp")]
+#[inline(never)]
+fn step_uslp(
+    engine: &mut UslpEngine,
+    input: &aldis_fop1_input_t,
+    now: Instant,
+    data: &[u8],
+    area: &mut crate::abi::UninitBuf<'_>,
+    actions: &Out<'_, aldis_fop1_actions_t>,
+) -> Result<()> {
+    let input = engine_input(input, data, uslp_fdu)?;
+    engine.step_with(input, now, area, |list| write_actions(list, actions))
 }
 
 /// The engine behind `h`.
@@ -846,10 +1117,6 @@ unsafe fn engine(h: *mut aldis_fop1_t) -> Result<handle::Handle<Engine>> {
 handle::step_io!(aldis_fop1_t, aldis_fop1_input_t, aldis_fop1_actions_t);
 
 impl handle::TimedStep for aldis_fop1_t {
-    #[expect(
-        unsafe_code,
-        reason = "writes the actions in place, a struct too large for the stack twice (CABI-040, GEN-071)"
-    )]
     fn step(
         state: &mut Engine,
         input: &aldis_fop1_input_t,
@@ -858,30 +1125,41 @@ impl handle::TimedStep for aldis_fop1_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_fop1_actions_t>,
     ) -> Result<()> {
-        let input = engine_input(input, data)?;
-        // Decide, then commit, in place: an error of `decide` leaves the state as it was, and
-        // `commit` cannot fail (API-058, CABI-040).
-        let list = state.decide(input, now, area)?.commit();
-        // Written in place: the struct is 1.7 KB, too much for the stack budget twice
-        // (CABI-040). Items from `count` on are zero.
-        let dest = actions.as_ptr();
-        // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
-        let count_ptr = unsafe { &raw mut (*dest).count };
-        // SAFETY: `count_ptr` is aligned and valid for writes of `usize`.
-        unsafe { count_ptr.write(list.len()) };
-        // SAFETY: `dest` is non-null, aligned, and valid for writes of `aldis_fop1_actions_t`.
-        let items = unsafe { &raw mut (*dest).items }.cast::<aldis_fop1_action_t>();
-        // `list` holds at most `ALDIS_FOP1_MAX_ACTIONS` actions, the length of `items`.
-        for i in 0..ALDIS_FOP1_MAX_ACTIONS {
-            // SAFETY: `i < ALDIS_FOP1_MAX_ACTIONS`, so `items.add(i)` stays within the `items` array.
-            let item_ptr = unsafe { items.add(i) };
-            let value = list
-                .get(i)
-                .map_or_else(aldis_fop1_action_t::default, action);
-            // SAFETY: `item_ptr` is aligned and valid for writes of `aldis_fop1_action_t`.
-            unsafe { item_ptr.write(value) };
+        match state {
+            Engine::Tc(e) => step_tc(e, input, now, data, area, &actions),
+            #[cfg(feature = "uslp")]
+            Engine::Uslp(e) => step_uslp(e, input, now, data, area, &actions),
         }
-        Ok(())
+    }
+}
+
+/// Snapshot of a FOP-1 engine of any protocol (232.1 §5.1; API-056).
+fn status_of<P: Fop1Format>(
+    engine: &Fop1<
+        { ALDIS_FOP1_SENT_QUEUE_FRAMES },
+        { ALDIS_FOP1_MAX_FRAME_OCTETS },
+        { ALDIS_FOP1_MAX_ACTIONS },
+        P,
+    >,
+) -> aldis_fop1_status_t {
+    aldis_fop1_status_t {
+        state: state_number(engine.state()),
+        v_s: engine.v_s().get(),
+        nn_r: engine.nn_r().get(),
+        sliding_window_k: engine.sliding_window_k().get(),
+        transmission_limit: engine.transmission_limit().get(),
+        transmission_count: engine.transmission_count(),
+        suspend_state: suspend_number(engine.suspend_state()),
+        ad_out_ready: u8::from(engine.out_flag_ready(FrameKind::Ad)),
+        bc_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bc)),
+        bd_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bd)),
+        wait_queue_occupied: u8::from(engine.wait_queue_occupied()),
+        timeout_type: match engine.timeout_type() {
+            TimeoutType::Tt0 => ALDIS_FOP1_TIMEOUT_TT0,
+            TimeoutType::Tt1 => ALDIS_FOP1_TIMEOUT_TT1,
+        },
+        sent_queue_len: engine.sent_queue_len(),
+        t1_initial_us: engine.t1_initial().as_micros(),
     }
 }
 
@@ -960,7 +1238,11 @@ pub unsafe extern "C" fn aldis_fop1_next_deadline(
         // checks NULL, alignment, and overlap.
         let deadline_us =
             unsafe { abi::out_disjoint(deadline_us, &[range, abi::ptr_range(armed.as_ptr())]) }?;
-        let deadline = h.read(Engine::next_deadline);
+        let deadline = h.read(|e| match e {
+            Engine::Tc(tc) => tc.next_deadline(),
+            #[cfg(feature = "uslp")]
+            Engine::Uslp(uslp) => uslp.next_deadline(),
+        });
         armed.set(u8::from(deadline.is_some()));
         deadline_us.set(deadline.map_or(0, Instant::as_micros));
         Ok(())
@@ -992,24 +1274,10 @@ pub unsafe extern "C" fn aldis_fop1_status(
         // SAFETY: `status` is valid for one write as `# Safety` states; `abi::out_disjoint` checks
         // NULL, alignment, and overlap with storage.
         let status = unsafe { abi::out_disjoint(status, &[h.range()]) }?;
-        let snapshot = h.read(|engine| aldis_fop1_status_t {
-            state: state_number(engine.state()),
-            v_s: engine.v_s().get(),
-            nn_r: engine.nn_r().get(),
-            sliding_window_k: engine.sliding_window_k().get(),
-            transmission_limit: engine.transmission_limit().get(),
-            transmission_count: engine.transmission_count(),
-            suspend_state: suspend_number(engine.suspend_state()),
-            ad_out_ready: u8::from(engine.out_flag_ready(FrameKind::Ad)),
-            bc_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bc)),
-            bd_out_ready: u8::from(engine.out_flag_ready(FrameKind::Bd)),
-            wait_queue_occupied: u8::from(engine.wait_queue_occupied()),
-            timeout_type: match engine.timeout_type() {
-                TimeoutType::Tt0 => ALDIS_FOP1_TIMEOUT_TT0,
-                TimeoutType::Tt1 => ALDIS_FOP1_TIMEOUT_TT1,
-            },
-            sent_queue_len: engine.sent_queue_len(),
-            t1_initial_us: engine.t1_initial().as_micros(),
+        let snapshot = h.read(|engine| match engine {
+            Engine::Tc(tc) => status_of(tc),
+            #[cfg(feature = "uslp")]
+            Engine::Uslp(uslp) => status_of(uslp),
         });
         status.set(snapshot);
         Ok(())

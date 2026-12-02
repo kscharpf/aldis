@@ -37,10 +37,11 @@ use aldis_ffi::farm1::{
 use aldis_ffi::fop1::{
     ALDIS_FOP1_ACTION_TRANSMIT, ALDIS_FOP1_DIRECTIVE_INITIATE_AD_WITHOUT_CLCW_CHECK,
     ALDIS_FOP1_FRAME_AD, ALDIS_FOP1_INPUT_DIRECTIVE, ALDIS_FOP1_INPUT_REQUEST_AD,
-    ALDIS_FOP1_INPUT_TIMEOUT, ALDIS_FOP1_INPUT_TRANSMIT_DONE, ALDIS_FOP1_TIMEOUT_TT0,
-    ALDIS_FOP1_WORDS, aldis_fop1_actions_t, aldis_fop1_config_t, aldis_fop1_deinit,
-    aldis_fop1_init, aldis_fop1_input_t, aldis_fop1_next_deadline, aldis_fop1_status,
-    aldis_fop1_status_t, aldis_fop1_step, aldis_fop1_t,
+    ALDIS_FOP1_INPUT_TIMEOUT, ALDIS_FOP1_INPUT_TRANSMIT_DONE, ALDIS_FOP1_PROTOCOL_TC,
+    ALDIS_FOP1_PROTOCOL_USLP, ALDIS_FOP1_TIMEOUT_TT0, ALDIS_FOP1_WORDS, aldis_fop1_actions_t,
+    aldis_fop1_config_t, aldis_fop1_deinit, aldis_fop1_init, aldis_fop1_input_t,
+    aldis_fop1_next_deadline, aldis_fop1_status, aldis_fop1_status_t, aldis_fop1_step,
+    aldis_fop1_t,
 };
 use aldis_ffi::link::access::{
     ALDIS_ACCESS_GENERATOR_INPUT_RELEASE, ALDIS_ACCESS_GENERATOR_INPUT_SUBMIT_SDU,
@@ -1857,6 +1858,10 @@ fn farm1_handle(t: &mut Tally) {
     reason = "a C caller declares the 18 KB storage of the handle as a local too (CABI-031); \
               the exerciser has 256 KB of stack"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises both TC and USLP FOP-1 handles in one function"
+)]
 fn fop1_handle(t: &mut Tally) {
     let mut det = detail();
     let mut storage = aldis_fop1_t {
@@ -1864,6 +1869,7 @@ fn fop1_handle(t: &mut Tally) {
     };
     let h = &raw mut storage;
     let cfg = aldis_fop1_config_t {
+        protocol: ALDIS_FOP1_PROTOCOL_TC,
         scid: bb(42),
         vc_id: bb(1),
         fecf: 1,
@@ -1874,6 +1880,8 @@ fn fop1_handle(t: &mut Tally) {
         sliding_window_k: bb(3),
         ad_repetitions: 1,
         bc_repetitions: 1,
+        map_count: 0,
+        map_ids: [0; 16],
     };
     let fdu = bb([0xDE_u8, 0xAD]);
     let base = aldis_fop1_input_t {
@@ -1884,6 +1892,9 @@ fn fop1_handle(t: &mut Tally) {
         value: 0,
         frame_kind: 0,
         accepted: 0,
+        map_id: 0,
+        tfdf_rule: 0,
+        tfdf_upid: 0,
         data: null(),
         data_len: 0,
     };
@@ -1941,6 +1952,36 @@ fn fop1_handle(t: &mut Tally) {
         );
         aldis_fop1_deinit(h);
         t.check(aldis_fop1_status(h, &raw mut status, &raw mut det) == ALDIS_ERR_INVALID_HANDLE);
+        // USLP FOP-1 target (DF-19, USLP-013): reuses `storage` in place.
+        let mut uslp_cfg = aldis_fop1_config_t {
+            protocol: ALDIS_FOP1_PROTOCOL_USLP,
+            scid: bb(0x155),
+            vc_id: bb(5),
+            map_count: 1,
+            ..cfg
+        };
+        uslp_cfg.map_ids[0] = bb(2);
+        let uslp_req = aldis_fop1_input_t {
+            map_id: bb(2),
+            tfdf_rule: ALDIS_USLP_RULE_NO_SEGMENTATION,
+            tfdf_upid: ALDIS_USLP_UPID_OCTET_STREAM,
+            ..request
+        };
+        t.check(aldis_fop1_init(h, &raw const uslp_cfg, det_ptr) == ALDIS_OK);
+        t.check(step(&initiate, bb(1), 64) == ALDIS_OK);
+        t.check(step(&uslp_req, bb(2), 64) == ALDIS_OK);
+        t.check(
+            actions
+                .items
+                .get(..actions.count)
+                .is_some_and(|list| list.iter().any(|a| a.kind == ALDIS_FOP1_ACTION_TRANSMIT)),
+        );
+        t.check(
+            aldis_fop1_status(h, &raw mut status, &raw mut det) == ALDIS_OK
+                && status.state == 1
+                && status.sent_queue_len == 1,
+        );
+        aldis_fop1_deinit(h);
     }
 }
 

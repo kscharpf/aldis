@@ -127,7 +127,7 @@ mod tests {
         use crate::farm1::{aldis_farm1_action, aldis_farm1_fdu, aldis_farm1_input};
         use crate::fop1::{
             aldis_fop1_action, aldis_fop1_alert, aldis_fop1_directive, aldis_fop1_frame,
-            aldis_fop1_input, aldis_fop1_notice, aldis_fop1_timeout,
+            aldis_fop1_input, aldis_fop1_notice, aldis_fop1_protocol, aldis_fop1_timeout,
         };
         use crate::link::access::{aldis_access_generator_action, aldis_access_generator_input};
         use crate::link::bitstream::{
@@ -226,6 +226,7 @@ mod tests {
             check::<aldis_fop1_frame>("aldis_fop1_frame", header, &mut seen);
             check::<aldis_fop1_input>("aldis_fop1_input", header, &mut seen);
             check::<aldis_fop1_notice>("aldis_fop1_notice", header, &mut seen);
+            check::<aldis_fop1_protocol>("aldis_fop1_protocol", header, &mut seen);
             check::<aldis_fop1_timeout>("aldis_fop1_timeout", header, &mut seen);
             check::<aldis_access_generator_action>(
                 "aldis_access_generator_action",
