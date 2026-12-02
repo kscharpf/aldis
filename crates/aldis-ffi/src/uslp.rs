@@ -234,14 +234,8 @@ pub const ALDIS_USLP_UPID_COPP_CONTROL_COMMANDS: u8 = 0b00010;
 pub const ALDIS_USLP_UPID_OCTET_STREAM: u8 = 0b00100;
 /// UPID "Mission-specific Information-1", from the SANA snapshot (USLP-007; Annex D1.4.1.2).
 pub const ALDIS_USLP_UPID_MISSION_SPECIFIC_INFORMATION_1: u8 = 0b00101;
-/// UPID "Proximity-1 Pseudo Packet Identifier 1 for Segmentation", from the SANA snapshot
-/// (USLP-007).
-pub const ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_1: u8 = 0b00110;
 /// UPID "Proximity-1 SPDUs", from the SANA snapshot (USLP-007).
 pub const ALDIS_USLP_UPID_PROXIMITY1_SPDUS: u8 = 0b00111;
-/// UPID "Proximity-1 Pseudo Packet Identifier 2 for Segmentation", from the SANA snapshot
-/// (USLP-007).
-pub const ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_2: u8 = 0b01000;
 /// UPID "Only Idle Data", from the SANA snapshot (USLP-007, USLP-009).
 pub const ALDIS_USLP_UPID_ONLY_IDLE_DATA: u8 = 0b11111;
 
@@ -1536,15 +1530,7 @@ mod tests {
                 ALDIS_USLP_UPID_MISSION_SPECIFIC_INFORMATION_1,
                 Upid::MissionSpecificInformation1,
             ),
-            (
-                ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_1,
-                Upid::Proximity1PseudoPacketId1,
-            ),
             (ALDIS_USLP_UPID_PROXIMITY1_SPDUS, Upid::Proximity1Spdus),
-            (
-                ALDIS_USLP_UPID_PROXIMITY1_PSEUDO_PACKET_ID_2,
-                Upid::Proximity1PseudoPacketId2,
-            ),
             (ALDIS_USLP_UPID_ONLY_IDLE_DATA, Upid::OnlyIdleData),
         ];
         for (c, u) in upids {
