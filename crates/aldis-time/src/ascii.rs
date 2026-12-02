@@ -95,6 +95,7 @@ impl Fraction {
     /// The fraction in picoseconds, exactly (301.0 §3.5.1, TIME-033).
     #[must_use]
     pub const fn picos(&self) -> u64 {
+        // wrap: cannot overflow, `self.digits <= 12` and `self.value * 10^(12 - digits) < 10^12 <= u64::MAX`
         self.value
             .wrapping_mul(pow10(MAX_FRACTION_DIGITS.wrapping_sub(self.digits)).get())
     }
@@ -105,6 +106,7 @@ impl Fraction {
         let digits = format.fraction_digits;
         Self {
             digits,
+            // wrap: cannot overflow, `digits <= MAX_FRACTION_DIGITS` (12) by `AsciiFormat::new`
             value: picos / pow10(MAX_FRACTION_DIGITS.wrapping_sub(digits)),
         }
     }
@@ -209,6 +211,7 @@ impl AsciiFormat {
 fn number(digits: &[u8], field: FieldId) -> Result<u16> {
     digits.iter().try_fold(0_u16, |acc, &b| {
         if b.is_ascii_digit() {
+            // wrap: cannot overflow, `b >= b'0'` and callers pass at most 4 digits so `acc <= 9999`
             Ok(acc
                 .wrapping_mul(10)
                 .wrapping_add(u16::from(b.wrapping_sub(b'0'))))
@@ -226,6 +229,7 @@ fn number(digits: &[u8], field: FieldId) -> Result<u16> {
 fn number2(digits: &[u8], field: FieldId) -> Result<u8> {
     digits.iter().try_fold(0_u8, |acc, &b| {
         if b.is_ascii_digit() {
+            // wrap: cannot overflow, `b >= b'0'` and callers pass 2 digits so `acc <= 99`
             Ok(acc.wrapping_mul(10).wrapping_add(b.wrapping_sub(b'0')))
         } else {
             Err(not_digit(field))
@@ -255,7 +259,9 @@ fn fraction_digits(digits: &[u8], max: u8) -> Result<Fraction> {
     // At most `max` ≤ 12 digits were checked above, so the count stays in `u8`.
     let (count, value) = digits.iter().fold((0_u8, 0_u64), |(n, acc), &b| {
         (
+            // wrap: cannot overflow, `digits.len() <= max <= 12` was checked above
             n.wrapping_add(1),
+            // wrap: cannot overflow, `b` is an ASCII digit and at most 12 digits give `acc < 10^12 <= u64::MAX`
             acc.wrapping_mul(10)
                 .wrapping_add(u64::from(b.wrapping_sub(b'0'))),
         )
@@ -281,17 +287,20 @@ fn parse_tail(tail: &[u8], max: u8) -> Result<(Fraction, bool)> {
 
 /// Two decimal digits.
 const fn dec2(n: u8) -> [u8; 2] {
+    // wrap: cannot overflow, each decimal digit is `0..=9` so `b'0' + d <= b'9'` (57)
     [b'0'.wrapping_add(n / 10 % 10), b'0'.wrapping_add(n % 10)]
 }
 
 /// Three decimal digits.
 fn dec3(n: u16) -> [u8; 3] {
+    // wrap: cannot overflow, `rem10(...)` is `0..=9` so `+ b'0' <= b'9'` (57)
     let [h, t, o] = [n / 100, n / 10, n].map(|d| rem10(wide16(d)).wrapping_add(b'0'));
     [h, t, o]
 }
 
 /// Four decimal digits.
 fn dec4(n: u16) -> [u8; 4] {
+    // wrap: cannot overflow, `rem10(...)` is `0..=9` so `+ b'0' <= b'9'` (57)
     [n / 1000, n / 100, n / 10, n].map(|d| rem10(wide16(d)).wrapping_add(b'0'))
 }
 
@@ -299,6 +308,7 @@ fn dec4(n: u16) -> [u8; 4] {
 fn dec12(mut n: u64) -> [u8; 12] {
     let mut out = [b'0'; 12];
     for slot in out.iter_mut().rev() {
+        // wrap: cannot overflow, `rem10(n)` is `0..=9` so `+ b'0' <= b'9'` (57)
         *slot = rem10(n).wrapping_add(b'0');
         n /= 10;
     }
@@ -413,11 +423,13 @@ impl AsciiTime {
             8
         };
         let fraction = if self.fraction.digits > 0 {
+            // wrap: cannot overflow, `self.fraction.digits <= 12` so `+ 1 <= 13`
             usize::from(self.fraction.digits).wrapping_add(1)
         } else {
             0
         };
         // `T` and `hh:mm:ss` are 9 octets.
+        // wrap: cannot overflow, `date <= 10`, `fraction <= 13`, `utc <= 1`, so total `<= 33` (`MAX_ASCII_LEN`)
         date.wrapping_add(9)
             .wrapping_add(fraction)
             .wrapping_add(usize::from(self.utc))
@@ -456,6 +468,7 @@ impl AsciiTime {
         let digits = dec12(self.fraction.value);
         let dot: &[u8] = if self.fraction.digits > 0 { b"." } else { b"" };
         let zulu: &[u8] = if self.utc { b"Z" } else { b"" };
+        // wrap: cannot overflow, `self.fraction.digits <= MAX_FRACTION_DIGITS` (12)
         let skip = usize::from(MAX_FRACTION_DIGITS.wrapping_sub(self.fraction.digits));
         let octets = date
             .iter()
@@ -665,6 +678,7 @@ impl Raw {
     /// Reads the digits of every subfield of `shape` from `text`.
     fn read(&mut self, text: &[u8], shape: &Shape) -> Result<()> {
         for &(part, at, len) in shape.parts {
+            // wrap: cannot overflow, static `Shape` offsets and lengths sum to at most 19 (`MAX_ASCII_LEN`)
             let digits = text.get(at..at.wrapping_add(len)).unwrap_or_default();
             let field = part.field();
             match part {

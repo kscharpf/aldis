@@ -43,6 +43,7 @@ pub(crate) const fn days_in_year(year: u16) -> u16 {
 pub(crate) const fn day_number(year: u16, month: u8, day: u8) -> u32 {
     // March-based year: January and February count with the previous year.
     let y = if month <= 2 {
+        // wrap: cannot overflow, `year >= 1` for all `Year` values
         (year as u32).wrapping_sub(1)
     } else {
         year as u32
@@ -51,17 +52,22 @@ pub(crate) const fn day_number(year: u16, month: u8, day: u8) -> u32 {
     let era = y / 400;
     let yoe = y % 400;
     let mp = if m > 2 {
+        // wrap: cannot overflow, `m > 2` in this branch
         m.wrapping_sub(3)
     } else {
+        // wrap: cannot overflow, `m <= 2` so `m + 9 <= 11`
         m.wrapping_add(9)
     };
+    // wrap: cannot overflow, `mp <= 11` and `day` is `1..=31` so `doy <= 365`
     let doy =
         ((153_u32.wrapping_mul(mp).wrapping_add(2)) / 5).wrapping_add((day as u32).wrapping_sub(1));
+    // wrap: cannot overflow, `yoe <= 399` and `doy <= 365` so `doe <= 146_096`
     let doe = yoe
         .wrapping_mul(365)
         .wrapping_add(yoe / 4)
         .wrapping_sub(yoe / 100)
         .wrapping_add(doy);
+    // wrap: cannot overflow, `era <= 24` (for `year <= 9999`) so result `<= 3_652_424`
     era.wrapping_mul(146_097).wrapping_add(doe)
 }
 
@@ -71,28 +77,40 @@ pub(crate) const fn day_number(year: u16, month: u8, day: u8) -> u32 {
 pub(crate) const fn civil(day: u32) -> (u32, u8, u8) {
     let era = day / 146_097;
     let doe = day % 146_097;
+    // wrap: cannot overflow, `doe <= 146_096` and `doe / 1460 + doe / 146_096 <= doe`
     let yoe = doe
         .wrapping_sub(doe / 1460)
         .wrapping_add(doe / 36_524)
         .wrapping_sub(doe / 146_096)
         / 365;
+    // wrap: cannot overflow, `yoe <= 399` and Hinnant's `yoe` satisfies `365*yoe + yoe/4 - yoe/100 <= doe`
     let doy = doe.wrapping_sub(
         365_u32
             .wrapping_mul(yoe)
             .wrapping_add(yoe / 4)
             .wrapping_sub(yoe / 100),
     );
+    // wrap: cannot overflow, `doy <= 365` so `5 * doy + 2 <= 1827`
     let mp = (5_u32.wrapping_mul(doy).wrapping_add(2)) / 153;
+    // wrap: cannot overflow, `mp <= 11` and `(153 * mp + 2) / 5 <= doy <= 365`
     let d = doy
         .wrapping_sub((153_u32.wrapping_mul(mp).wrapping_add(2)) / 5)
         .wrapping_add(1);
     let m = if mp < 10 {
+        // wrap: cannot overflow, `mp < 10` so `mp + 3 <= 12`
         mp.wrapping_add(3)
     } else {
+        // wrap: cannot overflow, `mp >= 10` in this branch
         mp.wrapping_sub(9)
     };
+    // wrap: cannot overflow, `era <= u32::MAX / 146_097` (29_397) so `era * 400 + yoe <= 11_759_199`
     let y = yoe.wrapping_add(era.wrapping_mul(400));
-    let y = if m <= 2 { y.wrapping_add(1) } else { y };
+    let y = if m <= 2 {
+        // wrap: cannot overflow, `y <= 11_759_199`
+        y.wrapping_add(1)
+    } else {
+        y
+    };
     #[expect(
         clippy::as_conversions,
         clippy::cast_possible_truncation,
@@ -232,6 +250,7 @@ impl CalendarDate {
     pub(crate) const fn day_number(self) -> u32 {
         match self.day {
             Day::MonthDay(month, day) => day_number(self.year.0, month.0, day),
+            // wrap: cannot overflow, `day_number(year, 1, 1) >= 306` and `doy` is in `1..=366`
             Day::Ordinal(doy) => day_number(self.year.0, 1, 1)
                 .wrapping_add(doy as u32)
                 .wrapping_sub(1),
@@ -253,6 +272,7 @@ impl CalendarDate {
     pub const fn to_variation(self, variation: CcsVariation) -> Self {
         match (self.day, variation) {
             (Day::MonthDay(month, day), CcsVariation::DayOfYear) => {
+                // wrap: cannot overflow, `day_number(year, month, day) >= day_number(year, 1, 1)` and difference `<= 365`
                 let doy = day_number(self.year.0, month.0, day)
                     .wrapping_sub(day_number(self.year.0, 1, 1))
                     .wrapping_add(1);

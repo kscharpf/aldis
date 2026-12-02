@@ -86,6 +86,7 @@ impl UtcInstant {
                 Hour::reduced(23),
                 Minute::reduced(59),
                 Second::reduced(60),
+                // wrap: cannot overflow, `ms >= LEAP_MS` in this branch
                 ms.wrapping_sub(LEAP_MS),
             )
         } else {
@@ -99,14 +100,17 @@ impl UtcInstant {
         };
         let sub = match value.subms {
             SubMillis::None => 0,
+            // wrap: cannot overflow, `us < 1000` so `us * 1_000_000 < 10^9`
             SubMillis::Micros(us) => u64::from(us.get()).wrapping_mul(1_000_000),
             SubMillis::Picos(ps) => u64::from(ps.get()),
         };
         Ok(Self {
+            // wrap: cannot overflow, `base <= 3_652_059` (year 9999) and `value.day <= 0xFF_FFFF` (~16.7M)
             day: base.wrapping_add(value.day),
             hour,
             minute,
             second,
+            // wrap: cannot overflow, `ms_rest < 1000` and `sub < 10^9` so `picos < 10^12`
             picos: u64::from(ms_rest)
                 .wrapping_mul(PICOS_PER_MS)
                 .wrapping_add(sub),
@@ -122,6 +126,7 @@ impl UtcInstant {
             hour: value.hour,
             minute: value.minute,
             second: value.second,
+            // wrap: cannot overflow, `subsecond * scale < 10^12` by `Ccs::new` and `ccs_scale`
             picos: value
                 .subsecond
                 .wrapping_mul(ccs_scale(ccs.format().subsecond_octets()).get()),
@@ -161,10 +166,12 @@ impl UtcInstant {
         if s == 60 && (h, m) != (23, 59) {
             return Err(Error::out_of_range(field::SECOND, 59, 60));
         }
+        // wrap: cannot overflow, `h <= 23`, `m <= 59`, `s <= 60` so `secs <= 86_400`
         let secs = u64::from(h)
             .wrapping_mul(3600)
             .wrapping_add(u64::from(m).wrapping_mul(60))
             .wrapping_add(u64::from(s));
+        // wrap: cannot overflow, `secs <= 86_400` and `picos / PICOS_PER_MS < 1000` so `ms <= 86_400_999`
         let ms = secs
             .wrapping_mul(1000)
             .wrapping_add(self.picos / PICOS_PER_MS);

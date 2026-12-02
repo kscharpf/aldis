@@ -37,6 +37,7 @@ impl<T: Copy + Default, const N: usize> FixedVec<T, N> {
             .get_mut(self.len)
             .ok_or(Error::new(ErrorKind::CapacityExceeded))?;
         *slot = item;
+        // wrap: cannot overflow, `get_mut(self.len)` succeeded so `self.len < N <= usize::MAX`
         self.len = self.len.wrapping_add(1);
         Ok(())
     }

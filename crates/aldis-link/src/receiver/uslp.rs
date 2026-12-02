@@ -93,6 +93,7 @@ impl MapSet {
         let mut rest = maps;
         // bound: at most `maps.len()` iterations (`rest` shrinks by one each step).
         while let Some((map, tail)) = rest.split_first() {
+            // wrap: cannot overflow, 4-bit `MapId` is in `0..=15 < u16::BITS`
             set |= 1u16.wrapping_shl(map.get() as u32);
             rest = tail;
         }
@@ -108,6 +109,7 @@ impl MapSet {
         reason = "lossless widening u8 (4-bit MapId) -> u32 for const shift"
     )]
     pub const fn contains(&self, map: MapId<4>) -> bool {
+        // wrap: cannot overflow, 4-bit `MapId` is in `0..=15 < u16::BITS`
         self.0 & 1u16.wrapping_shl(map.get() as u32) != 0
     }
 }

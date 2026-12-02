@@ -250,6 +250,7 @@ impl SeqCount {
     /// The next count, modulo 16384 (133.0 §4.1.3.4.3.4).
     #[must_use]
     pub const fn next(self) -> Self {
+        // wrap: modular, 14-bit Sequence Count modulo 16384 (133.0 §4.1.3.4.3.4)
         Self(self.0.wrapping_add(1) & Self::MAX)
     }
 
@@ -309,6 +310,7 @@ impl FrameSeqNum {
     /// The next number, modulo 256.
     #[must_use]
     pub const fn next(self) -> Self {
+        // wrap: modular, 8-bit Frame Sequence Number modulo 256 (232.0 §4.1.2.8)
         Self(self.0.wrapping_add(1))
     }
 

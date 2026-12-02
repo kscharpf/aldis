@@ -116,6 +116,7 @@ proof fn lemma_mod256_inc_vs(nn_r: u8, v_s: u8)
     ensures res as int == mod256_sub(v_s, nn_r),
 ))]
 pub(crate) const fn outstanding_count(v_s: u8, nn_r: u8) -> u8 {
+    // wrap: modular, (V(S) - NN(R)) mod 256 (232.1 §5.3.2.1)
     let r = v_s.wrapping_sub(nn_r);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -130,6 +131,7 @@ pub(crate) const fn outstanding_count(v_s: u8, nn_r: u8) -> u8 {
 ))]
 #[expect(clippy::similar_names, reason = "CCSDS 232.1-B-2 names N(R) and NN(R)")]
 pub(crate) const fn acked_count(n_r: u8, nn_r: u8) -> u8 {
+    // wrap: modular, (N(R) - NN(R)) mod 256 (232.1 §5.2.8)
     let r = n_r.wrapping_sub(nn_r);
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -152,6 +154,7 @@ pub(crate) const fn can_send_ad(v_s: u8, nn_r: u8, k: u8) -> bool {
     ensures res as int == mod256_add(v_s, 1),
 ))]
 pub(crate) const fn next_seq_num(v_s: u8) -> u8 {
+    // wrap: modular, (V(S) + 1) mod 256 (232.1 §5.2.4)
     let r = v_s.wrapping_add(1);
     #[cfg(verus_keep_ghost)]
     proof! {

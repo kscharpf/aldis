@@ -173,6 +173,7 @@ impl CucFormat {
     /// T-field length in octets (301.0 §3.2.1, TIME-003).
     #[must_use]
     pub const fn t_len(&self) -> usize {
+        // wrap: cannot overflow, `coarse <= 7` and `fine <= 10` so `t_len <= 17`
         octets(self.coarse).wrapping_add(octets(self.fine))
     }
 
@@ -180,6 +181,7 @@ impl CucFormat {
     /// ones (301.0 §3.2.2, TIME-012). The shift is 8 to 56 for the 1 to 7 coarse octets the
     /// constructors allow, so it stays below 64 and the result is exact.
     pub(crate) fn coarse_max(&self) -> u64 {
+        // wrap: cannot overflow, `self.coarse` is in `1..=7` so `8..=56` and `64 - 8*coarse` is `8..=56 < 64`
         u64::MAX.wrapping_shr(64_u32.wrapping_sub(u32::from(self.coarse).wrapping_mul(8)))
     }
 
@@ -188,6 +190,7 @@ impl CucFormat {
     /// (301.0 §3.2.1, TIME-011). The shift is 0 to 80 for the 0 to 10 fine octets the
     /// constructors allow, so it stays below 128 and the result is exact (0 for no fine octet).
     pub(crate) fn fine_mask(&self) -> u128 {
+        // wrap: cannot overflow, `self.fine` is in `0..=10` so `8*fine` is `0..=80 < 128`
         !u128::MAX.wrapping_shr(u32::from(self.fine).wrapping_mul(8))
     }
 
@@ -195,6 +198,7 @@ impl CucFormat {
     /// TIME-003).
     pub(crate) const fn pfield_len(&self) -> usize {
         if self.octet2 {
+            // wrap: cannot overflow, `self.tail.len() <= MAX_PFIELD_LEN - 2` (6)
             self.tail.len().wrapping_add(2)
         } else {
             1
@@ -213,8 +217,10 @@ impl CucFormat {
         };
         let c1 = self.coarse.min(4);
         let f1 = self.fine.min(3);
+        // wrap: cannot overflow, `self.coarse >= 1` so `c1` is in `1..=4`
         let first = (id.bits() << 4) | (c1.wrapping_sub(1) << 2) | f1;
         if self.has_octet2() {
+            // wrap: cannot overflow, `c1 <= self.coarse` and `f1 <= self.fine` by `.min(...)`
             let octet2 = (self.coarse.wrapping_sub(c1) << 5)
                 | (self.fine.wrapping_sub(f1) << 2)
                 | self.mission;
@@ -237,6 +243,7 @@ impl CucFormat {
             | TimeCodeId::Reserved011
             | TimeCodeId::Reserved111 => CucEpoch::Agency,
         };
+        // wrap: cannot overflow, 2-bit field `((first >> 2) & 0b11) <= 3` so `+ 1 <= 4`
         let coarse = ((first >> 2) & 0b11).wrapping_add(1);
         let fine = first & 0b11;
         match pfield.rest() {
@@ -250,7 +257,9 @@ impl CucFormat {
             },
             [octet2, tail @ ..] => Self {
                 epoch,
+                // wrap: cannot overflow, `coarse <= 4` and 2-bit extension `<= 3` so sum `<= 7`
                 coarse: coarse.wrapping_add((octet2 >> 5) & 0b11),
+                // wrap: cannot overflow, `fine <= 3` and 3-bit extension `<= 7` so sum `<= 10`
                 fine: fine.wrapping_add((octet2 >> 2) & 0b111),
                 mission: octet2 & 0b11,
                 octet2: true,
@@ -306,6 +315,7 @@ impl CucValue {
         let hi = self.fine >> 64;
         let lo = self.fine & u128::from(u64::MAX);
         let nanos = u128::from(NANOS);
+        // wrap: cannot overflow, `hi < 2^64`, `lo < 2^64`, `nanos = 10^9 < 2^30`, so each product < 2^94 and sum < 2^94
         let sum = hi
             .wrapping_mul(nanos)
             .wrapping_add(lo.wrapping_mul(nanos) >> 64);
@@ -406,6 +416,7 @@ impl Cuc {
         let micros = instant.as_micros();
         let seconds = micros / MICROS;
         let sub_micros = micros % MICROS;
+        // wrap: cannot overflow, `seconds <= u64::MAX` so `u64::MAX - seconds` never underflows
         let coarse = epoch_offset
             .checked_add(seconds)
             .ok_or_else(|| range(field::COARSE, u64::MAX.wrapping_sub(seconds), epoch_offset))?;
@@ -470,6 +481,7 @@ impl Cuc {
         let mut out = [0_u8; 17];
         let coarse = self.value.coarse.to_be_bytes();
         let fine = self.value.fine.to_be_bytes();
+        // wrap: cannot overflow, `self.format.coarse` is in `1..=7 <= 8`
         let skip = 8_usize.wrapping_sub(usize::from(self.format.coarse));
         let octets = coarse
             .iter()

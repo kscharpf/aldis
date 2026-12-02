@@ -103,6 +103,7 @@ impl PField {
                 break;
             }
             *slot = octet;
+            // wrap: cannot overflow, `rest` has `MAX_PFIELD_LEN - 1` (7) slots
             rest_len = rest_len.wrapping_add(1);
             more = octet & EXTENSION != 0;
         }
@@ -113,10 +114,12 @@ impl PField {
                 rest_len,
             });
         }
+        // wrap: cannot overflow, `rest_len <= MAX_PFIELD_LEN - 1` (7)
         let used = usize::from(rest_len).wrapping_add(1);
         if used == MAX_PFIELD_LEN {
             Err(Error::new(ErrorKind::Malformed).with_field(field::PFIELD))
         } else {
+            // wrap: cannot overflow, `used < MAX_PFIELD_LEN` (8)
             Err(Error::incomplete(used.wrapping_add(1)))
         }
     }
@@ -138,6 +141,7 @@ impl PField {
     /// Length in octets, 1 to [`MAX_PFIELD_LEN`] (301.0 §3.1.1; TIME-003, TIME-005).
     #[must_use]
     pub fn len(&self) -> usize {
+        // wrap: cannot overflow, `self.rest_len <= MAX_PFIELD_LEN - 1` (7)
         usize::from(self.rest_len).wrapping_add(1)
     }
 
@@ -172,11 +176,13 @@ impl PField {
         let mut rest_len: u8 = 0;
         for (slot, &octet) in rest.iter_mut().zip(defined.iter().chain(tail.as_bytes())) {
             *slot = octet;
+            // wrap: cannot overflow, `rest` has `MAX_PFIELD_LEN - 1` (7) slots
             rest_len = rest_len.wrapping_add(1);
         }
         // Every octet but the last carries the extension flag.
         let n = usize::from(rest_len);
         for (i, slot) in rest.iter_mut().enumerate().take(n) {
+            // wrap: cannot overflow, `i < n <= MAX_PFIELD_LEN - 1` (7)
             if i.wrapping_add(1) < n {
                 *slot |= EXTENSION;
             } else {
@@ -225,11 +231,13 @@ impl PFieldTail {
         let mut tail = Self::EMPTY;
         let n = octets.len();
         for (i, (slot, &octet)) in tail.octets.iter_mut().zip(octets).enumerate() {
+            // wrap: cannot overflow, `i < n < MAX_PFIELD_LEN` (8)
             let last = i.wrapping_add(1) == n;
             if (octet & EXTENSION != 0) == last {
                 return Err(invalid);
             }
             *slot = octet;
+            // wrap: cannot overflow, `tail.octets` has `MAX_PFIELD_LEN - 1` (7) slots
             tail.len = tail.len.wrapping_add(1);
         }
         Ok(tail)
@@ -240,6 +248,7 @@ impl PFieldTail {
         let mut tail = Self::EMPTY;
         for (slot, &octet) in tail.octets.iter_mut().zip(octets) {
             *slot = octet;
+            // wrap: cannot overflow, `tail.octets` has `MAX_PFIELD_LEN - 1` (7) slots
             tail.len = tail.len.wrapping_add(1);
         }
         tail
