@@ -1707,10 +1707,6 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> StateIntegri
     }
 }
 
-// Kani proof harnesses, compiled only by `cargo kani` (docs/verification/formal-verification.md).
-#[cfg(kani)]
-mod proofs;
-
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[expect(

@@ -780,7 +780,10 @@ impl Farm1 {
     /// window (E3), and 256 − distance in 1..=NW for the negative window (E4); every other
     /// number is in the lockout area (E5).
     fn ad_event(&self, n_s: FrameSeqNum, buffer_available: bool) -> Farm1Event {
+        // wrap: modular, forward distance (N(S) - V(R)) mod 256 (232.1 §6.1.8.3)
         let ahead = n_s.get().wrapping_sub(self.v_r.get());
+        // wrap: modular, negative-window distance (V(R) - N(S)) mod 256 (232.1 §6.1.8.3)
+        let behind = ahead.wrapping_neg();
         if ahead == 0 {
             if buffer_available {
                 Farm1Event::E1
@@ -789,7 +792,7 @@ impl Farm1 {
             }
         } else if u16::from(ahead) < self.config.window.pw {
             Farm1Event::E3
-        } else if u16::from(ahead.wrapping_neg()) <= self.config.window.nw {
+        } else if u16::from(behind) <= self.config.window.nw {
             Farm1Event::E4
         } else {
             Farm1Event::E5
@@ -973,10 +976,6 @@ impl Farm1 {
         Ok(now)
     }
 }
-
-// Kani proof harnesses, compiled only by `cargo kani` (docs/verification/formal-verification.md).
-#[cfg(kani)]
-mod proofs;
 
 impl StateIntegrity for Farm1 {
     #[expect(clippy::as_conversions, reason = "Farm1State is #[repr(usize)]")]

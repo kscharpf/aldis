@@ -17,7 +17,6 @@ mod features;
 mod fields;
 mod fuzz;
 mod header;
-mod kani;
 mod layers;
 mod layouts;
 mod links;
@@ -42,6 +41,7 @@ mod vectors;
 mod verify;
 mod verus;
 mod wp_status;
+mod wrapping;
 
 use std::process::ExitCode;
 
@@ -106,6 +106,10 @@ commands:
                                iteration over an open range or endless source, has a `// bound:`
                                comment above it, and every such comment is above a loop
                                (GEN-022); `list` prints the loops found
+  wrapping [list [<crate>...]] every `wrapping_*` call in a library crate has a
+                               `// wrap: cannot overflow, …` or `// wrap: modular, …` comment
+                               above it, and every such comment covers a call (GEN-020);
+                               `list` prints the calls found
   assurance [--strict]         every reference of the hazard analysis and the assurance case
                                resolves, both follow their formats, and every hazard supports
                                a claim; --strict also fails on anything left as TODO
@@ -146,9 +150,6 @@ commands:
                                path:line ranges
   fuzz smoke [<target>...]     run a smoke pass (-runs=1 -max_total_time=2) on all fuzz targets
                                (or those named) to catch broken assertions before merge (VER-022)
-  kani                         run the Kani proof harnesses and print each one's result and
-                               time; a spike, not a gate (docs/verification/formal-verification.md,
-                               OI-42; needs the pinned Kani)
   verus                        run the standalone Verus deductive proofs and print each one's
                                result and time (docs/verification/formal-verification.md §10,
                                OI-42 option (b); needs the pinned Verus)
@@ -172,7 +173,8 @@ commands:
                                time per worktree; --from <step> skips the steps before the
                                named one and ends `partial`, which is not a pass
   ci                           the quick checks of the verification run, without a build:
-                               spec-lint, links, layers, consistency, rs020, loops, coverage-off,
+                               spec-lint, links, layers, consistency, rs020, loops, wrapping,
+                               coverage-off,
                                restricted, assurance --strict, refapp-deps, unsafe-forbid, vectors validate,
                                vectors generated, vectors schema --check, fields, header (needs the pinned
                                cbindgen), sana, trace --scope m0 --strict,
@@ -203,6 +205,7 @@ pub(crate) const CI: &[Step] = &[
     ("consistency", consistency::check),
     ("rs020", rs020::check),
     ("loops", || loops::run(&[])),
+    ("wrapping", || wrapping::run(&[])),
     ("coverage-off", coverage_off::check),
     ("restricted", || restricted::run(false)),
     ("assurance --strict", || assurance::run(true)),
@@ -338,7 +341,6 @@ fn run(args: &[&str]) -> Result<usize, String> {
         ["stack", rest @ ..] => stack::run(rest),
         ["coverage", rest @ ..] => coverage::main(rest),
         ["fuzz", "smoke", rest @ ..] => fuzz::smoke(rest),
-        ["kani"] => kani::run(),
         ["verus"] => verus::run(),
         ["features"] => features::check(),
         ["consistency"] => consistency::check(),
@@ -346,6 +348,7 @@ fn run(args: &[&str]) -> Result<usize, String> {
         ["restricted"] => restricted::run(false),
         ["restricted", "list"] => restricted::run(true),
         ["loops", rest @ ..] => loops::run(rest),
+        ["wrapping", rest @ ..] => wrapping::run(rest),
         ["coverage-off"] => coverage_off::check(),
         ["assurance"] => assurance::run(false),
         ["assurance", "--strict"] => assurance::run(true),

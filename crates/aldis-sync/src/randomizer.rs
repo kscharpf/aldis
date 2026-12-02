@@ -97,6 +97,7 @@ pub fn randomize(sequence: RandomizerSequence, buffer: &mut [u8]) {
         for _ in 0..8 {
             // The oldest bit of the register is the next bit of the sequence.
             mask = (mask << 1) | u8::from(reg & 1 == 1);
+            // wrap: cannot overflow, `top` is `width - 1` (7 for 255-bit or 16 for 131071-bit LFSR < 32)
             reg = (reg >> 1) | sequence.feedback(reg).wrapping_shl(top);
         }
         *octet ^= mask;

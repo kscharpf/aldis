@@ -185,20 +185,6 @@ pub const FFI_MIRI_LIST: PathList = PathList {
     patterns: &["crates/**", "include/**", "test-vectors/**"],
 };
 
-/// Read by the non-gating check `kani` (OI-42): the crates with Kani proof harnesses, whose
-/// `proofs.rs` and the code it calls are what the check proves. Their manifests, the workspace,
-/// and `xtask` (which runs the harnesses) are in `RUN`.
-pub const KANI: PathList = PathList {
-    name: "kani",
-    patterns: &[
-        "crates/aldis-core/**",
-        "crates/aldis-spp/**",
-        "crates/aldis-time/**",
-        "crates/aldis-tc/**",
-        "crates/aldis-cop1/**",
-    ],
-};
-
 /// Read by the gating check `verus` (OI-42 option (b)): production Rust modules verified directly
 /// by Verus (`cargo xtask verus`). `xtask` and `rust-toolchain.toml` are in `RUN`.
 pub const VERUS: PathList = PathList {
@@ -351,7 +337,6 @@ const RUST_INPUTS: Inputs = Inputs::Paths(&[&RUN, &RUST]);
 const RUST_TEST_INPUTS: Inputs = Inputs::Paths(&[&RUN, &RUST, &XTASK_TESTS]);
 const CPP_INPUTS: Inputs = Inputs::Paths(&[&RUN, &CPP]);
 const FFI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &FFI]);
-const KANI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &KANI]);
 const VERUS_INPUTS: Inputs = Inputs::Paths(&[&RUN, &VERUS]);
 const SANITIZER_INPUTS: Inputs = Inputs::Paths(&[&RUN, &C_SANITIZERS_LIST]);
 const MIRI_INPUTS: Inputs = Inputs::Paths(&[&RUN, &FFI_MIRI_LIST]);
@@ -370,13 +355,13 @@ pub struct Check {
     pub cpp: bool,
     /// What it reads: it is skipped when none of these changed (VER-056).
     pub inputs: Inputs,
-    /// A failure fails the run. Only the LEON3 checks, Rust and C++ (OI-08), and the Kani proofs
-    /// (OI-42) are reported without gating.
+    /// A failure fails the run. Only the LEON3 checks (OI-08) and `ffi-miri-lib` (VER-059) are
+    /// reported without gating.
     pub gating: bool,
     /// A nightly-only check: it runs only in a run with `--all`, which is what the nightly
     /// verification run uses (VER-059), and every other run records it as not run with
-    /// [`NIGHTLY_ONLY`]. It is never skipped, reused, or a source (VER-056). Only `kani` (OI-42,
-    /// maintainer decision 2026-10-24) and `ffi-miri-lib` (2026-11-07).
+    /// [`NIGHTLY_ONLY`]. It is never skipped, reused, or a source (VER-056). Only `ffi-miri-lib`
+    /// (2026-11-07).
     pub nightly: bool,
     /// Its typical duration in seconds, which orders the run only ([`run_order`]) and balances
     /// the groups (VER-067): the mean of its durations in three full GitHub-hosted runs of VER-060
@@ -385,7 +370,7 @@ pub struct Check {
     /// gone stale changes the order in which the checks run, never a result.
     pub secs: u16,
     /// The part of a hosted run that runs it (VER-067); `None` for a check that no hosted run
-    /// makes: `test-macos` needs a macOS host, and `kani` runs only at night (VER-059).
+    /// makes: `test-macos` needs a macOS host, and `ffi-miri-lib` runs only at night (VER-059).
     pub group: Option<Group>,
     /// The Bash script.
     pub script: String,
@@ -527,16 +512,6 @@ fn rust() -> Vec<Check> {
     ));
     out.push(ffi_miri_check());
     out.push(ffi_miri_lib_check());
-    // The Kani proof harnesses (OI-42, docs/verification/formal-verification.md): reported, not gating,
-    // and run only at night (maintainer decision 2026-10-24).
-    out.push(Check {
-        gating: false,
-        nightly: true,
-        ..reading(
-            KANI_INPUTS,
-            check("kani", c, false, 641, "cargo xtask kani\n"),
-        )
-    });
     out.push(verus_check());
     out.extend(c_sanitizer_checks());
     out.extend([
@@ -616,7 +591,7 @@ fn ffi_miri_check() -> Check {
 
 /// The check `ffi-miri-lib`: the unit tests of `aldis-ffi` and the integration tests that the gating
 /// check skips (today one, about 5 minutes under Miri) under Miri, nightly-only and
-/// non-gating like `kani` (maintainer decision 2026-11-07: Miri over all of `aldis-ffi` in the
+/// non-gating (maintainer decision 2026-11-07: Miri over all of `aldis-ffi` in the
 /// gate took too long). Same inputs as `ffi-miri`.
 fn ffi_miri_lib_check() -> Check {
     Check {
@@ -973,6 +948,8 @@ cargo xtask consistency
 cargo xtask rs020
 # Every loop of the library code is bounded by construction or carries a `// bound:` comment (GEN-022).
 cargo xtask loops
+# Every `wrapping_*` call of the library code carries a `// wrap:` reason comment (GEN-020).
+cargo xtask wrapping
 # Every test module of a coverage-measured crate carries coverage(off) (VER-024).
 cargo xtask coverage-off
 # Every restricted type of a codec crate has a property test naming it (RS-020, VER-023).
@@ -1063,22 +1040,22 @@ mod tests {
                 );
             }
         }
-        // The checks that fail in seconds come before the builds; kani is last.
+        // The checks that fail in seconds come before the builds; ffi-miri-lib is last.
         let at = |name: &str| order.iter().position(|c| c.name == name).unwrap();
         for quick in ["fmt", "layers", "deny", "header"] {
             for slow in ["clippy", "test", "spec", "coverage"] {
                 assert!(at(quick) < at(slow), "{quick} before {slow}");
             }
         }
-        assert_eq!(order.last().map(|c| c.name.as_str()), Some("kani"));
+        assert_eq!(order.last().map(|c| c.name.as_str()), Some("ffi-miri-lib"));
     }
 
     // req: VER-056, VER-059
     #[test]
-    fn only_kani_and_ffi_miri_lib_are_nightly_only_and_they_do_not_gate() {
+    fn only_ffi_miri_lib_is_nightly_only_and_it_does_not_gate() {
         let nightly: Vec<Check> = all().into_iter().filter(|c| c.nightly).collect();
         let names: Vec<&str> = nightly.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["ffi-miri-lib", "kani"]);
+        assert_eq!(names, ["ffi-miri-lib"]);
         for c in &nightly {
             assert!(!c.gating, "{}", c.name);
             assert_eq!(c.host, Host::Container, "{}", c.name);
@@ -1087,20 +1064,20 @@ mod tests {
 
     // req: VER-056
     #[test]
-    fn only_the_leon3_kani_and_miri_lib_checks_are_non_gating() {
+    fn only_the_leon3_and_miri_lib_checks_are_non_gating() {
         let non_gating: Vec<String> = all()
             .into_iter()
             .filter(|c| !c.gating)
             .map(|c| c.name)
             .collect();
-        assert_eq!(non_gating, ["rust-sparc-leon3", "ffi-miri-lib", "kani"]);
+        assert_eq!(non_gating, ["rust-sparc-leon3", "ffi-miri-lib"]);
     }
 
     // req: VER-067
     #[test]
     fn every_check_a_hosted_run_makes_is_in_one_group() {
         for c in all() {
-            // Only these two are in no group: the macOS check and the nightly-only proofs.
+            // Only these two are in no group: the macOS check and the nightly-only check.
             let ungrouped = c.host == Host::MacOs || c.nightly;
             assert_eq!(c.group.is_none(), ungrouped, "{}", c.name);
         }
@@ -1108,7 +1085,7 @@ mod tests {
             assert!(all().iter().any(|c| c.group == Some(g)), "{}", g.name());
             assert_eq!(Group::parse(g.name()), Some(g));
         }
-        assert_eq!(Group::parse("kani"), None);
+        assert_eq!(Group::parse("ffi-miri-lib"), None);
     }
 
     // req: VER-010, VER-056
@@ -1177,10 +1154,6 @@ mod tests {
             }
             if c.name == "header" {
                 assert_eq!(lists, [&RUN, &FFI]);
-                continue;
-            }
-            if c.name == "kani" {
-                assert_eq!(lists, [&RUN, &KANI]);
                 continue;
             }
             if c.name == "verus" {

@@ -476,7 +476,7 @@ fn item_name(open: &[(Scope, usize)]) -> String {
 
 /// The library modules of a crate: `(path relative to src/, source)`, following `mod x;` from
 /// `src/lib.rs` and leaving out the modules gated on `cfg(test)` or `cfg(kani)`.
-fn modules(src_dir: &Path) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn modules(src_dir: &Path) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     let mut queue = vec!["lib.rs".to_owned()];
     while let Some(rel) = queue.pop() {

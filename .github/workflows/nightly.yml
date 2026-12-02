@@ -70,10 +70,10 @@ jobs:
         env:
           ALDIS_VERIFY_ENGINE: docker
         run: cargo xtask verify --all
-      # The nightly-only checks kani and ffi-miri-lib run only here; they gate no merge, but a failure
-      # fails this job, so that the issue job reports it (OI-42, VER-059). The other non-gating
+      # The nightly-only check ffi-miri-lib runs only here; it gates no merge, but a failure
+      # fails this job, so that the issue job reports it (VER-059). The other non-gating
       # checks (cpp-leon3, rust-sparc-leon3) stay reported in the record only.
-      - name: The nightly-only checks passed (kani, ffi-miri-lib, VER-059)
+      - name: The nightly-only checks passed (ffi-miri-lib, VER-059)
         if: ${{ !cancelled() }}
         run: cargo xtask verify nightly
       - name: Push the image built for main (VER-060)
@@ -296,8 +296,7 @@ jobs:
         run: '{ date -u; df -h; free -m; } | tee "$RUNNER_TEMP/resources-before.txt"'
       # Exit 2 (missed mutants) and 3 (timeouts) are reported, not failed: survivors are triaged
       # in docs/verification/mutants-triage.md before each release (VER-025). Anything else
-      # (e.g. 4, the unmutated tests fail) is a real failure. The Kani proof modules are left out
-      # by .cargo/mutants.toml.
+      # (e.g. 4, the unmutated tests fail) is a real failure.
       - run: |
           ( while true; do
               { date -u; df -h / "$RUNNER_TEMP"; free -m; } 2>&1 \

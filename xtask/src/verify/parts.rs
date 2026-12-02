@@ -120,7 +120,7 @@ fn bound(parts: &ByGroup<'_>, field: &str, latest: bool, problems: &mut Vec<Stri
 /// tool, the same commit, tree, source, scope, host, image inputs, and image where one was used,
 /// tools that agree, and there is exactly one for each [`Group`]. Each check's entry is taken
 /// from the part of its group, so that it is the entry of the run that made the check; a check in
-/// no group (`test-macos`, `kani`) is not run by any part, and its entry is the host part's.
+/// no group (`test-macos`, `ffi-miri-lib`) is not run by any part, and its entry is the host part's.
 /// Whether the checks passed is for the merge gate (`record::gate_problems`), as for any record.
 pub fn assemble(parts: &[Value], all: &[Check]) -> Result<Value, Vec<String>> {
     let by_group = by_group(parts)?;

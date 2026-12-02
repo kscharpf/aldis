@@ -92,11 +92,13 @@ impl CcsFormat {
     /// T-field length in octets: 7 plus the sub-second octets (301.0 §3.4.1, TIME-003).
     #[must_use]
     pub const fn t_len(&self) -> usize {
+        // wrap: cannot overflow, `self.subsecond` is in `0..=6` so `t_len <= 13`
         octets(self.subsecond).wrapping_add(7)
     }
 
     /// P-field length in octets: octet 1 and the undefined tail (301.0 §3.4.2, TIME-003).
     pub(crate) const fn pfield_len(&self) -> usize {
+        // wrap: cannot overflow, `self.tail.len() <= MAX_PFIELD_LEN - 1` (7)
         self.tail.len().wrapping_add(1)
     }
 
@@ -177,6 +179,7 @@ const fn from_bcd(octet: u8, field: FieldId) -> Result<u8> {
     if hi > 9 || lo > 9 {
         return Err(Error::new(ErrorKind::InvalidField).with_field(field));
     }
+    // wrap: cannot overflow, `hi <= 9` and `lo <= 9` so `hi * 10 + lo <= 99`
     Ok(hi.wrapping_mul(10).wrapping_add(lo))
 }
 
@@ -283,6 +286,7 @@ impl Ccs {
         let mut next = || octets.next().unwrap_or(0);
         // Each field is parsed into its type as it is read (TIME-030).
         let century = from_bcd(next(), field::YEAR)?;
+        // wrap: cannot overflow, both BCD octets are <= 99 so `year <= 9999`
         let year = Year::try_from(
             u16::from(century)
                 .wrapping_mul(100)
@@ -307,6 +311,7 @@ impl Ccs {
                 }
                 let hundreds = from_bcd(a & 0x0F, field::DAY_OF_YEAR)?;
                 let rest = from_bcd(b, field::DAY_OF_YEAR)?;
+                // wrap: cannot overflow, `hundreds <= 9` and `rest <= 99` so `doy <= 999`
                 CalendarDate::from_day_of_year(
                     year,
                     u16::from(hundreds)
@@ -321,6 +326,7 @@ impl Ccs {
         let mut subsecond: u64 = 0;
         for _ in 0..format.subsecond {
             let digits = from_bcd(next(), field::SUBSECOND)?;
+            // wrap: cannot overflow, `format.subsecond <= 6` so `subsecond < 10^12 <= u64::MAX`
             subsecond = subsecond.wrapping_mul(100).wrapping_add(u64::from(digits));
         }
         // The value has at most 2n digits for n octets, so it always fits the format.

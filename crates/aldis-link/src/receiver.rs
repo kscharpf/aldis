@@ -574,6 +574,7 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
     let track = match *expect {
         None => Track::InSequence,
         Some(e) => {
+            // wrap: modular, forward distance modulo 2^bits (CMN-031, LNK-051)
             let missing = value.wrapping_sub(e) & mask;
             if missing == 0 {
                 Track::InSequence
@@ -584,6 +585,7 @@ fn advance(expect: &mut Option<u64>, value: u64, bits: u32) -> Track {
             }
         }
     };
+    // wrap: modular, next expected frame count modulo 2^bits (CMN-031, LNK-051)
     *expect = Some(value.wrapping_add(1) & mask);
     track
 }

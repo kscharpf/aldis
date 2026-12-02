@@ -189,6 +189,7 @@ impl CdsFormat {
     /// T-field length in octets (301.0 §3.3.1, TIME-003).
     #[must_use]
     pub const fn t_len(&self) -> usize {
+        // wrap: cannot overflow, `day_octets` (2..=3) + 4 + `subms.octets()` (0..=4) <= 11
         self.day_octets()
             .wrapping_add(4)
             .wrapping_add(self.subms.octets())
@@ -196,6 +197,7 @@ impl CdsFormat {
 
     /// P-field length in octets: octet 1 and the undefined tail (301.0 §3.3.2, TIME-003).
     pub(crate) const fn pfield_len(&self) -> usize {
+        // wrap: cannot overflow, `self.tail.len() <= MAX_PFIELD_LEN - 1` (7)
         self.tail.len().wrapping_add(1)
     }
 
@@ -341,6 +343,7 @@ impl Cds {
         let day = self.value.day.to_be_bytes();
         let ms = self.value.ms_of_day.get().to_be_bytes();
         let sub = self.value.subms.get().to_be_bytes();
+        // wrap: cannot overflow, `day_octets()` is 2 or 3 and `subms.octets()` is 0, 2, or 4 (all <= 4)
         let octets = day
             .iter()
             .skip(4_usize.wrapping_sub(self.format.day_octets()))

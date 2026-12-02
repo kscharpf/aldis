@@ -90,14 +90,14 @@ impl Gf {
 
     /// The logarithm to base α of a non-zero element; `None` for zero, which has no logarithm.
     fn log(self) -> Option<u8> {
-        // Zero wraps to `usize::MAX`, outside the table; 1…15 map to 0…14.
+        // wrap: modular, zero wraps to usize::MAX (out of bounds -> None); 1..=15 map to 0..=14
         LOG.get(usize::from(self.0).wrapping_sub(1)).copied()
     }
 
     /// Multiplication: α^(log a + log b), or zero if either factor is zero.
     fn mul(self, other: Self) -> Self {
         match (self.log(), other.log()) {
-            // Both logarithms are at most 14, so the sum cannot wrap.
+            // wrap: cannot overflow, both GF(16) logarithms are at most 14 so sum <= 28
             (Some(a), Some(b)) => Self::alpha_pow(a.wrapping_add(b)),
             _ => Self::ZERO,
         }
@@ -106,7 +106,7 @@ impl Gf {
     /// The multiplicative inverse α^(15 − log a); zero for zero, which has none.
     fn inv(self) -> Self {
         match self.log() {
-            // The logarithm is at most 14, so the difference cannot wrap.
+            // wrap: cannot overflow, GF(16) logarithm `a` is at most 14
             Some(a) => Self::alpha_pow(15_u8.wrapping_sub(a)),
             None => Self::ZERO,
         }
@@ -304,7 +304,7 @@ pub fn decode(received: &[u8; 8]) -> Result<CorrectedHeader, Error> {
             let z5 = z2.mul(z2).mul(z);
             let value = z5.mul(s6.add(omega1.mul(z))).mul(l1_inv);
             *symbol = symbol.add(value);
-            // At most ten iterations: the count cannot wrap.
+            // wrap: cannot overflow, loop runs over 10 transmitted symbols so `roots <= 10`
             roots = roots.wrapping_add(1);
         }
         z = z.mul(ALPHA_INV);

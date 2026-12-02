@@ -140,8 +140,8 @@ Each codec file has:
 | Cause | A loop bounded by a value that can be corrupted or unbounded, recursion, a blocking construct, or I/O |
 | Mission effect | The calling task hangs until a watchdog acts |
 | Requirements | GEN-022, GEN-023, GEN-031, GEN-032 |
-| Evidence | `record:GEN-022`; `check:spec`; `check:stack`; `proof:crates/aldis-core/src/proofs.rs::error_kind_lookup_is_bounded`; `record:CABI-004`; `record:GEN-031` |
-| Residual risk | The bound of each loop rests on analysis of fixed-length buffers and capacities (`record:GEN-022`), verified against call-graph cycle detection (`check:stack`, VER-011) and Kani formal proofs; GEN-031 and GEN-032 (no clocks, no I/O) are traced by `record:GEN-031`. |
+| Evidence | `record:GEN-022`; `check:spec`; `check:stack`; `check:verus`; `record:CABI-004`; `record:GEN-031` |
+| Residual risk | The bound of each loop rests on analysis of fixed-length buffers and capacities (`record:GEN-022`), verified against call-graph cycle detection (`check:stack`, VER-011) and gating Verus proofs (`check:verus`); GEN-031 and GEN-032 (no clocks, no I/O) are traced by `record:GEN-031`. |
 | Assumptions | — |
 | Proposals | `proposal:P-X-03` |
 | Claims | `ac:AC-3.1`; `ac:AC-3.2`; `ac:AC-3.3` |
