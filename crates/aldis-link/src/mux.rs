@@ -837,6 +837,7 @@ impl VcCounts {
         } else {
             &mut self.sequence_controlled
         };
+        // wrap: modular, VC Frame Count wraps modulo 2^64 (masked to field width when written; LNK-032)
         *slot = slot.wrapping_add(1);
     }
 }
@@ -1409,6 +1410,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             c.bump(fields.kind.bypass_flag());
         }
         if P::MC_COUNT {
+            // wrap: modular, 8-bit Master Channel Frame Count modulo 256 (132.0 §4.1.2.4; LNK-032)
             self.head.mc_count = self.head.mc_count.wrapping_add(1);
         }
         self.refresh_occupancy();

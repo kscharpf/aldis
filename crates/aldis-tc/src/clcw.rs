@@ -89,6 +89,7 @@ impl FarmBCounter {
     /// (232.0 §4.2.1.9; 232.1 §6.1.6; COP-034).
     #[must_use]
     pub const fn next(self) -> Self {
+        // wrap: modular, 2-bit FARM-B Counter modulo 4 (232.0 §4.2.1.9)
         Self(self.0.wrapping_add(1) & Self::MAX)
     }
 }

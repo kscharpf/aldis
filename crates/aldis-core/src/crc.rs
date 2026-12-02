@@ -62,6 +62,7 @@ const fn step_bitwise(mut crc: u16, octet: u8) -> u16 {
         } else {
             crc << 1
         };
+        // wrap: cannot overflow, loop guard ensures `bit < 8`
         bit = bit.wrapping_add(1);
     }
     crc
@@ -103,6 +104,7 @@ static TABLE: [u16; 256] = {
         {
             table[i] = entry;
         }
+        // wrap: cannot overflow, loop guard ensures `i < 256`
         i = i.wrapping_add(1);
     }
     table

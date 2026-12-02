@@ -948,6 +948,8 @@ cargo xtask consistency
 cargo xtask rs020
 # Every loop of the library code is bounded by construction or carries a `// bound:` comment (GEN-022).
 cargo xtask loops
+# Every `wrapping_*` call of the library code carries a `// wrap:` reason comment (GEN-020).
+cargo xtask wrapping
 # Every test module of a coverage-measured crate carries coverage(off) (VER-024).
 cargo xtask coverage-off
 # Every restricted type of a codec crate has a property test naming it (RS-020, VER-023).

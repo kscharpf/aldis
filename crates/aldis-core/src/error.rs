@@ -154,6 +154,7 @@ impl FieldId {
         // `NonZeroU16::new(CODE).unwrap()` would (GEN-020).
         let code = const {
             assert!(CODE != 0, "field code 0 means no field (API-082)");
+            // wrap: cannot overflow, `CODE != 0` asserted on the line above
             NonZeroU16::MIN.saturating_add(CODE.wrapping_sub(1))
         };
         Self { code }

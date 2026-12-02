@@ -41,6 +41,7 @@ mod vectors;
 mod verify;
 mod verus;
 mod wp_status;
+mod wrapping;
 
 use std::process::ExitCode;
 
@@ -105,6 +106,10 @@ commands:
                                iteration over an open range or endless source, has a `// bound:`
                                comment above it, and every such comment is above a loop
                                (GEN-022); `list` prints the loops found
+  wrapping [list [<crate>...]] every `wrapping_*` call in a library crate has a
+                               `// wrap: cannot overflow, …` or `// wrap: modular, …` comment
+                               above it, and every such comment covers a call (GEN-020);
+                               `list` prints the calls found
   assurance [--strict]         every reference of the hazard analysis and the assurance case
                                resolves, both follow their formats, and every hazard supports
                                a claim; --strict also fails on anything left as TODO
@@ -168,7 +173,8 @@ commands:
                                time per worktree; --from <step> skips the steps before the
                                named one and ends `partial`, which is not a pass
   ci                           the quick checks of the verification run, without a build:
-                               spec-lint, links, layers, consistency, rs020, loops, coverage-off,
+                               spec-lint, links, layers, consistency, rs020, loops, wrapping,
+                               coverage-off,
                                restricted, assurance --strict, refapp-deps, unsafe-forbid, vectors validate,
                                vectors generated, vectors schema --check, fields, header (needs the pinned
                                cbindgen), sana, trace --scope m0 --strict,
@@ -199,6 +205,7 @@ pub(crate) const CI: &[Step] = &[
     ("consistency", consistency::check),
     ("rs020", rs020::check),
     ("loops", || loops::run(&[])),
+    ("wrapping", || wrapping::run(&[])),
     ("coverage-off", coverage_off::check),
     ("restricted", || restricted::run(false)),
     ("assurance --strict", || assurance::run(true)),
@@ -341,6 +348,7 @@ fn run(args: &[&str]) -> Result<usize, String> {
         ["restricted"] => restricted::run(false),
         ["restricted", "list"] => restricted::run(true),
         ["loops", rest @ ..] => loops::run(rest),
+        ["wrapping", rest @ ..] => wrapping::run(rest),
         ["coverage-off"] => coverage_off::check(),
         ["assurance"] => assurance::run(false),
         ["assurance", "--strict"] => assurance::run(true),

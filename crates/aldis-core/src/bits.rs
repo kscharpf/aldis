@@ -51,12 +51,16 @@ impl Span {
             })?;
         // end_bit >= width >= 1 and end_bit <= total_bits, so all of these are in range.
         let first = bit_offset >> 3;
+        // wrap: cannot overflow, `end_bit >= width >= 1`
         let last = end_bit.wrapping_sub(1) >> 3;
+        // wrap: cannot overflow, `first <= last <= first + 8`, so `span_bits <= 72`
         let span_bits = last.wrapping_sub(first).wrapping_add(1).wrapping_mul(8);
         let lead = bit_offset & 7;
+        // wrap: cannot overflow, `lead + width <= span_bits` by the definition of `first` and `last`
         let shift = span_bits
             .wrapping_sub(lead)
             .wrapping_sub(usize::from(width)) as u32;
+        // wrap: cannot overflow, `width` was checked to be in `1..=64`
         let mask = u64::MAX >> (64_u8.wrapping_sub(width));
         Ok(Self {
             first,

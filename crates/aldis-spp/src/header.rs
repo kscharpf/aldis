@@ -166,6 +166,7 @@ impl SpacePacketHeader {
                 sequence_count: layout::Count::seq_count(h),
             },
             secondary_header: layout::SecondaryHeader::flag(h),
+            // wrap: cannot overflow, 16-bit wire length field + 1 <= 65536 fits in u32 (133.0 §4.1.3.5.3)
             data_len: u32::from(layout::Length::get_u16(h)).wrapping_add(1),
         })
     }
@@ -179,6 +180,7 @@ impl SpacePacketHeader {
         layout::Apid::put_u16(&mut h, self.fields.apid.get());
         layout::Flags::put_u8(&mut h, self.fields.sequence_flags.bits());
         layout::Count::put_u16(&mut h, self.fields.sequence_count.get());
+        // wrap: cannot overflow, `data_len` is validated in `1..=65536` by `PrimaryHeader::new` (133.0 §4.1.3.5.3)
         let length = u16::try_from(self.data_len.wrapping_sub(1)).unwrap_or(u16::MAX);
         layout::Length::put_u16(&mut h, length);
         h

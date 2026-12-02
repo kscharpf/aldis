@@ -42,6 +42,7 @@ Run `cargo xtask check --quick` after each edit, with zero warnings. For a chang
 
 - Never edit a generated file (`include/aldis/aldis.h`, `crates/aldis-ffi/src/status.rs`, field codes, SANA tables, vector schema, refapp scenario files); change its source and run `cargo xtask fix`.
 - A new test module in a crate the coverage gate measures gets `#[cfg_attr(coverage_nightly, coverage(off))]` (`xtask/` needs none).
+- Every `wrapping_*` call in library code gets a `// wrap: cannot overflow, <bound and why>` or `// wrap: modular, <modulus and clause>` comment directly above its statement/expression (`cargo xtask wrapping`, #317).
 - A check in `xtask/src/verify/checks.rs` declares its inputs; when it starts reading a new path, add the path in the same change.
 - Relax a clippy lint only with a local `#[expect(clippy::<lint>, reason = "…")]` on the smallest item (RS-016). Do not enable the whole `nursery` group; adopt a nursery lint only after checking its findings, and record it in [rust-lints.md](docs/profiles/rust-lints.md) (RS-019).
 - The agent definitions in `.claude/agents/` and `docs/process/` change only by a pull request: propose a lesson as one, or in your report under "For the maintainer".

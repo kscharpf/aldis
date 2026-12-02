@@ -59,6 +59,7 @@ impl StateHasher {
         let mut bit = 0u8;
         // bound: 8 iterations, one per bit of `byte`.
         while bit < 8 {
+            // wrap: modular, two's-complement bitmask (0 or u32::MAX) for branchless CRC-32C step
             let mask = 0u32.wrapping_sub(crc & 1);
             crc = (crc >> 1) ^ (CRC32C_POLY & mask);
             bit = bit.saturating_add(1);
