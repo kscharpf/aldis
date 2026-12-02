@@ -1073,11 +1073,10 @@ fn step_tc(
     actions: &Out<'_, aldis_fop1_actions_t>,
 ) -> Result<()> {
     let input = engine_input(input, data, |_, d| Ok(d))?;
-    // Decide, then commit, in place: an error of `decide` leaves the state as it was, and
-    // `commit` cannot fail (API-058, CABI-040).
-    let list = engine.decide(input, now, area)?.commit();
-    write_actions(&list, actions);
-    Ok(())
+    // Decide and commit in place without moving `Fop1Decision` or `Fop1Actions` across stack
+    // frames: an error leaves the state unchanged and writes no actions (API-058, CABI-040,
+    // VER-011).
+    engine.step_with(input, now, area, |list| write_actions(list, actions))
 }
 
 /// Runs one step of a USLP FOP-1 engine (VER-011: not inlined so TC and USLP frames do not sum).
@@ -1092,9 +1091,7 @@ fn step_uslp(
     actions: &Out<'_, aldis_fop1_actions_t>,
 ) -> Result<()> {
     let input = engine_input(input, data, uslp_fdu)?;
-    let list = engine.decide(input, now, area)?.commit();
-    write_actions(&list, actions);
-    Ok(())
+    engine.step_with(input, now, area, |list| write_actions(list, actions))
 }
 
 /// The engine behind `h`.

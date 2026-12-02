@@ -14,10 +14,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
     /// It cannot fail: [`Fop1::decide`](super::Fop1::decide) did every check, and the borrow the
     /// decision holds keeps the engine as `decide` left it. It takes no engine and no store: the
     /// decision commits to the engine that made it, and to that engine's own store (RS-021).
-    pub fn commit(self) -> Fop1Actions<N> {
+    pub fn commit(mut self) -> Fop1Actions<N> {
+        self.apply_in_place();
+        self.draft.actions
+    }
+
+    /// Applies the draft to the engine in place without moving `self` or returning the action
+    /// list by value (API-058, VER-011).
+    pub(super) fn apply_in_place(&mut self) {
         // The draft is bound whole and its fields are read and written through that binding,
         // not destructured into separate locals (VER-011).
-        let Fop1Decision { engine, mut draft } = self;
+        let Fop1Decision { engine, draft } = self;
         let fdu = draft.fdu;
         let store = &mut engine.store;
         // The queue keeps its order, so an entry never moves to a later position, and the
@@ -77,7 +84,6 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format>
         if let Some(waiting) = &mut draft.core.wait {
             waiting.fresh = false;
         }
-        engine.head.core = draft.core;
-        draft.actions
+        core::mem::swap(&mut engine.head.core, &mut draft.core);
     }
 }
