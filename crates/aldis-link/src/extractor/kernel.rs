@@ -129,16 +129,16 @@ impl ExtractorKernel {
     }
 
     /// Resets the assembly buffer and sync state on `Reconfigure`; returns any discard action.
-    pub(super) fn reconfigure(&mut self) -> Result<ExtractorActions> {
-        let mut actions = Actions::new();
+    pub(super) const fn reconfigure(&mut self) -> ExtractorActions {
         let octets = self.fill;
         self.clear();
         self.sync = false;
         if octets > 0 {
             self.status.discarded_octets.add(octets);
-            actions.push(ExtractorOutput::Discarded { octets })?;
+            ExtractorActions::one(ExtractorOutput::Discarded { octets })
+        } else {
+            Actions::new()
         }
-        Ok(actions)
     }
 
     /// Processes a parsed data-field zone against `buf` and writes delivered packets to `out`.

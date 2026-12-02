@@ -1472,7 +1472,7 @@
  * 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the tag and the largest of the
  * engines of TM, TC, AOS, and USLP at the build capacities.
  */
-#define ALDIS_FRAME_RECEIVER_WORDS 82
+#define ALDIS_FRAME_RECEIVER_WORDS 74
 
 /**
  * The most actions one `aldis_map_segmenter_step` returns (LNK-074): an FDU or the octets a

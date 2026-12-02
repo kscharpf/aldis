@@ -478,7 +478,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
             ExtractorInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
                 self.head.config = config;
-                self.head.kernel.reconfigure()
+                Ok(self.head.kernel.reconfigure())
             }
         }
     }

@@ -104,7 +104,7 @@ const _: () = assert!(ALDIS_FRAME_RECEIVER_MAX_ACTIONS == FRAME_RECEIVER_MAX_ACT
 
 /// 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the tag and the largest of the
 /// engines of TM, TC, AOS, and USLP at the build capacities.
-pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 82;
+pub const ALDIS_FRAME_RECEIVER_WORDS: usize = 74;
 const _: () =
     assert!(size_of::<crate::handle::Slot<FrameReceiverState>>() <= ALDIS_FRAME_RECEIVER_WORDS * 8);
 
