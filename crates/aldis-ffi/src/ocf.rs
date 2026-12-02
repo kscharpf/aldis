@@ -163,9 +163,7 @@ mod tests {
     }
 
     fn check(octets: &[u8], report: u32) -> (u32, aldis_error_detail_t) {
-        let mut d = aldis_error_detail_t {
-            ..aldis_error_detail_t::default()
-        };
+        let mut d = aldis_error_detail_t::default();
         // SAFETY: `octets` and `d` are live locals.
         let status = unsafe { aldis_ocf_check(octets.as_ptr(), octets.len(), report, &raw mut d) };
         (status, d)

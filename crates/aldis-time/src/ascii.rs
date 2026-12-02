@@ -984,7 +984,7 @@ mod tests {
                     Part::Month | Part::Day | Part::Hour | Part::Minute | Part::Second => 2,
                 };
                 assert_eq!(len, width, "{:?} in {:?}", part, shape.pattern);
-                let digits = shape.pattern.get(at..at + len).unwrap();
+                let digits = &shape.pattern[at..at + len];
                 assert!(digits.iter().all(|&p| p != b'-' && p != b':'));
             }
         }

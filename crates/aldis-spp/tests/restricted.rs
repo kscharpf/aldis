@@ -13,9 +13,9 @@
 
 use aldis_core::{Error, ErrorDetail, ErrorKind};
 use aldis_spp::{MAX_PACKET_LEN, MIN_PACKET_LEN, SpacePacket, SppConfig, encode};
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_testkit::strategies::spp::{max_packet_len_out_of_range, spp_config, user_packet_fields};
-use aldis_testkit::strategies::{self};
 
 /// Failing cases are saved here and replayed first.
 const REGRESSIONS: &str = concat!(

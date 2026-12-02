@@ -74,7 +74,12 @@ fn attach(case: &CodecCase) -> Outcome {
         });
     let mut out = vec![0xEE_u8; area];
     match attach_asm(&config, &frame, out.as_mut_slice()) {
-        Ok(n) => ok(&json!({ "cadu_hex": hex::encode(out.get(..n).unwrap()) })),
+        Ok(n) => {
+            let Some(cadu) = out.get(..n) else {
+                panic!("attach_asm length {n} exceeds buffer {}", out.len());
+            };
+            ok(&json!({ "cadu_hex": hex::encode(cadu) }))
+        }
         Err(e) => {
             assert!(
                 out.iter().all(|&b| b == 0xEE),

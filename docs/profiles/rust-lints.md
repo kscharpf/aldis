@@ -15,6 +15,25 @@ The `cargo` group is denied at the lowest priority in every lint table. The lint
 | `shadow_same` | Denied | `let x = x;` and `let mut x = x;` add nothing a `mut` on the first binding or a new name does not: the name of the value keeps one meaning in a scope. |
 | `excessive_nesting` | Denied, threshold 6 | `excessive-nesting-threshold` in `clippy.toml`, which every workspace reads. Measured on the code base, all targets and workspaces, counted per block: threshold 4 reported 232, 5 reported 62, 6 reported 15. Six is the smallest value that leaves a small number of real findings: exhaustive parameter sweeps in tests, which carry `#[expect]` with that reason, and a few loops split into helpers. |
 | `else_if_without_else` | Denied; `allow` in `xtask` | An `else if` chain ends in an `else` that says what the remaining case is (RS-021); a chain that has none either returns early or gets an `else` with a comment. `xtask` is the tooling profile, which the maintainer chose to leave out. |
+| `float_arithmetic` | Denied (flight profile) | Prevents accidental soft-float or non-deterministic floating-point arithmetic on bare-metal targets (GEN-032). No findings when adopted. |
+| `float_cmp_const` | Denied (flight profile) | Companion to `float_arithmetic`: rejects exact float equality against constants. No findings when adopted. |
+| `exit` | Denied (flight profile) | Prevents `std::process::exit` from bypassing destructors or cleanup. No findings when adopted. |
+| `fn_to_numeric_cast_any` | Denied (flight profile) | Blocks casting function pointers to integers (companion to `as_conversions` and `as_pointer_underscore`). No findings when adopted. |
+| `as_underscore` | Denied (flight profile) | Blocks `x as _` inferred casts (companion to `as_conversions`). No findings when adopted. |
+| `default_union_representation` | Denied (flight profile) | Requires explicit representation on any `union` (companion to `transmute_undefined_repr`, CABI-004). No findings when adopted. |
+| `iter_over_hash_type` | Denied (flight + `xtask`) | Prevents non-deterministic iteration order over `HashMap`/`HashSet` (GEN-032). No findings when adopted. |
+| `empty_drop` | Denied (flight + `xtask`) | Prevents no-op `Drop` implementations that silently block `Copy` or imply cleanup. No findings when adopted. |
+| `rest_pat_in_fully_bound_structs` | Denied (flight + `xtask`) | Companion to `unnecessary_rest_pattern` for structs whose fields are already bound. No findings when adopted. |
+| `unused_result_ok` | Denied (flight + `xtask`) | Catches discarding a `Result` with `.ok();` instead of handling or binding it. No findings when adopted. |
+| `disallowed_script_idents` | Denied (flight + `xtask`) | Blocks non-Latin / confusable-script identifiers in source. No findings when adopted. |
+| `allow_attributes_without_reason` | Denied (flight + `xtask`) | Belt-and-suspenders alongside `allow_attributes`: ensures any lint override carries a `reason` (RS-016). No findings when adopted. |
+| `host_endian_bytes` | Denied (flight profile) | Prevents `to_ne_bytes`/`from_ne_bytes` endianness bugs in big-endian CCSDS wire code; one test in `aldis-ffi` inspecting raw aligned backing memory carries `#[expect]`. |
+| `mixed_read_write_in_expression` | Denied (flight + `xtask`) | Prevents order-of-evaluation traps when reading and mutating a variable in one expression. |
+| `precedence_bits` | Denied (flight + `xtask`) | Requires explicit parentheses when mixing bit-shifts and bitwise operators, preventing precedence bugs in bit-packing codecs. |
+| `get_unwrap` | Denied (flight profile) | Catches `.get(i).unwrap()` (companion to `unwrap_used`). |
+| `unneeded_field_pattern` | Denied (flight + `xtask`) | Prefers `..` over explicit `field: _` wildcards when ignoring struct fields. |
+| `map_with_unused_argument_over_ranges` | Denied (flight + `xtask`) | Prefers `core::iter::repeat_with(...).take(n)` over `(0..n).map(|_| ...)` when the range index is unused. |
+| `unnecessary_self_imports` | Denied (flight + `xtask`) | Removes redundant `use path::{self};` imports. |
 | `unwrap_in_result` | Not adopted | It reports `unwrap` in test helpers (functions outside `#[test]` that return `Result` or `Option`, in integration-test crates): about 70 findings with `allow-unwrap-in-tests` set, in the helpers of a dozen integration-test crates. `clippy.toml` has no option that exempts them, and an `#[expect]` per helper is the noise RS-018 avoids. Library code is covered by `unwrap_used` and `panic_in_result_fn`. |
 | `shadow_unrelated` | Not adopted | Maintainer's decision: not adopted, so that a value refined from another may keep its name (RS-020). |
 | `absolute_paths` | Not adopted | Maintainer's decision: not adopted, so that a path used once may be written in full instead of imported. |
@@ -38,6 +57,10 @@ The Clippy `nursery` group holds lints that are still under development and may 
 | `or_fun_call` | Not adopted | The arguments it flags are `const fn` error constructors with no side effects that return a small `Copy` value (RS-011). Eager construction costs nothing, and a closure adds a coverage region (VER-024). |
 | `option_if_let_else` | Not adopted | The suggested `map_or_else` takes closures, which a `const fn` cannot call, so it conflicts with `missing_const_for_fn`. Elsewhere it does not improve readability. |
 | `use_self` | Denied | A type named `Self` inside its own `impl` does not change when the type is renamed, moved, or gains a parameter. Adoption was checked on 1,563 findings in 129 files of the main workspace (every one machine-applicable, none in a macro expansion), fixed with `cargo clippy --fix`; the one finding in a generated file, the UPID table, was fixed in its generator (`xtask/src/sana.rs`). |
+| `unnecessary_struct_initialization` | Denied | Replaces `T { ..T::default() }` with `T::default()`. |
+| `doc_link_code` | Denied | Merges adjacent rustdoc intra-doc code links and code text into a single code link. |
+| `empty_enums` | Denied | With `!` stable in Rust 1.100.0, nominal uninhabited marker types use the newtype wrapper `pub struct X(!);` rather than empty enums (`aldis-core` finishing/length markers). `refapp-harness/src/scenario.rs` carries a module-level `#[expect]` for `serde_derive`-generated internal `__Field` enums on empty struct variants with `deny_unknown_fields`. |
+| `tuple_array_conversions` | Denied | Avoids redundant tuple-to-array and array-to-tuple conversions. |
 | `suspicious_operation_groupings` | Not adopted | False positives on contiguous interval validation chains. |
 | `trailing_empty_array` | Not adopted | Flags zero-sized C ABI storage handle types (`aldis_oid_generator_t`). |
 | `useless_let_if_seq` | Not adopted | Flags multi-stage conditional state machine parsing in `aldis-spp`. |

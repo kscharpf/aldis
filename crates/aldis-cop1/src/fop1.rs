@@ -58,7 +58,7 @@
 //!
 //! # Action bound
 //!
-//! One input produces at most [`fop1_max_actions`]`(Q)` actions, derived from [`FOP1_TABLE`] at
+//! One input produces at most [`fop1_max_actions(Q)`](fop1_max_actions) actions, derived from [`FOP1_TABLE`] at
 //! compile time (COP-006): for each cell, the actions each of its tokens can return, where a
 //! purge or a removal of acknowledged frames returns one per `Sent_Queue` entry (`Q`), and the
 //! longest cell sets the bound. The `N` of a [`Fop1`] must be at least that value, which its
@@ -947,7 +947,7 @@ struct Core<const Q: usize, M> {
 ///   frames), at least the sliding window width K (COP-015);
 /// - `F`, the most octets of a frame or an FDU the engine keeps, at least the Maximum Transfer
 ///   Frame Length of the target;
-/// - `N`, the most actions one input returns, at least [`fop1_max_actions`]`(Q)` (COP-006).
+/// - `N`, the most actions one input returns, at least [`fop1_max_actions(Q)`](fop1_max_actions) (COP-006).
 ///
 /// The engine owns its octets: the [`Fop1Head`], everything small, and the [`Fop1Store`], the
 /// master copies and the `Wait_Queue` FDU, the only large part of the state. An input is decided

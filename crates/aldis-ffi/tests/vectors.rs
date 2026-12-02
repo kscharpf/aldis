@@ -55,9 +55,7 @@ type R<T> = Result<T, Fail>;
 
 /// Calls `f` with a detail and turns a failure into its kind and field code.
 fn call(f: impl FnOnce(*mut aldis_error_detail_t) -> u32) -> R<()> {
-    let mut d = aldis_error_detail_t {
-        ..aldis_error_detail_t::default()
-    };
+    let mut d = aldis_error_detail_t::default();
     let status = f(&raw mut d);
     if status == ALDIS_OK {
         return Ok(());
@@ -166,9 +164,7 @@ fn with_tail(mut f: aldis_time_format_t, obj: &Value) -> aldis_time_format_t {
 
 /// The C format of a vector's format object (time vectors' names).
 fn format_of(obj: &Value) -> aldis_time_format_t {
-    let base = aldis_time_format_t {
-        ..aldis_time_format_t::default()
-    };
+    let base = aldis_time_format_t::default();
     let f = match str_of(obj, "code") {
         "cuc" => aldis_time_format_t {
             code: ALDIS_TIME_CUC,
@@ -453,9 +449,7 @@ fn with_code(format: &Value, code: &str) -> Value {
 }
 
 fn convert(case: &CodecCase) -> R<Value> {
-    let mut cfg = aldis_time_convert_config_t {
-        ..aldis_time_convert_config_t::default()
-    };
+    let mut cfg = aldis_time_convert_config_t::default();
     if let Some(e) = case.params.as_ref().and_then(|p| p.get("epoch")) {
         cfg.has_agency_epoch = 1;
         cfg.agency_epoch = aldis_time_date_t {
@@ -689,9 +683,7 @@ fn spp_encode(case: &CodecCase) -> R<Value> {
 fn spp_layout(kind: u32) -> aldis_spp_secondary_layout_t {
     aldis_spp_secondary_layout_t {
         kind,
-        time_format: aldis_time_format_t {
-            ..aldis_time_format_t::default()
-        },
+        time_format: aldis_time_format_t::default(),
         ..aldis_spp_secondary_layout_t::default()
     }
 }
@@ -2535,9 +2527,7 @@ fn uslp_validate(case: &CodecCase, ch: &UslpChannels) -> Value {
     let bytes = input(case);
     let mut item = aldis_uslp_stream_item_t::default();
     let mut offset = 0_usize;
-    let mut det = aldis_error_detail_t {
-        ..aldis_error_detail_t::default()
-    };
+    let mut det = aldis_error_detail_t::default();
     // SAFETY: every pointer is to a live local or vector, with its length.
     let status = unsafe {
         aldis_uslp_stream_next(
@@ -3110,9 +3100,7 @@ mod tc {
         let (mc, vcs, maps) = ch.mc(case);
         let mut item = aldis_tc_stream_item_t::default();
         let mut offset = 0_usize;
-        let mut det = aldis_error_detail_t {
-            ..aldis_error_detail_t::default()
-        };
+        let mut det = aldis_error_detail_t::default();
         // SAFETY: every pointer is to a live local or vector, with its length.
         let status = unsafe {
             aldis_tc_stream_next(

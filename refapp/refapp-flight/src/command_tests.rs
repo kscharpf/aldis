@@ -103,7 +103,7 @@ fn log(rec: &Rec) -> Vec<(u64, Logged)> {
         .iter()
         .filter_map(|(t, o)| match o {
             Out::Packet(a, p) if *a == apid::EVENTS => {
-                let user = p.get(13..21).unwrap();
+                let user = &p[13..21];
                 let w: Vec<u16> = user
                     .chunks(2)
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))

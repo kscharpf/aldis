@@ -20,9 +20,7 @@ use aldis_ffi::uslp::*;
 use aldis_ffi::{ALDIS_MODE_LENIENT, ALDIS_MODE_STRICT, aldis_error_detail_t};
 
 fn detail() -> aldis_error_detail_t {
-    aldis_error_detail_t {
-        ..aldis_error_detail_t::default()
-    }
+    aldis_error_detail_t::default()
 }
 
 /// A physical channel with its virtual channels and MAPs, as C structs.

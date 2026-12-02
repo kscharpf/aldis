@@ -20,6 +20,7 @@ use std::fmt::Debug;
 use std::ops::RangeInclusive;
 
 use aldis_core::{Error, ErrorDetail, ErrorKind, FieldId};
+use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
 use aldis_testkit::strategies::time::{
     ascii_time, calendar_date, ccs, ccs_format, ccs_subsecond_out_of_range, ccs_value,
@@ -27,7 +28,6 @@ use aldis_testkit::strategies::time::{
     cuc_epoch, cuc_fine_off_resolution, cuc_format, cuc_value, fraction, fraction_out_of_range,
     hour, minute, ms_of_day, ms_of_day_out_of_range, nanos, picos_out_of_range, second, year,
 };
-use aldis_testkit::strategies::{self};
 use aldis_time::{
     Agency, AgencyFormat, AsciiFormat, AsciiOptions, AsciiTime, CalendarDate, Ccs, CcsFormat,
     CcsValue, CcsVariation, Cds, CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CdsValue, Cuc, CucEpoch,
@@ -860,7 +860,7 @@ fn pfield_tails_are_exactly_the_extension_chains() {
     for len in 3..=MAX_PFIELD {
         for flags in 0..1_u32 << len {
             let octet = |i: usize| {
-                let flag = if flags >> i & 1 == 1 { EXTENSION } else { 0 };
+                let flag = if (flags >> i) & 1 == 1 { EXTENSION } else { 0 };
                 flag | u8::try_from(i * 13).unwrap()
             };
             cases.push((0..len).map(octet).collect());

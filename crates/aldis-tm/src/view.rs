@@ -1047,9 +1047,9 @@ mod tests {
         assert_eq!(f.anomalies(), AnomalySet::empty());
         // The pointer decides: no packet start (0x7FF) and a start at 0 are no OID frame, and a
         // Synchronization Flag of 1 makes the pointer undefined.
-        for (octet4, octet5) in [(0x1F, 0xFF), (0x18, 0x00), (0x60 | 0x07, 0xFE)] {
+        for octets in [[0x1F, 0xFF], [0x18, 0x00], [0x60 | 0x07, 0xFE]] {
             let mut other = oid.clone();
-            other[4..6].copy_from_slice(&[octet4, octet5]);
+            other[4..6].copy_from_slice(&octets);
             write_fecf(&mut other).unwrap();
             let f = TmFrame::decode_with_lenient(&other, &channel, &with);
             assert_eq!(f.unwrap().anomalies(), AnomalySet::empty());

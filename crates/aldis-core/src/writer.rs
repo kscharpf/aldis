@@ -48,12 +48,12 @@ pub trait Length: sealed::Sealed {}
 
 /// The frame fills the reserved length, as in TM and AOS (132.0 §4.1; 732.0 §4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fixed {}
+pub struct Fixed(!);
 
 /// The frame is shorter than the reservation by the data field not used, as in TC and USLP
 /// (232.0 §4.1.2.7; 732.1 §4.1.2.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Variable {}
+pub struct Variable(!);
 
 impl sealed::Sealed for Fixed {}
 impl sealed::Sealed for Variable {}

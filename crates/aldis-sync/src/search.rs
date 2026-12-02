@@ -29,7 +29,7 @@
 //!
 //! **Capacities (GEN-011).** `FRAME` is the longest frame length the instance accepts and the
 //! size of its partial-unit storage; `CHUNK` is the longest input chunk in octets; `ACTIONS` is
-//! the action bound of an input and must be [`max_actions`]`(CHUNK)`, which the constructor
+//! the action bound of an input and must be [`max_actions(CHUNK)`](max_actions), which the constructor
 //! checks at compile time (SYNC-013).
 //!
 //! **Bounds (API-057, API-062).** An input of `c` octets completes at most
@@ -123,7 +123,7 @@ impl SearchAction {
     }
 }
 
-/// The actions of one input, in stream order, at most `N` = [`max_actions`]`(CHUNK)` (SYNC-011,
+/// The actions of one input, in stream order, at most `N` = [`max_actions(CHUNK)`](max_actions) (SYNC-011,
 /// SYNC-013, API-057).
 pub type SearchActions<const N: usize> = Actions<SearchAction, N>;
 
@@ -298,7 +298,7 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     AsmSearch<FRAME, CHUNK, ACTIONS>
 {
     /// The size of an output area that fits every input: `CHUNK` + `FRAME` octets (SYNC-014,
-    /// API-062). An input writes at most [`max_out_len`]`(frame_len, c)`, which is at most
+    /// API-062). An input writes at most [`max_out_len(frame_len, c)`](max_out_len), which is at most
     /// this.
     pub const MAX_OUT_LEN: usize = CHUNK.saturating_add(FRAME);
 
@@ -310,7 +310,7 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
 
     /// An engine in `Searching` with an empty window.
     ///
-    /// It does not compile unless `ACTIONS` is [`max_actions`]`(CHUNK)` (SYNC-013):
+    /// It does not compile unless `ACTIONS` is [`max_actions(CHUNK)`](max_actions) (SYNC-013):
     ///
     /// ```compile_fail
     /// use aldis_sync::{AsmErrors, AsmSearch, SyncConfig, SyncProtocol};

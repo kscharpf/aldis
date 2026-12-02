@@ -73,7 +73,7 @@ impl Gf {
 
     /// The octet holding `high` then `low`.
     const fn octet(high: Self, low: Self) -> u8 {
-        high.0 << 4 | low.0
+        (high.0 << 4) | low.0
     }
 
     /// Addition (and subtraction) in GF(2⁴).
@@ -339,12 +339,13 @@ mod tests {
     /// A deterministic sequence of headers (64-bit LCG), for sampled checks.
     fn headers(n: usize) -> impl Iterator<Item = [u8; 8]> {
         let mut x = 0x2545_F491_4F6C_DD1D_u64;
-        (0..n).map(move |_| {
+        core::iter::repeat_with(move || {
             x = x
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
             x.to_be_bytes()
         })
+        .take(n)
     }
 
     fn codeword(h: [u8; 8]) -> [u8; 8] {
