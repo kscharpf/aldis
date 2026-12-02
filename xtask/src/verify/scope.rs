@@ -974,7 +974,7 @@ mod tests {
             );
         }
         // The setup script that the image runs is read by every check; all but the
-        // nightly-only kani run.
+        // nightly-only check run.
         assert_eq!(
             running(
                 &changed(&[".github/actions/setup-cpp/setup_cpp.py"]),
@@ -1103,7 +1103,7 @@ mod tests {
     // req: VER-056
     #[test]
     fn code_runs_its_checks() {
-        // kani is nightly-only: no change runs it without --all.
+        // ffi-miri-lib is nightly-only: no change runs it without --all.
         let rust = names(|c| !c.nightly && !matches!(c.name.as_str(), "shell" | "verus"));
         let everything = names(|c| !c.nightly);
         // A crate README is a doctest.
@@ -1122,15 +1122,6 @@ mod tests {
         assert_eq!(
             running(
                 &changed(&["docs/a.md", "crates/aldis/a.md"]),
-                Force::default()
-            ),
-            rust
-        );
-        // A crate with Kani harnesses runs the Rust checks, not kani, which is nightly-only
-        // (OI-42, VER-059).
-        assert_eq!(
-            running(
-                &changed(&["crates/aldis-core/src/proofs.rs"]),
                 Force::default()
             ),
             rust
@@ -1169,10 +1160,8 @@ mod tests {
     fn fail_safe() {
         let everything = names(|_| true);
         let but_nightly = names(|c| !c.nightly);
-        let nightly = |d: &Decision| {
-            matches!(d.name.as_str(), "kani" | "ffi-miri-lib")
-                && d.outcome() == Some(Outcome::NotRun)
-        };
+        let nightly =
+            |d: &Decision| d.name == "ffi-miri-lib" && d.outcome() == Some(Outcome::NotRun);
         let default = Force::default();
         let all = Force {
             all: true,
@@ -1269,18 +1258,16 @@ mod tests {
         };
         assert_eq!(
             of(Some(Outcome::Reused)),
-            names(|c| {
-                !matches!(
-                    c.name.as_str(),
-                    "spec" | "kani" | "ffi-miri-lib" | "shell" | "verus"
-                )
-            })
+            names(|c| { !matches!(c.name.as_str(), "spec" | "ffi-miri-lib" | "shell" | "verus") })
         );
         assert_eq!(of(Some(Outcome::Skipped)), ["shell", "verus"]);
-        // kani is nightly-only: neither skipped nor reused, whatever the records say.
-        assert_eq!(of(Some(Outcome::NotRun)), ["ffi-miri-lib", "kani"]);
-        let kani = p.checks.iter().find(|d| d.name == "kani").unwrap();
-        assert_eq!((kani.why.as_str(), &kani.source), (NIGHTLY_ONLY, &None));
+        // ffi-miri-lib is nightly-only: neither skipped nor reused, whatever the records say.
+        assert_eq!(of(Some(Outcome::NotRun)), ["ffi-miri-lib"]);
+        let miri_lib = p.checks.iter().find(|d| d.name == "ffi-miri-lib").unwrap();
+        assert_eq!(
+            (miri_lib.why.as_str(), &miri_lib.source),
+            (NIGHTLY_ONLY, &None)
+        );
         assert_eq!(of(None), ["spec"]);
         let clippy = p.checks.iter().find(|d| d.name == "clippy");
         assert_eq!(clippy.and_then(|d| d.source.clone()), Some(source('e')));
@@ -1681,7 +1668,7 @@ mod tests {
         origin.publish(
             &p1,
             &entries(&checks, |c| {
-                if c.name == "kani" {
+                if c.name == "ffi-miri-lib" {
                     ("not-run", None)
                 } else {
                     ("pass", None)
@@ -1736,28 +1723,21 @@ mod tests {
         assert_eq!(p.base_record.as_deref(), Some(r.head1.as_str()));
         assert_eq!(p.branch, std::slice::from_ref(&r.p1));
         // The Rust checks: their inputs are those of the branch's verified head.
-        let rust = names(|c| {
-            !matches!(
-                c.name.as_str(),
-                "spec" | "kani" | "ffi-miri-lib" | "shell" | "verus"
-            )
-        });
+        let rust =
+            names(|c| !matches!(c.name.as_str(), "spec" | "ffi-miri-lib" | "shell" | "verus"));
         assert_eq!(
             decided(&p, Some(Outcome::Reused)),
             (rust.clone(), vec![r.p1.clone()])
         );
         // `shell` reads no changed path either.
         assert_eq!(decided(&p, Some(Outcome::Skipped)).0, ["shell", "verus"]);
-        assert_eq!(
-            decided(&p, Some(Outcome::NotRun)).0,
-            ["ffi-miri-lib", "kani"]
-        );
+        assert_eq!(decided(&p, Some(Outcome::NotRun)).0, ["ffi-miri-lib"]);
         // spec reads docs/b.md.
         assert_eq!(decided(&p, None).0, ["spec"]);
         let lines = describe(&p, &checks);
         assert!(
             lines[0].ends_with(&format!(
-                "1 of {} checks run, 2 skipped, {} reused, 2 nightly only",
+                "1 of {} checks run, 2 skipped, {} reused, 1 nightly only",
                 checks.len(),
                 rust.len()
             )),
@@ -1795,16 +1775,16 @@ mod tests {
             recheck(&r.clone.0, &skip, &checks),
             ["clippy: skipped, but changes crates/x/src/lib.rs"]
         );
-        // A source that did not run the check: the branch head did not run kani.
+        // A source that did not run the check: the branch head did not run ffi-miri-lib.
         let mut skipped_there = rec;
-        skipped_there["checks"][at("kani")]["result"] = json!("reused");
-        skipped_there["checks"][at("kani")]["source"] = json!({"commit": r.p1,
+        skipped_there["checks"][at("ffi-miri-lib")]["result"] = json!("reused");
+        skipped_there["checks"][at("ffi-miri-lib")]["source"] = json!({"commit": r.p1,
             "record": record::sha256_hex(publish::published(&r.clone.0, &r.p1).unwrap().as_bytes())});
         let problems = recheck(&r.clone.0, &skipped_there, &checks);
         assert_eq!(
             problems,
             [format!(
-                "kani: reused, but it did not run and pass in the record of {}",
+                "ffi-miri-lib: reused, but it did not run and pass in the record of {}",
                 r.p1
             )]
         );
@@ -1827,7 +1807,7 @@ mod tests {
         origin.write("crates/y/src/lib.rs", "//! y, PR B\n");
         let head_b = origin.commit("b");
         let verified = |c: &Check| {
-            if c.name == "kani" {
+            if c.name == "ffi-miri-lib" {
                 ("not-run", None)
             } else {
                 ("pass", None)
@@ -1854,11 +1834,11 @@ mod tests {
             sources(&clone.0, &merged, base, "origin/main", &checks)
         });
         // No check runs: each takes its result from B's verified head, or is skipped on the
-        // strength of the record that covers the base; kani is nightly only.
+        // strength of the record that covers the base; ffi-miri-lib is nightly only.
         assert_eq!(decided(&decisions, None).0, Vec::<String>::new());
         assert_eq!(
             decided(&decisions, Some(Outcome::NotRun)).0,
-            ["ffi-miri-lib", "kani"]
+            ["ffi-miri-lib"]
         );
         let (mut taken, mut sources_used) = decided(&decisions, Some(Outcome::Reused));
         let (skipped, skip_sources) = decided(&decisions, Some(Outcome::Skipped));
@@ -1866,7 +1846,7 @@ mod tests {
         sources_used.extend(skip_sources);
         sources_used.sort();
         sources_used.dedup();
-        assert_eq!(taken.len(), checks.len() - 2);
+        assert_eq!(taken.len(), checks.len() - 1);
         assert!(sources_used.contains(&head_b), "{sources_used:?}");
         // So the run starts no container, and its record passes the gate with every reuse
         // re-derived from git.
@@ -1920,12 +1900,8 @@ mod tests {
         // The record that reused it no longer passes.
         let problems = recheck(&r.clone.0, &rec, &checks);
         // One problem per reused check: the Rust checks outside spec.
-        let reused = names(|c| {
-            !matches!(
-                c.name.as_str(),
-                "spec" | "kani" | "ffi-miri-lib" | "shell" | "verus"
-            )
-        });
+        let reused =
+            names(|c| !matches!(c.name.as_str(), "spec" | "ffi-miri-lib" | "shell" | "verus"));
         assert_eq!(problems.len(), reused.len(), "{problems:?}");
         assert!(
             problems[0].ends_with(&format!(
@@ -2088,25 +2064,28 @@ mod tests {
         let r = reverify("stopped", "docs/b.md");
         let checks = all();
         let stopped = "the run stopped after the gating check header failed (--fail-fast)";
-        // A record that passes the gate, in which kani, nightly-only, did not run: kani takes no
-        // result from it, and every check that passed does.
-        let mut kani = r.origin.record_for(
+        // A record that passes the gate, in which ffi-miri-lib, nightly-only, did not run:
+        // ffi-miri-lib takes no result from it, and every check that passed does.
+        let mut miri_lib = r.origin.record_for(
             record::FORMAT,
             &r.p1,
             &entries(&checks, |c| {
-                if c.name == "kani" {
+                if c.name == "ffi-miri-lib" {
                     ("not-run", None)
                 } else {
                     ("pass", None)
                 }
             }),
         );
-        let at = checks.iter().position(|c| c.name == "kani").unwrap();
-        kani["checks"][at]["reason"] = json!(stopped);
-        assert_eq!(record::gate_problems(&kani), Vec::<String>::new());
-        r.origin.publish_record(&kani);
+        let at = checks
+            .iter()
+            .position(|c| c.name == "ffi-miri-lib")
+            .unwrap();
+        miri_lib["checks"][at]["reason"] = json!(stopped);
+        assert_eq!(record::gate_problems(&miri_lib), Vec::<String>::new());
+        r.origin.publish_record(&miri_lib);
         let mut notes = Notes::fetch(&r.clone.0).unwrap();
-        assert_eq!(notes.origin(&r.p1, "kani", ORIGIN_DEPTH), None);
+        assert_eq!(notes.origin(&r.p1, "ffi-miri-lib", ORIGIN_DEPTH), None);
         assert_eq!(
             notes
                 .origin(&r.p1, "clippy", ORIGIN_DEPTH)

@@ -132,9 +132,9 @@ graph TD
 
 | Evidence | Shows | Requirements |
 |---|---|---|
-| `vector:crc16-check-002`; `vector:crc16-empty-002`; `test:crates/aldis-core/tests/vectors.rs::crc16_vectors`; `proof:crates/aldis-core/src/proofs.rs::crc16_matches_reference`; `fuzz:crc_variants` | crc16 matches the 132.0 generator: the check string and the empty input vectors, a proof that the table and bitwise variants agree with a reference, and a fuzz comparison | CMN-001, CMN-004 |
+| `vector:crc16-check-002`; `vector:crc16-empty-002`; `test:crates/aldis-core/tests/vectors.rs::crc16_vectors`; `fuzz:crc_variants` | crc16 matches the 132.0 generator: the check string and the empty input vectors, and a fuzz comparison of the table and bitwise variants | CMN-001, CMN-004 |
 | `vector:crc16-check-002`; `test:crates/aldis-core/src/crc.rs::check_value_and_incremental`; `test:crates/aldis-ffi/tests/vectors.rs::core_crc16` | crc16 of "123456789" is 0x29B1, in Rust and through the C ABI | CMN-002 |
-| `vector:tm-inv-crc-001`; `vector:aos-inv-dec-003`; `test:crates/aldis-core/src/crc.rs::fecf_write_verify_and_syndrome`; `test:crates/aldis-core/tests/properties.rs::both_verification_methods_agree`; `proof:crates/aldis-core/src/proofs.rs::fecf_methods_agree` | Recomputing the CRC and checking the syndrome for zero give the same verdict; a flipped bit is a CRC mismatch in the TM and AOS decoders | CMN-003 |
+| `vector:tm-inv-crc-001`; `vector:aos-inv-dec-003`; `test:crates/aldis-core/src/crc.rs::fecf_write_verify_and_syndrome`; `test:crates/aldis-core/tests/properties.rs::both_verification_methods_agree` | Recomputing the CRC and checking the syndrome for zero give the same verdict; a flipped bit is a CRC mismatch in the TM and AOS decoders | CMN-003 |
 | `vector:ocf-classify-001`; `vector:ocf-classify-005`; `vector:ocf-classify-007`; `vector:ocf-classify-008`; `test:crates/aldis-core/tests/properties.rs::ocf_classification_matches_the_flag_bits`; `fuzz:ocf_classify` | Bits 0-1 classify the OCF as a Clcw, ProjectSpecific, or SdlsFsr report, for generated OCF words | CMN-010 |
 | `vector:ocf-classify-003`; `test:crates/aldis-core/src/ocf.rs::the_clcw_stays_opaque`; `record:CMN-011` | aldis-core treats the CLCW as opaque except for bit 0 (every other bit set is still a Type-1 Report); the field decoding is in aldis-tc; reviewed in the record | CMN-011 |
 | `vector:oid-start-002`; `vector:tm-oid-001`; `vector:aos-oid-enc-001`; `test:crates/aldis-core/src/oid.rs::both_forms_reproduce_annex_d`; `fuzz:oid_forms` | The generator reproduces the Annex D sequence from start-up, most significant bit first; the TM and AOS OID frames continue it | CMN-020 |
@@ -300,7 +300,7 @@ graph TD
 |---|---|---|
 | `check:spec`; `record:GEN-022` | `cargo xtask loops` finds every loop of library code: one over a slice, an array, or a closed range is bounded by what it iterates; every `while`, `while let`, `loop`, and open or endless iteration carries a `// bound:` comment with its bound, and the check fails on a missing comment or one that is not above a loop | GEN-022 |
 | `check:stack`; `record:VER-011` | Object-level static analysis confirming recursion freedom and entry-point stack depth | GEN-022 |
-| `proof:crates/aldis-core/src/proofs.rs::error_kind_lookup_is_bounded`; `nightly-check:kani`; `file:docs/verification/formal-verification.md` | A machine proof of one loop's bound, and of the CRC and bit-field loops up to their input lengths; nightly only (`df:DF-2`) | GEN-022 |
+| `check:verus`; `file:docs/verification/formal-verification.md` | Gating deductive Verus proofs of production Rust code (`aldis-cop1` FOP-1 kernel today, expanding under `oi:OI-42`; `df:DF-2`) | COP-001, COP-012, COP-015, GEN-020, GEN-024 |
 | `test:crates/aldis-cop1/src/farm1.rs::a_list_without_room_fails_at_every_push_and_never_drops_an_action`; `test:crates/aldis-cop1/tests/fop1_vectors.rs::the_action_bound_target_and_classification_at_run_time` | The loops of the COP-1 engines run over the Sent_Queue capacity, and the action bounds are derived from the tables at compile time, so no input does work beyond them (`hz:HZ-COP1-10`) | COP-006, GEN-022 |
 
 ### AC-3.2 Nothing recurses
@@ -586,7 +586,7 @@ What weakens the case now. A defeater is `open` until what it names is done; `ca
 | ID | Defeater | Weakens | References | Status |
 |---|---|---|---|---|
 | DF-1 | The channel tables' stack use is decided (OI-45 option (d)): the budgets are 4 096 bytes (Rust) and 10 240 bytes (C ABI), documented in record:VER-011; integrators bound task stacks to hold them | `ac:AC-4.2` | `oi:OI-45`; `record:VER-011` | `closed` |
-| DF-2 | The Kani proofs run only at night and are not gating; the method for proven requirements is open | `ac:AC-3.1` | `oi:OI-42`; `nightly-check:kani` | `open` |
+| DF-2 | Deductive Verus proofs (`check:verus`, gating) currently cover only the FOP-1 kernel while the Phase 2 targets (`aldis-time` CUC, `aldis-spp` wire codec, `aldis-core`, stateful `Fop1`) are pending and the verification method letter for proven requirements stays open (Kani retired 2026-12-01) | `ac:AC-3.1` | `oi:OI-42`; `check:verus` | `open` |
 | DF-3 | The one CPU-hour per fuzz target of VER-022 ran and passed on main (run 40437244324: 34 targets, 3 600 s each, 0 failures) | `ac:AC-2.3` | `record:VER-022`; `job:fuzz` | `closed` |
 | DF-4 | The GEN-022/023 inspections of all crates changed in M2 (aldis-core, aldis-time, aldis-epp, aldis-spp, aldis-tm, aldis-tc, aldis-aos, aldis-uslp, and aldis-ffi) were approved at the M2 exit review; inspections retired 2026-10-28 in favor of static stack/call-graph analysis | `ac:AC-3.1`; `ac:AC-3.3` | `record:GEN-022` | `closed` |
 | DF-5 | The verification records are git notes without a signature; the signed evidence of #107 is parked | `ac:AC-7.1` | `gh:#110` | `open` |

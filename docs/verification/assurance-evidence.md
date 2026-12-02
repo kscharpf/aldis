@@ -43,7 +43,7 @@ The target is taken as written: no trimming inside the code span, no wildcard.
 | `superseded-vector` | as `vector` | the case exists and is superseded | as `vector` |
 | `record` | a requirement ID, such as `VER-011` | `records::load` returns a record whose file is `docs/verification/records/<ID>.md` | `records::load`, `records::DIR` |
 | `check` | a check name of `cargo xtask verify list`, such as `stack` | `verify::checks::all()` has a check of that name with `gating` true and `nightly` false | `verify::checks::all` |
-| `nightly-check` | as `check` | the check exists and has `gating` false or `nightly` true (today `kani`, `rust-sparc-leon3`) | `verify::checks::all` |
+| `nightly-check` | as `check` | the check exists and has `gating` false or `nightly` true (today `ffi-miri-lib`, `rust-sparc-leon3`) | `verify::checks::all` |
 | `ci` | a step name of `cargo xtask ci`, such as `loops` or `trace --scope m2` | it is the name of a step of `CI` in `xtask/src/main.rs` (make `CI` `pub(crate)` or move it to its own module) | `CI` |
 | `job` | a job of the nightly workflow, such as `bit-flips` | `.github/workflows/nightly.yml` has, after the line `jobs:`, a line that is exactly two spaces, the name, and `:` | none: read the file as text (`consistency::matrix_targets` reads the same file for one job's matrix) |
 | `fuzz` | a fuzz target, such as `tc_decode` | `fuzz/Cargo.toml` has a `[[bin]]` table whose `name = "<target>"` | `consistency::bin_targets` (make it `pub(crate)`) |
@@ -200,7 +200,7 @@ Unit tests in `xtask/src/assurance.rs`, each on small fixture texts and a fixtur
 2. `test:` resolves a `#[test] fn`, a `fn` in `proptest! { }`, and a name made by a local `macro_rules!` with `#[test]`; rejects a function without `#[test]`; rejects an ignored test cited as `test:` and a test that is not ignored cited as `nightly-test:`; reports a name defined both ignored and not.
 3. `proof:` resolves a `#[kani::proof]` function and rejects a `#[test]` one.
 4. `vector:` rejects a superseded case, and `superseded-vector:` a live one.
-5. `check:` rejects `kani` and `rust-sparc-leon3`; `nightly-check:` rejects `stack`.
+5. `check:` rejects `ffi-miri-lib` and `rust-sparc-leon3`; `nightly-check:` rejects `stack`.
 6. `stack` is not a reference; an unknown kind is a problem in an Evidence cell and ignored in a `Failure mode` cell; an odd number of backticks is a problem.
 7. Requirement IDs: an undefined ID, a range with an undefined end, a range that expands to nothing, and a deleted requirement are problems.
 8. Hazard tables: a missing row, rows out of order, an unknown category, status, or severity; `gap` without a proposal; `gap` whose proposals are all `accepted`; `controlled` with a proposal; `residual` with `—`; `TODO` evidence with a status other than `todo`; an ID whose codec is not the file's; a duplicate ID across files; numbers that do not increase.

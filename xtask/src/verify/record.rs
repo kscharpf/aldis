@@ -309,7 +309,7 @@ mod tests {
                 "reason": stopped},
             {"name": "test-macos", "host": "macos", "gating": true, "result": "not-run",
                 "reason": stopped},
-            {"name": "kani", "host": "container", "gating": false, "result": "not-run",
+            {"name": "ffi-miri-lib", "host": "container", "gating": false, "result": "not-run",
                 "reason": stopped},
         ]));
         assert_eq!(
