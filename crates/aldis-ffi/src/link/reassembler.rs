@@ -36,10 +36,10 @@ use aldis::link::reassembler::{
     ReassemblerOutput, ReassemblerProtocol, ReassemblerStatus, ReassemblyEvent,
 };
 
-use super::common::{aldis_map_service, listed, range, wrong_service};
+use super::common::{aldis_map_service, fill_actions, listed, range, wrong_service};
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_MAX_MAP_CHANNELS};
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 use crate::link::{
     aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag,
     unsupported_protocol,
@@ -381,20 +381,10 @@ fn ra_config<P: RaProtocol>(
     MapReassemblerConfig::new(channel, given)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: ReassemblerProtocol, const NM: usize, const NS: usize> InPlace
-    for MapReassembler<P, NM, NS>
-{
-    type Head = MapReassemblerHead<P, NM>;
-    type Buffers = MapReassemblerBuffers<NM, NS>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+handle::impl_in_place!(<P: ReassemblerProtocol, const NM: usize, const NS: usize> MapReassembler<P, NM, NS> {
+    Head = MapReassemblerHead<P, NM>;
+    Buffers = MapReassemblerBuffers<NM, NS>;
+});
 
 /// One step of `engine`, in the protocol `P` (API-057).
 fn ra_run<P: RaProtocol>(
@@ -472,11 +462,7 @@ const fn event_code(event: ReassemblyEvent) -> u32 {
 /// The C form of the actions of one step.
 fn ra_actions<P: RaProtocol>(list: &ReassemblerActions<P>) -> aldis_map_reassembler_actions_t {
     let mut result = aldis_map_reassembler_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = ra_action(output);
-    }
-    // `list` holds at most `MAP_REASSEMBLER_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(list, &mut result.items, ra_action);
     result
 }
 
@@ -583,18 +569,6 @@ pub unsafe extern "C" fn aldis_map_reassembler_init(
     }
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn ra_engine(
-    h: *mut aldis_map_reassembler_t,
-) -> Result<handle::Handle<MapReassemblerState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_map_reassembler_t,
     aldis_map_reassembler_input_t,
@@ -671,13 +645,11 @@ pub unsafe extern "C" fn aldis_map_reassembler_status(
     status: *mut aldis_map_reassembler_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
     unsafe {
-        abi::call(err, || {
-            let h = ra_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(MapReassemblerState::status);
-            status.set(aldis_map_reassembler_status_t {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_map_reassembler_status_t {
                 fdus_in: s.fdus_in.get(),
                 delivered: s.delivered.get(),
                 refused: s.refused.get(),
@@ -687,8 +659,7 @@ pub unsafe extern "C" fn aldis_map_reassembler_status(
                 sdus_too_long: s.sdus_too_long.get(),
                 discarded_octets: s.discarded_octets.get(),
                 assembly: s.assembly.into(),
-            });
-            Ok(())
+            }
         })
     }
 }

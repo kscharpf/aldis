@@ -82,7 +82,7 @@ use super::common::{
     ALDIS_LINK_DISCARD_CRC_MISMATCH, ALDIS_LINK_DISCARD_HEADER_UNCORRECTABLE,
     ALDIS_LINK_DISCARD_NOT_SERVED, ALDIS_LINK_DISCARD_SECURITY, ALDIS_LINK_DISCARD_UNKNOWN_CHANNEL,
     ALDIS_LINK_SCOPE_MASTER_CHANNEL, ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL, aldis_link_content,
-    aldis_link_discard, aldis_link_service, range,
+    aldis_link_discard, aldis_link_service, fill_actions, range,
 };
 use crate::abi::{self, Out, flag};
 use crate::capacities::ALDIS_LINK_MAX_VIRTUAL_CHANNELS;
@@ -926,11 +926,7 @@ where
         )?,
     };
     let mut result = aldis_frame_receiver_actions_t::default();
-    for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-        *slot = rx_action(output);
-    }
-    // `list` holds at most `FRAME_RECEIVER_MAX_ACTIONS` actions, the length of `items`.
-    result.count = list.len();
+    result.count = fill_actions(&list, &mut result.items, rx_action);
     Ok(result)
 }
 
@@ -1061,16 +1057,6 @@ pub unsafe extern "C" fn aldis_frame_receiver_init(
     }
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn rx_engine(h: *mut aldis_frame_receiver_t) -> Result<handle::Handle<FrameReceiverState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_frame_receiver_t,
     aldis_frame_receiver_input_t,
@@ -1145,13 +1131,11 @@ pub unsafe extern "C" fn aldis_frame_receiver_status(
     status: *mut aldis_frame_receiver_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
     unsafe {
-        abi::call(err, || {
-            let h = rx_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(FrameReceiverState::status);
-            status.set(aldis_frame_receiver_status_t {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_frame_receiver_status_t {
                 frames_in: s.frames_in.get(),
                 raw_frames_in: s.raw_frames_in.get(),
                 refused: s.refused.get(),
@@ -1164,8 +1148,7 @@ pub unsafe extern "C" fn aldis_frame_receiver_status(
                 oid_frames: s.oid_frames.get(),
                 gaps: s.gaps.get(),
                 count_discontinuities: s.count_discontinuities.get(),
-            });
-            Ok(())
+            }
         })
     }
 }

@@ -644,6 +644,105 @@ pub(crate) unsafe fn step_timed<S: TimedStep>(
     }
 }
 
+/// Reads one output value from a live handle into `out` (API-056, CABI-022): checks `h`, verifies
+/// `out` is disjoint from `h`, invokes `read` on the engine state without mutating it, and writes
+/// the result to `out`.
+///
+/// # Safety
+/// As for [`get`]; `out` valid for one write; `err` `NULL` or valid for one write; no other thread
+/// uses the storage (CABI-050).
+#[cfg(all(
+    feature = "link",
+    any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")
+))]
+#[expect(unsafe_code, reason = "dispatches a C read entry point (GEN-071)")]
+pub(crate) unsafe fn read_out<S: Storage, R>(
+    h: *mut S,
+    out: *mut R,
+    err: *mut aldis_error_detail_t,
+    read: impl FnOnce(&S::State) -> R,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `abi::call`, `get`, and `out_disjoint` check them.
+    unsafe {
+        abi::call(err, || {
+            let h = get(h)?;
+            let out = abi::out_disjoint(out, &[h.range()])?;
+            out.set(h.read(read));
+            Ok(())
+        })
+    }
+}
+
+/// Reads the next deadline of a timed engine into `armed` and `deadline_us` (API-053, CABI-022):
+/// checks `h`, verifies `armed` and `deadline_us` are disjoint from `h` and from each other, and
+/// writes `1` / microseconds when armed or `0` / `0` when disarmed.
+///
+/// # Safety
+/// As for [`get`]; `armed` and `deadline_us` valid for one write; `err` `NULL` or valid for one
+/// write; no other thread uses the storage (CABI-050).
+#[cfg(all(
+    feature = "link",
+    any(feature = "spp", feature = "epp"),
+    any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")
+))]
+#[expect(unsafe_code, reason = "dispatches a C deadline entry point (GEN-071)")]
+pub(crate) unsafe fn next_deadline<S: Storage>(
+    h: *mut S,
+    armed: *mut u8,
+    deadline_us: *mut u64,
+    err: *mut aldis_error_detail_t,
+    read: impl FnOnce(&S::State) -> Option<Instant>,
+) -> u32 {
+    // SAFETY: forwarded from the caller; `abi::call`, `get`, and `out_disjoint` check them.
+    unsafe {
+        abi::call(err, || {
+            let h = get(h)?;
+            let armed = abi::out_disjoint(armed, &[h.range()])?;
+            let deadline_us =
+                abi::out_disjoint(deadline_us, &[h.range(), abi::ptr_range(armed.as_ptr())])?;
+            let deadline = h.read(read);
+            armed.set(u8::from(deadline.is_some()));
+            deadline_us.set(deadline.map_or(0, Instant::as_micros));
+            Ok(())
+        })
+    }
+}
+
+/// Implements [`InPlace`] for a `#[repr(C)]` protocol-parameterised engine whose `HEAD_OFFSET` and
+/// `BUFFERS_OFFSET` constants name its `Head` and zero-initialisable `Buffers` fields (CABI-031,
+/// GEN-071).
+#[cfg(feature = "link")]
+macro_rules! impl_in_place {
+    (
+        <$p:ident: $proto:path, $(const $c:ident: usize),+ $(,)?>
+        $engine:ty {
+            Head = $head:ty;
+            Buffers = $buffers:ty;
+            $(finish = $finish:ident;)?
+        }
+    ) => {
+        #[expect(
+            unsafe_code,
+            reason = "the layout of an engine built in place (GEN-071)"
+        )]
+        // SAFETY: `$engine` is `#[repr(C)]` with `head: $head` and `buffers: $buffers` at
+        // `HEAD_OFFSET` and `BUFFERS_OFFSET`; `$buffers` is valid when all-zero.
+        unsafe impl<$p: $proto, $(const $c: usize),+> $crate::handle::InPlace for $engine {
+            type Head = $head;
+            type Buffers = $buffers;
+            const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
+            const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
+            $(
+                fn finish_place(&mut self) {
+                    self.$finish();
+                }
+            )?
+        }
+    };
+}
+#[cfg(feature = "link")]
+pub(crate) use impl_in_place;
+
 /// The handle `storage` checked against the magic of `S` (CABI-032).
 ///
 /// # Errors

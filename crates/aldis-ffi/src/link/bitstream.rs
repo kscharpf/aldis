@@ -16,10 +16,10 @@ use aldis::link::bitstream::{
 };
 use aldis::link::protocol::Aos;
 
-use super::common::range;
+use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
 use crate::capacities::ALDIS_LINK_PACKET_QUEUE_OCTETS;
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 use crate::link::{
     aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol,
     unsupported_protocol, vc,
@@ -254,18 +254,10 @@ fn bg_status(engine: &BitstreamGeneratorState) -> aldis_bitstream_generator_stat
     }
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: BitstreamProtocol, const NQ: usize> InPlace for BitstreamGenerator<P, NQ> {
-    type Head = BitstreamGeneratorHead<P>;
-    type Buffers = BitstreamGeneratorBuffers<NQ>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+handle::impl_in_place!(<P: BitstreamProtocol, const NQ: usize> BitstreamGenerator<P, NQ> {
+    Head = BitstreamGeneratorHead<P>;
+    Buffers = BitstreamGeneratorBuffers<NQ>;
+});
 
 /// Places a `BitstreamGenerator` with an empty queue in `storage` (LNK-021; CABI-031,
 /// CABI-032).
@@ -298,18 +290,6 @@ pub unsafe extern "C" fn aldis_bitstream_generator_init(
     }
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn bg_engine(
-    h: *mut aldis_bitstream_generator_t,
-) -> Result<handle::Handle<BitstreamGeneratorState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_bitstream_generator_t,
     aldis_bitstream_generator_input_t,
@@ -326,12 +306,7 @@ impl handle::Step for aldis_bitstream_generator_t {
     ) -> Result<()> {
         let list = bg_run(engine, input, data, area)?;
         let mut result = aldis_bitstream_generator_actions_t::default();
-        for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-            *slot = bg_action(output);
-        }
-        // `list` holds at most `BITSTREAM_GENERATOR_MAX_ACTIONS` actions, the length of
-        // `items`.
-        result.count = list.len();
+        result.count = fill_actions(&list, &mut result.items, bg_action);
         actions.set(result);
         Ok(())
     }
@@ -387,15 +362,8 @@ pub unsafe extern "C" fn aldis_bitstream_generator_status(
     status: *mut aldis_bitstream_generator_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
-    unsafe {
-        abi::call(err, || {
-            let h = bg_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            status.set(h.read(bg_status));
-            Ok(())
-        })
-    }
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe { handle::read_out(h, status, err, bg_status) }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

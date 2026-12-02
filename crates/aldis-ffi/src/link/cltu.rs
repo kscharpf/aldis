@@ -28,10 +28,10 @@ use aldis::link::protocol::Tc;
 #[cfg(feature = "uslp")]
 use aldis::link::protocol::Uslp;
 
-use super::common::range;
+use super::common::{fill_actions, range};
 use crate::abi::{self, Out, flag, invalid_argument};
 use crate::capacities::ALDIS_LINK_MAX_FRAME_OCTETS;
-use crate::handle::{self, InPlace, Storage};
+use crate::handle::{self, Storage};
 use crate::link::{
     aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag, qos,
     unsupported_protocol,
@@ -233,18 +233,10 @@ const fn cp_config<P: CltuProtocol>(c: &aldis_cltu_packer_config_t) -> Result<Cl
     CltuPackerConfig::<P>::new(c.max_frames, c.max_unit_len)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "the layout of an engine built in place (GEN-071)"
-)]
-// SAFETY: `head` and `bufs` are the only fields of the engine, and the offsets are `offset_of!`;
-// the buffers are plain octet arrays, valid when zeroed.
-unsafe impl<P: CltuProtocol, const NU: usize> InPlace for CltuPacker<P, NU> {
-    type Head = CltuPackerHead<P>;
-    type Buffers = CltuPackerBuffers<NU>;
-    const HEAD_OFFSET: usize = <Self>::HEAD_OFFSET;
-    const BUFFERS_OFFSET: usize = <Self>::BUFFERS_OFFSET;
-}
+handle::impl_in_place!(<P: CltuProtocol, const NU: usize> CltuPacker<P, NU> {
+    Head = CltuPackerHead<P>;
+    Buffers = CltuPackerBuffers<NU>;
+});
 
 /// One step of `engine`, in the protocol `P` (API-057).
 fn cp_run<P: CltuProtocol>(
@@ -378,16 +370,6 @@ pub unsafe extern "C" fn aldis_cltu_packer_init(
     }
 }
 
-/// The engine behind `h`.
-///
-/// # Safety
-/// As for `handle::get`.
-#[expect(unsafe_code, reason = "checks a caller handle (CABI-032, GEN-071)")]
-unsafe fn cp_engine(h: *mut aldis_cltu_packer_t) -> Result<handle::Handle<CltuPackerState>> {
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::get(h) }
-}
-
 handle::step_io!(
     aldis_cltu_packer_t,
     aldis_cltu_packer_input_t,
@@ -404,11 +386,7 @@ impl handle::Step for aldis_cltu_packer_t {
     ) -> Result<()> {
         let list = state.step(input, data, area)?;
         let mut result = aldis_cltu_packer_actions_t::default();
-        for (slot, output) in result.items.iter_mut().zip(list.iter()) {
-            *slot = cp_action(output);
-        }
-        // `list` holds at most `CLTU_PACKER_MAX_ACTIONS` actions, the length of `items`.
-        result.count = list.len();
+        result.count = fill_actions(&list, &mut result.items, cp_action);
         actions.set(result);
         Ok(())
     }
@@ -469,20 +447,17 @@ pub unsafe extern "C" fn aldis_cltu_packer_status(
     status: *mut aldis_cltu_packer_status_t,
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
-    // SAFETY: every pointer is valid as `# Safety` states; `abi` and `handle` check them.
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
     unsafe {
-        abi::call(err, || {
-            let h = cp_engine(h)?;
-            let status = abi::out_disjoint(status, &[h.range()])?;
-            let s = h.read(CltuPackerState::status);
-            status.set(aldis_cltu_packer_status_t {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            aldis_cltu_packer_status_t {
                 frames_in: s.frames_in.get(),
                 units_out: s.units_out.get(),
                 refused: s.refused.get(),
                 discarded_octets: s.discarded_octets.get(),
                 pending: s.pending.into(),
-            });
-            Ok(())
+            }
         })
     }
 }

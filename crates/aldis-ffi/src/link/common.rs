@@ -23,6 +23,24 @@ pub(crate) const fn range(r: OutRange) -> aldis_range_t {
     }
 }
 
+/// Copies the actions of one engine step into the C `items` array using `convert` and returns
+/// their count (API-057).
+#[cfg(all(
+    feature = "link",
+    any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp")
+))]
+pub(super) fn fill_actions<T: Copy, C, const N: usize>(
+    list: &aldis::core::engine::Actions<T, N>,
+    items: &mut [C; N],
+    mut convert: impl FnMut(&T) -> C,
+) -> usize {
+    for (slot, output) in items.iter_mut().zip(list.iter()) {
+        *slot = convert(output);
+    }
+    // `list` holds at most `N` actions, the length of `items`.
+    list.len()
+}
+
 /// Where the OCF or the Secondary Header of a frame is delivered (132.0 §3.5–3.9, 732.1
 /// §3.11.2.4; LNK-053).
 ///
