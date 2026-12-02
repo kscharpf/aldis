@@ -373,13 +373,14 @@ pub struct FduIn<'a, P: ReassemblerProtocol> {
     pub vc: P::Vc,
     /// The MAP and the gap flag on USLP; nothing on TC.
     pub meta: P::Meta,
-    /// TC: the Frame Data Field with its Segment Header (if the VC has one). USLP: the TFDF, the
-    /// TFDF Header and the TFDZ. A caller that gets the data from `Farm1Output::Deliver` holds the
-    /// frame data field after the Segment Header, so it puts `SegmentHeader::octet` back in front,
-    /// in a buffer it owns, before it feeds a `MapReassembler<Tc>`. Without it the MAP is read
-    /// from the first data octet: for a MAP that is not configured the result is
-    /// [`ReassemblyEvent::UnknownMap`] and the `unknown_maps` counter of [`ReassemblerStatus`],
-    /// with no error; for a MAP that is configured the data is reassembled into the wrong MAP.
+    /// TC: the Frame Data Unit — `SegmentHeader::octet` followed by User Data if the VC has
+    /// Segment Headers, or User Data alone otherwise (232.0 §4.1.3.2.1.1). USLP: the TFDF (the
+    /// TFDF Header and the TFDZ). `Farm1Output::Deliver` delivers this directly, ready to pass to
+    /// `MapReassembler<Tc>` or `MapReassembler<Uslp>`. On a TC VC with Segment Headers, if the
+    /// Segment Header octet is omitted, the MAP is read from the first data octet: for a MAP that
+    /// is not configured the result is [`ReassemblyEvent::UnknownMap`] and the `unknown_maps`
+    /// counter of [`ReassemblerStatus`], with no error; for a MAP that is configured the data is
+    /// reassembled into the wrong MAP.
     pub data: &'a [u8],
 }
 

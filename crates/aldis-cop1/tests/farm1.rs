@@ -1025,6 +1025,7 @@ fn the_input_of_a_validated_frame_carries_its_type_vcid_and_data() {
         let frame = checked.frame();
         assert_eq!(frame.kind(), frame_type);
         assert_eq!(frame.sequence_number(), expected_ns);
+        assert_eq!(frame.segment_header(), None);
         assert_eq!(frame.data(), expected_data);
         assert_eq!(frame.control_command(), expected_cmd);
     };
@@ -1041,5 +1042,154 @@ fn the_input_of_a_validated_frame_carries_its_type_vcid_and_data() {
         None,
         None,
         Some(ControlCommand::SetVr(seq(9))),
+    );
+}
+
+fn check_plain_seg<'a>(
+    wire: &'a [u8],
+    channels: &aldis_tc::VcTable<1, 2>,
+) -> aldis_core::Plain<aldis_core::Checked<aldis_tc::TcFrame<'a>>> {
+    use aldis_core::{DecodeMode, SecuritySlices, security::NoSecurity};
+    aldis_tc::check_frame(wire, channels, DecodeMode::Strict)
+        .unwrap()
+        .into_view()
+        .into_plain(NoSecurity)
+        .unwrap()
+}
+
+fn delivered_bytes<'a>(
+    actions: &aldis_cop1::Farm1Actions,
+    kind: FduKind,
+    out: &'a [u8],
+) -> &'a [u8] {
+    let delivered = actions.iter().find_map(|a| {
+        if let Farm1Output::Deliver {
+            kind: got_kind,
+            sequence_number,
+            data,
+        } = *a
+        {
+            Some((got_kind, sequence_number, data))
+        } else {
+            None
+        }
+    });
+    let (got_kind, sequence_number, data) = delivered.unwrap();
+    assert_eq!(got_kind, kind);
+    assert_eq!(sequence_number, seq(0));
+    data.slice(out).unwrap()
+}
+
+#[test]
+fn tc_segment_header_is_delivered_in_front_of_user_data() {
+    // req: COP-031, COP-033, API-061
+    use aldis_cop1::Farm1Frame;
+    use aldis_core::security::SecurityLayout;
+    use aldis_core::{ErrorDetail, ErrorKind};
+    use aldis_tc::{
+        ControlCommand, FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig,
+        SegmentHeader, SegmentHeaderUse, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId, VcConfig,
+        VcTable, encode,
+    };
+
+    const F: usize = 64;
+    let sc = TcSpacecraftId::new(42).unwrap();
+    let vc = TcVcId::new(3).unwrap();
+    let m0 = TcMapId::new(0).unwrap();
+    let m3 = TcMapId::new(3).unwrap();
+    let channels = VcTable::<1, 2>::new(
+        PhysicalChannelConfig::new(F, true).unwrap(),
+        &[VcConfig::new(sc, vc, F, SegmentHeaderUse::Present).unwrap()],
+        &[
+            MapConfig::new(sc, vc, m0, SecurityLayout::NONE),
+            MapConfig::new(sc, vc, m3, SecurityLayout::NONE),
+        ],
+    )
+    .unwrap();
+    let farm = Farm1::new(
+        Farm1Config {
+            vc_id: vc,
+            status: ClcwStatus::new(0).unwrap(),
+            window: Farm1Window::retransmission_allowed(10).unwrap(),
+        },
+        seq(0),
+    );
+    let build = |frame_type, data: FrameData<'_>, buf: &mut [u8; F]| -> usize {
+        let fields = FrameFields {
+            frame_type,
+            spacecraft_id: sc,
+            vc_id: vc,
+            sequence_number: seq(0),
+        };
+        encode(&channels, fields, data, buf).unwrap()
+    };
+
+    // Type-AD with Segment Header: delivered FDU is `[hdr.octet(), user_data...]`.
+    let ad_hdr = SegmentHeader {
+        sequence_flags: SequenceFlags::Unsegmented,
+        map_id: m0,
+    };
+    let mut wire = [0_u8; F];
+    let n = build(
+        FrameType::Ad,
+        FrameData::Fdu {
+            segment_header: Some(ad_hdr),
+            user_data: &[0xAA, 0xBB, 0xCC],
+        },
+        &mut wire,
+    );
+    let plain = check_plain_seg(&wire[..n], &channels);
+    let input = Farm1Input::from_tc(&plain, true);
+    assert_eq!(Farm1Frame::from_tc(&plain).segment_header(), Some(ad_hdr));
+
+    // Area of user_data.len() is 1 octet too short; error leaves FARM-1 state unchanged.
+    let mut short = [0_u8; 3];
+    let err = farm.step(input, NOW, &mut short).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BufferTooSmall);
+    assert_eq!(err.detail(), ErrorDetail::Needed(4));
+    assert_eq!(farm.v_r(), seq(0));
+
+    let mut out = [0_u8; F];
+    let (farm, actions) = farm.step(input, NOW, &mut out).unwrap();
+    assert_eq!(
+        delivered_bytes(&actions, FduKind::Ad, &out),
+        &[ad_hdr.octet(), 0xAA, 0xBB, 0xCC]
+    );
+
+    // Type-BD with Segment Header on another MAP: delivered FDU starts with its Segment Header.
+    let expedited_hdr = SegmentHeader {
+        sequence_flags: SequenceFlags::First,
+        map_id: m3,
+    };
+    let n = build(
+        FrameType::Bd,
+        FrameData::Fdu {
+            segment_header: Some(expedited_hdr),
+            user_data: &[0x11, 0x22],
+        },
+        &mut wire,
+    );
+    let plain = check_plain_seg(&wire[..n], &channels);
+    assert_eq!(
+        Farm1Frame::from_tc(&plain).segment_header(),
+        Some(expedited_hdr)
+    );
+    let (_, actions) = farm
+        .step(Farm1Input::from_tc(&plain, false), NOW, &mut out)
+        .unwrap();
+    assert_eq!(
+        delivered_bytes(&actions, FduKind::Bd, &out),
+        &[expedited_hdr.octet(), 0x11, 0x22]
+    );
+
+    // Type-BC has no Segment Header.
+    let n = build(
+        FrameType::Bc,
+        FrameData::Control(ControlCommand::Unlock),
+        &mut wire,
+    );
+    assert_eq!(
+        Farm1Frame::from_tc(&check_plain_seg(&wire[..n], &channels)).segment_header(),
+        None
     );
 }

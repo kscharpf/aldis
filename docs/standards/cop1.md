@@ -96,7 +96,7 @@ The engine holds no delivery buffer: the buffers of 232.1 §3.3.2 belong to the 
 
 | Action | Content |
 |---|---|
-| `Deliver` | accepted FDU (AD or BD; range of the output area from offset 0), frame type, N(S) (0 for BD) |
+| `Deliver` | accepted FDU (AD or BD; range of the output area from offset 0: `Segment Header ‖ User Data` on a TC VC with Segment Headers per 232.0 §4.1.3.2.1.1 b, User Data on a TC VC without Segment Headers, or the TFDF on USLP), frame type, N(S) (0 for BD) |
 | `Notify(FrameDiscarded)` | event number + state before: with Table 6-1 they say why (E2 no buffer, E3 gap, E4 duplicate, E5 outside the window, any frame in S3 Lockout; COP-004) |
 | `Notify(StateChanged)` | event number, old → new state |
 | `Notify(Unlocked)` | an Unlock command was executed, in every state (E7; COP-036) |

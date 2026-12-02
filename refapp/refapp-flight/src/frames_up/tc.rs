@@ -13,8 +13,8 @@ use aldis::link::protocol::Tc;
 use aldis::link::reassembler::{MapReassemblerConfig, ReassemblerMap, TcReassemblerParams};
 use aldis::link::receiver::{FrameReceiver, FrameReceiverConfig, TcChannel, TcVc, VcEntry};
 use aldis::tc::{
-    MapConfig, PhysicalChannelConfig, Reason, SegmentHeader, SegmentHeaderUse, TcMapId,
-    TcSpacecraftId, TcVcId, VcConfig, VcTable, check_frame,
+    MapConfig, PhysicalChannelConfig, Reason, SegmentHeaderUse, TcMapId, TcSpacecraftId, TcVcId,
+    VcConfig, VcTable, check_frame,
 };
 use refapp_scenario::generated::{SPACECRAFT_ID, tc};
 
@@ -29,8 +29,6 @@ impl UpProtocol for Tc {
     const VCID: u8 = tc::VCID;
     const GAP_DISCARD: Option<u16> = None;
     type Table = VcTable<1, 2>;
-    /// The Segment Header of the frame, which FARM-1 does not deliver (232.0 §4.1.3.2).
-    type Info = Option<SegmentHeader>;
 
     fn table() -> Result<Self::Table> {
         let bad = Error::new(ErrorKind::InvalidConfig);
@@ -94,30 +92,10 @@ impl UpProtocol for Tc {
             kind: e.kind(),
         })?;
         let farm = Farm1Input::from_tc(&plain_checked, buffer_available);
-        let info = plain_checked.as_frame().segment_header();
         Ok(Admitted {
             plain: plain_checked.into(),
             farm,
-            info,
+            meta: (),
         })
-    }
-
-    /// FARM-1 delivers the user data of the frame; the reassembler reads the Frame Data Unit as
-    /// the Segment Header followed by the user data (232.0 §4.1.3.2), so the header octet is
-    /// put back in front.
-    fn fdu<'b>(
-        info: Self::Info,
-        data: &'b [u8],
-        buf: &'b mut [u8],
-    ) -> Option<(Self::Meta, &'b [u8])> {
-        let header = info?;
-        let dst = buf.get_mut(..data.len().saturating_add(1))?;
-        for (d, s) in dst
-            .iter_mut()
-            .zip(core::iter::once(&header.octet()).chain(data))
-        {
-            *d = *s;
-        }
-        Some(((), &*dst))
     }
 }
