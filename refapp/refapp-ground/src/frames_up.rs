@@ -321,12 +321,22 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
         now: Instant,
         out: &mut dyn Output,
     ) -> Option<Vec<u8>> {
+        let Some(req_fdu) = P::request_fdu(fdu) else {
+            self.refuse(out, STAGE_FOP1, Error::new(ErrorKind::InvalidConfig), 0);
+            return None;
+        };
         let done = Fop1Input::TransmitDone {
             kind: FrameKind::Bd,
             accepted: true,
         };
         let sent = self
-            .fop_step(Fop1Input::RequestBd { handle, fdu }, now)
+            .fop_step(
+                Fop1Input::RequestBd {
+                    handle,
+                    fdu: req_fdu,
+                },
+                now,
+            )
             .and_then(|frame| frame.ok_or(Error::new(ErrorKind::InvalidState)))
             .and_then(|frame| self.fop_step(done, now).map(|_| frame));
         match sent {
@@ -339,7 +349,11 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
     }
 
     /// One FOP-1 input; returns the frame its Transmit action holds, if any.
-    fn fop_step(&mut self, input: Fop1Input<'_>, now: Instant) -> Result<Option<Vec<u8>>, Error> {
+    fn fop_step<'a>(
+        &mut self,
+        input: Fop1Input<'a, P::Fdu<'a>>,
+        now: Instant,
+    ) -> Result<Option<Vec<u8>>, Error> {
         let mut out = [0_u8; F];
         let decision = self.fop.decide(input, now, &mut out)?;
         let actions = decision.commit();

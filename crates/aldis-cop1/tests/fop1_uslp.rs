@@ -13,7 +13,7 @@
 use aldis_cop1::{
     Directive, Farm1, Farm1Config, Farm1Input, Farm1Output, Farm1Window, Fop1, Fop1Config,
     Fop1Input, Fop1Output, Fop1State, Fop1Target, FrameKind, TimeoutType, TransferNotification,
-    fop1_max_actions,
+    UslpFdu, fop1_max_actions,
 };
 use aldis_core::ErrorKind;
 use aldis_core::ids::FrameSeqNum;
@@ -73,7 +73,11 @@ const TFDF: TfdfHeader = TfdfHeader {
 };
 
 fn target(fecf: bool) -> Fop1Target<UslpFormat> {
-    Fop1Target::uslp(physical(fecf), vc(params()), map(), TFDF).unwrap()
+    Fop1Target::uslp(physical(fecf), vc(params()), &[map()]).unwrap()
+}
+
+const fn ufdu(data: &[u8]) -> UslpFdu<'_> {
+    UslpFdu::new(mapid(), TFDF, data)
 }
 
 /// The channel the flight end decodes with: the one the target is built from.
@@ -110,7 +114,10 @@ fn clcw(n_r: u8) -> Clcw {
 }
 
 /// Steps `f` and returns the next engine, the frame it transmits (if any), and the actions.
-fn go(f: &Engine, input: Fop1Input<'_>) -> (Engine, Option<Vec<u8>>, Vec<Fop1Output>) {
+fn go<'a>(
+    f: &Engine,
+    input: Fop1Input<'a, UslpFdu<'a>>,
+) -> (Engine, Option<Vec<u8>>, Vec<Fop1Output>) {
     let mut out = [0u8; F];
     let mut next = f.clone();
     let actions = next.decide(input, NOW, &mut out).unwrap().commit();
@@ -125,7 +132,7 @@ fn go(f: &Engine, input: Fop1Input<'_>) -> (Engine, Option<Vec<u8>>, Vec<Fop1Out
     (next, frame, actions)
 }
 
-const fn directive(d: Directive) -> Fop1Input<'static> {
+const fn directive(d: Directive) -> Fop1Input<'static, UslpFdu<'static>> {
     Fop1Input::Directive {
         handle: 1,
         directive: d,
@@ -151,7 +158,7 @@ fn the_target_names_its_channel_and_sizes_its_frames() {
         (
             t.channel().spacecraft_id(),
             t.channel().vc_id(),
-            t.channel().map_id()
+            t.channel().control_map_id()
         ),
         (scid(), vcid(), mapid())
     );
@@ -166,7 +173,7 @@ fn the_target_names_its_channel_and_sizes_its_frames() {
         &f,
         Fop1Input::RequestAd {
             handle: 7,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     assert_eq!(frame.unwrap().len(), F);
@@ -177,7 +184,7 @@ fn the_target_names_its_channel_and_sizes_its_frames() {
         .decide(
             Fop1Input::RequestAd {
                 handle: 7,
-                fdu: &long,
+                fdu: ufdu(&long),
             },
             NOW,
             &mut out,
@@ -189,20 +196,20 @@ fn the_target_names_its_channel_and_sizes_its_frames() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one straight list of the refusals of the constructor, in its order"
+    reason = "one straight list of the refusals of the constructor and per-request checks"
 )]
 fn the_target_refuses_what_fop1_cannot_fill() {
-    // req: COP-010, API-040, RS-020
+    // req: COP-010, LNK-043, API-040, RS-020
     use aldis_core::field;
-    let try_target = |physical, vc, map, tfdf| {
-        Fop1Target::uslp(physical, vc, map, tfdf)
+    let try_target = |physical, vc, maps: &[MapConfig]| {
+        Fop1Target::uslp(physical, vc, maps)
             .map(|_| ())
             .map_err(|e| (e.kind(), e.field()))
     };
     let bad = |fld| Err((ErrorKind::InvalidConfig, Some(fld)));
     let fixed_physical = PhysicalChannelConfig::new(TransferFrameType::Fixed, F, 0, true).unwrap();
     assert_eq!(
-        try_target(fixed_physical, vc(params()), map(), TFDF),
+        try_target(fixed_physical, vc(params()), &[map()]),
         bad(field::TRANSFER_FRAME_TYPE)
     );
     let fixed_channel = vc(VcParams {
@@ -210,13 +217,13 @@ fn the_target_refuses_what_fop1_cannot_fill() {
         ..VcParams::new(TransferFrameType::Fixed)
     });
     assert_eq!(
-        try_target(physical(true), fixed_channel, map(), TFDF),
+        try_target(physical(true), fixed_channel, &[map()]),
         bad(field::TRANSFER_FRAME_TYPE)
     );
     // An Insert Zone exists only on a fixed-length channel, which is refused whole.
     let insert = PhysicalChannelConfig::new(TransferFrameType::Fixed, F, 2, true).unwrap();
     assert_eq!(
-        try_target(insert, vc(params()), map(), TFDF),
+        try_target(insert, vc(params()), &[map()]),
         bad(field::TRANSFER_FRAME_TYPE)
     );
     let truncated = vc(VcParams {
@@ -224,7 +231,7 @@ fn the_target_refuses_what_fop1_cannot_fill() {
         ..params()
     });
     assert_eq!(
-        try_target(physical(true), truncated, map(), TFDF),
+        try_target(physical(true), truncated, &[map()]),
         bad(field::TRUNCATED_FRAME_LEN)
     );
     for p in [
@@ -242,17 +249,25 @@ fn the_target_refuses_what_fop1_cannot_fill() {
         },
     ] {
         assert_eq!(
-            try_target(physical(true), vc(p), map(), TFDF),
+            try_target(physical(true), vc(p), &[map()]),
             bad(field::VCF_COUNT_LEN)
         );
     }
+    assert_eq!(
+        try_target(physical(true), vc(params()), &[]),
+        bad(field::MAP_ID)
+    );
+    assert_eq!(
+        try_target(physical(true), vc(params()), &[map(), map()]),
+        bad(field::MAP_ID)
+    );
     let sdls = SecurityLayout::new(6, 0).unwrap();
     let vc_sdls = vc(VcParams {
         security: SecurityScope::Vc(sdls),
         ..params()
     });
     assert_eq!(
-        try_target(physical(true), vc_sdls, map(), TFDF),
+        try_target(physical(true), vc_sdls, &[map()]),
         bad(field::SECURITY_HEADER_LEN)
     );
     let per_map = vc(VcParams {
@@ -261,68 +276,20 @@ fn the_target_refuses_what_fop1_cannot_fill() {
     });
     let map_sdls = MapConfig::new(scid(), vcid(), mapid(), sdls);
     assert_eq!(
-        try_target(physical(true), per_map, map_sdls, TFDF),
+        try_target(physical(true), per_map, &[map_sdls]),
         bad(field::SECURITY_HEADER_LEN)
     );
-    // A VC with SDLS lengths per MAP is accepted when this MAP has none.
-    assert_eq!(try_target(physical(true), per_map, map(), TFDF), Ok(()));
-    for rule in [
-        TfdzRule::PacketsSpanningFrames(FirstHeaderPointer::from_raw(0)),
-        TfdzRule::SduStart(aldis_uslp::LastValidOctet::from_raw(0)),
-        TfdzRule::SduContinuation(aldis_uslp::LastValidOctet::from_raw(0)),
-    ] {
-        assert_eq!(
-            try_target(
-                physical(true),
-                vc(params()),
-                map(),
-                TfdfHeader { rule, ..TFDF }
-            ),
-            bad(field::TFDZ_CONSTRUCTION_RULE)
-        );
-    }
-    // A UPID that cannot label user data: idle data (an OID TFDF carries none, §4.1.4.1.11),
-    // and the control commands and SPDUs FOP-1 uses for its own Type-BC frames.
-    for upid in [
-        Upid::OnlyIdleData,
-        Upid::Cop1ControlCommands,
-        Upid::CopPControlCommands,
-        Upid::Proximity1Spdus,
-    ] {
-        assert_eq!(
-            try_target(
-                physical(true),
-                vc(params()),
-                map(),
-                TfdfHeader { upid, ..TFDF }
-            ),
-            bad(field::UPID)
-        );
-    }
-    for upid in [
-        Upid::Packets,
-        Upid::OctetStream,
-        Upid::MissionSpecificInformation1,
-    ] {
-        assert_eq!(
-            try_target(
-                physical(true),
-                vc(params()),
-                map(),
-                TfdfHeader { upid, ..TFDF }
-            ),
-            Ok(())
-        );
-    }
+    // A VC with SDLS lengths per MAP is accepted when every MAP has none.
+    assert_eq!(try_target(physical(true), per_map, &[map()]), Ok(()));
     let short = PhysicalChannelConfig::new(TransferFrameType::Variable, 13, 0, true).unwrap();
     assert_eq!(
-        try_target(short, vc(params()), map(), TFDF),
+        try_target(short, vc(params()), &[map()]),
         bad(field::MAX_FRAME_LEN)
     );
     // The shortest frame that holds Set V(R): 7 + 1 + 1 + 3 octets without an FECF.
     let exact = PhysicalChannelConfig::new(TransferFrameType::Variable, 12, 0, false).unwrap();
-    assert_eq!(try_target(exact, vc(params()), map(), TFDF), Ok(()));
-    // A MAP of another VC is refused by the channel table.
+    assert_eq!(try_target(exact, vc(params()), &[map()]), Ok(()));
+    // A MAP of another VC is refused.
     let other = MapConfig::new(
         scid(),
         UslpVcId::new(6).unwrap(),
@@ -330,9 +297,70 @@ fn the_target_refuses_what_fop1_cannot_fill() {
         SecurityLayout::NONE,
     );
     assert_eq!(
-        try_target(physical(true), vc(params()), other, TFDF),
-        bad(field::MAP_ID)
+        try_target(physical(true), vc(params()), &[other]),
+        bad(field::VC_ID)
     );
+    // Per-request checks: fixed-length rules, control/OID UPIDs, and unknown MAPs are refused.
+    let mut f = active();
+    let mut out = [0u8; F];
+    for rule in [
+        TfdzRule::PacketsSpanningFrames(FirstHeaderPointer::from_raw(0)),
+        TfdzRule::SduStart(aldis_uslp::LastValidOctet::from_raw(0)),
+        TfdzRule::SduContinuation(aldis_uslp::LastValidOctet::from_raw(0)),
+    ] {
+        let e = f
+            .decide(
+                Fop1Input::RequestAd {
+                    handle: 1,
+                    fdu: UslpFdu::new(mapid(), TfdfHeader { rule, ..TFDF }, &[1]),
+                },
+                NOW,
+                &mut out,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (e.kind(), e.field()),
+            (ErrorKind::InvalidField, Some(field::TFDZ_CONSTRUCTION_RULE))
+        );
+    }
+    for upid in [
+        Upid::OnlyIdleData,
+        Upid::Cop1ControlCommands,
+        Upid::CopPControlCommands,
+        Upid::Proximity1Spdus,
+    ] {
+        let e = f
+            .decide(
+                Fop1Input::RequestAd {
+                    handle: 1,
+                    fdu: UslpFdu::new(mapid(), TfdfHeader { upid, ..TFDF }, &[1]),
+                },
+                NOW,
+                &mut out,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (e.kind(), e.field()),
+            (ErrorKind::InvalidField, Some(field::UPID))
+        );
+    }
+    for upid in [
+        Upid::Packets,
+        Upid::OctetStream,
+        Upid::MissionSpecificInformation1,
+    ] {
+        assert!(
+            f.decide(
+                Fop1Input::RequestAd {
+                    handle: 1,
+                    fdu: UslpFdu::new(mapid(), TfdfHeader { upid, ..TFDF }, &[1]),
+                },
+                NOW,
+                &mut out,
+            )
+            .is_ok()
+        );
+    }
     for rule in [
         TfdzRule::OctetStream,
         TfdzRule::StartingSegment,
@@ -340,14 +368,16 @@ fn the_target_refuses_what_fop1_cannot_fill() {
         TfdzRule::LastSegment,
         TfdzRule::NoSegmentation,
     ] {
-        assert_eq!(
-            try_target(
-                physical(true),
-                vc(params()),
-                map(),
-                TfdfHeader { rule, ..TFDF }
-            ),
-            Ok(())
+        assert!(
+            f.decide(
+                Fop1Input::RequestAd {
+                    handle: 1,
+                    fdu: UslpFdu::new(mapid(), TfdfHeader { rule, ..TFDF }, &[1]),
+                },
+                NOW,
+                &mut out,
+            )
+            .is_ok()
         );
     }
 }
@@ -362,7 +392,7 @@ fn type_ad_and_type_bd_frames_carry_the_fdu_as_the_tfdz() {
         &f,
         Fop1Input::RequestAd {
             handle: 5,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     let frame = frame.unwrap();
@@ -400,7 +430,7 @@ fn type_ad_and_type_bd_frames_carry_the_fdu_as_the_tfdz() {
         &f,
         Fop1Input::RequestAd {
             handle: 6,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     let frame = frame.unwrap();
@@ -426,7 +456,7 @@ fn type_ad_and_type_bd_frames_carry_the_fdu_as_the_tfdz() {
         &active(),
         Fop1Input::RequestBd {
             handle: 9,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     let frame = frame.unwrap();
@@ -479,7 +509,7 @@ fn the_frames_are_the_octets_worked_by_hand() {
         &f,
         Fop1Input::RequestAd {
             handle: 1,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     let (f, _, _) = go(
@@ -493,7 +523,7 @@ fn the_frames_are_the_octets_worked_by_hand() {
         &f,
         Fop1Input::RequestAd {
             handle: 2,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     assert_eq!(ad0.as_deref(), Some(&AD_0[..]));
@@ -502,7 +532,7 @@ fn the_frames_are_the_octets_worked_by_hand() {
         &active(),
         Fop1Input::RequestBd {
             handle: 3,
-            fdu: &fdu,
+            fdu: ufdu(&fdu),
         },
     );
     assert_eq!(bd.as_deref(), Some(&BD[..]));
@@ -597,11 +627,11 @@ fn a_clcw_of_another_virtual_channel_is_refused() {
     clippy::wildcard_enum_match_arm,
     reason = "only the outputs the loss link carries matter; the rest need no handling"
 )]
-fn feed(
+fn feed<'a>(
     ground: &mut Engine,
     link: &mut Vec<Vec<u8>>,
     confirmed: &mut Vec<u32>,
-    input: Fop1Input<'_>,
+    input: Fop1Input<'a, UslpFdu<'a>>,
 ) {
     let mut work = vec![input];
     // bound: each response transmits at most one frame, and K and Q bound the chain
@@ -663,7 +693,7 @@ fn fop1_and_farm1_deliver_over_uslp_frames_through_a_loss() {
                 &mut confirmed,
                 Fop1Input::RequestAd {
                     handle: u32::try_from(next).unwrap(),
-                    fdu: &fdus[next],
+                    fdu: ufdu(&fdus[next]),
                 },
             );
             next += 1;
@@ -721,4 +751,88 @@ fn fop1_and_farm1_deliver_over_uslp_frames_through_a_loss() {
         fdus.iter().map(|f| f.to_vec()).collect::<Vec<_>>()
     );
     assert_eq!(confirmed, [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn multi_map_and_wait_queue_preserve_per_fdu_map_id_and_tfdf_header() {
+    // req: COP-010, LNK-042, LNK-043, USLP-013
+    let map0 = MapConfig::new(
+        scid(),
+        vcid(),
+        UslpMapId::new(0).unwrap(),
+        SecurityLayout::NONE,
+    );
+    let map1 = MapConfig::new(
+        scid(),
+        vcid(),
+        UslpMapId::new(1).unwrap(),
+        SecurityLayout::NONE,
+    );
+    let t = VcTable::<1, 2>::new(physical(true), &[vc(params())], &[map0, map1]).unwrap();
+    let target = Fop1Target::uslp(physical(true), vc(params()), &[map0, map1]).unwrap();
+    let mut f = Engine::new(Fop1Config {
+        target,
+        t1_initial: Duration::from_micros(1_000),
+        transmission_limit: NonZeroU8::new(3).unwrap(),
+        timeout_type: TimeoutType::Tt0,
+        sliding_window_k: NonZeroU8::MIN, // K = 1 forces the second AD request onto Wait_Queue
+        ad_repetitions: NonZeroU8::MIN,
+        bc_repetitions: NonZeroU8::MIN,
+    })
+    .unwrap();
+    let (next, _, _) = go(&f, directive(Directive::InitiateAdWithoutClcwCheck));
+    f = next;
+    let tfdf0 = TfdfHeader {
+        rule: TfdzRule::NoSegmentation,
+        upid: Upid::Packets,
+    };
+    let tfdf1 = TfdfHeader {
+        rule: TfdzRule::StartingSegment,
+        upid: Upid::OctetStream,
+    };
+    let (next, frame0, _) = go(
+        &f,
+        Fop1Input::RequestAd {
+            handle: 1,
+            fdu: UslpFdu::new(map0.map_id(), tfdf0, &[0x11, 0x22]),
+        },
+    );
+    f = next;
+    let frame0 = frame0.unwrap();
+    let d0 = UslpFrame::decode(&frame0, &t).unwrap();
+    assert_eq!(
+        (d0.map_id(), d0.tfdf_header(), d0.tfdz()),
+        (map0.map_id(), tfdf0, &[0x11, 0x22][..])
+    );
+
+    // Complete lower-layer transmit of frame 0; window is still full (K = 1, N(R) = 0, V(S) = 1).
+    let (next, _, _) = go(
+        &f,
+        Fop1Input::TransmitDone {
+            kind: FrameKind::Ad,
+            accepted: true,
+        },
+    );
+    f = next;
+
+    // Second request on MAP 1 with rule StartingSegment sits on Wait_Queue.
+    let (next, frame1_wait, _) = go(
+        &f,
+        Fop1Input::RequestAd {
+            handle: 2,
+            fdu: UslpFdu::new(map1.map_id(), tfdf1, &[0x33, 0x44, 0x55]),
+        },
+    );
+    f = next;
+    assert!(frame1_wait.is_none());
+    assert!(f.wait_queue_occupied());
+
+    // Acknowledge frame 0 (N(R) = 1): Wait_Queue entry is dequeued with its MAP 1 + tfdf1 intact.
+    let (_, frame1, _) = go(&f, Fop1Input::Clcw(clcw(1)));
+    let frame1 = frame1.unwrap();
+    let d1 = UslpFrame::decode(&frame1, &t).unwrap();
+    assert_eq!(
+        (d1.map_id(), d1.tfdf_header(), d1.tfdz()),
+        (map1.map_id(), tfdf1, &[0x33, 0x44, 0x55][..])
+    );
 }

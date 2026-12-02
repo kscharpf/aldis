@@ -5,8 +5,9 @@ use core::hint::black_box as bb;
 use core::num::NonZeroU8;
 
 use aldis_cop1::{
-    Directive, Fop1, Fop1Config, Fop1Event, Fop1Format, Fop1Head, Fop1Input, Fop1Output, Fop1State,
-    Fop1Store, Fop1Target, FrameKind, SuspendState, TimeoutType, fop1_max_actions,
+    Directive, Fop1, Fop1Config, Fop1Event, Fop1Format, Fop1Head, Fop1Input, Fop1InputKind,
+    Fop1Output, Fop1State, Fop1Store, Fop1Target, FrameKind, SuspendState, TimeoutType, UslpFdu,
+    fop1_max_actions,
 };
 use aldis_core::ids::FrameSeqNum;
 use aldis_core::security::SecurityLayout;
@@ -27,9 +28,9 @@ type Engine = Fop1<Q, F, N>;
 type UslpEngine = Fop1<Q, F, N, aldis_uslp::UslpFormat>;
 
 /// Steps `f` in place by `decide` and `commit`; `None` if the input failed.
-fn step<P: Fop1Format>(
+fn step<'a, P: Fop1Format>(
     f: &mut Fop1<Q, F, N, P>,
-    input: Fop1Input<'_>,
+    input: Fop1Input<'a, P::Fdu<'a>>,
     at: u64,
     out: &mut [u8],
 ) -> Option<()> {
@@ -41,8 +42,8 @@ fn step<P: Fop1Format>(
 }
 
 /// A CLCW of VCID 1 with the given flags and N(R).
-fn clcw(lockout: bool, wait: bool, retransmit: bool, n_r: u8) -> Option<Fop1Input<'static>> {
-    Some(Fop1Input::Clcw(Clcw {
+fn clcw<Fdu>(lockout: bool, wait: bool, retransmit: bool, n_r: u8) -> Option<Fop1InputKind<Fdu>> {
+    Some(Fop1InputKind::Clcw(Clcw {
         status: ClcwStatus::new(0)?,
         cop_in_effect: CopInEffect::COP_1,
         vc_id: TcVcId::new(1)?,
@@ -104,7 +105,7 @@ fn inputs(t: &mut Tally, mut f: Engine) -> Option<()> {
     };
     step(&mut f, initiate, 0, &mut out)?;
     t.check(f.state() == Fop1State::Active);
-    let request = Fop1Input::RequestAd {
+    let request: Fop1Input<'_> = Fop1Input::RequestAd {
         handle: bb(2),
         fdu: &fdu,
     };
@@ -129,7 +130,7 @@ fn inputs(t: &mut Tally, mut f: Engine) -> Option<()> {
     t.check(f.transmission_count() == 2);
     step(&mut f, clcw(false, false, false, 1)?, 3, &mut out)?;
     t.check(f.sent_queue_len() == 0 && f.nn_r().get() == 1);
-    let bd = Fop1Input::RequestBd {
+    let bd: Fop1Input<'_> = Fop1Input::RequestBd {
         handle: bb(3),
         fdu: &fdu,
     };
@@ -214,14 +215,10 @@ fn uslp_target(t: &mut Tally) -> Option<()> {
         },
     )
     .ok()?;
-    t.check(Fop1Target::uslp(physical, refused, map, tfdf).is_err());
-    let idle = TfdfHeader {
-        upid: Upid::OnlyIdleData,
-        ..tfdf
-    };
-    t.check(Fop1Target::uslp(physical, vc, map, idle).is_err());
-    let target = Fop1Target::uslp(physical, vc, map, tfdf).ok()?;
-    t.check(target.channel().map_id().get() == 2);
+    t.check(Fop1Target::uslp(physical, refused, &[map]).is_err());
+    t.check(Fop1Target::uslp(physical, vc, &[]).is_err());
+    let target = Fop1Target::uslp(physical, vc, &[map]).ok()?;
+    t.check(target.channel().control_map_id().get() == 2);
     t.check(target.max_frame_len() == F && target.max_fdu_len() == F - 11);
     let f = UslpEngine::new(Fop1Config {
         target,
@@ -233,11 +230,16 @@ fn uslp_target(t: &mut Tally) -> Option<()> {
         bc_repetitions: NonZeroU8::new(bb(1))?,
     })
     .ok()?;
-    uslp_frames(t, f)
+    uslp_frames(t, f, map.map_id(), tfdf)
 }
 
 /// The frames of an engine on the USLP target: Type-BC, Type-AD, and Type-BD.
-fn uslp_frames(t: &mut Tally, mut f: UslpEngine) -> Option<()> {
+fn uslp_frames(
+    t: &mut Tally,
+    mut f: UslpEngine,
+    map_id: UslpMapId,
+    tfdf: TfdfHeader,
+) -> Option<()> {
     let mut out = [0_u8; F];
     // A Type-BC frame with the Unlock command, then a Type-AD and a Type-BD frame.
     let actions = f
@@ -275,7 +277,7 @@ fn uslp_frames(t: &mut Tally, mut f: UslpEngine) -> Option<()> {
         .decide(
             bb(Fop1Input::RequestAd {
                 handle: bb(2),
-                fdu: &fdu,
+                fdu: UslpFdu::new(map_id, tfdf, &fdu),
             }),
             Instant::from_micros(3),
             &mut out,
@@ -295,7 +297,7 @@ fn uslp_frames(t: &mut Tally, mut f: UslpEngine) -> Option<()> {
         .decide(
             bb(Fop1Input::RequestBd {
                 handle: bb(3),
-                fdu: &fdu,
+                fdu: UslpFdu::new(map_id, tfdf, &fdu),
             }),
             Instant::from_micros(4),
             &mut out,

@@ -31,7 +31,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         base: &Base<'_, Q, F, P>,
         action: Fop1Action,
         prior: Fop1State,
-        ctx: &Context<'_>,
+        ctx: &Context<'_, P::FduMeta>,
         out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         match action {
@@ -61,15 +61,17 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 self.core.wait = Some(Waiting {
                     handle: ctx.handle.ok_or(Error::new(ErrorKind::InvalidState))?,
                     len: ctx.fdu.len(),
+                    meta: ctx.meta.ok_or(Error::new(ErrorKind::InvalidState))?,
                     fresh: true,
                 });
             }
             Fop1Action::TransmitBd => {
                 // §5.2.6: `BD_Out_Flag`, then the request; no master copy, no timer.
                 let handle = ctx.handle.ok_or(Error::new(ErrorKind::InvalidState))?;
+                let meta = ctx.meta.ok_or(Error::new(ErrorKind::InvalidState))?;
                 let range =
                     base.target
-                        .encode_at(FrameSeqNum::new(0), Payload::Bd(ctx.fdu), out)?;
+                        .encode_at(FrameSeqNum::new(0), Payload::Bd(meta, ctx.fdu), out)?;
                 self.core.bd_out = Some(handle);
                 self.actions.push(Fop1Output::Transmit {
                     kind: FrameKind::Bd,
@@ -179,7 +181,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     }
 
     /// Removes the entries for which `remove` holds, keeping the order of the others.
-    fn remove_sent(&mut self, remove: impl Fn(&Sent) -> bool) {
+    fn remove_sent(&mut self, remove: impl Fn(&Sent<P::FduMeta>) -> bool) {
         let mut kept = [None; Q];
         for (slot, sent) in kept
             .iter_mut()
@@ -309,7 +311,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     fn transmit_ad<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         base: &Base<'_, Q, F, P>,
-        waiting: Waiting,
+        waiting: Waiting<P::FduMeta>,
         now: Instant,
         out: &mut OutArea<'_, B>,
     ) -> Result<()> {
@@ -322,10 +324,10 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         let range = {
             let fdu = self.fdu_of(base, source)?;
             base.target
-                .encode_at(sequence_number, Payload::Ad(fdu), out)?
+                .encode_at(sequence_number, Payload::Ad(waiting.meta, fdu), out)?
         };
         self.push_sent(Sent {
-            origin: Origin::FreshAd(source),
+            origin: Origin::FreshAd(source, waiting.meta),
             len: range.len(),
             sequence_number,
             kind: SentKind::Ad(waiting.handle),
@@ -351,7 +353,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         &mut self,
         base: &Base<'_, Q, F, P>,
         command: BcCommand,
-        ctx: &Context<'_>,
+        ctx: &Context<'_, P::FduMeta>,
         out: &mut OutArea<'_, B>,
     ) -> Result<()> {
         let command = match command {
@@ -420,7 +422,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// # Errors
     /// `InternalError` if the queue is full: K ≤ `Q` keeps a free entry for every frame the
     /// window admits (COP-015), so this does not happen.
-    fn push_sent(&mut self, sent: Sent) -> Result<()> {
+    fn push_sent(&mut self, sent: Sent<P::FduMeta>) -> Result<()> {
         let slot = self
             .core
             .sent
@@ -449,7 +451,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     pub(super) fn emit_sent<B: aldis_core::OutputBuffer + ?Sized>(
         &self,
         base: &Base<'_, Q, F, P>,
-        sent: &Sent,
+        sent: &Sent<P::FduMeta>,
         out: &mut OutArea<'_, B>,
     ) -> Result<OutRange> {
         let payload = match sent.origin {
@@ -462,7 +464,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                     .ok_or(Error::new(ErrorKind::InternalError))?;
                 return out.emit(frame);
             }
-            Origin::FreshAd(source) => Payload::Ad(self.fdu_of(base, source)?),
+            Origin::FreshAd(source, meta) => Payload::Ad(meta, self.fdu_of(base, source)?),
             Origin::FreshBc(command) => Payload::Bc(command),
         };
         base.target.encode_at(sent.sequence_number, payload, out)
