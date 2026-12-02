@@ -58,17 +58,23 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 if self.core.wait.is_some() {
                     return Err(Error::new(ErrorKind::InternalError));
                 }
+                let (handle, meta) = ctx
+                    .handle
+                    .zip(ctx.meta)
+                    .ok_or(Error::new(ErrorKind::InvalidState))?;
                 self.core.wait = Some(Waiting {
-                    handle: ctx.handle.ok_or(Error::new(ErrorKind::InvalidState))?,
+                    handle,
                     len: ctx.fdu.len(),
-                    meta: ctx.meta.ok_or(Error::new(ErrorKind::InvalidState))?,
+                    meta,
                     fresh: true,
                 });
             }
             Fop1Action::TransmitBd => {
                 // §5.2.6: `BD_Out_Flag`, then the request; no master copy, no timer.
-                let handle = ctx.handle.ok_or(Error::new(ErrorKind::InvalidState))?;
-                let meta = ctx.meta.ok_or(Error::new(ErrorKind::InvalidState))?;
+                let (handle, meta) = ctx
+                    .handle
+                    .zip(ctx.meta)
+                    .ok_or(Error::new(ErrorKind::InvalidState))?;
                 let range =
                     base.target
                         .encode_at(FrameSeqNum::new(0), Payload::Bd(meta, ctx.fdu), out)?;

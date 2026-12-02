@@ -3254,4 +3254,209 @@ mod tests {
             ErrorKind::InternalError
         );
     }
+
+    #[test]
+    fn tc_channel_lookups_and_empty_fdu_guards() {
+        // req: COP-010, LNK-043, GEN-020
+        use aldis_core::lookup::{ChannelLookup, MapLookup};
+        use aldis_tc::{FrameType, TcMapId, TcSpacecraftId, TcVcId};
+
+        let sc = TcSpacecraftId::new(42).unwrap();
+        let foreign_scid = TcSpacecraftId::new(43).unwrap();
+        let vc = TcVcId::new(1).unwrap();
+        let other_vc = TcVcId::new(2).unwrap();
+        let m0 = TcMapId::new(0).unwrap();
+        let m5 = TcMapId::new(5).unwrap();
+        let phys = aldis_tc::PhysicalChannelConfig::new(F, true).unwrap();
+
+        let no_seg = Fop1Target::tc(sc, vc, phys).unwrap();
+        assert!(!no_seg.channel().has_map(m0));
+
+        let target = Fop1Target::tc_with_segment_header(sc, vc, phys, &[m0]).unwrap();
+        let ch = target.channel();
+        assert!(ch.has_spacecraft(sc));
+        assert!(!ch.has_spacecraft(foreign_scid));
+        assert_eq!(ch.sole_spacecraft(), Some(sc));
+        assert!(ch.vc(sc, vc).is_some());
+        assert!(ch.vc(foreign_scid, vc).is_none());
+        assert!(ch.vc(sc, other_vc).is_none());
+        assert!(ch.map(sc, vc, m0).is_some());
+        assert!(ch.map(foreign_scid, vc, m0).is_none());
+        assert!(ch.map(sc, other_vc, m0).is_none());
+        assert!(ch.map(sc, vc, m5).is_none());
+
+        let err = TcFormat::check_fdu(ch, (), &[]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidField);
+        assert_eq!(err.field(), Some(field::FRAME_DATA_FIELD));
+
+        let mut out = [0_u8; F];
+        let err = TcFormat::begin(ch, FrameType::Ad, FrameSeqNum::new(0), None, &[], &mut out)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidField);
+        assert_eq!(err.field(), Some(field::FRAME_DATA_FIELD));
+
+        // Short output buffers exercise the `?` error paths of `TcFormat::begin`.
+        assert_eq!(
+            TcFormat::begin(ch, FrameType::Bc, FrameSeqNum::new(0), None, &[0], &mut [])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::BufferTooSmall
+        );
+        assert_eq!(
+            TcFormat::begin(
+                ch,
+                FrameType::Ad,
+                FrameSeqNum::new(0),
+                None,
+                &[0xC0, 1],
+                &mut []
+            )
+            .unwrap_err()
+            .kind(),
+            ErrorKind::BufferTooSmall
+        );
+        assert_eq!(
+            TcFormat::begin(
+                no_seg.channel(),
+                FrameType::Ad,
+                FrameSeqNum::new(0),
+                None,
+                &[1],
+                &mut []
+            )
+            .unwrap_err()
+            .kind(),
+            ErrorKind::BufferTooSmall
+        );
+    }
+
+    #[cfg(feature = "uslp")]
+    #[test]
+    fn uslp_channel_lookups_from_tfdf_hash_meta_and_begin_guards() {
+        // req: COP-010, LNK-042, LNK-043, USLP-013, GEN-015, GEN-020
+        use super::UslpFdu;
+        use aldis_core::integrity::StateIntegrity;
+        use aldis_core::lookup::{ChannelLookup, MapLookup};
+        use aldis_core::security::SecurityLayout;
+        use aldis_tc::FrameType;
+        use aldis_uslp::{
+            MapConfig, PhysicalChannelConfig, TfdfHeader, TfdzRule, TransferFrameType, Upid,
+            UslpFormat, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
+        };
+
+        let sc = UslpSpacecraftId::new(0x155).unwrap();
+        let foreign_scid = UslpSpacecraftId::new(0x156).unwrap();
+        let vc_id = UslpVcId::new(1).unwrap();
+        let other_vc = UslpVcId::new(2).unwrap();
+        let m2 = UslpMapId::new(2).unwrap();
+        let m3 = UslpMapId::new(3).unwrap();
+        let phys = PhysicalChannelConfig::new(TransferFrameType::Variable, F, 0, true).unwrap();
+        let vc = VcConfig::new(
+            sc,
+            vc_id,
+            VcParams {
+                vcf_count_len_sequence: VcfCountLen::new(1).unwrap(),
+                ..VcParams::new(TransferFrameType::Variable)
+            },
+        )
+        .unwrap();
+        let map2 = MapConfig::new(sc, vc_id, m2, SecurityLayout::NONE);
+        let target = Fop1Target::uslp(phys, vc, &[map2]).unwrap();
+        let ch = target.channel();
+
+        assert!(ch.has_spacecraft(sc));
+        assert!(!ch.has_spacecraft(foreign_scid));
+        assert_eq!(ch.sole_spacecraft(), Some(sc));
+        assert!(ch.vc(sc, vc_id).is_some());
+        assert!(ch.vc(foreign_scid, vc_id).is_none());
+        assert!(ch.vc(sc, other_vc).is_none());
+        assert!(ch.map(sc, vc_id, m2).is_some());
+        assert!(ch.map(foreign_scid, vc_id, m2).is_none());
+        assert!(ch.map(sc, other_vc, m2).is_none());
+        assert!(ch.map(sc, vc_id, m3).is_none());
+
+        // `UslpFdu::from_tfdf` valid and error paths.
+        let tfdf = TfdfHeader {
+            rule: TfdzRule::NoSegmentation,
+            upid: Upid::OctetStream,
+        };
+        let raw_tfdf = [tfdf.octets()[0], 0xAA, 0xBB];
+        let valid = UslpFdu::from_tfdf(m2, &raw_tfdf).unwrap();
+        assert_eq!(valid.map_id, m2);
+        assert_eq!(valid.tfdf, tfdf);
+        assert_eq!(valid.data, &[0xAA, 0xBB]);
+
+        let err = UslpFdu::from_tfdf(m2, &[]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidField);
+        assert_eq!(err.field(), Some(field::FRAME_DATA_FIELD));
+
+        let err = UslpFdu::from_tfdf(m2, &[0x05, 0xAA]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidField);
+        assert_eq!(err.field(), Some(field::TFDZ_CONSTRUCTION_RULE));
+
+        // `UslpFormat::begin` missing metadata and short-buffer guards.
+        let mut out = [0_u8; F];
+        let err = UslpFormat::begin(ch, FrameType::Ad, FrameSeqNum::new(0), None, &[1], &mut out)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InternalError);
+        assert_eq!(
+            UslpFormat::begin(ch, FrameType::Bc, FrameSeqNum::new(0), None, &[0], &mut [])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::BufferTooSmall
+        );
+
+        // `UslpFormat::hash_meta` via `StateIntegrity::state_digest` with an occupied Wait_Queue.
+        let mut f = Fop1::<Q, F, N, UslpFormat>::new(Fop1Config {
+            target,
+            t1_initial: Duration::from_micros(100),
+            transmission_limit: nz(2),
+            timeout_type: TimeoutType::Tt0,
+            sliding_window_k: nz(2),
+            ad_repetitions: nz(1),
+            bc_repetitions: nz(1),
+        })
+        .unwrap();
+        let d_init = f.state_digest();
+        let tfdf = TfdfHeader {
+            rule: TfdzRule::NoSegmentation,
+            upid: Upid::OctetStream,
+        };
+        let _ = f
+            .decide(
+                Fop1Input::Directive {
+                    handle: 1,
+                    directive: Directive::InitiateAdWithoutClcwCheck,
+                },
+                Instant::from_micros(0),
+                &mut out,
+            )
+            .unwrap()
+            .commit();
+        // First AD fills the out_flag; second AD sits in Wait_Queue with its UslpFduMeta.
+        let _ = f
+            .decide(
+                Fop1Input::RequestAd {
+                    handle: 2,
+                    fdu: UslpFdu::new(m2, tfdf, &[0x11]),
+                },
+                Instant::from_micros(1),
+                &mut out,
+            )
+            .unwrap()
+            .commit();
+        let _ = f
+            .decide(
+                Fop1Input::RequestAd {
+                    handle: 3,
+                    fdu: UslpFdu::new(m2, tfdf, &[0x22]),
+                },
+                Instant::from_micros(2),
+                &mut out,
+            )
+            .unwrap()
+            .commit();
+        assert!(f.wait_queue_occupied());
+        assert_ne!(f.state_digest(), d_init);
+    }
 }

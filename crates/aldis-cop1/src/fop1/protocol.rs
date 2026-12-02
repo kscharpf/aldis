@@ -26,7 +26,7 @@ use aldis_tc::{
 };
 #[cfg(feature = "uslp")]
 use aldis_uslp::{
-    ConstructionRule, FrameContent, FrameFields as UslpFields, MapConfig as UslpMapConfig,
+    FrameContent, FrameFields as UslpFields, MapConfig as UslpMapConfig,
     PhysicalChannelConfig as UslpPhysical, SourceOrDestination, TfdfHeader, TfdzRule, Upid,
     UslpFormat, UslpFrameWriter, UslpMapId, UslpPlan, UslpSpacecraftId, UslpVcId,
     VcConfig as UslpVcConfig,
@@ -348,18 +348,9 @@ impl<'a> UslpFdu<'a> {
         let Some((&first, data)) = tfdf_octets.split_first() else {
             return Err(Error::new(ErrorKind::InvalidField).with_field(field::FRAME_DATA_FIELD));
         };
-        let rule = ConstructionRule::from_bits(first >> 5);
-        if rule.has_pointer() {
-            return Err(
-                Error::new(ErrorKind::InvalidField).with_field(field::TFDZ_CONSTRUCTION_RULE)
-            );
-        }
-        let Some(upid) = Upid::from_bits(first & 0x1F) else {
-            return Err(Error::new(ErrorKind::ReservedValue).with_field(field::UPID));
-        };
-        let tfdf = TfdfHeader {
-            rule: TfdzRule::new(rule, 0),
-            upid,
+        let tfdf = match TfdfHeader::from_variable_octet(first) {
+            Ok(h) => h,
+            Err(e) => return Err(e),
         };
         Ok(Self { map_id, tfdf, data })
     }

@@ -359,6 +359,25 @@ impl TfdfHeader {
         }
     }
 
+    /// Parses a 1-octet variable-length TFDF Header (rules `011`–`111`, no pointer; 732.1
+    /// §4.1.4.2; USLP-005, USLP-007).
+    ///
+    /// # Errors
+    /// `InvalidField` (`tfdz_construction_rule`) if `octet` names a fixed-length TFDZ rule
+    /// (`000`–`010`, which requires a 16-bit pointer).
+    pub const fn from_variable_octet(octet: u8) -> Result<Self, Error> {
+        let rule = ConstructionRule::from_bits(octet >> 5);
+        if rule.has_pointer() {
+            return Err(
+                Error::new(ErrorKind::InvalidField).with_field(field::TFDZ_CONSTRUCTION_RULE)
+            );
+        }
+        Ok(Self {
+            rule: TfdzRule::new(rule, 0),
+            upid: Upid::from_field(octet),
+        })
+    }
+
     /// Reads the header at the start of `tfdf`, whose type the VC sets: `fixed_tfdz` for a
     /// fixed-length TFDZ, which has the pointer (USLP-005, USLP-016). Returns the header and the
     /// TFDZ after it.
@@ -651,5 +670,11 @@ pub(crate) mod tests {
             upid: Upid::Packets,
         };
         assert!(none.check_pointer(0).is_ok());
+        assert_eq!(TfdfHeader::from_variable_octet(none.octets()[0]), Ok(none));
+        let fixed_err = TfdfHeader::from_variable_octet(0x00).unwrap_err();
+        assert_eq!(
+            (fixed_err.kind(), fixed_err.field()),
+            (ErrorKind::InvalidField, Some(field::TFDZ_CONSTRUCTION_RULE))
+        );
     }
 }
