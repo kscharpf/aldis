@@ -114,9 +114,12 @@ handle::engine_enum! {
         dead_code,
         reason = "the variants are written in place by the init function, not constructed"
     )]
-    #[expect(
-        clippy::large_enum_variant,
-        reason = "no heap in no_std; variants are placed in caller storage via handle::init_variant (CABI-040)"
+    #[cfg_attr(
+        feature = "uslp",
+        expect(
+            clippy::large_enum_variant,
+            reason = "no heap in no_std; variants are placed in caller storage via handle::init_variant (CABI-040)"
+        )
     )]
     pub(crate) enum Engine {
         /// TC (CCSDS 232.0-B-4).
