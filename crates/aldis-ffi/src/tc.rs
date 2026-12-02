@@ -898,7 +898,7 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
     }
 }
 
-/// Decodes the frame that `bytes` begins, on the master channel `mc` (232.0 §4.1, §6.3;
+/// Decodes the frame that `bytes` begins, on the master channel in `table` (232.0 §4.1, §6.3;
 /// TC-001…TC-006, API-010…API-014, API-070), as `TcFrame::decode` does.
 ///
 /// The frame takes as many octets as its Frame Length declares (`out->layout.frame_len`); the
@@ -909,7 +909,7 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
 /// Physical Channel allows, and not rejected (API-017, RS-023); `aldis_tc_stream_next` rejects it.
 ///
 /// # Errors
-/// The errors of [`aldis_tc_table_init`]; then, in this order: `ALDIS_ERR_INCOMPLETE`
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order: `ALDIS_ERR_INCOMPLETE`
 /// (`needed`) for fewer octets than the Primary Header or the frame; `ALDIS_ERR_UNSUPPORTED_VERSION`
 /// (`frame_version`); `ALDIS_ERR_RESERVED_VALUE` (`control_command_flag`) (TC-002) and, in strict mode,
 /// (`tc_header_spare`) (TC-003); `ALDIS_ERR_OUT_OF_RANGE`
@@ -919,9 +919,9 @@ pub unsafe extern "C" fn aldis_tc_header_decode(
 /// is neither command (TC-005); CABI-022 violations.
 ///
 /// # Safety
-/// `bytes` is valid for `len` octets (or `NULL` with 0); `mc`, `vcs`, and `maps` as for
-/// [`aldis_tc_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
-/// write.
+/// `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_tc_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+/// valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"

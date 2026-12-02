@@ -816,23 +816,23 @@ pub unsafe extern "C" fn aldis_tm_decode(
     }
 }
 
-/// Decodes one frame of the master channel `mc` with the security layout of its virtual
-/// channel (132.0 §4.1, §6.3; TM-001…TM-008, API-012, API-070).
+/// Decodes one frame with the security layout of its virtual channel in `table` (132.0 §4.1,
+/// §6.3; TM-001…TM-008, API-012, API-070).
 ///
-/// The Security Header and Trailer lengths come from `vcs`, as `TmFrame::decode_with` takes
-/// them from a `TmMasterChannelConfig`. The frame length and FECF are those of `mc.pc`.
+/// The frame length, FECF, and per-VC Security Header and Trailer lengths come from `table`, as
+/// `TmFrame::decode_with` takes them from a `TmMasterChannelConfig`.
 ///
 /// # Errors
-/// As [`aldis_tm_decode`], with, after the version check, `ALDIS_ERR_UNKNOWN_CHANNEL`
-/// (`spacecraft_id`, with the configured and found SCID, or `vc_id`) for a channel `mc` does not
-/// configure; in strict mode, `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on
-/// an SDLS VC (OI-54); the errors of [`aldis_tm_table_init`]; `ALDIS_ERR_INTERNAL_ERROR`
-/// as for [`aldis_tm_decode`].
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then as [`aldis_tm_decode`], with, after
+/// the version check, `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, with the configured and found
+/// SCID, or `vc_id`) for a channel `table` does not configure; in strict mode,
+/// `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on an SDLS VC (OI-54);
+/// `ALDIS_ERR_INTERNAL_ERROR` as for [`aldis_tm_decode`]; CABI-022 violations.
 ///
 /// # Safety
-/// `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
-/// [`aldis_tm_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
-/// write.
+/// `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_tm_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+/// valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -1131,20 +1131,18 @@ pub unsafe extern "C" fn aldis_tm_encode_oid(
                 out_len,
                 &[fsh, oc, h.range(), th.range(), (out.cast_const(), cap)],
             )?;
-            th.read(|mc| {
-                let mut state = h.load();
-                let n = match &mut state {
-                    GeneratorState::Fibonacci(g) => {
-                        encode_oid(mc, &fields, fsh_data, ocf, g, &mut out_buf)?
-                    }
-                    GeneratorState::Galois(g) => {
-                        encode_oid_galois(mc, &fields, fsh_data, ocf, g, &mut out_buf)?
-                    }
-                };
-                h.store(state);
-                out_len.set(n);
-                Ok(())
-            })
+            let mut state = h.load();
+            let n = th.read(|mc| match &mut state {
+                GeneratorState::Fibonacci(g) => {
+                    encode_oid(mc, &fields, fsh_data, ocf, g, &mut out_buf)
+                }
+                GeneratorState::Galois(g) => {
+                    encode_oid_galois(mc, &fields, fsh_data, ocf, g, &mut out_buf)
+                }
+            })?;
+            h.store(state);
+            out_len.set(n);
+            Ok(())
         })
     }
 }

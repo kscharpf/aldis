@@ -1126,4 +1126,61 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn init_try_and_get_const_enforce_tag_and_preserve_on_error() {
+        // req: CABI-031, CABI-032, CABI-022, VER-026
+        let mut storage = [0_u64; 8];
+        let ptr = storage.as_mut_ptr().cast::<Storage>();
+        let misaligned = ptr.wrapping_byte_add(1);
+        let wrap = usize::MAX & !(align_of::<Storage>() - 1);
+        // SAFETY: invalid pointers are rejected before access; `ptr` points to `storage`.
+        unsafe {
+            // Null, misaligned, and wrapping pointers fail with InvalidField.
+            assert_eq!(
+                get_const(core::ptr::null::<Storage>()).map(|_| ()),
+                Err(invalid_argument())
+            );
+            assert_eq!(
+                get_const(misaligned.cast_const()).map(|_| ()),
+                Err(invalid_argument())
+            );
+            assert_eq!(
+                get_const(core::ptr::without_provenance::<Storage>(wrap)).map(|_| ()),
+                Err(invalid_argument())
+            );
+            // Zeroed storage is not tagged.
+            assert_eq!(
+                get_const(ptr.cast_const()).map(|_| ()),
+                Err(Error::new(ErrorKind::InvalidHandle))
+            );
+            // Failed init_try leaves storage untagged.
+            assert_eq!(
+                init_try(ptr, |_| Err(Error::new(ErrorKind::InvalidConfig))),
+                Err(Error::new(ErrorKind::InvalidConfig))
+            );
+            assert_eq!(
+                get_const(ptr.cast_const()).map(|_| ()),
+                Err(Error::new(ErrorKind::InvalidHandle))
+            );
+            // Successful init_try tags storage and get_const reads it.
+            init_try(ptr, |dst| {
+                dst.write(42);
+                Ok(())
+            })
+            .unwrap();
+            let h = get_const(ptr.cast_const()).unwrap();
+            assert_eq!(h.read(|v| *v), 42);
+            assert_eq!(
+                h.range(),
+                (ptr.cast::<u8>().cast_const(), size_of::<Storage>())
+            );
+            // Deinit invalidates get_const.
+            deinit(ptr);
+            assert_eq!(
+                get_const(ptr.cast_const()).map(|_| ()),
+                Err(Error::new(ErrorKind::InvalidHandle))
+            );
+        }
+    }
 }

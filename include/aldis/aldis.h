@@ -9595,20 +9595,20 @@ uint32_t aldis_aos_header_decode(const uint8_t *prefix,
                                  aldis_error_detail_t *err);
 
 /**
- * Decodes one frame of the master channel `mc`, with the parameters of its virtual channel
- * from `vcs` (732.0 §4.1, §4.3.7, §6.3; AOS-010…AOS-017, API-010, API-012, API-070).
+ * Decodes one frame on the master channel in `table` (732.0 §4.1, §4.3.7, §6.3;
+ * AOS-010…AOS-017, API-010, API-012, API-070).
  *
  * It decodes as `AosFrame::decode` does with a `VcTable`.
  *
  * The header is corrected with the FHEC first and the FECF checked over the frame with the
- * corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `mc`
+ * corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `table`
  * with at least one virtual channel: it has no OCF and no SDLS fields (§4.1.4.1.5).
  *
- * A frame of a Spacecraft ID or VC that `vcs` does not hold is decoded, as opaque octets with no
+ * A frame of a Spacecraft ID or VC that `table` does not hold is decoded, as opaque octets with no
  * OCF and no SDLS fields, and not rejected (API-017, RS-023): [`aldis_aos_validate`] rejects it.
  *
  * # Errors
- * The errors of [`aldis_aos_table_init`]; then, in this order:
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order:
  * `ALDIS_ERR_LENGTH_MISMATCH` (`frame_len`) if `len` is not the frame length (API-012);
  * `ALDIS_ERR_HEADER_UNCORRECTABLE` (AOS-014); `ALDIS_ERR_CRC_MISMATCH` for a wrong FECF;
  * `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`) for a version other than `01` (AOS-011);
@@ -9621,9 +9621,9 @@ uint32_t aldis_aos_header_decode(const uint8_t *prefix,
  * violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
- * [`aldis_aos_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_aos_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_aos_decode(const uint8_t *bytes,
                           size_t len,
@@ -11520,7 +11520,7 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
                                 aldis_error_detail_t *err);
 
 /**
- * Decodes the frame that `bytes` begins, on the master channel `mc` (232.0 §4.1, §6.3;
+ * Decodes the frame that `bytes` begins, on the master channel in `table` (232.0 §4.1, §6.3;
  * TC-001…TC-006, API-010…API-014, API-070), as `TcFrame::decode` does.
  *
  * The frame takes as many octets as its Frame Length declares (`out->layout.frame_len`); the
@@ -11531,7 +11531,7 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
  * Physical Channel allows, and not rejected (API-017, RS-023); `aldis_tc_stream_next` rejects it.
  *
  * # Errors
- * The errors of [`aldis_tc_table_init`]; then, in this order: `ALDIS_ERR_INCOMPLETE`
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order: `ALDIS_ERR_INCOMPLETE`
  * (`needed`) for fewer octets than the Primary Header or the frame; `ALDIS_ERR_UNSUPPORTED_VERSION`
  * (`frame_version`); `ALDIS_ERR_RESERVED_VALUE` (`control_command_flag`) (TC-002) and, in strict mode,
  * (`tc_header_spare`) (TC-003); `ALDIS_ERR_OUT_OF_RANGE`
@@ -11541,9 +11541,9 @@ uint32_t aldis_tc_header_decode(const uint8_t *prefix,
  * is neither command (TC-005); CABI-022 violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc`, `vcs`, and `maps` as for
- * [`aldis_tc_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_tc_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_tc_decode(const uint8_t *bytes,
                          size_t len,
@@ -12049,23 +12049,23 @@ uint32_t aldis_tm_decode(const uint8_t *bytes,
                          aldis_error_detail_t *err);
 
 /**
- * Decodes one frame of the master channel `mc` with the security layout of its virtual
- * channel (132.0 §4.1, §6.3; TM-001…TM-008, API-012, API-070).
+ * Decodes one frame with the security layout of its virtual channel in `table` (132.0 §4.1,
+ * §6.3; TM-001…TM-008, API-012, API-070).
  *
- * The Security Header and Trailer lengths come from `vcs`, as `TmFrame::decode_with` takes
- * them from a `TmMasterChannelConfig`. The frame length and FECF are those of `mc.pc`.
+ * The frame length, FECF, and per-VC Security Header and Trailer lengths come from `table`, as
+ * `TmFrame::decode_with` takes them from a `TmMasterChannelConfig`.
  *
  * # Errors
- * As [`aldis_tm_decode`], with, after the version check, `ALDIS_ERR_UNKNOWN_CHANNEL`
- * (`spacecraft_id`, with the configured and found SCID, or `vc_id`) for a channel `mc` does not
- * configure; in strict mode, `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on
- * an SDLS VC (OI-54); the errors of [`aldis_tm_table_init`]; `ALDIS_ERR_INTERNAL_ERROR`
- * as for [`aldis_tm_decode`].
+ * `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then as [`aldis_tm_decode`], with, after
+ * the version check, `ALDIS_ERR_UNKNOWN_CHANNEL` (`spacecraft_id`, with the configured and found
+ * SCID, or `vc_id`) for a channel `table` does not configure; in strict mode,
+ * `ALDIS_ERR_INVALID_FIELD` (`vc_id`) for an Only Idle Data frame on an SDLS VC (OI-54);
+ * `ALDIS_ERR_INTERNAL_ERROR` as for [`aldis_tm_decode`]; CABI-022 violations.
  *
  * # Safety
- * `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
- * [`aldis_tm_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
- * write.
+ * `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+ * [`aldis_tm_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+ * valid for one write; `err` is `NULL` or valid for one write.
  */
 uint32_t aldis_tm_decode_with(const uint8_t *bytes,
                               size_t len,
@@ -12257,7 +12257,7 @@ uint32_t aldis_uslp_table_init(aldis_uslp_table_t *storage,
 /**
  * Invalidates an [`aldis_uslp_table_t`] handle (CABI-032).
  *
- * Safe on `NULL`, unaligned, uninitialized, or already-deinitialized storage.
+ * Safe on `NULL`, unaligned, zeroed, or already-deinitialized storage.
  *
  * # Safety
  * A non-null, aligned `storage` is valid for a write.

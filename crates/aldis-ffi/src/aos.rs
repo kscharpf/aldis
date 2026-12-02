@@ -977,20 +977,20 @@ pub unsafe extern "C" fn aldis_aos_header_decode(
     }
 }
 
-/// Decodes one frame of the master channel `mc`, with the parameters of its virtual channel
-/// from `vcs` (732.0 §4.1, §4.3.7, §6.3; AOS-010…AOS-017, API-010, API-012, API-070).
+/// Decodes one frame on the master channel in `table` (732.0 §4.1, §4.3.7, §6.3;
+/// AOS-010…AOS-017, API-010, API-012, API-070).
 ///
 /// It decodes as `AosFrame::decode` does with a `VcTable`.
 ///
 /// The header is corrected with the FHEC first and the FECF checked over the frame with the
-/// corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `mc`
+/// corrected header (§4.3.7.2–3; AOS-014). An OID frame (VCID 63) needs only the SCID of `table`
 /// with at least one virtual channel: it has no OCF and no SDLS fields (§4.1.4.1.5).
 ///
-/// A frame of a Spacecraft ID or VC that `vcs` does not hold is decoded, as opaque octets with no
+/// A frame of a Spacecraft ID or VC that `table` does not hold is decoded, as opaque octets with no
 /// OCF and no SDLS fields, and not rejected (API-017, RS-023): [`aldis_aos_validate`] rejects it.
 ///
 /// # Errors
-/// The errors of [`aldis_aos_table_init`]; then, in this order:
+/// `ALDIS_ERR_INVALID_HANDLE` for an invalid `table`; then, in this order:
 /// `ALDIS_ERR_LENGTH_MISMATCH` (`frame_len`) if `len` is not the frame length (API-012);
 /// `ALDIS_ERR_HEADER_UNCORRECTABLE` (AOS-014); `ALDIS_ERR_CRC_MISMATCH` for a wrong FECF;
 /// `ALDIS_ERR_UNSUPPORTED_VERSION` (`frame_version`) for a version other than `01` (AOS-011);
@@ -1003,9 +1003,9 @@ pub unsafe extern "C" fn aldis_aos_header_decode(
 /// violations.
 ///
 /// # Safety
-/// `bytes` is valid for `len` octets (or `NULL` with 0); `mc` and `vcs` as for
-/// [`aldis_aos_table_init`]; `out` is valid for one write; `err` is `NULL` or valid for one
-/// write.
+/// `bytes` is valid for `len` octets (or `NULL` with 0); `table` is a handle from
+/// [`aldis_aos_table_init`] whose storage is still valid, or detectably invalid storage; `out` is
+/// valid for one write; `err` is `NULL` or valid for one write.
 #[expect(
     unsafe_code,
     reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
@@ -1318,21 +1318,21 @@ pub unsafe extern "C" fn aldis_aos_encode_oid(
                 out_len,
                 &[iz, h.range(), th.range(), (out.cast_const(), cap)],
             )?;
-            th.read(|m| {
+            let mut state = h.load();
+            let n = th.read(|m| {
                 let fields = self::fields(m.scid, raw_fields)?;
-                let mut state = h.load();
-                let n = match &mut state {
+                match &mut state {
                     GeneratorState::Fibonacci(g) => {
-                        encode_oid(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)?
+                        encode_oid(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)
                     }
                     GeneratorState::Galois(g) => {
-                        encode_oid_galois(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)?
+                        encode_oid_galois(&m.pc, &m.vcs, &fields, insert_zone, g, &mut out_buf)
                     }
-                };
-                h.store(state);
-                out_len.set(n);
-                Ok(())
-            })
+                }
+            })?;
+            h.store(state);
+            out_len.set(n);
+            Ok(())
         })
     }
 }

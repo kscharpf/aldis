@@ -603,6 +603,9 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     ///   and a VC that both have an OCF or a Secondary Header (132.0 §2.2.4 b, c); and the
     ///   protocol's own checks (LNK-078).
     pub fn new(channel: P::Channel, policy: MuxPolicy, vcs: &[VcConfig<P>]) -> Result<Self> {
+        if vcs.len() > V {
+            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
+        }
         Self::try_from_iter(channel, policy, vcs.iter().copied().map(Ok))
     }
 
@@ -618,35 +621,22 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
         let mut sorted: [Option<VcConfig<P>>; V] = [None; V];
         let mut count = 0usize;
         for item in vcs {
-            let v = item?;
+            let mut incoming = item?;
             if count >= V {
                 return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
             }
-            // Find insertion position in `sorted[..count]` (maintained in ascending `id()` order).
-            let mut pos = count;
-            for (i, existing) in sorted.iter().take(count).enumerate() {
-                if let Some(e) = existing {
-                    if e.id() == v.id() {
+            // Insert `incoming` in ascending `id()` order by swapping through `sorted[..=count]`.
+            for slot in sorted.iter_mut().take(count.saturating_add(1)) {
+                match slot {
+                    None => *slot = Some(incoming),
+                    Some(existing) if existing.id() == incoming.id() => {
                         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
                     }
-                    if e.id() > v.id() {
-                        pos = i;
-                        break;
+                    Some(existing) if existing.id() > incoming.id() => {
+                        core::mem::swap(existing, &mut incoming);
                     }
+                    Some(_) => {}
                 }
-            }
-            // Shift `sorted[pos..count]` right by one.
-            let mut k = count;
-            // bound: at most `count - pos <= V` iterations (`k` decreases by 1 each step).
-            while k > pos {
-                let prev = k.saturating_sub(1);
-                if let (Some(src), Some(dst)) = (sorted.get(prev).copied(), sorted.get_mut(k)) {
-                    *dst = src;
-                }
-                k = prev;
-            }
-            if let Some(slot) = sorted.get_mut(pos) {
-                *slot = Some(v);
             }
             count = count.saturating_add(1);
         }

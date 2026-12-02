@@ -747,4 +747,34 @@ mod tests {
         }
         assert_eq!(pair[1], Cfg { value: 9 });
     }
+
+    #[test]
+    fn as_ref_disjoint_checks_null_alignment_wrap_and_overlap() {
+        // req: CABI-022, GEN-071, VER-011
+        let pair = [Cfg { value: 11 }, Cfg { value: 22 }];
+        let base = pair.as_ptr();
+        let misaligned = base.wrapping_byte_add(1);
+        let cfg_wrap = usize::MAX & !(align_of::<Cfg>() - 1);
+        // SAFETY: invalid pointers are rejected before any read; valid pointers lie inside `pair`.
+        unsafe {
+            assert_eq!(
+                as_ref_disjoint(core::ptr::null::<Cfg>(), &[]),
+                Err(invalid_argument())
+            );
+            assert_eq!(as_ref_disjoint(misaligned, &[]), Err(invalid_argument()));
+            assert_eq!(
+                as_ref_disjoint(core::ptr::without_provenance::<Cfg>(cfg_wrap), &[]),
+                Err(invalid_argument())
+            );
+            assert_eq!(
+                as_ref_disjoint(base, &[ptr_range(base)]),
+                Err(invalid_argument())
+            );
+            let second = base.add(1);
+            assert_eq!(
+                as_ref_disjoint(second, &[ptr_range(base)]),
+                Ok(&Cfg { value: 22 })
+            );
+        }
+    }
 }

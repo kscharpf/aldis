@@ -690,7 +690,6 @@ pub const ALDIS_USLP_TABLE_WORDS: usize = 125;
 /// [`aldis_uslp_encode_truncated`], and [`aldis_uslp_encode_oid`]. Do not copy or relocate an
 /// initialized handle (`handle.rs`, CABI-032).
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct aldis_uslp_table_t {
     /// Opaque storage; written only by `aldis_uslp_table_*`.
     pub words: [u64; ALDIS_USLP_TABLE_WORDS],
@@ -976,7 +975,7 @@ pub unsafe extern "C" fn aldis_uslp_table_init(
 
 /// Invalidates an [`aldis_uslp_table_t`] handle (CABI-032).
 ///
-/// Safe on `NULL`, unaligned, uninitialized, or already-deinitialized storage.
+/// Safe on `NULL`, unaligned, zeroed, or already-deinitialized storage.
 ///
 /// # Safety
 /// A non-null, aligned `storage` is valid for a write.
