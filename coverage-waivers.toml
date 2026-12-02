@@ -40,19 +40,19 @@ justification = "`Fop1Decision::commit` in src/fop1/commit.rs: the `split_first_
 [[waiver]]
 crate = "aldis-link"
 metric = "regions"
-count = 193
-justification = "Unreachable `?` error returns and defensive internal-invariant arms across generic protocol instantiations, each returning an explicit error (not a default, GEN-020): in src/receiver.rs and src/receiver/*.rs, `Actions::push` and `FrameContext::put` / `deliver_*` (the bound of 5 is driven to its worst case by `tests/frame_receiver.rs`, and the output area is checked up front), `header`/`vc_of`/`map_of`/`FirstHeaderPointer::try_from` on masked/bounded frame fields, `FramedBytes::new` on computed layouts, and VC slot lookups; in src/generator.rs and src/extractor.rs, `Actions::push`, `Cx::write`, `P::encode_pointer`, idle packet builders, `write_idle_field`, `pull_from_queue`, and `ok_or(InternalError)` on checked internal buffers; in src/mux.rs, src/access.rs, and src/bitstream.rs, `Actions::push`, `P::primary_header`/`P::write_primary_header` on checked configurations, `P::pointer` on bounded zones, and `ok_or(InternalError)` on checked internal buffers; in src/segmenter.rs, src/segmenter/kernel.rs, src/reassembler.rs, and src/cltu/kernel.rs, `Actions::push` (reassembler), `out.init_range` after up-front capacity checks, and `ok_or(InternalError)` on checked queue entries and MAP slots. Shared queue shifts (`common::remove_range`, `common::insert_at`), slot setters (`set_stream_timer`, `set_assembly`), `PacketRun::next`, `head_packet_len`, `set_bit`, `CltuKernel::emit_open`, and `SegmenterKernel::set_len`/`write_sdu` invariant checks are covered directly at 100%."
+count = 178
+justification = "Unreachable `?` error returns and defensive internal-invariant arms across generic protocol instantiations, each returning an explicit error (not a default, GEN-020): in src/receiver.rs and src/receiver/*.rs, `Actions::push` and `FrameContext::put` / `deliver_*` (the bound of 5 is driven to its worst case by `tests/frame_receiver.rs`, and the output area is checked up front), `header`/`vc_of`/`map_of`/`FirstHeaderPointer::try_from` on masked/bounded frame fields, `FramedBytes::new` on computed layouts, and VC slot lookups; in src/generator.rs, src/generator/kernel.rs, src/extractor.rs, and src/extractor/kernel.rs, `Actions::push`, `Cx::write`, `P::encode_pointer`, idle packet builders, `write_idle_field`, `pull_from_queue`, and `ok_or(InternalError)` on checked internal buffers; in src/mux.rs, src/access.rs, and src/bitstream.rs, `Actions::push`, `P::primary_header`/`P::write_primary_header` on checked configurations, `P::pointer` on bounded zones, and `ok_or(InternalError)` on checked internal buffers; in src/segmenter.rs, src/segmenter/kernel.rs, src/reassembler.rs, src/reassembler/kernel.rs, and src/cltu/kernel.rs, `Actions::push` (reassembler), `out.init_range` after up-front capacity checks, and `ok_or(InternalError)` on checked queue entries and MAP slots. Shared queue shifts (`common::remove_range`, `common::insert_at`), slot setters (`set_stream_timer`, `set_assembly`), `PacketRun::next`, `head_packet_len`, `set_bit`, and kernel invariant checks (`CltuKernel::emit_open`, `SegmenterKernel::set_len`/`write_sdu`, `ExtractorKernel::look`/`emit`/`place`, `GeneratorKernel::write_releasable`/`pull_from_queue`, `ReassemblerKernel::check`/`append`) are covered directly at 100%."
 
 [[waiver]]
 crate = "aldis-link"
 metric = "lines"
-count = 41
+count = 35
 justification = "Lines belonging to the unreachable `?` error returns of the regions waiver above (including standalone `)?;` lines in src/mux.rs and src/receiver/aos.rs, plus per-instantiation lines of generic helpers across TM, AOS, TC, and USLP). None is reachable (GEN-020)."
 
 [[waiver]]
 crate = "aldis-link"
 metric = "branches"
-count = 34
+count = 31
 justification = "Branches belonging to the unreachable `?` error returns and per-protocol generic instantiations of the regions waiver above (0 uncovered branches remain in merged lcov across `aldis-link`). None is reachable (GEN-020)."
 
 [[waiver]]

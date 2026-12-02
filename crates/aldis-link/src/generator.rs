@@ -23,8 +23,11 @@ use aldis_core::time::{Duration, Instant};
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, IdlePacketKind, IdlePolicy, Occupancy, ValidPvns};
-use crate::packet::{self, Kind, Length};
-use crate::protocol::{IdleField, PacketProtocol, Pointer, Route};
+use crate::packet::{self, Length};
+use crate::protocol::{PacketProtocol, Route};
+
+mod kernel;
+use kernel::{GeneratorKernel, GeneratorParams, ReleasePlan};
 
 /// The most actions one input of the `PacketGenerator` returns: `Release` returns at most one
 /// `DataField`, `Reconfigure` at most one `Discarded` (LNK-074, docs/04-engines.md §4).
@@ -253,6 +256,21 @@ impl<P: PacketProtocol> PacketGeneratorConfig<P> {
     #[must_use]
     pub const fn idle_pattern(&self) -> u8 {
         self.idle_pattern
+    }
+
+    /// Non-generic parameter snapshot for [`GeneratorKernel`].
+    const fn kernel_params(&self) -> GeneratorParams {
+        GeneratorParams {
+            field_len: self.field_len,
+            header_len: P::PACKET_HEADER_LEN,
+            valid_pvns: self.valid_pvns,
+            max_packet_len: self.max_packet_len,
+            release_deadline: self.release_deadline,
+            idle_policy: self.idle_policy,
+            idle_packet_kind: self.idle_packet_kind,
+            idle_pattern: self.idle_pattern,
+            idle_field: P::IDLE_FIELD,
+        }
     }
 }
 
@@ -492,13 +510,7 @@ pub struct PacketGenerator<P: PacketProtocol, const D: usize, const Q: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketGeneratorHead<P: PacketProtocol> {
     config: PacketGeneratorConfig<P>,
-    fill: usize,
-    first_start: Option<usize>,
-    started: Option<Instant>,
-    releasable: bool,
-    queue_len: usize,
-    tail: usize,
-    status: GeneratorStatus,
+    kernel: GeneratorKernel,
 }
 
 /// The octet buffers of a [`PacketGenerator`]: the data field zone (`D` octets) and the packet
@@ -560,13 +572,7 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
         }
         Ok(PacketGeneratorHead {
             config,
-            fill: 0,
-            first_start: None,
-            started: None,
-            releasable: false,
-            queue_len: 0,
-            tail: 0,
-            status: GeneratorStatus::ZERO,
+            kernel: GeneratorKernel::new(),
         })
     }
 
@@ -591,18 +597,16 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &GeneratorStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// The earliest instant at which `Timeout` must be fed: when the started field that is not
     /// yet releasable reaches its release deadline; none without a deadline (API-053, LNK-012).
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        let deadline = self.head.config.release_deadline?;
-        match (self.head.started, self.head.releasable) {
-            (Some(at), false) => Some(at.saturating_add(deadline)),
-            _ => None,
-        }
+        self.head
+            .kernel
+            .next_deadline(self.head.config.release_deadline)
     }
 
     /// Runs one input (API-057).
@@ -634,22 +638,30 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
     ) -> Result<GeneratorActions<P>> {
         let mut actions = GeneratorActions::new();
         match input {
-            GeneratorInput::SubmitPacket(packet) => self.submit(packet, now)?,
+            GeneratorInput::SubmitPacket(packet) => {
+                let params = self.head.config.kernel_params();
+                self.head.kernel.submit(
+                    &mut self.bufs.zone,
+                    &mut self.bufs.queue,
+                    params,
+                    packet,
+                    now,
+                )?;
+            }
             GeneratorInput::Release => {
                 if let Some(field) = self.release(now, out)? {
                     actions = GeneratorActions::one(GeneratorOutput::DataField(field));
                 }
             }
-            GeneratorInput::Timeout => self.timeout(now),
+            GeneratorInput::Timeout => {
+                self.head
+                    .kernel
+                    .timeout(self.head.config.release_deadline, now);
+            }
             GeneratorInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let octets = self.head.fill.saturating_add(self.head.queue_len);
                 self.head.config = config;
-                self.reset_field();
-                self.head.queue_len = 0;
-                self.head.tail = 0;
-                self.head.status.discarded_octets.add(octets);
-                self.refresh_occupancy();
+                let octets = self.head.kernel.reconfigure();
                 if octets > 0 {
                     actions = GeneratorActions::one(GeneratorOutput::Discarded { octets });
                 }
@@ -658,348 +670,47 @@ impl<P: PacketProtocol, const D: usize, const Q: usize> PacketGenerator<P, D, Q>
         Ok(actions)
     }
 
-    const fn zone_len(&self) -> usize {
-        self.head.config.zone_len()
-    }
-
-    const fn refresh_occupancy(&mut self) {
-        self.head.status.queue.set(self.head.queue_len);
-        self.head.status.field.set(self.head.fill);
-    }
-
-    const fn reset_field(&mut self) {
-        self.head.fill = 0;
-        self.head.first_start = None;
-        self.head.started = None;
-        self.head.releasable = false;
-    }
-
-    /// `SubmitPacket` (LNK-010, LNK-011, LNK-015).
-    fn submit(&mut self, packet: &[u8], now: Instant) -> Result<()> {
-        if let Err(e) = self.check_packet(packet) {
-            self.head.status.refused.incr();
-            return Err(e);
-        }
-        let room = if self.head.releasable {
-            0
-        } else {
-            self.zone_len().saturating_sub(self.head.fill)
-        };
-        let free = room.saturating_add(Q.saturating_sub(self.head.queue_len));
-        if packet.len() > free {
-            self.head.status.would_block.incr();
-            return Err(Error::new(ErrorKind::WouldBlock));
-        }
-        let into_field = room.min(packet.len());
-        // `into_field <= packet.len()` by `min` above, so `split_at_checked` never returns `None`.
-        let (head, rest) = packet.split_at_checked(into_field).unwrap_or((&[], packet));
-        if !head.is_empty() {
-            self.head.first_start.get_or_insert(self.head.fill);
-            self.append_to_zone(head);
-            self.head.started.get_or_insert(now);
-            self.head.releasable = self.head.fill >= self.zone_len();
-        }
-        if !rest.is_empty() {
-            if !head.is_empty() {
-                // The rest of a packet that began in the field is a continuation: it is the
-                // only content of the queue, because a field with room takes the whole packet.
-                self.head.tail = rest.len();
-            }
-            self.append_to_queue(rest);
-        }
-        self.head.status.packets_in.incr();
-        self.refresh_occupancy();
-        Ok(())
-    }
-
-    /// The checks of `SubmitPacket` that depend on the packet only (LNK-010).
-    fn check_packet(&self, packet: &[u8]) -> Result<()> {
-        let kind = packet
-            .first()
-            .and_then(|&b| packet::kind_of(b))
-            .filter(|k| match k {
-                #[cfg(feature = "spp")]
-                Kind::Space => self.head.config.valid_pvns.space(),
-                #[cfg(feature = "epp")]
-                Kind::Encapsulation => self.head.config.valid_pvns.encapsulation(),
-            })
-            .ok_or(Error::new(ErrorKind::InvalidField).with_field(field::PACKET_VERSION))?;
-        match packet::length(kind, packet) {
-            Length::Total(n) if n == packet.len() => {}
-            Length::Total(_) | Length::More | Length::Invalid => {
-                return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::PACKET_LEN));
-            }
-        }
-        if packet.len() > self.head.config.max_packet_len {
-            return Err(Error::out_of_range(
-                field::MAX_PACKET_LEN,
-                crate::common::len_u64(self.head.config.max_packet_len),
-                crate::common::len_u64(packet.len()),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Appends octets that fit the packet zone (the caller checked the room).
-    fn append_to_zone(&mut self, octets: &[u8]) {
-        for (d, s) in self.bufs.zone.iter_mut().skip(self.head.fill).zip(octets) {
-            *d = *s;
-        }
-        self.head.fill = self.head.fill.saturating_add(octets.len());
-    }
-
-    /// Appends octets that fit the queue (the caller checked the room).
-    fn append_to_queue(&mut self, octets: &[u8]) {
-        for (d, s) in self
-            .bufs
-            .queue
-            .iter_mut()
-            .skip(self.head.queue_len)
-            .zip(octets)
-        {
-            *d = *s;
-        }
-        self.head.queue_len = self.head.queue_len.saturating_add(octets.len());
-    }
-
-    /// `Timeout` (LNK-012, API-053): marks the started field releasable at its deadline and
-    /// changes nothing before it.
-    fn timeout(&mut self, now: Instant) {
-        if let Some(due) = self.next_deadline()
-            && now >= due
-        {
-            self.head.releasable = true;
-        }
-    }
-
     /// `Release` (LNK-011…LNK-014).
     fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         now: Instant,
         out: &mut B,
     ) -> Result<Option<DataField<P>>> {
-        let field_len = self.head.config.field_len;
+        let params = self.head.config.kernel_params();
+        let field_len = params.field_len;
         if out.capacity() < field_len {
             return Err(Error::buffer_too_small(field_len));
         }
-        if self.head.releasable {
-            let mut spill = [0_u8; MIN_SPACE_IDLE];
-            let (field, spill_len) = self.write_field(out, &mut spill)?;
-            self.head.status.fields_out.incr();
-            self.reset_field();
-            // `spill_len <= spill.len()` (written by `write_field` into `spill`).
-            let spilled = spill.get(..spill_len).unwrap_or(&[]);
-            self.append_to_zone(spilled);
-            self.pull_from_queue()?;
-            if self.head.fill > 0 {
-                self.head.started = Some(now);
-            }
-            self.head.releasable = self.head.fill >= self.zone_len();
-            self.refresh_occupancy();
-            Ok(Some(field))
-        } else if self.head.config.idle_policy == IdlePolicy::IdleField
-            && !self.continues_a_packet()
-        {
-            let field = self.write_idle_field(out)?;
-            self.head.status.idle_fields.incr();
-            self.head.status.fields_out.incr();
-            Ok(Some(field))
+        let (pointer, is_idle) = match self.head.kernel.plan_release(params) {
+            ReleasePlan::None => return Ok(None),
+            ReleasePlan::Releasable(ptr) => (ptr, false),
+            ReleasePlan::IdleField(ptr) => (ptr, true),
+        };
+        let encoded = P::encode_pointer(&self.head.config.protocol, pointer)?;
+        let area = out
+            .init_range(0, field_len)
+            .ok_or(Error::buffer_too_small(field_len))?;
+        let (header, dst_zone) = area
+            .split_at_mut_checked(P::PACKET_HEADER_LEN)
+            .ok_or(Error::new(ErrorKind::InternalError))?;
+        if is_idle {
+            self.head.kernel.write_idle_field(params, dst_zone)?;
         } else {
-            Ok(None)
+            self.head.kernel.write_releasable(
+                &mut self.bufs.zone,
+                &mut self.bufs.queue,
+                params,
+                dst_zone,
+                now,
+            )?;
         }
-    }
-
-    /// Whether the field being assembled starts with the continuation of a packet that began in
-    /// an earlier field: the next field of the VC must carry it, so an idle field in between
-    /// would split the packet (132.0 §4.2.2.2, §4.1.2.7.6.2; 732.0 §4.2.2.2; 732.1 §4.2.2.1.2; LNK-011, LNK-014).
-    const fn continues_a_packet(&self) -> bool {
-        self.head.fill > 0
-            && match self.head.first_start {
-                Some(offset) => offset > 0,
-                None => true,
-            }
-    }
-
-    /// Writes the releasable field to `out`: header, packet zone, and the idle completion; the
-    /// octets of an idle packet that did not fit go to `spill` (LNK-013). Changes no state but
-    /// the idle counter.
-    fn write_field<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        out: &mut B,
-        spill: &mut [u8],
-    ) -> Result<(DataField<P>, usize)> {
-        let field_len = self.head.config.field_len;
-        let area = out
-            .init_range(0, field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
-        let (header, zone) = area
-            .split_at_mut_checked(P::PACKET_HEADER_LEN)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let (held, completion) = zone
-            .split_at_mut_checked(self.head.fill)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let pointer = match self.head.first_start {
-            Some(n) => Pointer::StartsAt(n),
-            None if completion.is_empty() => Pointer::NoStart,
-            None => Pointer::StartsAt(self.head.fill),
-        };
-        let pointer = P::encode_pointer(&self.head.config.protocol, pointer)?;
-        let mut spill_len = 0;
-        if !completion.is_empty() {
-            spill_len = self.write_idle(completion, spill)?;
-            self.head.status.idle_packets.incr();
-        }
-        for (d, s) in held.iter_mut().zip(&self.bufs.zone) {
-            *d = *s;
-        }
-        P::write_header(&self.head.config.protocol, pointer, header);
-        Ok((self.data_field(pointer), spill_len))
-    }
-
-    /// The `DataField` action for the field at the start of the output area.
-    fn data_field(&self, pointer: P::FieldPointer) -> DataField<P> {
-        DataField {
+        P::write_header(&self.head.config.protocol, encoded, header);
+        Ok(Some(DataField {
             vc: self.head.config.vc,
-            field: OutRange::new(0, self.head.config.field_len),
-            pointer,
+            field: OutRange::new(0, field_len),
+            pointer: encoded,
             route: P::route(&self.head.config.protocol),
-        }
-    }
-
-    /// Writes idle packets that fill `completion` exactly, or, for a Space Packet remainder
-    /// shorter than a Space Packet Idle Packet, as many octets as it holds of one of 7 octets,
-    /// whose rest goes to `spill`. Returns the octets spilled (LNK-013).
-    #[cfg_attr(
-        not(feature = "spp"),
-        expect(
-            clippy::needless_pass_by_ref_mut,
-            reason = "only a Space Packet idle packet spills"
-        )
-    )]
-    fn write_idle(
-        &self,
-        completion: &mut [u8],
-        #[cfg_attr(
-            not(feature = "spp"),
-            expect(unused_variables, reason = "only a Space Packet idle packet spills")
-        )]
-        spill: &mut [u8],
-    ) -> Result<usize> {
-        let pattern = self.head.config.idle_pattern;
-        match self.head.config.idle_packet_kind {
-            #[cfg(feature = "epp")]
-            IdlePacketKind::Encapsulation => {
-                aldis_epp::idle(completion.len(), pattern, completion)?;
-                Ok(0)
-            }
-            // Not reachable: the configuration rejects a kind whose PVN is not in the valid set,
-            // and the set holds only PVNs of compiled codecs (LNK-013, GEN-009).
-            #[cfg(not(feature = "epp"))]
-            IdlePacketKind::Encapsulation => Err(Error::new(ErrorKind::InternalError)),
-            #[cfg(feature = "spp")]
-            IdlePacketKind::SpacePacket => {
-                let remainder = completion.len();
-                let total = remainder.max(MIN_SPACE_IDLE);
-                let cfg = aldis_spp::SppConfig::new(total)?;
-                let octet = [pattern];
-                let idle = aldis_spp::IdlePacket::new(&cfg, total)?.with_pattern(&octet);
-                if remainder >= MIN_SPACE_IDLE {
-                    idle.encode(completion)?;
-                    return Ok(0);
-                }
-                let mut whole = [0_u8; MIN_SPACE_IDLE];
-                idle.encode(&mut whole)?;
-                let (now, later) = whole
-                    .split_at_checked(remainder)
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                for (d, s) in completion.iter_mut().zip(now) {
-                    *d = *s;
-                }
-                for (d, s) in spill.iter_mut().zip(later) {
-                    *d = *s;
-                }
-                Ok(later.len())
-            }
-            // Not reachable, as the arm above.
-            #[cfg(not(feature = "spp"))]
-            IdlePacketKind::SpacePacket => Err(Error::new(ErrorKind::InternalError)),
-        }
-    }
-
-    /// Writes the field of only idle data of the `IdleField` policy to `out` (LNK-014). The
-    /// started field and the queue stay as they are.
-    fn write_idle_field<B: aldis_core::OutputBuffer + ?Sized>(
-        &self,
-        out: &mut B,
-    ) -> Result<DataField<P>> {
-        let field_len = self.head.config.field_len;
-        let area = out
-            .init_range(0, field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
-        let (header, zone) = area
-            .split_at_mut_checked(P::PACKET_HEADER_LEN)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let pointer = match P::IDLE_FIELD {
-            IdleField::Packets => Pointer::StartsAt(0),
-            IdleField::Pattern => Pointer::OnlyIdle,
-        };
-        let pointer = P::encode_pointer(&self.head.config.protocol, pointer)?;
-        match P::IDLE_FIELD {
-            IdleField::Packets => {
-                let mut none = [0_u8; MIN_SPACE_IDLE];
-                self.write_idle(zone, &mut none)?;
-            }
-            IdleField::Pattern => zone.fill(self.head.config.idle_pattern),
-        }
-        P::write_header(&self.head.config.protocol, pointer, header);
-        Ok(self.data_field(pointer))
-    }
-
-    /// Starts the next field with the octets of the queue: the continuation of a packet that
-    /// began in the previous field, then whole packets, as far as they go (LNK-011).
-    fn pull_from_queue(&mut self) -> Result<()> {
-        let zone_len = self.zone_len();
-        // bound: every pass moves at least one octet from the queue or ends the loop, and the
-        // queue holds at most Q octets.
-        while self.head.fill < zone_len && self.head.queue_len > 0 {
-            let room = zone_len.saturating_sub(self.head.fill);
-            let moved = if self.head.tail > 0 {
-                let n = self.head.tail.min(room);
-                self.head.tail = self.head.tail.saturating_sub(n);
-                n
-            } else {
-                let head = self
-                    .bufs
-                    .queue
-                    .get(..self.head.queue_len)
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                let total = head_packet_len(head)?;
-                let n = total.min(room);
-                self.head.first_start.get_or_insert(self.head.fill);
-                self.head.tail = total.saturating_sub(n);
-                n
-            };
-            self.move_queue_to_zone(moved);
-        }
-        Ok(())
-    }
-
-    /// Moves the first `n` octets of the queue (at most the queue holds) to the end of the
-    /// packet zone, and closes the gap.
-    fn move_queue_to_zone(&mut self, n: usize) {
-        let moved = n.min(self.head.queue_len);
-        for (d, s) in self
-            .bufs
-            .zone
-            .iter_mut()
-            .skip(self.head.fill)
-            .zip(self.bufs.queue.iter().take(moved))
-        {
-            *d = *s;
-        }
-        self.head.fill = self.head.fill.saturating_add(moved);
-        self.head.queue_len =
-            crate::common::remove_range(&mut self.bufs.queue, self.head.queue_len, 0, moved);
+        }))
     }
 }
 

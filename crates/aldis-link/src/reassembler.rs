@@ -50,6 +50,9 @@ use crate::common::{Counter, MapService, Occupancy};
 use crate::packet::{self, Length};
 use crate::protocol::Protocol;
 
+mod kernel;
+use kernel::{KernelAction, MapMeta, ReassemblerKernel};
+
 /// The most actions one input of the `MapReassembler` returns (LNK-074, API-057).
 ///
 /// An input has at most two events, and a delivery only after a `SequenceViolation`:
@@ -271,11 +274,12 @@ impl<P: ReassemblerProtocol, const M: usize> MapReassemblerConfig<P, M> {
         self.maps.iter().flatten()
     }
 
-    /// The index of the MAP `id` of the VC `vc`.
-    fn find(&self, vc: P::Vc, id: P::Map) -> Option<usize> {
+    /// The index and entry of the MAP `id` of the VC `vc`.
+    fn lookup(&self, vc: P::Vc, id: P::Map) -> Option<(usize, ReassemblerMap<P>)> {
         self.maps
             .iter()
-            .position(|m| m.is_some_and(|m| m.vc == vc && m.id == id))
+            .enumerate()
+            .find_map(|(i, m)| (*m).filter(|m| m.vc == vc && m.id == id).map(|m| (i, m)))
     }
 }
 
@@ -514,27 +518,6 @@ impl Assembly {
     }
 }
 
-/// The output area and the actions of one input.
-struct Cx<'a, P: ReassemblerProtocol, B: aldis_core::OutputBuffer + ?Sized> {
-    out: &'a mut B,
-    actions: ReassemblerActions<P>,
-}
-
-impl<P: ReassemblerProtocol, B: aldis_core::OutputBuffer + ?Sized> Cx<'_, P, B> {
-    /// Copies `head` then `tail` to the start of the output area; returns their range.
-    fn write(&mut self, head: &[u8], tail: &[u8]) -> Result<OutRange> {
-        let total = head.len().saturating_add(tail.len());
-        let dst = self
-            .out
-            .init_range(0, total)
-            .ok_or(Error::buffer_too_small(total))?;
-        for (d, s) in dst.iter_mut().zip(head.iter().chain(tail)) {
-            *d = *s;
-        }
-        Ok(OutRange::new(0, total))
-    }
-}
-
 /// The `MapReassembler` (LNK-070…LNK-073).
 ///
 /// `M` is the number of MAPs and `S` the capacity of the assembly buffer of each, which is the
@@ -560,7 +543,7 @@ pub struct MapReassembler<P: ReassemblerProtocol, const M: usize, const S: usize
 pub struct MapReassemblerHead<P: ReassemblerProtocol, const M: usize> {
     config: MapReassemblerConfig<P, M>,
     slots: [Assembly; M],
-    status: ReassemblerStatus,
+    kernel: ReassemblerKernel,
 }
 
 /// The assembly buffers of a [`MapReassembler`]: `S` octets for each of `M` MAPs, valid when all
@@ -620,7 +603,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
         Ok(MapReassemblerHead {
             config,
             slots: [Assembly::Idle; M],
-            status: ReassemblerStatus::ZERO,
+            kernel: ReassemblerKernel::new(),
         })
     }
 
@@ -650,7 +633,7 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &ReassemblerStatus {
-        &self.head.status
+        self.head.kernel.status()
     }
 
     /// Runs one input (API-057). The reassembler has no timer (API-053).
@@ -684,16 +667,15 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             ReassemblerInput::Fdu(fdu) => self.fdu(&fdu, out),
             ReassemblerInput::Reconfigure(config) => {
                 Self::check_capacity(&config)?;
-                let mut actions = Actions::new();
-                let octets = self.head.slots.iter().map(|s| s.held()).sum::<usize>();
                 self.head.config = config;
-                self.head.slots = [Assembly::Idle; M];
-                self.head.status.discarded_octets.add(octets);
-                self.head.status.assembly.set(0);
+                let octets = self.head.kernel.reconfigure(&mut self.head.slots);
                 if octets > 0 {
-                    actions = ReassemblerActions::one(ReassemblerOutput::Discarded { octets });
+                    Ok(ReassemblerActions::one(ReassemblerOutput::Discarded {
+                        octets,
+                    }))
+                } else {
+                    Ok(Actions::new())
                 }
-                Ok(actions)
             }
         }
     }
@@ -707,94 +689,103 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
         let parsed = match P::parse(&self.head.config.channel, &input.meta, input.data) {
             Ok(parsed) => parsed,
             Err(e) => {
-                self.head.status.refused.incr();
+                self.head.kernel.record_refused();
                 return Err(e);
             }
         };
         let vc = input.vc;
-        let found = self.head.config.find(vc, parsed.map);
-        if let Some(index) = found
-            && let Err(e) = self.check(index, &parsed, out.capacity())
-        {
-            self.head.status.refused.incr();
-            return Err(e);
-        }
-        // From here on nothing fails except an internal inconsistency.
-        let mut cx = Cx {
-            out,
-            actions: Actions::new(),
-        };
-        self.head.status.fdus_in.incr();
-        if parsed.gap {
-            self.gap_discard(vc, parsed.map, found, &mut cx)?;
-        }
-        match found {
-            None => self.event(ReassemblyEvent::UnknownMap, vc, parsed.map, &mut cx)?,
-            Some(index) => self.apply(index, vc, &parsed, &mut cx)?,
-        }
-        Ok(cx.actions)
-    }
-
-    /// The checks of an FDU for a configured MAP that precede any change (API-058).
-    fn check(&self, index: usize, parsed: &Parsed<'_, P>, area: usize) -> Result<()> {
-        let map = self
-            .head
-            .config
-            .maps
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let rule = Error::new(ErrorKind::InvalidField).with_field(field::TFDZ_CONSTRUCTION_RULE);
-        let data = match parsed.unit {
-            Unit::Idle => return Ok(()),
-            Unit::Stream(data) => {
-                if map.service != MapService::OctetStream {
-                    return Err(rule);
-                }
-                data
-            }
-            Unit::Whole(data) | Unit::First(data) | Unit::Continuing(data) | Unit::Last(data) => {
-                let fixed_ok = !parsed.fixed_length || map.service == MapService::Sdu;
-                if map.service == MapService::OctetStream || !fixed_ok {
-                    return Err(rule);
-                }
-                data
-            }
-        };
-        // An octet stream assembles nothing: it needs the octets of the FDU only.
-        let held_max = map.max_sdu_len().map_or(0, |max| max.saturating_sub(1));
-        let needed = held_max.saturating_add(data.len());
-        if area < needed {
-            return Err(Error::buffer_too_small(needed));
-        }
-        if map.service == MapService::Packets {
-            let held = self.head.slots.get(index).map(|slot| match slot {
-                Assembly::Building { len } => *len,
-                Assembly::Idle => 0,
-            });
-            let buf = self
-                .bufs
-                .maps
+        let found = self.head.config.lookup(vc, parsed.map);
+        if let Some((index, map)) = found {
+            let meta = MapMeta {
+                service: map.service,
+                max_sdu_len: map.max_sdu_len,
+            };
+            let slot = self
+                .head
+                .slots
                 .get(index)
-                .zip(held)
-                .and_then(|(whole, held)| whole.get(..held))
-                .ok_or(Error::new(ErrorKind::InternalError))?;
-            check_packets(parsed.unit, parsed.gap, buf, map.max_sdu_len)?;
+                .copied()
+                .unwrap_or(Assembly::Idle);
+            let buf = self.bufs.maps.get(index).map_or(&[][..], |b| b.as_slice());
+            if let Err(e) = ReassemblerKernel::check(
+                meta,
+                parsed.unit,
+                parsed.fixed_length,
+                parsed.gap,
+                slot,
+                buf,
+                out.capacity(),
+            ) {
+                self.head.kernel.record_refused();
+                return Err(e);
+            }
         }
-        Ok(())
+        // Sweep any partial SDUs on `vc` if a gap was flagged (LNK-070).
+        let (gap_discarded, gap_map) = if parsed.gap {
+            self.sweep_vc_gap(vc, parsed.map, found.map(|(i, _)| i))
+        } else {
+            (0, parsed.map)
+        };
+        let target = match found {
+            None => None,
+            Some((index, map)) => {
+                let buf = self
+                    .bufs
+                    .maps
+                    .get_mut(index)
+                    .ok_or(Error::new(ErrorKind::InternalError))?;
+                let meta = MapMeta {
+                    service: map.service,
+                    max_sdu_len: map.max_sdu_len,
+                };
+                Some((index, meta, buf.as_mut_slice()))
+            }
+        };
+        let raw_actions = self.head.kernel.apply_fdu(
+            &mut self.head.slots,
+            gap_discarded,
+            target,
+            parsed.unit,
+            parsed.gap,
+            out,
+        )?;
+        let lift = |a: KernelAction| match a {
+            KernelAction::Event { event, use_gap_map } => ReassemblerOutput::Event {
+                event,
+                vc,
+                map: if use_gap_map { gap_map } else { parsed.map },
+            },
+            KernelAction::Sdu { sdu } => ReassemblerOutput::Sdu {
+                vc,
+                map: parsed.map,
+                sdu,
+            },
+            KernelAction::Packets { run, count } => ReassemblerOutput::Packets {
+                vc,
+                map: parsed.map,
+                run,
+                count,
+            },
+            KernelAction::StreamData { data, after_gap } => ReassemblerOutput::StreamData {
+                vc,
+                map: parsed.map,
+                data,
+                after_gap,
+            },
+        };
+        let out_actions = match (raw_actions.get(0), raw_actions.get(1)) {
+            (None, _) => Actions::new(),
+            (Some(&a), None) => ReassemblerActions::one(lift(a)),
+            (Some(&a), Some(&b)) => ReassemblerActions::two(lift(a), lift(b)),
+        };
+        Ok(out_actions)
     }
 
-    /// Discards the SDUs in progress of the VC `vc` after a gap, with one event that names the MAP
-    /// of the field if an SDU of it was in progress, else the first MAP that had one (LNK-070).
-    fn gap_discard<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        vc: P::Vc,
-        map: P::Map,
-        found: Option<usize>,
-        cx: &mut Cx<'_, P, B>,
-    ) -> Result<()> {
-        let field_had = found.is_some_and(|i| self.held(i) > 0);
+    /// Clears all partial SDUs on `vc` after a gap; returns `(total_octets, named_map)`.
+    fn sweep_vc_gap(&mut self, vc: P::Vc, map: P::Map, found: Option<usize>) -> (usize, P::Map) {
+        let field_had = found
+            .and_then(|i| self.head.slots.get(i))
+            .is_some_and(|s| s.held() > 0);
         let mut total = 0_usize;
         let mut first = None;
         for (slot, entry) in self.head.slots.iter_mut().zip(self.head.config.maps.iter()) {
@@ -806,199 +797,12 @@ impl<P: ReassemblerProtocol, const M: usize, const S: usize> MapReassembler<P, M
             first.get_or_insert(entry.id);
             *slot = Assembly::Idle;
         }
-        let Some(first) = first else { return Ok(()) };
-        self.head.status.discarded_octets.add(total);
-        self.refresh_occupancy();
-        let named = if field_had { map } else { first };
-        self.event(ReassemblyEvent::GapDiscard, vc, named, cx)
-    }
-
-    /// Counts and returns an event.
-    fn event<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        event: ReassemblyEvent,
-        vc: P::Vc,
-        map: P::Map,
-        cx: &mut Cx<'_, P, B>,
-    ) -> Result<()> {
-        match event {
-            ReassemblyEvent::GapDiscard => self.head.status.gap_discards.incr(),
-            ReassemblyEvent::SequenceViolation => self.head.status.sequence_violations.incr(),
-            ReassemblyEvent::UnknownMap => self.head.status.unknown_maps.incr(),
-            ReassemblyEvent::SduTooLong => self.head.status.sdus_too_long.incr(),
-        }
-        cx.actions.push(ReassemblerOutput::Event { event, vc, map })
-    }
-
-    fn refresh_occupancy(&mut self) {
-        let held = self.head.slots.iter().map(|s| s.held()).sum::<usize>();
-        self.head.status.assembly.set(held);
-    }
-
-    /// Drops the SDU in progress of a MAP, counting its octets; returns whether there was one.
-    fn drop_partial(&mut self, index: usize) -> bool {
-        let held = self.held(index);
-        set_assembly(&mut self.head.slots, index, Assembly::Idle);
-        self.head.status.discarded_octets.add(held);
-        self.refresh_occupancy();
-        held > 0
-    }
-
-    /// Takes the unit of a configured MAP (LNK-070, LNK-071, LNK-072).
-    fn apply<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        index: usize,
-        vc: P::Vc,
-        parsed: &Parsed<'_, P>,
-        cx: &mut Cx<'_, P, B>,
-    ) -> Result<()> {
-        let map = self
-            .head
-            .config
-            .maps
-            .get(index)
-            .copied()
-            .flatten()
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let id = parsed.map;
-        // Only an octet stream (and an idle TFDF) has no maximum, and uses none.
-        let max = match parsed.unit {
-            Unit::Stream(_) | Unit::Idle => 0,
-            Unit::Whole(_) | Unit::First(_) | Unit::Continuing(_) | Unit::Last(_) => {
-                map.max_sdu_len().unwrap_or(0)
-            }
+        let named = match first {
+            Some(_) if field_had => map,
+            Some(id) => id,
+            None => map,
         };
-        let in_progress = self.held(index) > 0;
-        let violation = ReassemblyEvent::SequenceViolation;
-        let too_long = ReassemblyEvent::SduTooLong;
-        match parsed.unit {
-            Unit::Idle => Ok(()),
-            Unit::Stream(data) => {
-                let range = cx.write(&[], data)?;
-                self.head.status.delivered.incr();
-                cx.actions.push(ReassemblerOutput::StreamData {
-                    vc,
-                    map: id,
-                    data: range,
-                    after_gap: parsed.gap,
-                })
-            }
-            Unit::Whole(data) => {
-                if self.drop_partial(index) {
-                    self.event(violation, vc, id, cx)?;
-                }
-                if data.len() > max {
-                    return self.event(too_long, vc, id, cx);
-                }
-                self.deliver(map.service, vc, id, &[], data, cx)
-            }
-            Unit::First(data) => {
-                if self.drop_partial(index) {
-                    self.event(violation, vc, id, cx)?;
-                }
-                if data.len() > max {
-                    return self.event(too_long, vc, id, cx);
-                }
-                self.append(index, 0, data)
-            }
-            Unit::Continuing(data) => {
-                let held = self.held(index);
-                if !in_progress {
-                    return self.event(violation, vc, id, cx);
-                }
-                if held.saturating_add(data.len()) > max {
-                    self.drop_partial(index);
-                    return self.event(too_long, vc, id, cx);
-                }
-                self.append(index, held, data)
-            }
-            Unit::Last(data) => {
-                let held = self.held(index);
-                if !in_progress {
-                    return self.event(violation, vc, id, cx);
-                }
-                if held.saturating_add(data.len()) > max {
-                    self.drop_partial(index);
-                    return self.event(too_long, vc, id, cx);
-                }
-                let buf = self
-                    .bufs
-                    .maps
-                    .get(index)
-                    .and_then(|b| b.get(..held))
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                let result =
-                    Self::deliver_from(&mut self.head.status, map.service, (vc, id), buf, data, cx);
-                set_assembly(&mut self.head.slots, index, Assembly::Idle);
-                self.refresh_occupancy();
-                result
-            }
-        }
-    }
-
-    fn held(&self, index: usize) -> usize {
-        self.head.slots.get(index).map_or(0, |s| s.held())
-    }
-
-    /// Appends `data` to the SDU of a MAP, which holds `held` octets.
-    fn append(&mut self, index: usize, held: usize, data: &[u8]) -> Result<()> {
-        let end = held.saturating_add(data.len());
-        let dst = self
-            .bufs
-            .maps
-            .get_mut(index)
-            .and_then(|b| b.get_mut(held..end))
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        for (d, s) in dst.iter_mut().zip(data) {
-            *d = *s;
-        }
-        set_assembly(&mut self.head.slots, index, Assembly::Building { len: end });
-        self.refresh_occupancy();
-        Ok(())
-    }
-
-    /// Delivers `head` then `tail` as an SDU or as packets, by the service of the MAP.
-    fn deliver<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        service: MapService,
-        vc: P::Vc,
-        map: P::Map,
-        head: &[u8],
-        tail: &[u8],
-        cx: &mut Cx<'_, P, B>,
-    ) -> Result<()> {
-        Self::deliver_from(&mut self.head.status, service, (vc, map), head, tail, cx)
-    }
-
-    fn deliver_from<B: aldis_core::OutputBuffer + ?Sized>(
-        status: &mut ReassemblerStatus,
-        service: MapService,
-        (vc, map): (P::Vc, P::Map),
-        head: &[u8],
-        tail: &[u8],
-        cx: &mut Cx<'_, P, B>,
-    ) -> Result<()> {
-        let range = cx.write(head, tail)?;
-        match service {
-            MapService::Packets => {
-                let count = count_packets_of(head, tail)?;
-                status.delivered.add(count);
-                cx.actions.push(ReassemblerOutput::Packets {
-                    vc,
-                    map,
-                    run: range,
-                    count,
-                })
-            }
-            MapService::Sdu | MapService::OctetStream => {
-                status.delivered.incr();
-                cx.actions.push(ReassemblerOutput::Sdu {
-                    vc,
-                    map,
-                    sdu: range,
-                })
-            }
-        }
+        (total, named)
     }
 }
 
