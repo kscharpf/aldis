@@ -59,19 +59,15 @@ mod first_octet {
 }
 
 /// The first two octets of a Space Packet by bit position (133.0 §4.1.3.3.4; GEN-051).
-#[cfg(all(
-    feature = "spp",
-    any(
+#[cfg(feature = "spp")]
+mod space_header {
+    #[cfg(any(
         feature = "tm",
         feature = "aos",
         all(feature = "uslp", feature = "epp"),
         test
-    )
-))]
-mod space_header {
-    use aldis_core::bits::Field;
-
-    pub(super) type Apid = Field<2, 5, 11>;
+    ))]
+    pub(super) type Apid = aldis_core::bits::Field<2, 5, 11>;
 }
 
 /// The kind of packet whose first octet is `first` (the PVN is its top three bits, 133.0
