@@ -300,7 +300,7 @@ graph TD
 |---|---|---|
 | `check:spec`; `record:GEN-022` | `cargo xtask loops` finds every loop of library code: one over a slice, an array, or a closed range is bounded by what it iterates; every `while`, `while let`, `loop`, and open or endless iteration carries a `// bound:` comment with its bound, and the check fails on a missing comment or one that is not above a loop | GEN-022 |
 | `check:stack`; `record:VER-011` | Object-level static analysis confirming recursion freedom and entry-point stack depth | GEN-022 |
-| `check:verus`; `file:docs/verification/formal-verification.md` | Gating deductive Verus proofs of production Rust code (`aldis-cop1` FOP-1 kernel and `aldis-spp` wire codec today, expanding under `oi:OI-42`; `df:DF-2`) | COP-001, COP-012, COP-015, SPP-001, SPP-002, SPP-003, SPP-004, SPP-005, SPP-006, SPP-009, API-011, API-014, API-019, API-020, API-023, API-032, GEN-020, GEN-024, GEN-051, GEN-053 |
+| `check:verus`; `file:docs/verification/formal-verification.md` | Gating deductive Verus proofs of production Rust code (`aldis-cop1` FOP-1 kernel and `aldis-spp` wire codec today, expanding under `oi:OI-42`; `df:DF-2`) | COP-001, COP-012, COP-015, SPP-001, SPP-002, SPP-003, SPP-004, SPP-009, API-011, API-014, API-019, API-020, API-023, API-032, GEN-020, GEN-024, GEN-051, GEN-053 |
 | `test:crates/aldis-cop1/src/farm1.rs::a_list_without_room_fails_at_every_push_and_never_drops_an_action`; `test:crates/aldis-cop1/tests/fop1_vectors.rs::the_action_bound_target_and_classification_at_run_time` | The loops of the COP-1 engines run over the Sent_Queue capacity, and the action bounds are derived from the tables at compile time, so no input does work beyond them (`hz:HZ-COP1-10`) | COP-006, GEN-022 |
 
 ### AC-3.2 Nothing recurses

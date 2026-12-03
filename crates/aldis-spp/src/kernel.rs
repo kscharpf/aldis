@@ -1,5 +1,5 @@
 //! Verified Space Packet wire decode, encode, and packet-classification kernel
-//! (CCSDS 133.0-B-2 §4.1.2–§4.1.3; SPP-001…SPP-006, SPP-009, API-011, API-014, API-019,
+//! (CCSDS 133.0-B-2 §4.1.2–§4.1.3; SPP-001…SPP-004, SPP-009, API-011, API-014, API-019,
 //! API-020, API-023, API-032, GEN-020, GEN-051, GEN-053; OI-42 option (b)).
 //!
 //! This module is compiled directly into `aldis-spp` (`no_std`, zero external dependencies) and
@@ -15,8 +15,7 @@ pub(crate) const PRIMARY_HEADER_LEN: usize = 6;
 /// Shortest Space Packet: the primary header and one data octet (133.0 §4.1.2.2, SPP-002).
 pub(crate) const MIN_PACKET_LEN: usize = 7;
 
-/// Longest Space Packet: the primary header and 65 536 data octets (133.0 §4.1.2.2; SPP-002,
-/// SPP-006).
+/// Longest Space Packet: the primary header and 65 536 data octets (133.0 §4.1.2.2, SPP-002).
 pub(crate) const MAX_PACKET_LEN: usize = 65_542;
 
 /// Longest Packet Data Field (133.0 §4.1.3.5).
@@ -197,7 +196,7 @@ pub open spec fn spec_classify_packet_decode(
 }
 
 /// Specification of an encoded Space Packet: the 6-octet primary header followed by
-/// `secondary` and `user` (133.0 §4.1; SPP-005, SPP-006, API-020).
+/// `secondary` and `user` (133.0 §4.1; API-020).
 pub open spec fn spec_encode_packet(
     hdr: RawHeader,
     secondary: Seq<u8>,
@@ -417,7 +416,7 @@ proof fn lemma_unfinished_version_rejected(hdr: RawHeader)
 /// `1..=65_536`): encoding a valid `RawHeader` followed by `secondary` and `user` into
 /// `out[..6 + data_len]` decodes back to `Ok` with the exact same `RawHeader`,
 /// `packet_len == 6 + data_len`, and byte-for-byte identical data field `out[6..6 + data_len]`
-/// (133.0 §4.1; SPP-001…SPP-006, API-011, API-019, API-020).
+/// (133.0 §4.1; SPP-001…SPP-004, API-011, API-019, API-020).
 proof fn lemma_packet_encode_decode_roundtrip(
     hdr: RawHeader,
     secondary: Seq<u8>,
