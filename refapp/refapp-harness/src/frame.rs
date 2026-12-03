@@ -16,7 +16,7 @@ use aldis::link::common::{Qos, ValidPvns};
 use aldis::link::extractor::{
     ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketExtractorConfig, PacketRun,
 };
-use aldis::link::protocol::{Aos, AosParams, PacketProtocol, Tc, Tm, TmParams, Uslp, UslpParams};
+use aldis::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
 use aldis::spp::{PacketType, SequenceFlags, SpacePacket};
 use aldis::tc::{
     Clcw, ControlCommand, FrameType, MapConfig, PhysicalChannelConfig, SegmentHeaderUse, TcFrame,
@@ -29,6 +29,7 @@ use refapp_flight::command::parse;
 use refapp_flight::event::{APP_CMD_RECEIVED, APP_PACKET_REJECTED, APP_TABLE_RECEIVED};
 use refapp_flight::frames_up::{
     APP_FRAME_REJECTED, APP_GAP_DISCARD, APP_SDU_TOO_LONG, APP_SEQUENCE_VIOLATION, APP_UNKNOWN_MAP,
+    Tc, Uslp,
 };
 use refapp_scenario::generated::apid;
 use refapp_scenario::{Apid, Instant, Output};
@@ -576,8 +577,8 @@ fn decode_uslp_up(scenario: &Scenario, octets: &[u8]) -> Result<DecodedFrame, St
     })
 }
 
-/// The extractor of a downlink VC of the protocol `P` (the sizes of the ground node: §4.1).
-type Extractor<P> = PacketExtractor<P, ASSEMBLY, FIELD>;
+/// The extractor of a downlink VC (the sizes of the ground node: §4.1).
+type Extractor = PacketExtractor<ASSEMBLY, FIELD>;
 /// The assembly buffer of an extractor: the Maximum Packet Length (§4.1).
 const ASSEMBLY: usize = 512;
 /// The longest data field an extractor takes (§4.1).
@@ -608,19 +609,19 @@ impl Output for Tap {
 enum Down {
     /// TM: VC 0 and VC 1; the OID frames of VC 7 carry idle data only.
     Tm {
-        realtime: Extractor<Tm>,
-        payload: Extractor<Tm>,
+        realtime: Extractor,
+        payload: Extractor,
     },
     /// AOS: VC 0, VC 1, and the idle VC 7 (APP-170, APP-174).
     Aos {
-        realtime: Extractor<Aos>,
-        payload: Extractor<Aos>,
-        idle: Extractor<Aos>,
+        realtime: Extractor,
+        payload: Extractor,
+        idle: Extractor,
     },
     /// USLP: VC 0 and VC 1; the OID frames of VCID 63 carry idle data only (APP-175, APP-180).
     Uslp {
-        realtime: Extractor<Uslp>,
-        payload: Extractor<Uslp>,
+        realtime: Extractor,
+        payload: Extractor,
     },
 }
 
@@ -677,8 +678,8 @@ impl FramedPackets {
         };
         let (down, uplink) = match variant {
             Variant::TmTc => {
-                let config = PacketExtractorConfig::<Tm>::new(
-                    TmParams,
+                let config = PacketExtractorConfig::new(
+                    PacketProtocolConfig::Tm,
                     ValidPvns::from_versions(&[refapp_scenario::generated::tm::PACKET_VERSION])
                         .map_err(bad)?,
                     ASSEMBLY,
@@ -693,10 +694,10 @@ impl FramedPackets {
             Variant::Aos => {
                 use refapp_scenario::generated::aos as a;
                 // Idle Packets and the idle `M_PDU`s of VC 7 go to no one (APP-174).
-                let config = PacketExtractorConfig::<Aos>::new(
-                    AosParams {
+                let config = PacketExtractorConfig::new(
+                    PacketProtocolConfig::Aos(AosParams {
                         edition: aos::AosEdition::Issue5,
-                    },
+                    }),
                     ValidPvns::from_versions(&[a::PACKET_VERSION]).map_err(bad)?,
                     usize::from(a::MAX_PACKET_LENGTH),
                 )
@@ -722,9 +723,11 @@ impl FramedPackets {
                 // one (APP-180).
                 let map = MapId::<4>::new(u::MAP_ID)
                     .ok_or_else(|| "USLP MAP ID of the scenario is out of range".to_owned())?;
-                let config = PacketExtractorConfig::<Uslp>::new(
-                    UslpParams::new(aldis::uslp::Upid::Packets, map, Qos::Expedited)
-                        .map_err(bad)?,
+                let config = PacketExtractorConfig::new(
+                    PacketProtocolConfig::Uslp(
+                        UslpParams::new(aldis::uslp::Upid::Packets, map, Qos::Expedited)
+                            .map_err(bad)?,
+                    ),
                     ValidPvns::from_versions(&[u::PACKET_VERSION, u::ENCAPSULATION_PACKET_VERSION])
                         .map_err(bad)?,
                     usize::from(u::MAX_PACKET_LENGTH),
@@ -781,7 +784,7 @@ impl FramedPackets {
                 };
                 let field = FieldIn {
                     field: &frame.data,
-                    header_pointer: frame.pointer,
+                    header_pointer: frame.pointer.map(FirstHeaderPointer::get),
                     gap: false,
                 };
                 extract(extractor, field, area, vcid, "packet in a TM frame")
@@ -876,9 +879,9 @@ impl FramedPackets {
 
 /// Gives `field` to `extractor` and checks every packet it completes with [`strict_packet`];
 /// returns how many. A discard, an error, or an incomplete packet is a fault on a clean link.
-fn extract<P: PacketProtocol>(
-    extractor: &mut Extractor<P>,
-    field: FieldIn<'_, P>,
+fn extract(
+    extractor: &mut Extractor,
+    field: FieldIn<'_>,
     area: &mut [u8],
     vcid: u8,
     what: &str,

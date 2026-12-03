@@ -9,19 +9,20 @@ use aldis_core::ErrorKind;
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::cltu::{
-    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuOutput, CltuPacker, CltuPackerConfig, FrameIn,
-    Repetitions,
+    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuOutput, CltuPacker, CltuPackerConfig, CltuProtocol,
+    FrameIn, Repetitions,
 };
 use aldis_link::common::{MapService, Qos};
 use aldis_link::extractor::PacketRun;
-use aldis_link::protocol::{Tc, Uslp};
 use aldis_link::reassembler::{
-    FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerConfig, ReassemblerInput,
-    ReassemblerMap, ReassemblerOutput, ReassemblyEvent, TcReassemblerParams, Unit, UslpFdu,
+    FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerConfig, ReassemblerChannel,
+    ReassemblerInput, ReassemblerMap, ReassemblerOutput, ReassemblyEvent, TcReassemblerParams,
+    Unit,
 };
 use aldis_link::segmenter::{
-    Framing, MAP_SEGMENTER_MAX_ACTIONS, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterInput,
-    SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
+    Framing, MAP_SEGMENTER_MAX_ACTIONS, MapEntry, MapSegmenter, MapSegmenterConfig,
+    SegmenterChannel, SegmenterInput, SegmenterMapParams, SegmenterOutput, SegmenterService,
+    TcSegmenterParams, UslpSegmenterParams,
 };
 use aldis_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
 use aldis_uslp::{TransferFrameType, Upid, VcParams, VcfCountLen};
@@ -55,36 +56,36 @@ fn tc(t: &mut Tally) {
         return;
     };
     let now = Instant::from_micros(bb(0));
-    let Ok(sdu_map) = MapEntry::<Tc>::new(m1, SegmenterService::Any, ()).with_segmentation(bb(40))
-    else {
+    let Ok(sdu_map) = MapEntry::tc(m1, SegmenterService::Any).with_segmentation(bb(40)) else {
         t.check(false);
         return;
     };
     t.check(
-        MapEntry::<Tc>::new(m1, SegmenterService::Any, ())
+        MapEntry::tc(m1, SegmenterService::Any)
             .with_segmentation(bb(0))
             .is_err(),
     );
-    let packet_map = MapEntry::<Tc>::new(m2, SegmenterService::Any, ()).with_blocking();
-    t.check(sdu_map.id() == m1 && sdu_map.segmentation() == Some(40) && !sdu_map.blocking());
+    let packet_map = MapEntry::tc(m2, SegmenterService::Any).with_blocking();
+    t.check(sdu_map.id() == m1.get() && sdu_map.segmentation() == Some(40) && !sdu_map.blocking());
     t.check(packet_map.blocking() && packet_map.service() == SegmenterService::Any);
-    let () = *packet_map.params();
+    t.check(packet_map.params() == SegmenterMapParams::Tc);
     let Ok(physical) = TcPhysicalChannelConfig::new(bb(1024), bb(true)) else {
         t.check(false);
         return;
     };
     let channel = TcSegmenterParams::with_segment_header(physical);
     t.check(channel.segment_header() && channel.fecf());
-    let Ok(config) = MapSegmenterConfig::<Tc, 2>::new(vc, channel, bb(12), &[sdu_map, packet_map])
+    let seg_channel = SegmenterChannel::Tc(channel);
+    let Ok(config) = MapSegmenterConfig::<2>::new(vc, seg_channel, bb(12), &[sdu_map, packet_map])
     else {
         t.check(false);
         return;
     };
     t.check(config.vc() == vc && config.max_fdu_len() == 12 && config.zone_len() == 11);
-    t.check(config.channel() == &channel && config.maps().count() == 2);
+    t.check(config.channel() == &seg_channel && config.maps().count() == 2);
     t.check(config.map(2) == Some(&packet_map) && config.map(bb(3)).is_none());
-    t.check(MapSegmenterConfig::<Tc, 2>::new(vc, channel, bb(1), &[sdu_map]).is_err());
-    let Ok(mut seg) = MapSegmenter::<Tc, 2, Q>::new(config) else {
+    t.check(MapSegmenterConfig::<2>::new(vc, seg_channel, bb(1), &[sdu_map]).is_err());
+    let Ok(mut seg) = MapSegmenter::<2, Q>::new(config) else {
         t.check(false);
         return;
     };
@@ -92,7 +93,10 @@ fn tc(t: &mut Tally) {
     let sdu = [bb(7u8); 20];
     t.check(
         seg.step(
-            SegmenterInput::SubmitSdu { map: m1, sdu: &sdu },
+            SegmenterInput::SubmitSdu {
+                map: m1.get(),
+                sdu: &sdu,
+            },
             now,
             &mut out,
         )
@@ -102,7 +106,10 @@ fn tc(t: &mut Tally) {
     let p = packet.as_slice();
     t.check(
         seg.step(
-            SegmenterInput::SubmitPacket { map: m2, packet: p },
+            SegmenterInput::SubmitPacket {
+                map: m2.get(),
+                packet: p,
+            },
             now,
             &mut out,
         )
@@ -110,7 +117,10 @@ fn tc(t: &mut Tally) {
     );
     t.check(
         seg.step(
-            SegmenterInput::SubmitPacket { map: m2, packet: p },
+            SegmenterInput::SubmitPacket {
+                map: m2.get(),
+                packet: p,
+            },
             now,
             &mut out,
         )
@@ -118,7 +128,10 @@ fn tc(t: &mut Tally) {
     );
     t.check(
         seg.step(
-            SegmenterInput::SubmitOctets { map: m1, octets: p },
+            SegmenterInput::SubmitOctets {
+                map: m1.get(),
+                octets: p,
+            },
             now,
             &mut out,
         )
@@ -128,7 +141,10 @@ fn tc(t: &mut Tally) {
     );
     t.check(
         seg.step(
-            SegmenterInput::SubmitSdu { map: m1, sdu: &[] },
+            SegmenterInput::SubmitSdu {
+                map: m1.get(),
+                sdu: &[],
+            },
             now,
             &mut out,
         )
@@ -155,23 +171,24 @@ fn tc(t: &mut Tally) {
         .map(|e| e.kind())
             == Some(ErrorKind::BufferTooSmall),
     );
-    let Ok(rm1) = ReassemblerMap::<Tc>::sdu(vc, m1, bb(S)) else {
+    let Ok(rm1) = ReassemblerMap::sdu(vc, m1.get(), bb(S)) else {
         t.check(false);
         return;
     };
-    let Ok(rm2) = ReassemblerMap::<Tc>::packets(vc, m2, bb(S)) else {
+    let Ok(rm2) = ReassemblerMap::packets(vc, m2.get(), bb(S)) else {
         t.check(false);
         return;
     };
     let params = TcReassemblerParams::with_segment_header();
-    let Ok(rconfig) = MapReassemblerConfig::<Tc, 2>::new(params, &[rm1, rm2]) else {
+    let rchannel = ReassemblerChannel::Tc(params);
+    let Ok(rconfig) = MapReassemblerConfig::<2>::new(rchannel, &[rm1, rm2]) else {
         t.check(false);
         return;
     };
-    t.check(rconfig.channel() == &params && rconfig.maps().count() == 2);
-    t.check(rm1.vc() == vc && rm1.id() == m1 && rm1.service() == MapService::Sdu);
+    t.check(rconfig.channel() == &rchannel && rconfig.maps().count() == 2);
+    t.check(rm1.vc() == vc && rm1.id() == m1.get() && rm1.service() == MapService::Sdu);
     t.check(rm1.max_sdu_len() == Some(S) && rm2.service() == MapService::Packets);
-    let Ok(mut reas) = MapReassembler::<Tc, 2, S>::new(rconfig) else {
+    let Ok(mut reas) = MapReassembler::<2, S>::new(rconfig) else {
         t.check(false);
         return;
     };
@@ -203,7 +220,12 @@ fn tc(t: &mut Tally) {
                     Framing::Whole | Framing::First | Framing::Continuing | Framing::Last
                 ));
                 let data = f.fdu.slice(&out).unwrap_or_default();
-                let input = ReassemblerInput::Fdu(FduIn { vc, meta: (), data });
+                let input = ReassemblerInput::Fdu(FduIn {
+                    vc,
+                    map: 0,
+                    gap: false,
+                    data,
+                });
                 let Ok(got) = reas.step(input, &mut area) else {
                     t.check(false);
                     return;
@@ -232,17 +254,25 @@ fn tc(t: &mut Tally) {
     t.check(rs.fdus_in.get() == 3 && rs.delivered.get() == 3 && rs.assembly.current() == 0);
     t.check(seg.status().fdus_out.get() == 3 && seg.status().submitted.get() == 3);
     // Sequence violation, an unknown MAP, a block that does not tile, and Reconfigure.
-    let events = |reas: &mut MapReassembler<Tc, 2, S>, data: &[u8], area: &mut [u8; 64]| {
-        reas.step(ReassemblerInput::Fdu(FduIn { vc, meta: (), data }), area)
-            .map(|a| {
-                a.iter().find_map(|o| {
-                    if let ReassemblerOutput::Event { event, .. } = o {
-                        Some(*event)
-                    } else {
-                        None
-                    }
-                })
+    let events = |reas: &mut MapReassembler<2, S>, data: &[u8], area: &mut [u8; 64]| {
+        reas.step(
+            ReassemblerInput::Fdu(FduIn {
+                vc,
+                map: 0,
+                gap: false,
+                data,
+            }),
+            area,
+        )
+        .map(|a| {
+            a.iter().find_map(|o| {
+                if let ReassemblerOutput::Event { event, .. } = o {
+                    Some(*event)
+                } else {
+                    None
+                }
             })
+        })
     };
     t.check(
         events(&mut reas, &[0x81, 1], &mut area) == Ok(Some(ReassemblyEvent::SequenceViolation)),
@@ -254,7 +284,8 @@ fn tc(t: &mut Tally) {
         reas.step(
             ReassemblerInput::Fdu(FduIn {
                 vc,
-                meta: (),
+                map: 0,
+                gap: false,
                 data: &[0x41, 1, 2],
             }),
             &mut area,
@@ -280,20 +311,23 @@ fn tc(t: &mut Tally) {
         t.check(false);
         return;
     };
-    let plain = TcSegmenterParams::without_segment_header(plain_physical, bb(true));
-    let Ok(pconfig) = MapSegmenterConfig::<Tc, 1>::new(vc, plain, bb(20), &[]) else {
+    let plain = SegmenterChannel::Tc(TcSegmenterParams::without_segment_header(
+        plain_physical,
+        bb(true),
+    ));
+    let Ok(pconfig) = MapSegmenterConfig::<1>::new(vc, plain, bb(20), &[]) else {
         t.check(false);
         return;
     };
     let mut pout = [0u8; 20];
-    let Ok(mut pseg) = MapSegmenter::<Tc, 1, Q>::new(pconfig) else {
+    let Ok(mut pseg) = MapSegmenter::<1, Q>::new(pconfig) else {
         t.check(false);
         return;
     };
     t.check(
         pseg.step(
             SegmenterInput::SubmitPacket {
-                map: zero,
+                map: zero.get(),
                 packet: p,
             },
             now,
@@ -304,7 +338,7 @@ fn tc(t: &mut Tally) {
     t.check(
         pseg.step(
             SegmenterInput::SubmitPacket {
-                map: zero,
+                map: zero.get(),
                 packet: p,
             },
             now,
@@ -325,16 +359,16 @@ fn tc(t: &mut Tally) {
             |o| matches!(o, SegmenterOutput::Fdu(f) if f.map.is_none() && f.fdu.len() == 8),
         )
     }));
-    let Ok(rp) = ReassemblerMap::<Tc>::packets(vc, zero, bb(S)) else {
+    let Ok(rp) = ReassemblerMap::packets(vc, zero.get(), bb(S)) else {
         t.check(false);
         return;
     };
-    let plain_rx = TcReassemblerParams::without_segment_header();
-    let Ok(pconfig_rx) = MapReassemblerConfig::<Tc, 1>::new(plain_rx, &[rp]) else {
+    let plain_rx = ReassemblerChannel::Tc(TcReassemblerParams::without_segment_header());
+    let Ok(pconfig_rx) = MapReassemblerConfig::<1>::new(plain_rx, &[rp]) else {
         t.check(false);
         return;
     };
-    let Ok(mut preas) = MapReassembler::<Tc, 1, S>::new(pconfig_rx) else {
+    let Ok(mut preas) = MapReassembler::<1, S>::new(pconfig_rx) else {
         t.check(false);
         return;
     };
@@ -342,7 +376,12 @@ fn tc(t: &mut Tally) {
     t.check(
         preas
             .step(
-                ReassemblerInput::Fdu(FduIn { vc, meta: (), data }),
+                ReassemblerInput::Fdu(FduIn {
+                    vc,
+                    map: 0,
+                    gap: false,
+                    data,
+                }),
                 &mut area,
             )
             .is_ok_and(|a| a.len() == 1),
@@ -381,41 +420,40 @@ fn uslp(t: &mut Tally) {
     };
     t.check(channel.vcf_len_sc() == two && channel.vcf_len_exp() == one);
     t.check(UslpSegmenterParams::new(VcParams::new(bb(TransferFrameType::Fixed))).is_err());
-    let Ok(sdus) = MapEntry::<Uslp>::new(m1, SegmenterService::Sdu, Upid::OctetStream)
-        .with_segmentation(bb(30))
+    let Ok(sdus) =
+        MapEntry::uslp(m1, SegmenterService::Sdu, Upid::OctetStream).with_segmentation(bb(30))
     else {
         t.check(false);
         return;
     };
-    let packets =
-        MapEntry::<Uslp>::new(m2, SegmenterService::Packets, Upid::Packets).with_blocking();
+    let packets = MapEntry::uslp(m2, SegmenterService::Packets, Upid::Packets).with_blocking();
     let deadline = Duration::from_micros(bb(500));
-    let stream = MapEntry::<Uslp>::new(
+    let stream = MapEntry::uslp(
         m3,
         SegmenterService::OctetStream {
             release_deadline: deadline,
         },
         Upid::OctetStream,
     );
+    let seg_channel = SegmenterChannel::Uslp(channel);
     t.check(
-        MapSegmenterConfig::<Uslp, 3>::new(vc, channel, bb(9), &[stream.with_blocking()]).is_err(),
+        MapSegmenterConfig::<3>::new(vc, seg_channel, bb(9), &[stream.with_blocking()]).is_err(),
     );
     t.check(
-        MapSegmenterConfig::<Uslp, 3>::new(
+        MapSegmenterConfig::<3>::new(
             vc,
-            counts(VcfCountLen::NONE, one).unwrap_or(channel),
+            SegmenterChannel::Uslp(counts(VcfCountLen::NONE, one).unwrap_or(channel)),
             bb(9),
             &[packets],
         )
         .is_err(),
     );
-    let Ok(config) =
-        MapSegmenterConfig::<Uslp, 3>::new(vc, channel, bb(9), &[sdus, packets, stream])
+    let Ok(config) = MapSegmenterConfig::<3>::new(vc, seg_channel, bb(9), &[sdus, packets, stream])
     else {
         t.check(false);
         return;
     };
-    let Ok(mut seg) = MapSegmenter::<Uslp, 3, Q>::new(config) else {
+    let Ok(mut seg) = MapSegmenter::<3, Q>::new(config) else {
         t.check(false);
         return;
     };
@@ -424,7 +462,10 @@ fn uslp(t: &mut Tally) {
     let sdu = [bb(5u8); 20];
     t.check(
         seg.step(
-            SegmenterInput::SubmitSdu { map: m1, sdu: &sdu },
+            SegmenterInput::SubmitSdu {
+                map: m1.get(),
+                sdu: &sdu,
+            },
             at(0),
             &mut out,
         )
@@ -433,7 +474,7 @@ fn uslp(t: &mut Tally) {
     t.check(
         seg.step(
             SegmenterInput::SubmitOctets {
-                map: m3,
+                map: m3.get(),
                 octets: &[1, 2, 3],
             },
             at(10),
@@ -444,20 +485,21 @@ fn uslp(t: &mut Tally) {
     t.check(seg.next_deadline() == Some(at(510)));
     let mut area = [0u8; 64];
     let rmaps = [
-        ReassemblerMap::<Uslp>::sdu(vc, m1, bb(S)),
-        ReassemblerMap::<Uslp>::packets(vc, m2, bb(S)),
+        ReassemblerMap::sdu(vc, m1.get(), bb(S)),
+        ReassemblerMap::packets(vc, m2.get(), bb(S)),
     ];
     let [Ok(rm1), Ok(rm2)] = rmaps else {
         t.check(false);
         return;
     };
-    let rm3 = ReassemblerMap::<Uslp>::octet_stream(vc, m3);
+    let rm3 = ReassemblerMap::octet_stream(vc, m3.get());
     t.check(rm3.max_sdu_len().is_none() && rm3.service() == MapService::OctetStream);
-    let Ok(rconfig) = MapReassemblerConfig::<Uslp, 3>::new((), &[rm1, rm2, rm3]) else {
+    let Ok(rconfig) = MapReassemblerConfig::<3>::new(ReassemblerChannel::Uslp, &[rm1, rm2, rm3])
+    else {
         t.check(false);
         return;
     };
-    let Ok(mut reas) = MapReassembler::<Uslp, 3, S>::new(rconfig) else {
+    let Ok(mut reas) = MapReassembler::<3, S>::new(rconfig) else {
         t.check(false);
         return;
     };
@@ -489,9 +531,15 @@ fn uslp(t: &mut Tally) {
                 continue;
             };
             let data = f.fdu.slice(&out).unwrap_or_default();
-            let meta = UslpFdu { map, gap: false };
-            let Ok(got) = reas.step(ReassemblerInput::Fdu(FduIn { vc, meta, data }), &mut area)
-            else {
+            let Ok(got) = reas.step(
+                ReassemblerInput::Fdu(FduIn {
+                    vc,
+                    map,
+                    gap: false,
+                    data,
+                }),
+                &mut area,
+            ) else {
                 t.check(false);
                 return;
             };
@@ -523,7 +571,7 @@ fn uslp(t: &mut Tally) {
         }
         f
     };
-    let go = |reas: &mut MapReassembler<Uslp, 3, S>,
+    let go = |reas: &mut MapReassembler<3, S>,
               map: MapId<4>,
               gap,
               f: [u8; 8],
@@ -533,7 +581,8 @@ fn uslp(t: &mut Tally) {
         reas.step(
             ReassemblerInput::Fdu(FduIn {
                 vc,
-                meta: UslpFdu { map, gap },
+                map: map.get(),
+                gap,
                 data,
             }),
             area,
@@ -549,7 +598,7 @@ fn uslp(t: &mut Tally) {
                 == Some(&ReassemblerOutput::Event {
                     event: ReassemblyEvent::GapDiscard,
                     vc,
-                    map: m1,
+                    map: m1.get(),
                 })
     }));
     let fixed = tfdf(0b001, &[0, 1, 9, 8, 7]);
@@ -594,20 +643,17 @@ fn uslp(t: &mut Tally) {
 )]
 fn cltu(t: &mut Tally) {
     let (Ok(tc), Ok(uslp)) = (
-        CltuPackerConfig::<Tc>::new(bb(2), bb(12)),
-        CltuPackerConfig::<Uslp>::new(bb(2), bb(12)),
+        CltuPackerConfig::new(CltuProtocol::Tc, bb(2), bb(12)),
+        CltuPackerConfig::new(CltuProtocol::Uslp, bb(2), bb(12)),
     ) else {
         t.check(false);
         return;
     };
-    t.check(CltuPackerConfig::<Tc>::new(bb(0), bb(12)).is_err());
-    t.check(CltuPackerConfig::<Tc>::new(bb(1), bb(0)).is_err());
-    t.check(tc.max_frames() == 2 && tc.max_unit_len() == 12);
-    t.check(CltuPacker::<Tc, 8>::new(tc).is_err());
-    let (Ok(mut tp), Ok(mut up)) = (
-        CltuPacker::<Tc, U>::new(tc),
-        CltuPacker::<Uslp, U>::new(uslp),
-    ) else {
+    t.check(CltuPackerConfig::new(CltuProtocol::Tc, bb(0), bb(12)).is_err());
+    t.check(CltuPackerConfig::new(CltuProtocol::Tc, bb(1), bb(0)).is_err());
+    t.check(tc.protocol() == CltuProtocol::Tc && tc.max_frames() == 2 && tc.max_unit_len() == 12);
+    t.check(CltuPacker::<8>::new(tc).is_err());
+    let (Ok(mut tp), Ok(mut up)) = (CltuPacker::<U>::new(tc), CltuPacker::<U>::new(uslp)) else {
         t.check(false);
         return;
     };

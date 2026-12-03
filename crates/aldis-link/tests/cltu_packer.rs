@@ -20,25 +20,27 @@
 use aldis_core::ErrorKind;
 use aldis_core::field;
 use aldis_link::cltu::{
-    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuOutput, CltuPacker, CltuPackerConfig, DataUnit,
-    FrameIn, Repetitions,
+    CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuOutput, CltuPacker, CltuPackerConfig, CltuProtocol,
+    DataUnit, FrameIn, Repetitions,
 };
 use aldis_link::common::Qos;
-use aldis_link::protocol::{Tc, Uslp};
 
 const SC: Qos = Qos::SequenceControlled;
 const EXP: Qos = Qos::Expedited;
 
 /// At most 3 frames, 50 octets: the units are written to an area of 100 octets.
-type TcPacker = CltuPacker<Tc, 64>;
-type UslpPacker = CltuPacker<Uslp, 64>;
+type Packer = CltuPacker<64>;
 
 const fn rep(n: u16) -> Repetitions {
     Repetitions::new(n).unwrap()
 }
 
-fn config<P: aldis_link::cltu::CltuProtocol>(frames: usize, len: usize) -> CltuPackerConfig<P> {
-    CltuPackerConfig::<P>::new(frames, len).unwrap()
+fn tc_config(frames: usize, len: usize) -> CltuPackerConfig {
+    CltuPackerConfig::new(CltuProtocol::Tc, frames, len).unwrap()
+}
+
+fn uslp_config(frames: usize, len: usize) -> CltuPackerConfig {
+    CltuPackerConfig::new(CltuProtocol::Uslp, frames, len).unwrap()
 }
 
 fn frame(
@@ -52,8 +54,8 @@ fn frame(
 }
 
 /// The units a step returned, with their octets.
-fn add<P: aldis_link::cltu::CltuProtocol, const U: usize>(
-    p: &mut CltuPacker<P, U>,
+fn add<const U: usize>(
+    p: &mut CltuPacker<U>,
     f: &(Vec<u8>, Qos, u16, bool),
 ) -> Result<Vec<(DataUnit, Vec<u8>)>, aldis_core::Error> {
     let mut out = [0xEE_u8; 128];
@@ -73,9 +75,7 @@ fn add<P: aldis_link::cltu::CltuProtocol, const U: usize>(
         .collect())
 }
 
-fn flush<P: aldis_link::cltu::CltuProtocol, const U: usize>(
-    p: &mut CltuPacker<P, U>,
-) -> Vec<(DataUnit, Vec<u8>)> {
+fn flush<const U: usize>(p: &mut CltuPacker<U>) -> Vec<(DataUnit, Vec<u8>)> {
     let mut out = [0xEE_u8; 128];
     p.step(CltuInput::Flush, &mut out)
         .unwrap()
@@ -94,7 +94,7 @@ fn a_full_unit_is_returned_at_once() {
     // makes the third frame of the unit, which is full (§4.3.8.4): the unit of 45 octets is
     // returned by the same step. A fourth frame starts the next unit.
     // req: LNK-044
-    let mut p = TcPacker::new(config(3, 50)).unwrap();
+    let mut p = Packer::new(tc_config(3, 50)).unwrap();
     assert_eq!(
         add(&mut p, &frame(10, 1, SC, 1, false)).unwrap(),
         Vec::new()
@@ -126,7 +126,7 @@ fn a_frame_that_does_not_fit_starts_the_next_unit() {
     // (§4.3.8.4, Table 5-1): the second frame does not fit; the pending unit of 30 octets is
     // returned, and the second frame is pending in the next unit.
     // req: LNK-044
-    let mut p = TcPacker::new(config(3, 50)).unwrap();
+    let mut p = Packer::new(tc_config(3, 50)).unwrap();
     add(&mut p, &frame(30, 1, SC, 1, false)).unwrap();
     let units = add(&mut p, &frame(30, 2, SC, 1, false)).unwrap();
     assert_eq!(units.len(), 1);
@@ -146,7 +146,7 @@ fn the_worst_case_is_two_units() {
     // of 6 octets, and a frame of 10. 6 + 10 > 10: the pending unit is returned. The new frame is
     // the whole of a unit of 10 octets, which is full. Two units, 16 octets of 2·U = 20.
     // req: LNK-044, LNK-074, LNK-075
-    let mut p = CltuPacker::<Uslp, 10>::new(config(2, 10)).unwrap();
+    let mut p = CltuPacker::<10>::new(uslp_config(2, 10)).unwrap();
     let mut out = [0_u8; 20];
     let one = FrameIn {
         frame: &[1; 6],
@@ -194,7 +194,7 @@ fn frames_of_different_repetitions_do_not_share_a_unit() {
     // Given: Type-AD frames with Repetitions 2, 2, 3, 1. The unit is transferred as many times as
     // Repetitions says (232.0 §2.4.2), so a unit holds one value: [2, 2] [3] [1].
     // req: LNK-044
-    let mut p = TcPacker::new(config(8, 60)).unwrap();
+    let mut p = Packer::new(tc_config(8, 60)).unwrap();
     assert_eq!(add(&mut p, &frame(5, 1, SC, 2, false)).unwrap(), Vec::new());
     assert_eq!(add(&mut p, &frame(5, 2, SC, 2, false)).unwrap(), Vec::new());
     let units = add(&mut p, &frame(5, 3, SC, 3, false)).unwrap();
@@ -212,7 +212,7 @@ fn a_unit_with_a_type_bd_frame_asks_for_no_repetition() {
     // unit with a Type-BD frame, so the BD frame is Repetitions 1, whatever it was given: it
     // cannot share a unit with the AD frame of Repetitions 5, and it can with another BD frame.
     // req: LNK-044
-    let mut p = TcPacker::new(config(8, 60)).unwrap();
+    let mut p = Packer::new(tc_config(8, 60)).unwrap();
     assert_eq!(
         add(&mut p, &frame(5, 1, EXP, 5, false)).unwrap(),
         Vec::new()
@@ -240,7 +240,7 @@ fn truncated_and_non_truncated_usl_frames_do_not_share_a_unit() {
     // Given: a truncated frame, a truncated frame, a non-truncated frame, a truncated frame.
     // 732.1 Annex D, D1.2.5: not mixed within a CLTU: [t, t] [n] [t].
     // req: LNK-044, USLP-011
-    let mut p = UslpPacker::new(config(8, 60)).unwrap();
+    let mut p = Packer::new(uslp_config(8, 60)).unwrap();
     add(&mut p, &frame(4, 1, SC, 1, true)).unwrap();
     add(&mut p, &frame(4, 2, SC, 1, true)).unwrap();
     let units = add(&mut p, &frame(20, 3, SC, 1, false)).unwrap();
@@ -250,7 +250,7 @@ fn truncated_and_non_truncated_usl_frames_do_not_share_a_unit() {
     let units = flush(&mut p);
     assert_eq!((units[0].0.frames, units[0].0.truncated), (1, true));
     // TC has no truncated frames.
-    let mut p = TcPacker::new(config(8, 60)).unwrap();
+    let mut p = Packer::new(tc_config(8, 60)).unwrap();
     let e = add(&mut p, &frame(4, 1, SC, 1, true)).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
@@ -262,31 +262,31 @@ fn truncated_and_non_truncated_usl_frames_do_not_share_a_unit() {
 #[test]
 fn frames_and_configurations_are_checked() {
     // req: LNK-078, LNK-044, API-058
-    let e = CltuPackerConfig::<Tc>::new(0, 10).unwrap_err();
+    let e = CltuPackerConfig::new(CltuProtocol::Tc, 0, 10).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::MAX_FRAMES_PER_UNIT))
     );
-    let e = CltuPackerConfig::<Uslp>::new(1, 0).unwrap_err();
+    let e = CltuPackerConfig::new(CltuProtocol::Uslp, 1, 0).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::MAX_UNIT_LEN))
     );
-    let c = config::<Tc>(2, 65);
+    let c = tc_config(2, 65);
     assert_eq!((c.max_frames(), c.max_unit_len()), (2, 65));
-    let e = TcPacker::new(c).unwrap_err();
+    let e = Packer::new(c).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::CapacityExceeded, Some(field::MAX_UNIT_LEN))
     );
-    let e = UslpPacker::new(config::<Uslp>(2, 65)).unwrap_err();
+    let e = Packer::new(uslp_config(2, 65)).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::CapacityExceeded, Some(field::MAX_UNIT_LEN))
     );
     assert_eq!(Repetitions::new(0), None);
     assert_eq!(Repetitions::ONE.get(), 1);
-    let mut p = TcPacker::new(config(2, 20)).unwrap();
+    let mut p = Packer::new(tc_config(2, 20)).unwrap();
     assert_eq!(
         add(&mut p, &frame(0, 0, SC, 1, false)).map_err(|e| (e.kind(), e.field())),
         Err((ErrorKind::LengthMismatch, Some(field::FRAME_LEN)))
@@ -304,11 +304,11 @@ fn frames_and_configurations_are_checked() {
 #[test]
 fn reconfigure_discards_the_unit_in_progress() {
     // req: LNK-003, LNK-002
-    let mut p = TcPacker::new(config(4, 40)).unwrap();
+    let mut p = Packer::new(tc_config(4, 40)).unwrap();
     add(&mut p, &frame(7, 1, SC, 1, false)).unwrap();
     add(&mut p, &frame(8, 2, SC, 1, false)).unwrap();
     let mut out = [0_u8; 128];
-    let new = CltuInput::Reconfigure(config(2, 20));
+    let new = CltuInput::Reconfigure(tc_config(2, 20));
     let a = p.step(new, &mut out).unwrap();
     assert_eq!(a.get(0), Some(&CltuOutput::Discarded { octets: 15 }));
     assert_eq!(p.status().discarded_octets.get(), 15);
@@ -318,7 +318,7 @@ fn reconfigure_discards_the_unit_in_progress() {
     assert_eq!(flush(&mut p), Vec::new());
     // A configuration that does not fit changes nothing.
     add(&mut p, &frame(3, 3, SC, 1, false)).unwrap();
-    let r = p.step(CltuInput::Reconfigure(config(2, 65)), &mut out);
+    let r = p.step(CltuInput::Reconfigure(tc_config(2, 65)), &mut out);
     assert_eq!(r.err().map(|e| e.kind()), Some(ErrorKind::CapacityExceeded));
     assert_eq!(p.status().pending.current(), 3);
 }
@@ -330,7 +330,7 @@ fn the_actions_of_one_input_are_consumed_after_the_next_input() {
     // not), and the engine holds no copy of them (API-059): the second input behaves as it
     // would have if the first actions had been consumed at once.
     // req: API-059
-    let mut p = TcPacker::new(config(2, 50)).unwrap();
+    let mut p = Packer::new(tc_config(2, 50)).unwrap();
     let mut first_area = [0xEE_u8; 128];
     let mut second_area = [0xEE_u8; 128];
     let f = |frame: &'static [u8; 10]| FrameIn {

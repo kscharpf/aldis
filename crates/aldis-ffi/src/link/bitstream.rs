@@ -9,12 +9,12 @@
 //! leaves the engine as it was and writes no actions (API-058).
 
 use aldis::core::Result;
+use aldis::core::ids::VcId;
 use aldis::link::bitstream::{
     BITSTREAM_GENERATOR_MAX_ACTIONS, BitstreamActions, BitstreamGenerator,
     BitstreamGeneratorBuffers, BitstreamGeneratorConfig, BitstreamGeneratorHead, BitstreamInput,
-    BitstreamOutput, BitstreamProtocol, BitstreamStatus,
+    BitstreamOutput, BitstreamStatus,
 };
-use aldis::link::protocol::Aos;
 
 use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
@@ -22,7 +22,7 @@ use crate::capacities::ALDIS_LINK_PACKET_QUEUE_OCTETS;
 use crate::handle::{self, Storage};
 use crate::link::{
     aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol,
-    unsupported_protocol, vc,
+    unsupported_protocol,
 };
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
@@ -42,7 +42,7 @@ const _: () = assert!(
 );
 
 /// The `BitstreamGenerator` of AOS (LNK-021; the only protocol with a Bitstream Service).
-pub(crate) type BitstreamGeneratorState = BitstreamGenerator<Aos, Q>;
+pub(crate) type BitstreamGeneratorState = BitstreamGenerator<Q>;
 
 /// The kind of an `aldis_bitstream_generator_input_t` (LNK-021, LNK-003; API-057).
 ///
@@ -193,14 +193,18 @@ pub struct aldis_bitstream_generator_status_t {
 }
 
 /// The `BitstreamGenerator` configuration of `c`: AOS only.
-fn bg_config(c: &aldis_bitstream_generator_config_t) -> Result<BitstreamGeneratorConfig<Aos>> {
+fn bg_config(c: &aldis_bitstream_generator_config_t) -> Result<BitstreamGeneratorConfig> {
     if protocol(&c.channel)? != aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS {
         return Err(unsupported_protocol());
     }
-    BitstreamGeneratorConfig::new(vc::<Aos>(&c.channel)?, c.field_len, c.idle_pattern)
+    BitstreamGeneratorConfig::new(
+        VcId::<6>::try_from(c.channel.vc_id)?,
+        c.field_len,
+        c.idle_pattern,
+    )
 }
 
-fn bg_action(output: &BitstreamOutput<Aos>) -> aldis_bitstream_generator_action_t {
+fn bg_action(output: &BitstreamOutput) -> aldis_bitstream_generator_action_t {
     match output {
         BitstreamOutput::DataField(f) => aldis_bitstream_generator_action_t {
             kind: ALDIS_BITSTREAM_GENERATOR_ACTION_DATA_FIELD,
@@ -223,7 +227,7 @@ fn bg_run(
     input: &aldis_bitstream_generator_input_t,
     data: &[u8],
     area: &mut crate::abi::UninitBuf<'_>,
-) -> Result<BitstreamActions<Aos>> {
+) -> Result<BitstreamActions> {
     let input = match parse::<aldis_bitstream_generator_input>(input.kind)? {
         aldis_bitstream_generator_input::ALDIS_BITSTREAM_GENERATOR_INPUT_SUBMIT_BITS => {
             BitstreamInput::SubmitBits {
@@ -256,8 +260,8 @@ fn bg_status(engine: &BitstreamGeneratorState) -> aldis_bitstream_generator_stat
 
 // SAFETY: `head` and `bufs` are the only fields of `BitstreamGenerator`, offsets come from
 // `offset_of!`, and `BitstreamGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: BitstreamProtocol, const NQ: usize> BitstreamGenerator<P, NQ> {
-    Head = BitstreamGeneratorHead<P>;
+handle::impl_in_place!(unsafe <const NQ: usize> BitstreamGenerator<NQ> {
+    Head = BitstreamGeneratorHead;
     Buffers = BitstreamGeneratorBuffers<NQ>;
 });
 
@@ -288,7 +292,7 @@ pub unsafe extern "C" fn aldis_bitstream_generator_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        let head = BitstreamGenerator::<Aos, Q>::new_head(bg_config(&cfg)?);
+        let head = BitstreamGenerator::<Q>::new_head(bg_config(&cfg)?);
         // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
         // NULL and alignment.
         unsafe { handle::init_engine(storage, head) }

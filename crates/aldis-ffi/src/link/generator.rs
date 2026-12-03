@@ -11,21 +11,13 @@
 //! `ALDIS_LINK_MAX_FRAME_OCTETS` octets at most, fixed when the library is built (CABI-030).
 
 use aldis::core::Result;
+use aldis::core::ids::VcId;
 use aldis::core::time::{Duration, Instant};
 use aldis::link::generator::{
-    GeneratorActions, GeneratorInput, GeneratorOutput, GeneratorStatus,
-    PACKET_GENERATOR_MAX_ACTIONS, PacketGenerator, PacketGeneratorBuffers, PacketGeneratorConfig,
-    PacketGeneratorHead,
+    GeneratorActions, GeneratorInput, GeneratorOutput, PACKET_GENERATOR_MAX_ACTIONS,
+    PacketGenerator, PacketGeneratorBuffers, PacketGeneratorConfig, PacketGeneratorHead,
 };
-#[cfg(feature = "aos")]
-use aldis::link::protocol::Aos;
-use aldis::link::protocol::PacketProtocol;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::Tm;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::TmParams;
-#[cfg(all(feature = "uslp", feature = "epp"))]
-use aldis::link::protocol::Uslp;
+use aldis::link::protocol::PacketChannel;
 
 use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
@@ -37,7 +29,7 @@ use crate::link::aos_params;
 use crate::link::uslp_params;
 use crate::link::{
     RouteFields, aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, idle_packet,
-    idle_policy, protocol, protocol_tag, unsupported_protocol, valid_pvns, vc,
+    idle_policy, protocol, unsupported_protocol, valid_pvns,
 };
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
@@ -52,33 +44,15 @@ const Q: usize = ALDIS_LINK_PACKET_QUEUE_OCTETS;
 pub const ALDIS_PACKET_GENERATOR_MAX_ACTIONS: usize = 1;
 const _: () = assert!(ALDIS_PACKET_GENERATOR_MAX_ACTIONS == PACKET_GENERATOR_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_packet_generator_t` (CABI-031): the tag and the largest of the
-/// engines of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
-pub const ALDIS_PACKET_GENERATOR_WORDS: usize = 1308;
+/// 64-bit words of one `aldis_packet_generator_t` (CABI-031): the tag and the engine at the build
+/// capacities; the build fails when it outgrows it.
+pub const ALDIS_PACKET_GENERATOR_WORDS: usize = 1307;
 const _: () = assert!(
     size_of::<crate::handle::Slot<PacketGeneratorState>>() <= ALDIS_PACKET_GENERATOR_WORDS * 8
 );
 
-type Pg<P> = PacketGenerator<P, D, Q>;
-
-handle::engine_enum! {
-    /// The `PacketGenerator` of the protocol chosen at `aldis_packet_generator_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum PacketGeneratorState {
-        /// TM.
-        #[cfg(feature = "tm")]
-        Tm(Pg<Tm>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM),
-        /// AOS.
-        #[cfg(feature = "aos")]
-        Aos(Pg<Aos>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS),
-        /// USLP.
-        #[cfg(all(feature = "uslp", feature = "epp"))]
-        Uslp(Pg<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `PacketGenerator` of the protocol chosen at `aldis_packet_generator_init` (LNK-001).
+pub(crate) type PacketGeneratorState = PacketGenerator<D, Q>;
 
 /// The kind of an `aldis_packet_generator_input_t` (LNK-010…LNK-015, LNK-003; API-057).
 ///
@@ -254,15 +228,33 @@ pub struct aldis_packet_generator_status_t {
     pub field: aldis_link_occupancy_t,
 }
 
-/// The `PacketGenerator` configuration of `c` for the protocol `P` with the parameters
-/// `params`.
-fn pg_config<P: PacketProtocol>(
-    c: &aldis_packet_generator_config_t,
-    params: P::Params,
-) -> Result<PacketGeneratorConfig<P>> {
-    let mut config = PacketGeneratorConfig::<P>::new(
-        vc::<P>(&c.channel)?,
-        params,
+/// The `PacketGenerator` configuration of `c`.
+fn pg_config(c: &aldis_packet_generator_config_t) -> Result<PacketGeneratorConfig> {
+    let channel = match protocol(&c.channel)? {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => PacketChannel::Tm {
+            vc: VcId::<3>::try_from(c.channel.vc_id)?,
+        },
+        #[cfg(not(feature = "tm"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => PacketChannel::Aos {
+            vc: VcId::<6>::try_from(c.channel.vc_id)?,
+            params: aos_params(&c.channel)?,
+        },
+        #[cfg(not(feature = "aos"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+        #[cfg(all(feature = "uslp", feature = "epp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => PacketChannel::Uslp {
+            vc: VcId::<6>::try_from(c.channel.vc_id)?,
+            params: uslp_params(&c.channel)?,
+        },
+        #[cfg(not(all(feature = "uslp", feature = "epp")))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+    };
+    let mut config = PacketGeneratorConfig::new(
+        channel,
         c.field_len,
         valid_pvns(c.space_packets, c.encapsulation_packets)?,
         c.max_packet_len,
@@ -280,17 +272,16 @@ fn pg_config<P: PacketProtocol>(
 
 // SAFETY: `head` and `bufs` are the only fields of `PacketGenerator`, offsets come from
 // `offset_of!`, and `PacketGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: PacketProtocol, const ND: usize, const NQ: usize> PacketGenerator<P, ND, NQ> {
-    Head = PacketGeneratorHead<P>;
+handle::impl_in_place!(unsafe <const ND: usize, const NQ: usize> PacketGenerator<ND, NQ> {
+    Head = PacketGeneratorHead;
     Buffers = PacketGeneratorBuffers<ND, NQ>;
 });
 
-/// One step of `engine`, in the protocol `P` (API-057).
-fn pg_run<P: PacketProtocol>(
-    engine: &mut Pg<P>,
+/// One step of `engine` (API-057).
+fn pg_run(
+    engine: &mut PacketGeneratorState,
     input: &aldis_packet_generator_input_t,
     data: &[u8],
-    params: Result<P::Params>,
     now: Instant,
     area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_packet_generator_actions_t> {
@@ -305,91 +296,29 @@ fn pg_run<P: PacketProtocol>(
             GeneratorInput::Timeout
         }
         aldis_packet_generator_input::ALDIS_PACKET_GENERATOR_INPUT_RECONFIGURE => {
-            GeneratorInput::Reconfigure(pg_config(&input.config, params?)?)
+            GeneratorInput::Reconfigure(pg_config(&input.config)?)
         }
     };
     let list = engine.step(input, now, area)?;
     Ok(pg_actions(&list))
 }
 
-impl PacketGeneratorState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_packet_generator_input_t,
-        data: &[u8],
-        now: Instant,
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_packet_generator_actions_t> {
-        let reconfigure = parse::<aldis_packet_generator_input>(input.kind)?
-            == aldis_packet_generator_input::ALDIS_PACKET_GENERATOR_INPUT_RECONFIGURE;
-        let ch = &input.config.channel;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want| protocol(ch).map(|p| p == want);
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM)? {
-                    return Err(unsupported_protocol());
-                }
-                pg_run(e, input, data, Ok(TmParams), now, area)
-            }
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS)? {
-                    return Err(unsupported_protocol());
-                }
-                pg_run(e, input, data, aos_params(ch), now, area)
-            }
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                pg_run(e, input, data, uslp_params(ch), now, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> GeneratorStatus {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => *e.status(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => *e.status(),
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => e.next_deadline(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => e.next_deadline(),
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            Self::Uslp(e) => e.next_deadline(),
-        }
-    }
-}
-
 /// The C form of the actions of one step (LNK-011).
-fn pg_actions<P: PacketProtocol>(list: &GeneratorActions<P>) -> aldis_packet_generator_actions_t {
+fn pg_actions(list: &GeneratorActions) -> aldis_packet_generator_actions_t {
     let mut result = aldis_packet_generator_actions_t::default();
     result.count = fill_actions(list, &mut result.items, pg_action);
     result
 }
 
-fn pg_action<P: PacketProtocol>(output: &GeneratorOutput<P>) -> aldis_packet_generator_action_t {
+fn pg_action(output: &GeneratorOutput) -> aldis_packet_generator_action_t {
     match output {
         GeneratorOutput::DataField(f) => {
             let route = RouteFields::from(f.route);
             aldis_packet_generator_action_t {
                 kind: ALDIS_PACKET_GENERATOR_ACTION_DATA_FIELD,
-                vc_id: f.vc.into(),
+                vc_id: f.vc,
                 field: range(f.field),
-                pointer: P::raw_pointer(f.pointer),
+                pointer: f.pointer,
                 route_present: route.present,
                 map_id: route.map_id,
                 qos: route.qos,
@@ -434,36 +363,10 @@ pub unsafe extern "C" fn aldis_packet_generator_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tm")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
-                let head = Pg::new_head(pg_config(&cfg, TmParams)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pg<Tm>>(storage, head) }
-            }
-            #[cfg(not(feature = "tm"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-            #[cfg(feature = "aos")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
-                let head = Pg::new_head(pg_config(&cfg, aos_params(&cfg.channel)?)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pg<Aos>>(storage, head) }
-            }
-            #[cfg(not(feature = "aos"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-            #[cfg(all(feature = "uslp", feature = "epp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                let head = Pg::new_head(pg_config(&cfg, uslp_params(&cfg.channel)?)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Pg<Uslp>>(storage, head) }
-            }
-            #[cfg(not(all(feature = "uslp", feature = "epp")))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-        }
+        let head = PacketGenerator::<D, Q>::new_head(pg_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -482,7 +385,7 @@ impl handle::TimedStep for aldis_packet_generator_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_packet_generator_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, now, area)?);
+        actions.set(pg_run(state, input, data, now, area)?);
         Ok(())
     }
 }

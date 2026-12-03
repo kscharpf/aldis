@@ -21,19 +21,15 @@
 use aldis::core::Result;
 use aldis::link::cltu::{
     CLTU_PACKER_MAX_ACTIONS, CltuActions, CltuInput, CltuOutput, CltuPacker, CltuPackerBuffers,
-    CltuPackerConfig, CltuPackerHead, CltuProtocol, CltuStatus, FrameIn, Repetitions,
+    CltuPackerConfig, CltuPackerHead, CltuProtocol, FrameIn, Repetitions,
 };
-#[cfg(feature = "tc")]
-use aldis::link::protocol::Tc;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
 
 use super::common::{fill_actions, range};
 use crate::abi::{self, Out, flag, invalid_argument};
 use crate::capacities::ALDIS_LINK_MAX_FRAME_OCTETS;
 use crate::handle::{self, Storage};
 use crate::link::{
-    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag, qos,
+    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, qos,
     unsupported_protocol,
 };
 use crate::mirror::{mirror, parse};
@@ -48,30 +44,15 @@ pub const ALDIS_CLTU_PACKER_MAX_ACTIONS: usize = 2;
 
 const _: () = assert!(ALDIS_CLTU_PACKER_MAX_ACTIONS == CLTU_PACKER_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_cltu_packer_t` (CABI-031): the tag and the larger of the engines of
-/// TC and USLP at the build capacity; the build fails when it outgrows it.
+/// 64-bit words of one `aldis_cltu_packer_t` (CABI-031): the tag and the engine at the build
+/// capacity; the build fails when it outgrows it.
 pub const ALDIS_CLTU_PACKER_WORDS: usize = 270;
 
 const _: () =
     assert!(size_of::<crate::handle::Slot<CltuPackerState>>() <= ALDIS_CLTU_PACKER_WORDS * 8);
 
-type Cp<P> = CltuPacker<P, U>;
-
-handle::engine_enum! {
-    /// The `CltuPacker` of the protocol chosen at `aldis_cltu_packer_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum CltuPackerState {
-        /// TC.
-        #[cfg(feature = "tc")]
-        Tc(Cp<Tc>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC),
-        /// USLP.
-        #[cfg(feature = "uslp")]
-        Uslp(Cp<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `CltuPacker` of the protocol chosen at `aldis_cltu_packer_init` (LNK-001).
+pub(crate) type CltuPackerState = CltuPacker<U>;
 
 /// The kind of an `aldis_cltu_packer_input_t` (LNK-044, LNK-003; API-057).
 ///
@@ -228,21 +209,33 @@ pub struct aldis_cltu_packer_status_t {
     pub pending: aldis_link_occupancy_t,
 }
 
-/// The packer configuration of `c` for the protocol `P`.
-const fn cp_config<P: CltuProtocol>(c: &aldis_cltu_packer_config_t) -> Result<CltuPackerConfig<P>> {
-    CltuPackerConfig::<P>::new(c.max_frames, c.max_unit_len)
+/// The packer configuration of `c`.
+fn cp_config(c: &aldis_cltu_packer_config_t) -> Result<CltuPackerConfig> {
+    let proto = match protocol(&c.channel)? {
+        #[cfg(feature = "tc")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => CltuProtocol::Tc,
+        #[cfg(not(feature = "tc"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => CltuProtocol::Uslp,
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+        | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+    };
+    CltuPackerConfig::new(proto, c.max_frames, c.max_unit_len)
 }
 
 // SAFETY: `head` and `bufs` are the only fields of `CltuPacker`, offsets come from `offset_of!`,
 // and `CltuPackerBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: CltuProtocol, const NU: usize> CltuPacker<P, NU> {
-    Head = CltuPackerHead<P>;
+handle::impl_in_place!(unsafe <const NU: usize> CltuPacker<NU> {
+    Head = CltuPackerHead;
     Buffers = CltuPackerBuffers<NU>;
 });
 
-/// One step of `engine`, in the protocol `P` (API-057).
-fn cp_run<P: CltuProtocol>(
-    engine: &mut Cp<P>,
+/// One step of `engine` (API-057).
+fn cp_run(
+    engine: &mut CltuPackerState,
     input: &aldis_cltu_packer_input_t,
     data: &[u8],
     area: &mut crate::abi::UninitBuf<'_>,
@@ -258,51 +251,10 @@ fn cp_run<P: CltuProtocol>(
         }
         aldis_cltu_packer_input::ALDIS_CLTU_PACKER_INPUT_FLUSH => CltuInput::Flush,
         aldis_cltu_packer_input::ALDIS_CLTU_PACKER_INPUT_RECONFIGURE => {
-            CltuInput::Reconfigure(cp_config::<P>(&input.config)?)
+            CltuInput::Reconfigure(cp_config(&input.config)?)
         }
     };
     engine.step(input, area)
-}
-
-impl CltuPackerState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_cltu_packer_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<CltuActions> {
-        let reconfigure = parse::<aldis_cltu_packer_input>(input.kind)?
-            == aldis_cltu_packer_input::ALDIS_CLTU_PACKER_INPUT_RECONFIGURE;
-        let ch = &input.config.channel;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want| protocol(ch).map(|p| p == want);
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC)? {
-                    return Err(unsupported_protocol());
-                }
-                cp_run(e, input, data, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                cp_run(e, input, data, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> CltuStatus {
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
 }
 
 fn cp_action(output: &CltuOutput) -> aldis_cltu_packer_action_t {
@@ -350,28 +302,10 @@ pub unsafe extern "C" fn aldis_cltu_packer_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tc")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
-                let head = Cp::new_head(cp_config::<Tc>(&cfg)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Cp<Tc>>(storage, head) }
-            }
-            #[cfg(not(feature = "tc"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-            #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                let head = Cp::new_head(cp_config::<Uslp>(&cfg)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Cp<Uslp>>(storage, head) }
-            }
-            #[cfg(not(feature = "uslp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-        }
+        let head = CltuPacker::<U>::new_head(cp_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -389,7 +323,7 @@ impl handle::Step for aldis_cltu_packer_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_cltu_packer_actions_t>,
     ) -> Result<()> {
-        let list = state.step(input, data, area)?;
+        let list = cp_run(state, input, data, area)?;
         let mut result = aldis_cltu_packer_actions_t::default();
         result.count = fill_actions(&list, &mut result.items, cp_action);
         actions.set(result);

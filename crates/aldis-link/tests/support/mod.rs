@@ -12,8 +12,7 @@ use aldis_core::Result;
 use aldis_core::SecuritySlices;
 use aldis_core::ids::{SpacecraftId, VcId};
 use aldis_core::security::NoSecurity;
-use aldis_link::protocol::{Aos, Tc, Tm, Uslp};
-use aldis_link::receiver::{FrameReceiverConfig, ReceiveProtocol};
+use aldis_link::receiver::{FrameReceiverConfig, PlainFrame, ReceiverChannel};
 use aldis_tc::{MapConfig, PhysicalChannelConfig as TcPhysical, TcFrame, TcSpacecraftId, TcVcId};
 use aldis_tm::{TmFrame, TmPhysicalChannelConfig};
 use aldis_uslp::{
@@ -21,40 +20,64 @@ use aldis_uslp::{
     UslpSpacecraftId, UslpVcId,
 };
 
-/// A protocol whose `Plain` frame a test builds from octets.
-pub(crate) trait Plained: ReceiveProtocol {
-    /// Decodes `octets` as the one frame of a physical channel of their length, then takes the
-    /// `Plain` step through `NoSecurity`.
-    ///
-    /// # Errors
-    /// The codec's error for a frame it refuses.
-    fn plain<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-    ) -> Result<Self::Plain<'a>> {
-        Self::plain_len(config, octets, octets.len())
-    }
-
-    /// As [`plain`](Self::plain), for a physical channel whose frame length is `frame_len`: a
-    /// frame of another length is the codec's `LengthMismatch` (`frame_len`), before its FECF.
-    ///
-    /// # Errors
-    /// The codec's error for a frame it refuses.
-    fn plain_len<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-        frame_len: usize,
-    ) -> Result<Self::Plain<'a>>;
+/// Decodes `octets` as the one frame of a physical channel of their length, then takes the
+/// `Plain` step through `NoSecurity`.
+///
+/// # Errors
+/// The codec's error for a frame it refuses.
+pub(crate) fn plain<'a, const V: usize>(
+    config: &FrameReceiverConfig<V>,
+    octets: &'a [u8],
+) -> Result<PlainFrame<'a>> {
+    plain_len(config, octets, octets.len())
 }
 
-impl Plained for Tm {
-    fn plain_len<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-        frame_len: usize,
-    ) -> Result<Self::Plain<'a>> {
-        let pc = TmPhysicalChannelConfig::new(frame_len, config.fecf())?;
-        TmFrame::decode(octets, &pc)?.into_plain(NoSecurity)
+/// As [`plain`], for a physical channel whose frame length is `frame_len`: a frame of another
+/// length is the codec's `LengthMismatch` (`frame_len`), before its FECF.
+///
+/// # Errors
+/// The codec's error for a frame it refuses.
+pub(crate) fn plain_len<'a, const V: usize>(
+    config: &FrameReceiverConfig<V>,
+    octets: &'a [u8],
+    frame_len: usize,
+) -> Result<PlainFrame<'a>> {
+    match config.channel() {
+        ReceiverChannel::Tm(_) => {
+            let pc = TmPhysicalChannelConfig::new(frame_len, config.fecf())?;
+            Ok(PlainFrame::from(
+                TmFrame::decode(octets, &pc)?.into_plain(NoSecurity)?,
+            ))
+        }
+        ReceiverChannel::Aos(channel) => {
+            let pc = AosPhysicalChannelConfig::new(
+                frame_len,
+                channel.fhec(),
+                channel.insert_zone_len(),
+                config.fecf(),
+                AosEdition::Issue5,
+            )?;
+            Ok(PlainFrame::from(
+                AosFrame::decode(octets, &pc, &NoAosVcs)?.into_plain(NoSecurity)?,
+            ))
+        }
+        ReceiverChannel::Tc(_) => {
+            let channels = NoTcChannels(TcPhysical::new(frame_len, config.fecf())?);
+            Ok(PlainFrame::from(
+                TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)?,
+            ))
+        }
+        ReceiverChannel::Uslp(channel) => {
+            let (frame_type, iz) = if channel.is_variable() {
+                (TransferFrameType::Variable, 0)
+            } else {
+                (TransferFrameType::Fixed, channel.insert_zone_len())
+            };
+            let pc = UslpPhysical::new(frame_type, frame_len, iz, config.fecf())?;
+            Ok(PlainFrame::from(
+                UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)?,
+            ))
+        }
     }
 }
 
@@ -70,24 +93,6 @@ impl aldis_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
 
     fn vc(&self, _: SpacecraftId<10>, _: VcId<6>) -> Option<AosVirtualChannelConfig> {
         None
-    }
-}
-
-impl Plained for Aos {
-    fn plain_len<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-        frame_len: usize,
-    ) -> Result<Self::Plain<'a>> {
-        let channel = config.channel();
-        let pc = AosPhysicalChannelConfig::new(
-            frame_len,
-            channel.fhec(),
-            channel.insert_zone_len(),
-            config.fecf(),
-            AosEdition::Issue5,
-        )?;
-        AosFrame::decode(octets, &pc, &NoAosVcs)?.into_plain(NoSecurity)
     }
 }
 
@@ -122,17 +127,6 @@ impl aldis_core::lookup::MapLookup<TcSpacecraftId, TcVcId, aldis_tc::TcMapId> fo
     }
 }
 
-impl Plained for Tc {
-    fn plain_len<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-        frame_len: usize,
-    ) -> Result<Self::Plain<'a>> {
-        let channels = NoTcChannels(TcPhysical::new(frame_len, config.fecf())?);
-        TcFrame::decode(octets, &channels)?.into_plain(NoSecurity)
-    }
-}
-
 /// A lookup that holds no USLP channel.
 struct NoUslpChannels(UslpPhysical);
 
@@ -161,22 +155,5 @@ impl aldis_core::lookup::MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId> for No
 
     fn map(&self, _: UslpSpacecraftId, _: UslpVcId, _: UslpMapId) -> Option<aldis_uslp::MapConfig> {
         None
-    }
-}
-
-impl Plained for Uslp {
-    fn plain_len<'a, const V: usize>(
-        config: &FrameReceiverConfig<Self, V>,
-        octets: &'a [u8],
-        frame_len: usize,
-    ) -> Result<Self::Plain<'a>> {
-        let channel = config.channel();
-        let (frame_type, iz) = if channel.is_variable() {
-            (TransferFrameType::Variable, 0)
-        } else {
-            (TransferFrameType::Fixed, channel.insert_zone_len())
-        };
-        let pc = UslpPhysical::new(frame_type, frame_len, iz, config.fecf())?;
-        UslpFrame::decode(octets, &NoUslpChannels(pc))?.into_plain(NoSecurity)
     }
 }

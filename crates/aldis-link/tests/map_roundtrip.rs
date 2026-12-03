@@ -13,17 +13,18 @@
 use aldis_core::ErrorKind;
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
-use aldis_link::cltu::{CltuInput, CltuPacker, CltuPackerConfig, FrameIn, Repetitions};
+use aldis_link::cltu::{
+    CltuInput, CltuPacker, CltuPackerConfig, CltuProtocol, FrameIn, Repetitions,
+};
 use aldis_link::common::Qos;
 use aldis_link::extractor::PacketRun;
-use aldis_link::protocol::{Tc, Uslp};
 use aldis_link::reassembler::{
-    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerMap,
-    ReassemblerOutput, TcReassemblerParams, UslpFdu,
+    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerActions, ReassemblerChannel,
+    ReassemblerInput, ReassemblerMap, ReassemblerOutput, TcReassemblerParams,
 };
 use aldis_link::segmenter::{
-    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterInput, SegmenterOutput,
-    SegmenterService, TcSegmenterParams, UslpSegmenterParams,
+    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterInput,
+    SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
 };
 use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
@@ -125,19 +126,15 @@ struct Delivered {
     events: usize,
 }
 
-fn collect<P: aldis_link::reassembler::ReassemblerProtocol>(
-    actions: &aldis_link::reassembler::ReassemblerActions<P>,
-    area: &[u8],
-    d: &mut Delivered,
-) {
+fn collect(actions: &ReassemblerActions, area: &[u8], d: &mut Delivered) {
     for o in actions.iter() {
         match *o {
             ReassemblerOutput::Sdu { map, sdu, .. } => {
-                d.sdus.push((map.into(), sdu.slice(area).unwrap().to_vec()));
+                d.sdus.push((map, sdu.slice(area).unwrap().to_vec()));
             }
             ReassemblerOutput::Packets { map, run, .. } => {
                 for p in PacketRun::new(run, area).unwrap() {
-                    d.packets.push((map.into(), p.to_vec()));
+                    d.packets.push((map, p.to_vec()));
                 }
             }
             ReassemblerOutput::StreamData { data, .. } => {
@@ -161,44 +158,40 @@ fn expected(items: &[Item]) -> Delivered {
 }
 
 fn tc_trip(fdu_len: usize, items: &[Item], qos_bits: &[bool]) -> Result<Delivered, String> {
-    let map = |id: u8| MapEntry::<Tc>::new(MapId::<6>::new(id).unwrap(), SegmenterService::Any, ());
+    let map = |id: u8| MapEntry::tc(MapId::<6>::new(id).unwrap(), SegmenterService::Any);
     let maps = [
         map(1).with_segmentation(MAX_SDU).unwrap(),
         map(2).with_segmentation(MAX_SDU).unwrap().with_blocking(),
         map(3).with_segmentation(MAX_SDU).unwrap(),
     ];
-    let config = MapSegmenterConfig::<Tc, 4>::new(
+    let config = MapSegmenterConfig::<4>::new(
         vc(),
-        TcSegmenterParams::with_segment_header(tc_physical(false)),
+        SegmenterChannel::Tc(TcSegmenterParams::with_segment_header(tc_physical(false))),
         fdu_len,
         &maps,
     )
     .unwrap();
-    let mut seg = MapSegmenter::<Tc, 4, Q>::new(config).unwrap();
+    let mut seg = MapSegmenter::<4, Q>::new(config).unwrap();
     let mut area = vec![0_u8; AREA];
     for i in items {
         let input = match i {
-            Item::Sdu(m, d) => SegmenterInput::SubmitSdu {
-                map: MapId::<6>::new(*m).unwrap(),
-                sdu: d,
-            },
-            Item::Packet(m, p) => SegmenterInput::SubmitPacket {
-                map: MapId::<6>::new(*m).unwrap(),
-                packet: p,
-            },
+            Item::Sdu(m, d) => SegmenterInput::SubmitSdu { map: *m, sdu: d },
+            Item::Packet(m, p) => SegmenterInput::SubmitPacket { map: *m, packet: p },
         };
         seg.step(input, T0, area.as_mut_slice())
             .map_err(|e| format!("submit {e}"))?;
     }
     let rmaps = [
-        ReassemblerMap::<Tc>::sdu(vc(), MapId::<6>::new(1).unwrap(), MAX_SDU).unwrap(),
-        ReassemblerMap::<Tc>::packets(vc(), MapId::<6>::new(2).unwrap(), MAX_SDU).unwrap(),
-        ReassemblerMap::<Tc>::sdu(vc(), MapId::<6>::new(3).unwrap(), MAX_SDU).unwrap(),
+        ReassemblerMap::sdu(vc(), 1, MAX_SDU).unwrap(),
+        ReassemblerMap::packets(vc(), 2, MAX_SDU).unwrap(),
+        ReassemblerMap::sdu(vc(), 3, MAX_SDU).unwrap(),
     ];
-    let rconfig =
-        MapReassemblerConfig::<Tc, 4>::new(TcReassemblerParams::with_segment_header(), &rmaps)
-            .unwrap();
-    let mut reas = MapReassembler::<Tc, 4, MAX_SDU>::new(rconfig).unwrap();
+    let rconfig = MapReassemblerConfig::<4>::new(
+        ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header()),
+        &rmaps,
+    )
+    .unwrap();
+    let mut reas = MapReassembler::<4, MAX_SDU>::new(rconfig).unwrap();
     let mut delivered = Delivered::default();
     let mut qos = qos_of(false);
     let mut bits = qos_bits.iter().copied().cycle();
@@ -224,7 +217,8 @@ fn tc_trip(fdu_len: usize, items: &[Item], qos_bits: &[bool]) -> Result<Delivere
         let mut out = vec![0_u8; AREA];
         let input = ReassemblerInput::Fdu(FduIn {
             vc: vc(),
-            meta: (),
+            map: 0,
+            gap: false,
             data: &data,
         });
         let r = reas
@@ -249,7 +243,7 @@ fn uslp_trip(
     qos_bits: &[bool],
 ) -> Result<(Delivered, Vec<Item>), String> {
     let map = |id: u8, service, upid: u8| {
-        MapEntry::<Uslp>::new(
+        MapEntry::uslp(
             MapId::<4>::new(id).unwrap(),
             service,
             Upid::from_bits(upid).unwrap(),
@@ -272,29 +266,28 @@ fn uslp_trip(
             4,
         ),
     ];
-    let config =
-        MapSegmenterConfig::<Uslp, 4>::new(vc(), uslp_params(two, two), fdu_len, &maps).unwrap();
-    let mut seg = MapSegmenter::<Uslp, 4, Q>::new(config).unwrap();
+    let config = MapSegmenterConfig::<4>::new(
+        vc(),
+        SegmenterChannel::Uslp(uslp_params(two, two)),
+        fdu_len,
+        &maps,
+    )
+    .unwrap();
+    let mut seg = MapSegmenter::<4, Q>::new(config).unwrap();
     let mut area = vec![0_u8; AREA];
     let mut sent = Vec::new();
     for (item, stream) in items {
         let input = match item {
             Some(Item::Sdu(m, d)) => {
                 sent.push(item.clone().unwrap());
-                SegmenterInput::SubmitSdu {
-                    map: MapId::<4>::new(*m).unwrap(),
-                    sdu: d,
-                }
+                SegmenterInput::SubmitSdu { map: *m, sdu: d }
             }
             Some(Item::Packet(m, p)) => {
                 sent.push(item.clone().unwrap());
-                SegmenterInput::SubmitPacket {
-                    map: MapId::<4>::new(*m).unwrap(),
-                    packet: p,
-                }
+                SegmenterInput::SubmitPacket { map: *m, packet: p }
             }
             None => SegmenterInput::SubmitOctets {
-                map: MapId::<4>::new(3).unwrap(),
+                map: 3,
                 octets: stream,
             },
         };
@@ -302,12 +295,12 @@ fn uslp_trip(
             .map_err(|e| format!("submit {e}"))?;
     }
     let rmaps = [
-        ReassemblerMap::<Uslp>::packets(vc(), MapId::<4>::new(1).unwrap(), MAX_SDU).unwrap(),
-        ReassemblerMap::<Uslp>::sdu(vc(), MapId::<4>::new(2).unwrap(), MAX_SDU).unwrap(),
-        ReassemblerMap::<Uslp>::octet_stream(vc(), MapId::<4>::new(3).unwrap()),
+        ReassemblerMap::packets(vc(), 1, MAX_SDU).unwrap(),
+        ReassemblerMap::sdu(vc(), 2, MAX_SDU).unwrap(),
+        ReassemblerMap::octet_stream(vc(), 3),
     ];
-    let rconfig = MapReassemblerConfig::<Uslp, 4>::new((), &rmaps).unwrap();
-    let mut reas = MapReassembler::<Uslp, 4, MAX_SDU>::new(rconfig).unwrap();
+    let rconfig = MapReassemblerConfig::<4>::new(ReassemblerChannel::Uslp, &rmaps).unwrap();
+    let mut reas = MapReassembler::<4, MAX_SDU>::new(rconfig).unwrap();
     let mut delivered = Delivered::default();
     let mut bits = qos_bits.iter().copied().cycle();
     let mut qos = qos_of(false);
@@ -349,13 +342,10 @@ fn uslp_trip(
         fresh = matches!(f.framing, Framing::Whole | Framing::Last | Framing::Stream);
         let data = f.fdu.slice(&area).unwrap().to_vec();
         let mut out = vec![0_u8; AREA];
-        let meta = UslpFdu {
-            map: f.map.unwrap(),
-            gap: false,
-        };
         let input = ReassemblerInput::Fdu(FduIn {
             vc: vc(),
-            meta,
+            map: f.map.unwrap(),
+            gap: false,
             data: &data,
         });
         let r = reas
@@ -423,7 +413,7 @@ proptest! {
         // req: LNK-074, API-057, API-058
         let two = VcfCountLen::new(2).unwrap();
         let map = |id: u8, service, upid: u8| {
-            MapEntry::<Uslp>::new(
+            MapEntry::uslp(
                 MapId::<4>::new(id).unwrap(),
                 service,
                 Upid::from_bits(upid).unwrap(),
@@ -434,19 +424,19 @@ proptest! {
             map(2, SegmenterService::Sdu, 5).with_segmentation(24).unwrap(),
             map(3, SegmenterService::OctetStream { release_deadline: Duration::from_micros(50) }, 4),
         ];
-        let config = MapSegmenterConfig::<Uslp, 4>::new(
+        let config = MapSegmenterConfig::<4>::new(
             vc(),
-            uslp_params(two, VcfCountLen::NONE),
+            SegmenterChannel::Uslp(uslp_params(two, VcfCountLen::NONE)),
             8,
             &maps,
         )
         .unwrap();
-        let mut seg = MapSegmenter::<Uslp, 4, 96>::new(config).unwrap();
+        let mut seg = MapSegmenter::<4, 96>::new(config).unwrap();
         let mut area = [0_u8; 8];
         let mut now = 0_u64;
         for (kind, map, data, exp, dt) in &steps {
             now += dt;
-            let m = MapId::<4>::new(*map % 4).unwrap();
+            let m = *map % 4;
             let input = match kind {
                 0 => SegmenterInput::SubmitSdu { map: m, sdu: data },
                 1 => SegmenterInput::SubmitPacket { map: m, packet: data },
@@ -470,12 +460,12 @@ proptest! {
     ) {
         // req: LNK-074, API-057, API-058
         let maps = [
-            ReassemblerMap::<Uslp>::packets(vc(), MapId::<4>::new(1).unwrap(), 20).unwrap(),
-            ReassemblerMap::<Uslp>::sdu(vc(), MapId::<4>::new(2).unwrap(), 12).unwrap(),
-            ReassemblerMap::<Uslp>::octet_stream(vc(), MapId::<4>::new(3).unwrap()),
+            ReassemblerMap::packets(vc(), 1, 20).unwrap(),
+            ReassemblerMap::sdu(vc(), 2, 12).unwrap(),
+            ReassemblerMap::octet_stream(vc(), 3),
         ];
-        let config = MapReassemblerConfig::<Uslp, 4>::new((), &maps).unwrap();
-        let mut reas = MapReassembler::<Uslp, 4, 20>::new(config).unwrap();
+        let config = MapReassemblerConfig::<4>::new(ReassemblerChannel::Uslp, &maps).unwrap();
+        let mut reas = MapReassembler::<4, 20>::new(config).unwrap();
         let mut area = [0_u8; 64];
         for (rule, map, gap, data, reconfigure) in &fdus {
             // A random rule bits and UPID in the first octet, then random octets.
@@ -483,11 +473,10 @@ proptest! {
             if let Some(first) = tfdf.first_mut() {
                 *first ^= *rule << 6;
             }
-            let meta = UslpFdu { map: MapId::<4>::new(*map).unwrap(), gap: *gap };
             let input = if *reconfigure {
                 ReassemblerInput::Reconfigure(config)
             } else {
-                ReassemblerInput::Fdu(FduIn { vc: vc(), meta, data: &tfdf })
+                ReassemblerInput::Fdu(FduIn { vc: vc(), map: *map, gap: *gap, data: &tfdf })
             };
             if let Err(e) = reas.step(input, &mut area) {
                 prop_assert_ne!(e.kind(), ErrorKind::InternalError);
@@ -503,8 +492,8 @@ proptest! {
         ),
     ) {
         // req: LNK-074, API-057, LNK-044
-        let config = CltuPackerConfig::<Uslp>::new(3, 20).unwrap();
-        let mut packer = CltuPacker::<Uslp, 20>::new(config).unwrap();
+        let config = CltuPackerConfig::new(CltuProtocol::Uslp, 3, 20).unwrap();
+        let mut packer = CltuPacker::<20>::new(config).unwrap();
         let mut area = [0_u8; 40];
         for (len, exp, reps, truncated, flush) in &frames {
             let data = vec![0_u8; *len];

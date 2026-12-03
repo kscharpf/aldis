@@ -25,13 +25,18 @@ use aldis::core::crc::write_fecf;
 use aldis::core::ids::{SpacecraftId, VcId};
 use aldis::core::{Error, ErrorKind, Result};
 use aldis::link::mux::{
-    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, MuxInput, Scope, VcConfig,
+    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta,
+    MuxVcParams, Scope, VcConfig,
 };
 use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{Aos, AosParams, AosPointer};
+use aldis::link::protocol::{AosParams, PacketChannel};
 use refapp_scenario::generated::{SPACECRAFT_ID, aos, tm};
 
 use super::{DownProtocol, Mux, mux_priority, none};
+
+/// Marker for the AOS downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Aos;
 
 /// Octets of the data field handed to the generator: the `M_PDU`, the header of 2 and the packet
 /// zone of 207. The frame is the primary header (6), the FHEC (2), the `M_PDU` (209), the
@@ -51,11 +56,11 @@ const _: () = {
 };
 
 /// The VC of the AOS master channel with the number `id`, which has the `VC_OCF` (APP-170).
-fn vc(scid: SpacecraftId<10>, id: u8, rank: u8) -> Result<VcConfig<Aos>> {
+fn vc(scid: SpacecraftId<10>, id: u8, rank: u8) -> Result<VcConfig> {
     let config =
         AosVirtualChannelConfig::new(scid, VcId::<6>::try_from(id)?, DataFieldContent::Mpdu)?;
     let params = AosVc::new(config.with_ocf()).with_initial_ocf(tm::OCF_INITIAL.to_be_bytes())?;
-    Ok(VcConfig::<Aos>::new(params).with_priority(mux_priority(rank)))
+    Ok(VcConfig::new(MuxVcParams::Aos(params)).with_priority(mux_priority(rank)))
 }
 
 impl DownProtocol for Aos {
@@ -69,9 +74,12 @@ impl DownProtocol for Aos {
     const MAX_PACKET_LEN: u16 = aos::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = aos::IDLE_PATTERN;
 
-    fn generator_params() -> Result<AosParams> {
-        Ok(AosParams {
-            edition: AosEdition::Issue5,
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Aos {
+            vc: VcId::<6>::try_from(vc)?,
+            params: AosParams {
+                edition: AosEdition::Issue5,
+            },
         })
     }
 
@@ -79,7 +87,7 @@ impl DownProtocol for Aos {
     /// FHEC and the FECF and no Insert Zone, VCs 0, 1, and 7 of `M_PDU`s with the `VC_OCF`, and
     /// fixed priority with VC 0 first and VC 7 last (APP-169, APP-170). The VC Frame Count Cycle
     /// is not in use (APP-171).
-    fn mux() -> Result<Mux<Self>> {
+    fn mux() -> Result<Mux> {
         let scid =
             SpacecraftId::<10>::new(SPACECRAFT_ID).ok_or(Error::new(ErrorKind::InvalidConfig))?;
         let physical = AosPhysicalChannelConfig::new(
@@ -95,20 +103,23 @@ impl DownProtocol for Aos {
             vc(scid, aos::VCID_PAYLOAD, aos::PRIORITY_PAYLOAD)?,
             vc(scid, aos::VCID_IDLE, aos::PRIORITY_IDLE)?,
         ];
-        let config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let config =
+            ChannelMuxConfig::<3>::new(MuxChannel::Aos(channel), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(config)
     }
 
     /// An AOS frame has no pointer outside its field (the pointer is in the `M_PDU` header).
-    fn offer_meta(_: AosPointer) {}
+    fn offer_meta(_: u16) -> Result<MuxOfferMeta> {
+        Ok(MuxOfferMeta::Aos)
+    }
 
     /// The one OCF source feeds the `VC_OCF` of each of the three VCs, so every frame shows the
     /// CLCW of its slot whatever its VC (APP-173).
-    fn set_ocf(mux: &mut Mux<Self>, ocf: [u8; 4]) -> Result<()> {
+    fn set_ocf(mux: &mut Mux, ocf: [u8; 4]) -> Result<()> {
         for id in [aos::VCID_REALTIME, aos::VCID_PAYLOAD, aos::VCID_IDLE] {
             none(mux.step(
                 MuxInput::SetOcf {
-                    scope: Scope::Vc(VcId::<6>::try_from(id)?),
+                    scope: Scope::Vc(id),
                     ocf,
                 },
                 &mut [],

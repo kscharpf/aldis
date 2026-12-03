@@ -21,7 +21,7 @@ use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, Occupancy, ValidPvns};
 use crate::packet::{self, Length};
-use crate::protocol::{PacketProtocol, ParsedField};
+use crate::protocol::{PacketProtocolConfig, ParsedField};
 
 mod kernel;
 use kernel::{ExtractorKernel, ExtractorParams};
@@ -98,8 +98,8 @@ pub enum ExtractionError {
 /// The configuration of a `PacketExtractor`: the managed parameters of one VC or MAP that carries
 /// Packets (132.0 §5.4 Table 5-4; 732.0 §5.5 Table 5-4; 732.1 §5.6 Table 5-5; LNK-060…LNK-063).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PacketExtractorConfig<P: PacketProtocol> {
-    protocol: P::Params,
+pub struct PacketExtractorConfig {
+    protocol: PacketProtocolConfig,
     valid_pvns: ValidPvns,
     max_packet_len: usize,
     deliver_incomplete: bool,
@@ -125,14 +125,14 @@ pub enum IdlePackets {
     Deliver,
 }
 
-impl<P: PacketProtocol> PacketExtractorConfig<P> {
+impl PacketExtractorConfig {
     /// The configuration for packets of the PVNs `valid_pvns` of at most `max_packet_len`
     /// octets. It discards partial packets and drops idle packets (LNK-061, LNK-063).
     ///
     /// # Errors
     /// `InvalidConfig` (`max_packet_len`) for 0.
     pub const fn new(
-        protocol: P::Params,
+        protocol: PacketProtocolConfig,
         valid_pvns: ValidPvns,
         max_packet_len: usize,
     ) -> Result<Self> {
@@ -146,6 +146,12 @@ impl<P: PacketProtocol> PacketExtractorConfig<P> {
             deliver_incomplete: false,
             deliver_idle: false,
         })
+    }
+
+    /// The protocol-specific parameters of this extractor (LNK-001).
+    #[must_use]
+    pub const fn protocol(&self) -> PacketProtocolConfig {
+        self.protocol
     }
 
     /// The same configuration with "deliver incomplete packets" (the Packet Quality Indicator,
@@ -207,30 +213,31 @@ impl<P: PacketProtocol> PacketExtractorConfig<P> {
             max_packet_len: self.max_packet_len,
             deliver_incomplete: self.deliver_incomplete,
             deliver_idle: self.deliver_idle,
-            delimits_idle_eip: P::DELIMITS_IDLE_EIP,
+            delimits_idle_eip: self.protocol.delimits_idle_eip(),
         }
     }
 }
 
 /// A data field for the extractor, as the `FrameReceiver` delivers it (docs/04-engines.md §3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FieldIn<'a, P: PacketProtocol> {
+pub struct FieldIn<'a> {
     /// The data field: the TM data field, the AOS `M_PDU` (header and Packet Zone), or the USLP
     /// TFDF (header and TFDZ).
     pub field: &'a [u8],
-    /// The First Header Pointer of the TM frame header; AOS and USLP carry it in `field`.
-    pub header_pointer: Option<P::HeaderPointer>,
+    /// The raw 11-bit First Header Pointer of the TM frame header; AOS and USLP carry it in
+    /// `field` and ignore this member.
+    pub header_pointer: Option<u16>,
     /// A frame gap was flagged on this field (LNK-051, LNK-061).
     pub gap: bool,
 }
 
 /// An input of the `PacketExtractor` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExtractorInput<'a, P: PacketProtocol> {
+pub enum ExtractorInput<'a> {
     /// A data field of the VC (LNK-060).
-    DataField(FieldIn<'a, P>),
+    DataField(FieldIn<'a>),
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(PacketExtractorConfig<P>),
+    Reconfigure(PacketExtractorConfig),
 }
 
 /// An action of the `PacketExtractor` (API-057).
@@ -342,16 +349,16 @@ enum Look {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PacketExtractor<P: PacketProtocol, const M: usize, const D: usize> {
-    head: PacketExtractorHead<P>,
+pub struct PacketExtractor<const M: usize, const D: usize> {
+    head: PacketExtractorHead,
     bufs: PacketExtractorBuffers<M>,
 }
 
 /// Everything of a [`PacketExtractor`] but its octet buffer: the part that is built from the
 /// configuration (LNK-060…LNK-064).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PacketExtractorHead<P: PacketProtocol> {
-    config: PacketExtractorConfig<P>,
+pub struct PacketExtractorHead {
+    config: PacketExtractorConfig,
     kernel: ExtractorKernel,
 }
 
@@ -371,14 +378,14 @@ impl<const M: usize> PacketExtractorBuffers<M> {
     pub const ZERO: Self = Self { buf: [0; M] };
 }
 
-impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D> {
+impl<const M: usize, const D: usize> PacketExtractor<M, D> {
     /// An extractor that has not yet synchronised: it skips the octets before the first pointer
     /// (LNK-061).
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_packet_len`) if `M` is below [`MIN_ASSEMBLY`] or below the
     /// Maximum Packet Length (GEN-011).
-    pub const fn new(config: PacketExtractorConfig<P>) -> Result<Self> {
+    pub const fn new(config: PacketExtractorConfig) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
                 head,
@@ -404,7 +411,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
-    pub const fn new_head(config: PacketExtractorConfig<P>) -> Result<PacketExtractorHead<P>> {
+    pub const fn new_head(config: PacketExtractorConfig) -> Result<PacketExtractorHead> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
         }
@@ -414,7 +421,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
         })
     }
 
-    const fn check_capacity(config: &PacketExtractorConfig<P>) -> Result<()> {
+    const fn check_capacity(config: &PacketExtractorConfig) -> Result<()> {
         if M < MIN_ASSEMBLY || config.max_packet_len > M {
             Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_PACKET_LEN))
         } else {
@@ -426,7 +433,7 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     ///
     /// Requirements: LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     #[must_use]
-    pub const fn config(&self) -> &PacketExtractorConfig<P> {
+    pub const fn config(&self) -> &PacketExtractorConfig {
         &self.head.config
     }
 
@@ -441,25 +448,26 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
     /// An input that fails leaves the engine as it was and writes no action (API-058).
     ///
     /// # Errors
-    /// - `DataField`: the codec errors of the data field (`P::parse`): `InvalidField`
+    /// - `DataField`: the codec errors of the data field: `InvalidField`
     ///   (`first_header_pointer`) for a TM field without a pointer, `Malformed`
     ///   (`first_header_pointer` or `fhp_lvo_pointer`) for a pointer outside the zone, and the
     ///   header errors of AOS and USLP; `CapacityExceeded` (`field_len`) for a zone longer
     ///   than `D`; `BufferTooSmall` if `out` is shorter than `max_packet_len − 1` plus the
     ///   zone (LNK-075).
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) for another protocol (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: ExtractorInput<'_, P>,
+        input: ExtractorInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<ExtractorActions> {
         match input {
             ExtractorInput::DataField(input) => {
-                let ParsedField { pointer, zone } = P::parse(
-                    &self.head.config.protocol,
-                    input.header_pointer,
-                    input.field,
-                )?;
+                let ParsedField { pointer, zone } = self
+                    .head
+                    .config
+                    .protocol
+                    .parse(input.header_pointer, input.field)?;
                 if input.field.len() > D {
                     return Err(
                         Error::new(ErrorKind::CapacityExceeded).with_field(field::FIELD_LEN)
@@ -476,6 +484,11 @@ impl<P: PacketProtocol, const M: usize, const D: usize> PacketExtractor<P, M, D>
                 )
             }
             ExtractorInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .protocol
+                    .protocol()
+                    .check_same(config.protocol.protocol())?;
                 Self::check_capacity(&config)?;
                 self.head.config = config;
                 Ok(self.head.kernel.reconfigure())

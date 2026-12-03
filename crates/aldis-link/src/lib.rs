@@ -5,7 +5,7 @@
 //! | Module | Contents | Requirements |
 //! |---|---|---|
 //! | [`common`] | Counters, occupancy, `QoS`, the valid-PVN set and idle packet kind (with `spp` or `epp`), idle policy | LNK-002, LNK-013, LNK-014, LNK-078 |
-//! | [`protocol`] | The protocol trait with `Tm`, `Tc`, `Aos`, `Uslp`; the packet protocol trait with `spp` or `epp` | LNK-001, LNK-013, LNK-063 |
+//! | [`protocol`] | Shared protocol tag [`LinkProtocol`](protocol::LinkProtocol) and packet-protocol parameters/idle helpers with `spp` or `epp` | LNK-001, LNK-013, LNK-063 |
 //! | `generator` | The `PacketGenerator` (feature `spp` or `epp`) | LNK-010…LNK-015, LNK-074, LNK-075 |
 //! | `extractor` | The `PacketExtractor` (feature `spp` or `epp`) | LNK-060…LNK-064, LNK-074, LNK-075 |
 //! | [`access`] | The `AccessGenerator` (VC and MAP Access) | LNK-020, LNK-074, LNK-075 |
@@ -34,22 +34,46 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 
+#[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
 pub mod access;
+#[cfg(feature = "aos")]
 pub mod bitstream;
+#[cfg(any(feature = "tc", feature = "uslp"))]
 pub mod cltu;
 pub mod common;
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
 pub mod extractor;
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
 pub mod generator;
+#[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
 pub mod mux;
 #[cfg(any(feature = "spp", feature = "epp"))]
 mod packet;
 pub mod policy;
 pub mod protocol;
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(feature = "tc", feature = "uslp")
+))]
 pub mod reassembler;
 #[cfg(any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp"))]
 pub mod receiver;
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(feature = "tc", feature = "uslp")
+))]
 pub mod segmenter;

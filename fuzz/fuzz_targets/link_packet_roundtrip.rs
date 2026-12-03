@@ -9,7 +9,7 @@
 
 use aldis_aos::AosEdition;
 use aldis_core::ErrorKind;
-use aldis_core::ids::MapId;
+use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
 use aldis_link::extractor::{
@@ -18,8 +18,7 @@ use aldis_link::extractor::{
 use aldis_link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis_link::protocol::{Aos, AosParams, PacketProtocol, Tm, TmParams, Uslp, UslpParams};
-use aldis_tm::FirstHeaderPointer;
+use aldis_link::protocol::{AosParams, PacketChannel, PacketProtocolConfig, UslpParams};
 use aldis_uslp::Upid;
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
@@ -93,10 +92,10 @@ struct Trip {
 }
 
 /// Feeds a field to the extractor, as the `FrameReceiver` would.
-fn extract<P: PacketProtocol>(
-    extractor: &mut PacketExtractor<P, M, D>,
+fn extract(
+    extractor: &mut PacketExtractor<M, D>,
     field: &[u8],
-    pointer: Option<P::HeaderPointer>,
+    pointer: Option<u16>,
     trip: &mut Trip,
 ) {
     let mut area = vec![0u8; M + D];
@@ -117,9 +116,9 @@ fn extract<P: PacketProtocol>(
 
 /// The release deadline passes and the generator is asked for a field, which the extractor
 /// takes. Returns whether a field came out.
-fn flush<P: PacketProtocol>(
-    generator: &mut PacketGenerator<P, D, Q>,
-    extractor: &mut PacketExtractor<P, M, D>,
+fn flush(
+    generator: &mut PacketGenerator<D, Q>,
+    extractor: &mut PacketExtractor<M, D>,
     now: &mut u64,
     trip: &mut Trip,
 ) -> bool {
@@ -137,15 +136,18 @@ fn flush<P: PacketProtocol>(
         if let GeneratorOutput::DataField(f) = a {
             any = true;
             let field = f.field.slice(&area).unwrap().to_vec();
-            extract(extractor, &field, P::header_pointer(f.pointer), trip);
+            let pointer = matches!(extractor.config().protocol(), PacketProtocolConfig::Tm)
+                .then_some(f.pointer);
+            extract(extractor, &field, pointer, trip);
         }
     }
     any
 }
 
-fn round_trip<P: PacketProtocol>(
+fn round_trip(
     u: &mut Unstructured<'_>,
-    params: P::Params,
+    channel: PacketChannel,
+    ext_protocol: PacketProtocolConfig,
     header: usize,
     lengths: (usize, usize),
     policy: IdlePolicy,
@@ -177,20 +179,14 @@ fn round_trip<P: PacketProtocol>(
             )?));
         }
     }
-    let config = PacketGeneratorConfig::<P>::new(
-        P::Vc::try_from(1).unwrap(),
-        params,
-        field_len,
-        pvns,
-        MAX_PACKET,
-    )
-    .unwrap()
-    .with_idle(policy, kind, pattern)
-    .unwrap()
-    .with_release_deadline(DEADLINE);
-    let mut generator = PacketGenerator::<P, D, Q>::new(config).unwrap();
-    let ext_config = PacketExtractorConfig::<P>::new(params, pvns, MAX_PACKET).unwrap();
-    let mut extractor = PacketExtractor::<P, M, D>::new(ext_config).unwrap();
+    let config = PacketGeneratorConfig::new(channel, field_len, pvns, MAX_PACKET)
+        .unwrap()
+        .with_idle(policy, kind, pattern)
+        .unwrap()
+        .with_release_deadline(DEADLINE);
+    let mut generator = PacketGenerator::<D, Q>::new(config).unwrap();
+    let ext_config = PacketExtractorConfig::new(ext_protocol, pvns, MAX_PACKET).unwrap();
+    let mut extractor = PacketExtractor::<M, D>::new(ext_config).unwrap();
     let mut trip = Trip {
         sent: Vec::new(),
         received: Vec::new(),
@@ -239,7 +235,7 @@ fn round_trip<P: PacketProtocol>(
 
 /// Arbitrary fields, pointers, and gaps into an extractor.
 fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
-    let config = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::BOTH, 40)
+    let config = PacketExtractorConfig::new(PacketProtocolConfig::Tm, ValidPvns::BOTH, 40)
         .unwrap()
         .with_delivery(
             if u.arbitrary()? {
@@ -253,7 +249,7 @@ fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
                 aldis_link::extractor::IdlePackets::Drop
             },
         );
-    let mut extractor = PacketExtractor::<Tm, M, 24>::new(config).unwrap();
+    let mut extractor = PacketExtractor::<M, 24>::new(config).unwrap();
     let mut area = vec![0u8; M + 24];
     for _ in 0..u.int_in_range(1..=30)? {
         let n = u.int_in_range(1..=24)?.min(u.len());
@@ -265,7 +261,7 @@ fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
         };
         let input = ExtractorInput::DataField(FieldIn {
             field: &field,
-            header_pointer: Some(FirstHeaderPointer::new(pointer).unwrap()),
+            header_pointer: Some(pointer),
             gap: u.arbitrary()?,
         });
         match extractor.step(input, area.as_mut_slice()) {
@@ -287,7 +283,17 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
     };
     let prefer: Option<bool> = Some(u.arbitrary()?);
     match u.int_in_range(0..=3)? {
-        0 => round_trip::<Tm>(u, TmParams, 0, (7, 40), policy, prefer),
+        0 => round_trip(
+            u,
+            PacketChannel::Tm {
+                vc: VcId::<3>::new(1).unwrap(),
+            },
+            PacketProtocolConfig::Tm,
+            0,
+            (7, 40),
+            policy,
+            prefer,
+        ),
         1 => {
             let params = AosParams {
                 edition: if u.arbitrary()? {
@@ -296,13 +302,35 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
                     AosEdition::Issue5
                 },
             };
-            round_trip::<Aos>(u, params, 2, (9, 42), IdlePolicy::Oid, prefer)
+            round_trip(
+                u,
+                PacketChannel::Aos {
+                    vc: VcId::<6>::new(1).unwrap(),
+                    params,
+                },
+                PacketProtocolConfig::Aos(params),
+                2,
+                (9, 42),
+                IdlePolicy::Oid,
+                prefer,
+            )
         }
         2 => {
             let params =
                 UslpParams::new(Upid::Packets, MapId::<4>::new(2).unwrap(), Qos::Expedited)
                     .unwrap();
-            round_trip::<Uslp>(u, params, 3, (10, 43), IdlePolicy::Oid, None)
+            round_trip(
+                u,
+                PacketChannel::Uslp {
+                    vc: VcId::<6>::new(1).unwrap(),
+                    params,
+                },
+                PacketProtocolConfig::Uslp(params),
+                3,
+                (10, 43),
+                IdlePolicy::Oid,
+                None,
+            )
         }
         _ => extractor_inputs(u),
     }

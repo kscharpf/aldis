@@ -15,7 +15,7 @@
 /**
  * ABI minor version (CABI-060).
  */
-#define ALDIS_ABI_VERSION_MINOR 18
+#define ALDIS_ABI_VERSION_MINOR 19
 
 /**
  * ABI patch version (CABI-060).
@@ -1387,7 +1387,7 @@
 /**
  * 64-bit words of one `aldis_access_generator_t` (CABI-031).
  */
-#define ALDIS_ACCESS_GENERATOR_WORDS 1040
+#define ALDIS_ACCESS_GENERATOR_WORDS 1039
 
 /**
  * The most actions one `aldis_bitstream_generator_step` returns (LNK-074).
@@ -1406,8 +1406,8 @@
 #define ALDIS_CLTU_PACKER_MAX_ACTIONS 2
 
 /**
- * 64-bit words of one `aldis_cltu_packer_t` (CABI-031): the tag and the larger of the engines of
- * TC and USLP at the build capacity; the build fails when it outgrows it.
+ * 64-bit words of one `aldis_cltu_packer_t` (CABI-031): the tag and the engine at the build
+ * capacity; the build fails when it outgrows it.
  */
 #define ALDIS_CLTU_PACKER_WORDS 270
 
@@ -1418,10 +1418,10 @@
 #define ALDIS_PACKET_EXTRACTOR_MAX_ACTIONS 4
 
 /**
- * 64-bit words of one `aldis_packet_extractor_t` (CABI-031): the tag and the largest of the
- * engines of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
+ * 64-bit words of one `aldis_packet_extractor_t` (CABI-031): the tag and the engine at the build
+ * capacities; the build fails when it outgrows it.
  */
-#define ALDIS_PACKET_EXTRACTOR_WORDS 1043
+#define ALDIS_PACKET_EXTRACTOR_WORDS 1042
 
 /**
  * The most actions one `aldis_packet_generator_step` returns (LNK-074): a data field or the
@@ -1430,10 +1430,10 @@
 #define ALDIS_PACKET_GENERATOR_MAX_ACTIONS 1
 
 /**
- * 64-bit words of one `aldis_packet_generator_t` (CABI-031): the tag and the largest of the
- * engines of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
+ * 64-bit words of one `aldis_packet_generator_t` (CABI-031): the tag and the engine at the build
+ * capacities; the build fails when it outgrows it.
  */
-#define ALDIS_PACKET_GENERATOR_WORDS 1308
+#define ALDIS_PACKET_GENERATOR_WORDS 1307
 
 /**
  * The most actions one `aldis_channel_mux_step` returns (LNK-074): a frame and the notice that
@@ -1442,10 +1442,10 @@
 #define ALDIS_CHANNEL_MUX_MAX_ACTIONS 2
 
 /**
- * 64-bit words of one `aldis_channel_mux_t` (CABI-031): the tag and the largest of the engines
- * of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
+ * 64-bit words of one `aldis_channel_mux_t` (CABI-031): the handle slot and the engine at the
+ * build capacities; the build fails when it outgrows it.
  */
-#define ALDIS_CHANNEL_MUX_WORDS 2548
+#define ALDIS_CHANNEL_MUX_WORDS 2551
 
 /**
  * The most octets of a Secondary Header's data (132.0 §4.1.3.2.3, Table 5-2).
@@ -1461,7 +1461,7 @@
 /**
  * 64-bit words of one `aldis_map_reassembler_t` (CABI-031).
  */
-#define ALDIS_MAP_REASSEMBLER_WORDS 4174
+#define ALDIS_MAP_REASSEMBLER_WORDS 4173
 
 /**
  * The most actions one `aldis_frame_receiver_step` returns (LNK-074).
@@ -1469,10 +1469,10 @@
 #define ALDIS_FRAME_RECEIVER_MAX_ACTIONS 5
 
 /**
- * 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the tag and the largest of the
- * engines of TM, TC, AOS, and USLP at the build capacities.
+ * 64-bit words of one `aldis_frame_receiver_t` (CABI-031): the handle slot and the engine at the
+ * build capacities.
  */
-#define ALDIS_FRAME_RECEIVER_WORDS 74
+#define ALDIS_FRAME_RECEIVER_WORDS 76
 
 /**
  * The most actions one `aldis_map_segmenter_step` returns (LNK-074): an FDU or the octets a
@@ -1481,10 +1481,10 @@
 #define ALDIS_MAP_SEGMENTER_MAX_ACTIONS 1
 
 /**
- * 64-bit words of one `aldis_map_segmenter_t` (CABI-031): the tag and the larger of the engines
- * of TC and USLP at the build capacities; the build fails when it outgrows it.
+ * 64-bit words of one `aldis_map_segmenter_t` (CABI-031): the handle slot and the engine at the
+ * build capacities; the build fails when it outgrows it.
  */
-#define ALDIS_MAP_SEGMENTER_WORDS 1172
+#define ALDIS_MAP_SEGMENTER_WORDS 1171
 
 /**
  * Length of the Operational Control Field in octets (132.0 §4.1.5.1, 732.0 §4.1.5.1,

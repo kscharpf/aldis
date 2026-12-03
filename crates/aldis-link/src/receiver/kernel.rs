@@ -2,7 +2,7 @@
 //! LNK-003, LNK-074, LNK-075, LNK-077, LNK-079).
 //!
 //! Separating per-VC count tracking, gap/cycle state, output-area writing, and status/digest
-//! accounting from `<P: ReceiveProtocol, const V: usize>` compiles the reception mechanics once
+//! accounting from `<const V: usize>` compiles the reception mechanics once
 //! instead of once per protocol and VC capacity.
 
 use aldis_core::engine::OutRange;

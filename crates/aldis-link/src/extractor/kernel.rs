@@ -2,7 +2,7 @@
 //! LNK-003, LNK-074, LNK-075).
 //!
 //! Separating packet reassembly and resynchronisation from
-//! `<P: PacketProtocol, const M: usize, const D: usize>` compiles the extraction logic once
+//! `<const M: usize, const D: usize>` compiles the extraction logic once
 //! instead of once per protocol and buffer capacity.
 
 use aldis_core::engine::{Actions, OutRange};

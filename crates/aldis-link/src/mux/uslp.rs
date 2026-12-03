@@ -1,6 +1,6 @@
 //! The USLP implementation of the `ChannelMux` (732.1; LNK-030…LNK-036, LNK-076, LNK-082).
 
-use aldis_core::ids::{MapId, SpacecraftId};
+use aldis_core::ids::{MapId, SpacecraftId, VcId};
 use aldis_core::layout::OCF_LEN;
 use aldis_core::security::SecurityLayout;
 use aldis_core::{CopFrameKind, Error, ErrorKind, FrameFormat, Result, field};
@@ -8,12 +8,12 @@ use aldis_uslp::PhysicalChannelConfig as UslpPhysicalChannelConfig;
 use aldis_uslp::VcConfig as UslpVcConfig;
 use aldis_uslp::{
     ChannelFields, FrameKind, OcfUse, SecurityScope, SourceOrDestination, TransferFrameType,
-    UslpPrimaryHeader, UslpVcId, VcfCount, VcfCountLen,
+    UslpFormat, UslpPrimaryHeader, VcfCount, VcfCountLen,
 };
 
-use super::{Admitted, Cop, FrameFields, Fsh, MuxProtocol, VcConfig};
+use super::{Admitted, Cop, FrameFields, MuxVcParams, VcConfig};
 use crate::common::Qos;
-use crate::protocol::{Route, Uslp};
+use crate::protocol::Route;
 
 /// The parameters of the physical channel and master channel of a USLP mux with
 /// fixed-length frames (732.1 §5.2, §5.3; LNK-030, LNK-032, LNK-033).
@@ -192,10 +192,12 @@ impl UslpVc {
     pub const fn cop(&self) -> bool {
         self.cop
     }
-}
 
-impl UslpVc {
-    const fn count_len(self, bypass: bool) -> VcfCountLen {
+    pub(super) const fn security(&self) -> SecurityLayout {
+        self.security
+    }
+
+    pub(super) const fn count_len(self, bypass: bool) -> VcfCountLen {
         self.config.vcf_count_len(bypass)
     }
 }
@@ -211,18 +213,20 @@ pub struct UslpOffer {
     pub cop: Option<Cop>,
 }
 
-const fn uslp_check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Uslp>>]) -> Result<()> {
+pub(super) const fn check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig>]) -> Result<()> {
     let mut rest = vcs;
     // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
     while let Some((slot, tail)) = rest.split_first() {
-        if let Some(v) = slot {
-            if v.params.config.vc_id().get() == aldis_uslp::OID_VCID {
+        if let Some(v) = slot
+            && let MuxVcParams::Uslp(uslp_vc) = &v.params
+        {
+            if uslp_vc.config.vc_id().get() == aldis_uslp::OID_VCID {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
-            if v.params.config.spacecraft_id().get() != channel.scid.get() {
+            if uslp_vc.config.spacecraft_id().get() != channel.scid.get() {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID));
             }
-            if matches!(v.params.config.ocf(), OcfUse::Required) != channel.mc_ocf.is_some() {
+            if matches!(uslp_vc.config.ocf(), OcfUse::Required) != channel.mc_ocf.is_some() {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::OCF_FLAG));
             }
         }
@@ -231,260 +235,68 @@ const fn uslp_check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Uslp>>
     Ok(())
 }
 
-#[expect(
-    clippy::as_conversions,
-    reason = "lossless widening u8 (VcfCountLen) -> usize in const context"
-)]
-const fn uslp_overhead(channel: &UslpChannel, vc: Option<&VcConfig<Uslp>>, bypass: bool) -> usize {
-    let count_len = match vc {
-        Some(v) => v.params.count_len(bypass).get() as usize,
-        None => channel.oid_vcf_len.get() as usize,
+pub(super) fn admit(vc: &UslpVc, meta: &UslpOffer) -> Result<Admitted> {
+    let invalid = |f| Error::new(ErrorKind::InvalidField).with_field(f);
+    let route_qos = match meta.route {
+        Some(r) if r.map == vc.map => r.qos,
+        Some(_) => {
+            return Err(Error::new(ErrorKind::UnknownChannel).with_field(field::MAP_ID));
+        }
+        None => vc.qos,
     };
-    let primary_header_len = aldis_uslp::PRIMARY_HEADER_LEN.saturating_add(count_len);
-    let secondary_len = channel.physical.insert_zone_len();
-    let (sec_h, sec_t) = match vc {
-        Some(v) => (
-            v.params.security.header_len(),
-            v.params.security.trailer_len(),
-        ),
-        None => (0, 0),
-    };
-    let ocf = if channel.mc_ocf.is_some() { OCF_LEN } else { 0 };
-    let fecf = if channel.physical.fecf() { 2 } else { 0 };
-    primary_header_len
-        .saturating_add(secondary_len)
-        .saturating_add(sec_h)
-        .saturating_add(sec_t)
-        .saturating_add(ocf)
-        .saturating_add(fecf)
-}
-
-impl<const V: usize> super::ChannelMuxConfig<Uslp, V> {
-    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-030…LNK-036, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(
-        channel: UslpChannel,
-        policy: super::MuxPolicy,
-        vcs: &[VcConfig<Uslp>],
-    ) -> Result<Self> {
-        if vcs.len() > V {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
-        }
-        let mut sorted = [None; V];
-        let mut outer = vcs;
-        // bound: at most `V` iterations (`outer` shrinks by one each step).
-        while let Some((v, o_tail)) = outer.split_first() {
-            let vid = v.params.config.vc_id().get();
-            let mut rank = 0usize;
-            let mut inner = vcs;
-            // bound: at most `V` iterations (`inner` shrinks by one each step).
-            while let Some((o, i_tail)) = inner.split_first() {
-                if o.params.config.vc_id().get() < vid {
-                    rank = rank.saturating_add(1);
-                }
-                inner = i_tail;
-            }
-            let mut dst: &mut [Option<VcConfig<Uslp>>] = &mut sorted;
-            let mut pos = 0usize;
-            // bound: at most `V` iterations (`dst` shrinks by one each step).
-            while let Some((slot, d_tail)) = dst.split_first_mut() {
-                if pos == rank {
-                    if slot.is_some() {
-                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-                    }
-                    *slot = Some(*v);
-                }
-                pos = pos.saturating_add(1);
-                dst = d_tail;
-            }
-            outer = o_tail;
-        }
-        let cfg = Self {
-            channel,
-            policy,
-            idle_pattern: 0,
-            vcs: sorted,
-            count: vcs.len(),
-        };
-        if let Err(e) = uslp_check_channel(&cfg.channel, &cfg.vcs) {
-            return Err(e);
-        }
-        if let Err(e) = cfg.check_fixed_priority() {
-            return Err(e);
-        }
-        let frame_len = cfg.channel.physical.frame_len();
-        if frame_len <= uslp_overhead(&cfg.channel, None, false) {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-        }
-        let mut rest: &[Option<VcConfig<Uslp>>] = &cfg.vcs;
-        // bound: at most `V` iterations (`rest` shrinks by one each step).
-        while let Some((slot, tail)) = rest.split_first() {
-            if let Some(v) = slot
-                && (frame_len <= uslp_overhead(&cfg.channel, Some(v), false)
-                    || frame_len <= uslp_overhead(&cfg.channel, Some(v), true))
-            {
-                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-            }
-            rest = tail;
-        }
-        if frame_len.saturating_sub(uslp_overhead(&cfg.channel, None, true)) <= Uslp::SDU_HEADER_LEN
-        {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-        }
-        Ok(cfg)
-    }
-
-    /// Const-evaluable counterpart of [`Self::with_insert_zone_fill`] for USLP (LNK-034, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::with_insert_zone_fill`].
-    pub const fn with_insert_zone_fill_const(self, idle_pattern: u8) -> Result<Self> {
-        if self.channel.physical.insert_zone_len() == 0 {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
-        }
-        Ok(Self {
-            idle_pattern,
-            ..self
-        })
-    }
-}
-
-impl<const V: usize, const F: usize> super::ChannelMux<Uslp, V, F> {
-    /// Const-evaluable counterpart of [`Self::new`] for USLP (LNK-030…LNK-036, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(config: super::ChannelMuxConfig<Uslp, V>) -> Result<Self> {
-        let frame_len = config.channel.physical.frame_len();
-        let mc_ocf = config.channel.mc_ocf;
-        Self::new_with_slots(config, frame_len, mc_ocf, None, [None; V], [None; V])
-    }
-
-    /// Const-evaluable counterpart of [`Self::new_head`] for USLP (CABI-040, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new_head`].
-    pub const fn new_head_const(
-        config: super::ChannelMuxConfig<Uslp, V>,
-    ) -> Result<super::ChannelMuxHead<Uslp, V>> {
-        let frame_len = config.channel.physical.frame_len();
-        let mc_ocf = config.channel.mc_ocf;
-        Self::new_head_with_slots(config, frame_len, mc_ocf, None, [None; V], [None; V])
-    }
-}
-
-impl MuxProtocol for Uslp {
-    type Channel = UslpChannel;
-    type VcParams = UslpVc;
-    type OfferMeta = UslpOffer;
-    type Pointer = ();
-    const INSERT_ZONE: bool = true;
-    const MC_COUNT: bool = false;
-    const OID_BYPASS: bool = true;
-
-    fn physical(channel: &UslpChannel) -> &UslpPhysicalChannelConfig {
-        &channel.physical
-    }
-
-    fn oid_vc(_: &UslpChannel) -> UslpVcId {
-        aldis_uslp::OID_VC
-    }
-
-    fn mc_ocf(channel: &UslpChannel) -> Option<[u8; OCF_LEN]> {
-        channel.mc_ocf
-    }
-
-    fn mc_fsh(_: &UslpChannel) -> Option<Fsh> {
-        None
-    }
-
-    fn vc_id(vc: &UslpVc) -> UslpVcId {
-        vc.config.vc_id()
-    }
-
-    fn security(vc: &UslpVc) -> SecurityLayout {
-        vc.security
-    }
-
-    fn vc_ocf(_: &UslpVc) -> Option<[u8; OCF_LEN]> {
-        None
-    }
-
-    fn vc_fsh(_: &UslpVc) -> Option<Fsh> {
-        None
-    }
-
-    fn admit(vc: &UslpVc, meta: &UslpOffer) -> Result<Admitted<()>> {
-        let invalid = |f| Error::new(ErrorKind::InvalidField).with_field(f);
-        let route_qos = match meta.route {
-            Some(r) if r.map == vc.map => r.qos,
-            Some(_) => {
-                return Err(Error::new(ErrorKind::UnknownChannel).with_field(field::MAP_ID));
-            }
-            None => vc.qos,
-        };
-        let (kind, given_count) = match meta.cop {
-            None => (
-                if route_qos == Qos::Expedited {
-                    CopFrameKind::Bd
-                } else {
-                    CopFrameKind::Ad
-                },
-                None,
-            ),
-            Some(_) if !vc.cop => return Err(invalid(field::COP_IN_EFFECT)),
-            Some(c)
-                if meta.route.is_some()
-                    && (route_qos == Qos::Expedited) != c.kind().bypass_flag() =>
-            {
-                return Err(invalid(field::QOS));
-            }
-            Some(Cop::TypeAd { vcf_count }) if vcf_count > vc.count_len(false).max_count() => {
-                return Err(Error::out_of_range(
-                    field::VCF_COUNT,
-                    vc.count_len(false).max_count(),
-                    vcf_count,
-                ));
-            }
-            Some(c) => (c.kind(), c.vcf_count()),
-        };
-        Ok(Admitted {
-            kind,
-            given_count,
-            pointer: (),
-        })
-    }
-
-    fn check_channel(channel: &UslpChannel, vcs: &[Option<VcConfig<Self>>]) -> Result<()> {
-        uslp_check_channel(channel, vcs)
-    }
-
-    fn header_extension(channel: &UslpChannel, vc: Option<&UslpVc>, bypass: bool) -> VcfCountLen {
-        vc.map_or(channel.oid_vcf_len, |v| v.count_len(bypass))
-    }
-
-    fn primary_header(
-        channel: &UslpChannel,
-        vc: Option<&UslpVc>,
-        f: &FrameFields<Self>,
-    ) -> Result<UslpPrimaryHeader> {
-        let bypass = f.kind.bypass_flag();
-        let count_len = vc.map_or(channel.oid_vcf_len, |v| v.count_len(bypass));
-        // The OID frame has MAP ID 0 (732.1 §4.1.4.1.9).
-        let map_id = vc.map_or(MapId::<4>::from_const::<0>(), |v| v.map);
-        UslpPrimaryHeader::for_writer(
-            ChannelFields {
-                spacecraft_id: channel.scid,
-                source_or_destination: channel.source_or_destination,
-                vc_id: f.vc,
-                map_id,
+    let (kind, given_count) = match meta.cop {
+        None => (
+            if route_qos == Qos::Expedited {
+                CopFrameKind::Bd
+            } else {
+                CopFrameKind::Ad
             },
-            f.frame_len,
-            FrameKind::from(f.kind),
-            f.ocf,
-            VcfCount::wrapping(count_len, f.vc_count),
-        )
-    }
+            None,
+        ),
+        Some(_) if !vc.cop => return Err(invalid(field::COP_IN_EFFECT)),
+        Some(c)
+            if meta.route.is_some() && (route_qos == Qos::Expedited) != c.kind().bypass_flag() =>
+        {
+            return Err(invalid(field::QOS));
+        }
+        Some(Cop::TypeAd { vcf_count }) if vcf_count > vc.count_len(false).max_count() => {
+            return Err(Error::out_of_range(
+                field::VCF_COUNT,
+                vc.count_len(false).max_count(),
+                vcf_count,
+            ));
+        }
+        Some(c) => (c.kind(), c.vcf_count()),
+    };
+    Ok(Admitted {
+        kind,
+        given_count,
+        pointer: 0,
+    })
+}
+
+pub(super) fn write_primary_header(
+    channel: &UslpChannel,
+    vc: Option<&UslpVc>,
+    f: &FrameFields,
+    out: &mut [u8],
+) -> Result<()> {
+    let vc_id = VcId::<6>::try_from(f.vc)?;
+    let bypass = f.kind.bypass_flag();
+    let count_len = vc.map_or(channel.oid_vcf_len, |v| v.count_len(bypass));
+    // The OID frame has MAP ID 0 (732.1 §4.1.4.1.9).
+    let map_id = vc.map_or(MapId::<4>::from_const::<0>(), |v| v.map);
+    let hdr = UslpPrimaryHeader::for_writer(
+        ChannelFields {
+            spacecraft_id: channel.scid,
+            source_or_destination: channel.source_or_destination,
+            vc_id,
+            map_id,
+        },
+        f.frame_len,
+        FrameKind::from(f.kind),
+        f.ocf,
+        VcfCount::wrapping(count_len, f.vc_count),
+    )?;
+    UslpFormat::write_primary_header(&hdr, out)
 }

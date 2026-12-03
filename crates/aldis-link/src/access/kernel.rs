@@ -1,7 +1,7 @@
 //! Non-generic state-machine kernel for [`super::AccessGenerator`] (LNK-020, LNK-002, LNK-003,
 //! LNK-074, LNK-075).
 //!
-//! Separating the SDU queue and spanning cursor from `<P: AccessProtocol, const Q: usize>`
+//! Separating the SDU queue and spanning cursor from `<const Q: usize>`
 //! compiles the access-generation logic once instead of once per protocol and queue capacity.
 
 use aldis_core::{Error, ErrorKind, Result, field};

@@ -11,10 +11,10 @@
 use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::common::Qos;
-use aldis_link::protocol::{Tc, Uslp};
+use aldis_link::protocol::LinkProtocol;
 use aldis_link::segmenter::{
-    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterInput, SegmenterOutput,
-    SegmenterProtocol, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
+    Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterInput,
+    SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
 };
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
 use aldis_uslp::{Upid, VcfCountLen};
@@ -61,111 +61,105 @@ fn qos_of(v: &Value) -> Qos {
     }
 }
 
-/// A protocol of the scenarios, with its configuration from a scenario's `config`.
-trait Proto: SegmenterProtocol {
-    fn config(c: &Map<String, Value>) -> MapSegmenterConfig<Self, M>;
-    /// The wire name of the framing: TC Sequence Flags or USLP rule, and the UPID if any.
-    fn describe(framing: Framing, header: u8, v: &mut Map<String, Value>);
-}
-
-fn maps<P: SegmenterProtocol>(
-    c: &Map<String, Value>,
-    entry: impl Fn(&Value) -> MapEntry<P>,
-) -> Vec<MapEntry<P>> {
+fn maps(c: &Map<String, Value>, entry: impl Fn(&Value) -> MapEntry) -> Vec<MapEntry> {
     c.get("maps")
         .map_or_default(|m| m.as_array().unwrap().iter().map(entry).collect())
 }
 
-impl Proto for Tc {
-    fn config(c: &Map<String, Value>) -> MapSegmenterConfig<Self, M> {
-        let fecf = c["fecf"].as_bool().unwrap();
-        let header = c["segment_header"].as_bool().unwrap();
-        let channel = if header {
-            TcSegmenterParams::with_segment_header(tc_physical(fecf))
-        } else {
-            TcSegmenterParams::without_segment_header(
-                tc_physical(fecf),
-                c["blocking"].as_bool().unwrap(),
-            )
-        };
-        let entries = maps::<Self>(c, |m| {
-            let id = MapId::<6>::new(u8::try_from(num(&m["map_id"])).unwrap()).unwrap();
-            let mut e = MapEntry::<Self>::new(id, SegmenterService::Any, ());
-            if m["segmentation"].as_bool().unwrap() {
-                e = e.with_segmentation(usize_of(&m["max_sdu_len"])).unwrap();
-            }
-            if m["blocking"].as_bool().unwrap() {
-                e = e.with_blocking();
-            }
-            e
-        });
-        MapSegmenterConfig::new(
-            VcId::<6>::new(1).unwrap(),
-            channel,
-            usize_of(&c["max_fdu_len"]),
-            &entries,
-        )
-        .unwrap()
-    }
-
-    fn describe(framing: Framing, _: u8, v: &mut Map<String, Value>) {
-        let flags = match framing {
-            Framing::Whole => "11",
-            Framing::First => "01",
-            Framing::Continuing => "00",
-            Framing::Last => "10",
-            Framing::Stream => panic!("TC has no stream"),
-        };
-        v.insert("flags".to_owned(), json!(flags));
-    }
-}
-
-impl Proto for Uslp {
-    fn config(c: &Map<String, Value>) -> MapSegmenterConfig<Self, M> {
-        let count = VcfCountLen::new(2).unwrap();
-        let entries = maps::<Self>(c, |m| {
-            let id = MapId::<4>::new(u8::try_from(num(&m["map_id"])).unwrap()).unwrap();
-            let upid = Upid::from_bits(u8::try_from(num(&m["upid"])).unwrap()).unwrap();
-            let service = match m["service"].as_str().unwrap() {
-                "packets" => SegmenterService::Packets,
-                "mapa" => SegmenterService::Sdu,
-                "octet_stream" => SegmenterService::OctetStream {
-                    release_deadline: Duration::from_micros(num(&m["release_deadline_us"])),
-                },
-                other => panic!("unknown service {other}"),
+fn config(c: &Map<String, Value>) -> MapSegmenterConfig<M> {
+    match c["protocol"].as_str().unwrap() {
+        "tc" => {
+            let fecf = c["fecf"].as_bool().unwrap();
+            let header = c["segment_header"].as_bool().unwrap();
+            let channel = if header {
+                TcSegmenterParams::with_segment_header(tc_physical(fecf))
+            } else {
+                TcSegmenterParams::without_segment_header(
+                    tc_physical(fecf),
+                    c["blocking"].as_bool().unwrap(),
+                )
             };
-            let mut e = MapEntry::<Self>::new(id, service, upid);
-            if let Some(max) = m.get("max_sdu_len") {
-                e = e.with_segmentation(usize_of(max)).unwrap();
-            }
-            if m.get("blocking").is_some_and(|b| b.as_bool().unwrap()) {
-                e = e.with_blocking();
-            }
-            e
-        });
-        MapSegmenterConfig::new(
-            VcId::<6>::new(1).unwrap(),
-            uslp_params(count, count),
-            usize_of(&c["max_tfdf_len"]),
-            &entries,
-        )
-        .unwrap()
-    }
-
-    fn describe(framing: Framing, header: u8, v: &mut Map<String, Value>) {
-        let rule = match framing {
-            Framing::Whole => "111",
-            Framing::First => "100",
-            Framing::Continuing => "101",
-            Framing::Last => "110",
-            Framing::Stream => "011",
-        };
-        v.insert("rule".to_owned(), json!(rule));
-        v.insert("upid".to_owned(), json!(header & 0x1F));
+            let entries = maps(c, |m| {
+                let id = MapId::<6>::new(u8::try_from(num(&m["map_id"])).unwrap()).unwrap();
+                let mut e = MapEntry::tc(id, SegmenterService::Any);
+                if m["segmentation"].as_bool().unwrap() {
+                    e = e.with_segmentation(usize_of(&m["max_sdu_len"])).unwrap();
+                }
+                if m["blocking"].as_bool().unwrap() {
+                    e = e.with_blocking();
+                }
+                e
+            });
+            MapSegmenterConfig::new(
+                VcId::<6>::new(1).unwrap(),
+                SegmenterChannel::Tc(channel),
+                usize_of(&c["max_fdu_len"]),
+                &entries,
+            )
+            .unwrap()
+        }
+        "uslp" => {
+            let count = VcfCountLen::new(2).unwrap();
+            let entries = maps(c, |m| {
+                let id = MapId::<4>::new(u8::try_from(num(&m["map_id"])).unwrap()).unwrap();
+                let upid = Upid::from_bits(u8::try_from(num(&m["upid"])).unwrap()).unwrap();
+                let service = match m["service"].as_str().unwrap() {
+                    "packets" => SegmenterService::Packets,
+                    "mapa" => SegmenterService::Sdu,
+                    "octet_stream" => SegmenterService::OctetStream {
+                        release_deadline: Duration::from_micros(num(&m["release_deadline_us"])),
+                    },
+                    other => panic!("unknown service {other}"),
+                };
+                let mut e = MapEntry::uslp(id, service, upid);
+                if let Some(max) = m.get("max_sdu_len") {
+                    e = e.with_segmentation(usize_of(max)).unwrap();
+                }
+                if m.get("blocking").is_some_and(|b| b.as_bool().unwrap()) {
+                    e = e.with_blocking();
+                }
+                e
+            });
+            MapSegmenterConfig::new(
+                VcId::<6>::new(1).unwrap(),
+                SegmenterChannel::Uslp(uslp_params(count, count)),
+                usize_of(&c["max_tfdf_len"]),
+                &entries,
+            )
+            .unwrap()
+        }
+        other => panic!("no engine for {other}"),
     }
 }
 
-fn output<P: Proto>(o: &SegmenterOutput<P>, area: &[u8], header: bool) -> Value {
+fn describe(proto: LinkProtocol, framing: Framing, header: u8, v: &mut Map<String, Value>) {
+    match proto {
+        LinkProtocol::Tc => {
+            let flags = match framing {
+                Framing::Whole => "11",
+                Framing::First => "01",
+                Framing::Continuing => "00",
+                Framing::Last => "10",
+                Framing::Stream => panic!("TC has no stream"),
+            };
+            v.insert("flags".to_owned(), json!(flags));
+        }
+        LinkProtocol::Uslp => {
+            let rule = match framing {
+                Framing::Whole => "111",
+                Framing::First => "100",
+                Framing::Continuing => "101",
+                Framing::Last => "110",
+                Framing::Stream => "011",
+            };
+            v.insert("rule".to_owned(), json!(rule));
+            v.insert("upid".to_owned(), json!(header & 0x1F));
+        }
+        other @ (LinkProtocol::Tm | LinkProtocol::Aos) => panic!("unexpected protocol {other:?}"),
+    }
+}
+
+fn output(proto: LinkProtocol, o: &SegmenterOutput, area: &[u8], header: bool) -> Value {
     match o {
         SegmenterOutput::Fdu(f) => {
             let octets = f.fdu.slice(area).unwrap();
@@ -180,10 +174,10 @@ fn output<P: Proto>(o: &SegmenterOutput<P>, area: &[u8], header: bool) -> Value 
             );
             v.insert("fdu_hex".to_owned(), json!(hex::encode(octets)));
             if let Some(map) = f.map {
-                v.insert("map".to_owned(), json!(Into::<u8>::into(map)));
+                v.insert("map".to_owned(), json!(map));
             }
             if header {
-                P::describe(f.framing, octets[0], &mut v);
+                describe(proto, f.framing, octets[0], &mut v);
             }
             json!({ "fdu": v })
         }
@@ -193,17 +187,16 @@ fn output<P: Proto>(o: &SegmenterOutput<P>, area: &[u8], header: bool) -> Value 
     }
 }
 
-fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
-    let mut engine = MapSegmenter::<P, M, Q>::new(P::config(scenario.config)).unwrap();
+fn run_scenario(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
+    let cfg = config(scenario.config);
+    let proto = cfg.channel().link_protocol();
+    let mut engine = MapSegmenter::<M, Q>::new(cfg).unwrap();
     // A TC VC without a Segment Header has no flags to report.
     let header = scenario
         .config
         .get("segment_header")
         .is_none_or(|h| h.as_bool().unwrap());
-    let map_of = |v: &Value| {
-        let id = v.get("map").map_or(0, num);
-        P::Map::try_from(u8::try_from(id).unwrap()).unwrap()
-    };
+    let map_of = |v: &Value| u8::try_from(v.get("map").map_or(0, num)).unwrap();
     let mut area = vec![0xEE_u8; L];
     for (i, step) in scenario.steps.iter().enumerate() {
         let now = Instant::from_micros(step.at_us);
@@ -236,16 +229,14 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
                 qos: qos_of(&v["qos"]),
             },
             "timeout" => SegmenterInput::Timeout,
-            "reconfigure" => {
-                SegmenterInput::Reconfigure(P::config(v["config"].as_object().unwrap()))
-            }
+            "reconfigure" => SegmenterInput::Reconfigure(config(v["config"].as_object().unwrap())),
             other => panic!("unknown input {other}"),
         };
         area.fill(0xEE);
         let got: Vec<Value> = match engine.step(input, now, area.as_mut_slice()) {
             Ok(actions) => actions
                 .iter()
-                .map(|o| output::<P>(o, &area, header))
+                .map(|o| output(proto, o, &area, header))
                 .collect(),
             Err(e) => {
                 let mut v = Map::new();
@@ -301,11 +292,7 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             // A superseded case is kept for the record and not run (TV-021).
             continue;
         }
-        failures.extend(match scenario.config["protocol"].as_str().unwrap() {
-            "tc" => run_scenario::<Tc>(scenario),
-            "uslp" => run_scenario::<Uslp>(scenario),
-            other => panic!("no engine for {other}"),
-        });
+        failures.extend(run_scenario(scenario));
     }
     (resolved.len(), failures)
 }

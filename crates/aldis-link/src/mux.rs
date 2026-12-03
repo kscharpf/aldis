@@ -23,22 +23,22 @@
 //! actions and writes the frame length of the configuration to the output area; every other
 //! input returns at most one action and writes nothing.
 
-use core::fmt::Debug;
 use core::ops::Range;
 
-use aldis_core::PhysicalChannel;
 use aldis_core::engine::{Actions, OutRange};
 use aldis_core::integrity::{StateDigest, StateIntegrity};
-use aldis_core::layout::{FrameLayout, LayoutSpec, OCF_LEN};
+use aldis_core::layout::{FECF_LEN, FrameLayout, LayoutSpec, OCF_LEN};
 use aldis_core::security::SecurityLayout;
 use aldis_core::writer::{Fixed, FrameWriter, Unsealed};
-use aldis_core::{BypassFlag, ControlCommandFlag, CopFrameKind, Error, ErrorKind, Result, field};
+use aldis_core::{
+    BypassFlag, ControlCommandFlag, CopFrameKind, Error, ErrorKind, FrameFormat, Result, field,
+};
 #[cfg(feature = "tm")]
 use aldis_tm::FshLen;
 
 use crate::common::{Counter, Occupancy, Qos};
 use crate::policy::{MuxPolicy, Selector, Weight};
-use crate::protocol::Protocol;
+use crate::protocol::LinkProtocol;
 
 mod kernel;
 use kernel::MuxKernel;
@@ -163,12 +163,11 @@ impl Fsh {
 
 /// The master channel or a VC, as the owner of a slot (LNK-033, LNK-076).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Scope<V> {
+pub enum Scope {
     /// The master channel (`MC_OCF`, `MC_FSH`).
     Mc,
-    /// The Virtual Channel with this VCID (`VC_OCF`, `VC_FSH`); `V` is the protocol's
-    /// [`Vc`](Protocol::Vc).
-    Vc(V),
+    /// The Virtual Channel with this VCID (`VC_OCF`, `VC_FSH`: 0–7 on TM, 0–63 on AOS/USLP).
+    Vc(u8),
 }
 
 /// The block that COP-1 gives with a field (LNK-032, LNK-076; 732.1 §4.1.2.12.5, §4.2.7.4
@@ -256,35 +255,49 @@ impl Cop {
     }
 }
 
-/// A data field offered for a VC (LNK-076): what a generator returns with its octets, and the
-/// metadata of the protocol `P` (M6 plan WP-2b).
+/// Protocol-specific metadata carried by an [`Offer`] (LNK-076).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Offer<'a, P: MuxProtocol> {
-    /// The VCID of the field.
-    pub vc: P::Vc,
+pub enum MuxOfferMeta {
+    /// TM: optional First Header Pointer.
+    #[cfg(feature = "tm")]
+    Tm(TmOffer),
+    /// AOS: no per-offer metadata.
+    #[cfg(feature = "aos")]
+    Aos,
+    /// USLP: optional route and COP-1 block.
+    #[cfg(feature = "uslp")]
+    Uslp(UslpOffer),
+}
+
+/// A data field offered for a VC (LNK-076): what a generator returns with its octets, and the
+/// protocol-specific metadata (M6 plan WP-2b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offer<'a> {
+    /// The VCID of the field (0–7 on TM, 0–63 on AOS/USLP).
+    pub vc: u8,
     /// The field: the TM data field, the AOS `M_PDU`, `B_PDU`, or `VCA_SDU`, the USLP TFDF.
     pub field: &'a [u8],
     /// What the protocol's frames need besides the field: the pointer of TM, the route and the
-    /// COP-1 block of USLP, nothing of AOS (`()`).
-    pub meta: P::OfferMeta,
+    /// COP-1 block of USLP, nothing of AOS.
+    pub meta: MuxOfferMeta,
 }
 
 /// An input of the `ChannelMux` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MuxInput<'a, P: MuxProtocol, const V: usize> {
+pub enum MuxInput<'a, const V: usize> {
     /// A data field for a VC (LNK-076).
-    Offer(Offer<'a, P>),
+    Offer(Offer<'a>),
     /// Replace the OCF slot of the MC or a VC (LNK-033).
     SetOcf {
         /// Whose slot.
-        scope: Scope<P::Vc>,
+        scope: Scope,
         /// The four octets of the OCF.
         ocf: [u8; OCF_LEN],
     },
     /// Replace the Secondary Header slot of the MC or a VC (TM, LNK-033).
     SetFsh {
         /// Whose slot.
-        scope: Scope<P::Vc>,
+        scope: Scope,
         /// The data octets, of the configured length.
         data: &'a [u8],
     },
@@ -293,7 +306,7 @@ pub enum MuxInput<'a, P: MuxProtocol, const V: usize> {
     /// Build the next frame (LNK-030).
     Opportunity,
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(ChannelMuxConfig<P, V>),
+    Reconfigure(ChannelMuxConfig<V>),
 }
 
 /// Whether a frame carries data of a VC or only idle data (LNK-030).
@@ -307,11 +320,11 @@ pub enum FrameClass {
 
 /// A frame the mux built, in the output area (LNK-030, LNK-035).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Transmit<P: MuxProtocol> {
+pub struct Transmit {
     /// Data or OID.
     pub class: FrameClass,
-    /// The VCID of the frame.
-    pub vc: P::Vc,
+    /// The VCID of the frame (0–7 on TM, 0–63 on AOS/USLP).
+    pub vc: u8,
     /// The whole frame; the Security Header and Trailer, the FHEC, and the FECF are zero
     /// octets (LNK-035).
     pub frame: OutRange,
@@ -326,9 +339,9 @@ pub struct Transmit<P: MuxProtocol> {
 
 /// An action of the `ChannelMux` (API-057).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MuxOutput<P: MuxProtocol> {
+pub enum MuxOutput {
     /// The next frame (LNK-030).
-    Transmit(Transmit<P>),
+    Transmit(Transmit),
     /// The Insert Zone holds the value of the frame before: no `IN_SDU` arrived since (LNK-034,
     /// OI-68).
     InsertSduRepeated,
@@ -340,7 +353,7 @@ pub enum MuxOutput<P: MuxProtocol> {
 }
 
 /// The actions of one input of the `ChannelMux` (LNK-074).
-pub type MuxActions<P> = Actions<MuxOutput<P>, CHANNEL_MUX_MAX_ACTIONS>;
+pub type MuxActions = Actions<MuxOutput, CHANNEL_MUX_MAX_ACTIONS>;
 
 /// The read-only status of a `ChannelMux`, for housekeeping telemetry (API-056, LNK-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -376,11 +389,11 @@ impl MuxStatus {
     };
 }
 
-/// The per-frame values the protocol writes into the primary header (LNK-032, LNK-082).
+/// The per-frame values written into the primary header (LNK-032, LNK-082).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FrameFields<P: MuxProtocol> {
+pub(crate) struct FrameFields {
     /// The VC of the frame: the OID VC of the protocol for an OID frame.
-    pub vc: P::Vc,
+    pub vc: u8,
     /// Whether the frame is an OID frame.
     pub oid: bool,
     /// The frame length in octets.
@@ -393,105 +406,335 @@ pub struct FrameFields<P: MuxProtocol> {
     pub ocf: bool,
     /// Whether the frame has a TM Secondary Header.
     pub secondary: bool,
-    /// What the offered field gave the header (TM: the First Header Pointer); none of an OID
-    /// frame.
-    pub pointer: Option<P::Pointer>,
+    /// Raw First Header Pointer bits for TM; `None` for an OID frame or non-TM protocols.
+    pub pointer: Option<u16>,
     /// The kind of the frame: the Bypass/Sequence Control and Protocol Control Command Flags of
     /// USLP, which also select the count; Type-AD for TM and AOS.
     pub kind: CopFrameKind,
 }
 
 /// What a protocol makes of the metadata of an offer: the kind of the frame, the VCF Count the
-/// offer gave, and the pointer of the header (LNK-076, LNK-082).
+/// offer gave, and the raw pointer of the header (LNK-076, LNK-082).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Admitted<T> {
+pub(crate) struct Admitted {
     /// The kind of the frame (Type-AD unless COP-1 or the VC's quality of service says
     /// otherwise).
     pub kind: CopFrameKind,
     /// The VCF Count the offer gives for a Type-AD frame, which the mux counts nothing for.
     pub given_count: Option<u64>,
-    /// The protocol's own value for the header.
-    pub pointer: T,
+    /// Raw First Header Pointer bits (TM) or 0.
+    pub pointer: u16,
 }
 
-/// A frame protocol the `ChannelMux` serves: TM, AOS, or USLP with fixed-length frames
-/// (LNK-001, D3 of the M4 plan).
-///
-/// The differences between the protocols are the parameters the associated types hold and
-/// the functions below; the engine has no runtime check of the protocol. The octets of the
-/// primary header and of the data field header of an OID frame come from the codec's
-/// [`FrameFormat`](aldis_core::FrameFormat) (M6 plan WP-2b).
-pub trait MuxProtocol: Protocol {
-    /// The parameters of the physical channel and its master channel.
-    type Channel: Copy + Debug + Eq;
-    /// The parameters of a VC.
-    type VcParams: Copy + Debug + Eq;
-    /// What an [`Offer`] carries besides its field (LNK-076).
-    type OfferMeta: Copy + Debug + Eq + Default;
-    /// The value an offer gives the header of its frame: the First Header Pointer of TM, `()`
-    /// where the header has none.
-    type Pointer: Copy + Debug + Eq;
+/// Protocol-specific parameters of the physical channel and master channel of a [`ChannelMux`]
+/// (LNK-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuxChannel {
+    /// TM (132.0 §5.1, §5.2).
+    #[cfg(feature = "tm")]
+    Tm(TmChannel),
+    /// AOS (732.0 §5.2).
+    #[cfg(feature = "aos")]
+    Aos(AosChannel),
+    /// USLP with fixed-length frames (732.1 §5.2, §5.3).
+    #[cfg(feature = "uslp")]
+    Uslp(UslpChannel),
+}
 
-    /// Whether the physical channel has an Insert Zone (AOS, USLP; LNK-034).
-    const INSERT_ZONE: bool;
-    /// Whether the master channel has its own frame count (TM; LNK-032).
-    const MC_COUNT: bool;
-    /// Whether OID frames are expedited (USLP; LNK-030).
-    const OID_BYPASS: bool;
+impl MuxChannel {
+    /// The link protocol of this channel (LNK-001, LNK-003).
+    #[must_use]
+    pub const fn link_protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => LinkProtocol::Tm,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
 
-    /// The managed parameters of the physical channel the channel parameters embed (M6 plan
-    /// WP-2c).
-    fn physical(channel: &Self::Channel) -> &Self::Physical;
-    /// The VC of OID frames: the dedicated VC (TM) or 63 (AOS, USLP; LNK-030).
-    fn oid_vc(channel: &Self::Channel) -> Self::Vc;
-    /// The initial `MC_OCF`, if the master channel has one (LNK-033).
-    fn mc_ocf(channel: &Self::Channel) -> Option<[u8; OCF_LEN]>;
-    /// The initial `MC_FSH`, if the master channel has one (TM).
-    fn mc_fsh(channel: &Self::Channel) -> Option<Fsh>;
-    /// The VC the parameters are of: the identifier of the codec's VC configuration (M6 plan
-    /// WP-2c).
-    fn vc_id(vc: &Self::VcParams) -> Self::Vc;
-    /// The lengths of the Security Header and Trailer of the VC, which the codec's VC
-    /// configuration sets (LNK-035, API-070).
-    fn security(vc: &Self::VcParams) -> SecurityLayout;
-    /// The initial `VC_OCF`, if the VC has one (LNK-033).
-    fn vc_ocf(vc: &Self::VcParams) -> Option<[u8; OCF_LEN]>;
-    /// The initial `VC_FSH`, if the VC has one (TM).
-    fn vc_fsh(vc: &Self::VcParams) -> Option<Fsh>;
-    /// Checks the metadata of an offer against the VC and says what the frame is (LNK-076,
-    /// LNK-082).
-    ///
-    /// # Errors
-    /// `InvalidField` (`first_header_pointer`, `map_id`, `cop_in_effect`, `qos`) or
-    /// `OutOfRange` (`vcf_count`) for a pointer, route, or COP block the
-    /// VC cannot have; `UnknownChannel` (`map_id`) for a MAP the VC does not have.
-    fn admit(vc: &Self::VcParams, meta: &Self::OfferMeta) -> Result<Admitted<Self::Pointer>>;
-    /// The relations between the channel and its VCs (LNK-078): called with the VCs in ascending
-    /// VCID order.
-    ///
-    /// # Errors
-    /// `InvalidConfig` naming the parameter.
-    fn check_channel(channel: &Self::Channel, vcs: &[Option<VcConfig<Self>>]) -> Result<()>;
-    /// The managed parameter that lengthens the primary header of a frame of the VC (`None`: the
-    /// OID frame of a protocol whose OID VC is not configured): the FHEC of AOS, the VCF Count
-    /// Length of USLP. The header holds
-    /// [`primary_header_len`](aldis_core::FrameFormat::primary_header_len) of it octets.
-    fn header_extension(
-        channel: &Self::Channel,
-        vc: Option<&Self::VcParams>,
-        bypass: bool,
-    ) -> Self::HeaderExtension;
-    /// The primary header of a frame, as the codec's writer takes it (LNK-032, LNK-082): the
-    /// counts are masked to their fields, and an error-control field is left zero (LNK-035).
-    ///
-    /// # Errors
-    /// `OutOfRange` (`frame_len`) for a USLP frame length above the 16-bit field, a length
-    /// `check_channel` rules out: it is an error, not a clamped length.
-    fn primary_header(
-        channel: &Self::Channel,
-        vc: Option<&Self::VcParams>,
-        fields: &FrameFields<Self>,
-    ) -> Result<Self::PrimaryHeader>;
+    const fn mc_count(&self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => true,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => false,
+        }
+    }
+
+    const fn oid_bypass(&self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => false,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => true,
+        }
+    }
+
+    const fn sdu_header_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => aldis_tm::TmFormat::SDU_HEADER_LEN,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => aldis_aos::AosFormat::SDU_HEADER_LEN,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => aldis_uslp::UslpFormat::SDU_HEADER_LEN,
+        }
+    }
+
+    const fn frame_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.physical.frame_len(),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.physical().frame_len(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.physical().frame_len(),
+        }
+    }
+
+    const fn fecf(&self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.physical.fecf(),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.physical().fecf(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.physical().fecf(),
+        }
+    }
+
+    const fn insert_zone_len(&self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => 0,
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => ch.physical().insert_zone_len(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.physical().insert_zone_len(),
+        }
+    }
+
+    const fn oid_vc(&self) -> u8 {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.oid_vc.get(),
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => aldis_aos::OID_VCID.get(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => aldis_uslp::OID_VC.get(),
+        }
+    }
+
+    const fn mc_ocf(&self) -> Option<[u8; OCF_LEN]> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.mc_ocf,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => None,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => ch.mc_ocf(),
+        }
+    }
+
+    const fn mc_fsh(&self) -> Option<Fsh> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => ch.mc_fsh,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => None,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => None,
+        }
+    }
+
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u8 (VcfCountLen) -> usize in const context"
+    )]
+    const fn primary_header_len(&self, vc: Option<&MuxVcParams>, bypass: bool) -> usize {
+        let _ = (vc, bypass);
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => aldis_tm::TmFormat::PRIMARY_HEADER_LEN,
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => {
+                if ch.physical().fhec() {
+                    aldis_aos::AosFormat::PRIMARY_HEADER_LEN.saturating_add(2)
+                } else {
+                    aldis_aos::AosFormat::PRIMARY_HEADER_LEN
+                }
+            }
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => {
+                let count_len = match vc {
+                    Some(MuxVcParams::Uslp(v)) => v.count_len(bypass).get() as usize,
+                    _ => ch.oid_vcf_len.get() as usize,
+                };
+                aldis_uslp::PRIMARY_HEADER_LEN.saturating_add(count_len)
+            }
+        }
+    }
+
+    const fn check_channel(&self, vcs: &[Option<VcConfig>]) -> Result<()> {
+        let mut rest = vcs;
+        // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
+        while let Some((slot, tail)) = rest.split_first() {
+            if let Some(v) = slot
+                && !v.params.matches_protocol(self.link_protocol())
+            {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::LINK_PROTOCOL));
+            }
+            rest = tail;
+        }
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => tm::check_channel(ch, vcs),
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => aos::check_channel(ch, vcs),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => uslp::check_channel(ch, vcs),
+        }
+    }
+
+    fn write_primary_header(
+        &self,
+        vc: Option<&MuxVcParams>,
+        fields: &FrameFields,
+        out: &mut [u8],
+    ) -> Result<()> {
+        let _ = vc;
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(ch) => {
+                let tm_vc = match vc {
+                    Some(MuxVcParams::Tm(v)) => Some(v),
+                    _ => None,
+                };
+                tm::write_primary_header(ch, tm_vc, fields, out)
+            }
+            #[cfg(feature = "aos")]
+            Self::Aos(ch) => aos::write_primary_header(ch, fields, out),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(ch) => {
+                let uslp_vc = match vc {
+                    Some(MuxVcParams::Uslp(v)) => Some(v),
+                    _ => None,
+                };
+                uslp::write_primary_header(ch, uslp_vc, fields, out)
+            }
+        }
+    }
+
+    fn write_oid_data_header(&self, data_len: usize, head: &mut [u8]) {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => aldis_tm::TmFormat::write_oid_data_header(data_len, head),
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => aldis_aos::AosFormat::write_oid_data_header(data_len, head),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => aldis_uslp::UslpFormat::write_oid_data_header(data_len, head),
+        }
+    }
+}
+
+/// Protocol-specific parameters of one VC in a [`ChannelMux`] (LNK-030…LNK-036, LNK-078).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuxVcParams {
+    /// TM (132.0 §5.4).
+    #[cfg(feature = "tm")]
+    Tm(TmVc),
+    /// AOS (732.0 §5.4).
+    #[cfg(feature = "aos")]
+    Aos(AosVc),
+    /// USLP (732.1 §5.4).
+    #[cfg(feature = "uslp")]
+    Uslp(UslpVc),
+}
+
+impl MuxVcParams {
+    const fn matches_protocol(&self, protocol: LinkProtocol) -> bool {
+        let mine = match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(_) => LinkProtocol::Tm,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        };
+        mine.eq(protocol)
+    }
+
+    const fn vc_id(&self) -> u8 {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(v) => v.config().vcid().get(),
+            #[cfg(feature = "aos")]
+            Self::Aos(v) => v.config().vcid().get(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(v) => v.config().vc_id().get(),
+        }
+    }
+
+    const fn security(&self) -> SecurityLayout {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(v) => v.config().security(),
+            #[cfg(feature = "aos")]
+            Self::Aos(v) => v.config().security(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(v) => v.security(),
+        }
+    }
+
+    const fn vc_ocf(&self) -> Option<[u8; OCF_LEN]> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(v) => v.vc_ocf(),
+            #[cfg(feature = "aos")]
+            Self::Aos(v) => v.vc_ocf(),
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => None,
+        }
+    }
+
+    const fn vc_fsh(&self) -> Option<Fsh> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm(v) => v.vc_fsh(),
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => None,
+            #[cfg(feature = "uslp")]
+            Self::Uslp(_) => None,
+        }
+    }
+
+    fn admit(&self, meta: &MuxOfferMeta) -> Result<Admitted> {
+        match (self, meta) {
+            #[cfg(feature = "tm")]
+            (Self::Tm(vc), MuxOfferMeta::Tm(m)) => tm::admit(vc, *m),
+            #[cfg(feature = "aos")]
+            (Self::Aos(_), MuxOfferMeta::Aos) => Ok(Admitted {
+                kind: CopFrameKind::Ad,
+                given_count: None,
+                pointer: 0,
+            }),
+            #[cfg(feature = "uslp")]
+            (Self::Uslp(vc), MuxOfferMeta::Uslp(m)) => uslp::admit(vc, m),
+            #[cfg(any(
+                all(feature = "tm", feature = "aos"),
+                all(feature = "tm", feature = "uslp"),
+                all(feature = "aos", feature = "uslp")
+            ))]
+            _ => Err(Error::new(ErrorKind::InvalidField).with_field(field::LINK_PROTOCOL)),
+        }
+    }
 }
 
 /// The parameters of one VC of a `ChannelMux` (LNK-031, LNK-035, LNK-078): the codec's VC
@@ -501,18 +744,18 @@ pub trait MuxProtocol: Protocol {
 /// The VC and the Security Header and Trailer lengths are those of the codec's configuration in
 /// [`params`](Self::params); the mux restates neither (RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VcConfig<P: MuxProtocol> {
+pub struct VcConfig {
     priority: u8,
     weight: Weight,
-    params: P::VcParams,
+    params: MuxVcParams,
 }
 
-impl<P: MuxProtocol> VcConfig<P> {
+impl VcConfig {
     /// A VC with the parameters `params`, priority 0, and weight 1.
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub const fn new(params: P::VcParams) -> Self {
+    pub const fn new(params: MuxVcParams) -> Self {
         Self {
             priority: 0,
             weight: Weight::ONE,
@@ -538,12 +781,12 @@ impl<P: MuxProtocol> VcConfig<P> {
         Self { weight, ..self }
     }
 
-    /// The VC.
+    /// The VCID (0–7 on TM, 0–63 on AOS/USLP).
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub fn vc(&self) -> P::Vc {
-        P::vc_id(&self.params)
+    pub const fn vc(&self) -> u8 {
+        self.params.vc_id()
     }
 
     /// The priority (LNK-031).
@@ -560,20 +803,16 @@ impl<P: MuxProtocol> VcConfig<P> {
 
     /// The Security Header and Trailer lengths (LNK-035).
     #[must_use]
-    pub fn security(&self) -> SecurityLayout {
-        P::security(&self.params)
+    pub const fn security(&self) -> SecurityLayout {
+        self.params.security()
     }
 
     /// The protocol's parameters of the VC.
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub const fn params(&self) -> &P::VcParams {
+    pub const fn params(&self) -> &MuxVcParams {
         &self.params
-    }
-
-    fn id(&self) -> u8 {
-        self.vc().into()
     }
 }
 
@@ -583,20 +822,20 @@ impl<P: MuxProtocol> VcConfig<P> {
 /// Built only by [`new`](Self::new), which checks that every frame of every VC has a data
 /// field (API-040, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChannelMuxConfig<P: MuxProtocol, const V: usize> {
-    channel: P::Channel,
+pub struct ChannelMuxConfig<const V: usize> {
+    channel: MuxChannel,
     policy: MuxPolicy,
     idle_pattern: u8,
-    vcs: [Option<VcConfig<P>>; V],
+    vcs: [Option<VcConfig>; V],
     count: usize,
 }
 
 /// Inserts `item` into `sorted[..=*count]` in ascending VCID order (VER-024: non-generic in
 /// the iterator and capacity `V`).
-fn insert_vc_sorted<P: MuxProtocol>(
-    sorted: &mut [Option<VcConfig<P>>],
+fn insert_vc_sorted(
+    sorted: &mut [Option<VcConfig>],
     count: &mut usize,
-    item: Result<VcConfig<P>>,
+    item: Result<VcConfig>,
 ) -> Result<()> {
     let mut incoming = item?;
     if *count >= sorted.len() {
@@ -605,10 +844,10 @@ fn insert_vc_sorted<P: MuxProtocol>(
     for slot in sorted.iter_mut().take(count.saturating_add(1)) {
         match slot {
             None => *slot = Some(incoming),
-            Some(existing) if existing.id() == incoming.id() => {
+            Some(existing) if existing.vc() == incoming.vc() => {
                 return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
             }
-            Some(existing) if existing.id() > incoming.id() => {
+            Some(existing) if existing.vc() > incoming.vc() => {
                 core::mem::swap(existing, &mut incoming);
             }
             Some(_) => {}
@@ -618,36 +857,73 @@ fn insert_vc_sorted<P: MuxProtocol>(
     Ok(())
 }
 
-impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
+impl<const V: usize> ChannelMuxConfig<V> {
     /// The configuration of the physical channel `channel`, whose managed parameters
-    /// (the frame length, the FECF, the Insert Zone) are those of its
-    /// [`Physical`](aldis_core::FrameFormat::Physical) set, with the VCs `vcs` (in any order,
-    /// each VCID once). The Insert Zone, if the set has one, starts filled with the octet 0.
+    /// (the frame length, the FECF, the Insert Zone) are those of its physical channel set, with
+    /// the VCs `vcs` (in any order, each VCID once). The Insert Zone, if the set has one, starts
+    /// filled with the octet 0.
     ///
     /// # Errors
     /// - `CapacityExceeded` (`capacity`) for more than `V` VCs;
     /// - `InvalidConfig` (`vc_id`) for a VCID twice or the OID VCID of the protocol where it is
     ///   not dedicated; (`vc_priority`) for equal priorities under fixed priority; (`frame_len`)
     ///   for a frame that leaves no data field to some VC; (`ocf_flag`, `fsh_len`) for an MC
-    ///   and a VC that both have an OCF or a Secondary Header (132.0 §2.2.4 b, c); and the
-    ///   protocol's own checks (LNK-078).
-    pub fn new(channel: P::Channel, policy: MuxPolicy, vcs: &[VcConfig<P>]) -> Result<Self> {
+    ///   and a VC that both have an OCF or a Secondary Header (132.0 §2.2.4 b, c);
+    ///   (`link_protocol`) if a VC's protocol differs from the channel's; and the protocol's own
+    ///   checks (LNK-078).
+    pub const fn new(channel: MuxChannel, policy: MuxPolicy, vcs: &[VcConfig]) -> Result<Self> {
         if vcs.len() > V {
             return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
         }
-        Self::try_from_iter(channel, policy, vcs.iter().copied().map(Ok))
+        let mut sorted = [None; V];
+        let mut outer = vcs;
+        // bound: at most `V` iterations (`outer` shrinks by one each step).
+        while let Some((v, o_tail)) = outer.split_first() {
+            let vid = v.vc();
+            let mut rank = 0usize;
+            let mut inner = vcs;
+            // bound: at most `V` iterations (`inner` shrinks by one each step).
+            while let Some((o, i_tail)) = inner.split_first() {
+                if o.vc() < vid {
+                    rank = rank.saturating_add(1);
+                }
+                inner = i_tail;
+            }
+            let mut dst: &mut [Option<VcConfig>] = &mut sorted;
+            let mut pos = 0usize;
+            // bound: at most `V` iterations (`dst` shrinks by one each step).
+            while let Some((slot, d_tail)) = dst.split_first_mut() {
+                if pos == rank {
+                    if slot.is_some() {
+                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
+                    }
+                    *slot = Some(*v);
+                }
+                pos = pos.saturating_add(1);
+                dst = d_tail;
+            }
+            outer = o_tail;
+        }
+        Self {
+            channel,
+            policy,
+            idle_pattern: 0,
+            vcs: sorted,
+            count: vcs.len(),
+        }
+        .checked()
     }
 
     /// Like [`new`](Self::new), from an iterator of fallible virtual-channel configurations so
-    /// callers need not stage a second `[VcConfig<P>; V]` array on the stack (VER-011, RS-020).
+    /// callers need not stage a second `[VcConfig; V]` array on the stack (VER-011, RS-020).
     ///
     /// # Errors
     /// Propagates the first iterator error; otherwise the errors of [`new`](Self::new).
-    pub fn try_from_iter<I>(channel: P::Channel, policy: MuxPolicy, vcs: I) -> Result<Self>
+    pub fn try_from_iter<I>(channel: MuxChannel, policy: MuxPolicy, vcs: I) -> Result<Self>
     where
-        I: IntoIterator<Item = Result<VcConfig<P>>>,
+        I: IntoIterator<Item = Result<VcConfig>>,
     {
-        let mut sorted: [Option<VcConfig<P>>; V] = [None; V];
+        let mut sorted: [Option<VcConfig>; V] = [None; V];
         let mut count = 0usize;
         for item in vcs {
             insert_vc_sorted(&mut sorted, &mut count, item)?;
@@ -664,19 +940,25 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
 
     /// The same configuration with the Insert Zone (one `IN_SDU` in every frame, of the length
     /// the physical channel's managed parameters give) initially filled with `idle_pattern`
-    /// (LNK-034).
+    /// (LNK-034, RS-012).
     ///
     /// # Errors
     /// `InvalidConfig` (`insert_zone_len`) for a physical channel without an Insert Zone.
-    pub fn with_insert_zone_fill(mut self, idle_pattern: u8) -> Result<Self> {
-        self.set_insert_zone_fill(idle_pattern).map(|()| self)
+    pub const fn with_insert_zone_fill(self, idle_pattern: u8) -> Result<Self> {
+        if self.insert_zone_len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
+        }
+        Ok(Self {
+            idle_pattern,
+            ..self
+        })
     }
 
     /// Sets the initial Insert Zone fill octet in place without moving `self` (LNK-034, VER-011).
     ///
     /// # Errors
     /// `InvalidConfig` (`insert_zone_len`) for a physical channel without an Insert Zone.
-    pub fn set_insert_zone_fill(&mut self, idle_pattern: u8) -> Result<()> {
+    pub const fn set_insert_zone_fill(&mut self, idle_pattern: u8) -> Result<()> {
         if self.insert_zone_len() == 0 {
             return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN));
         }
@@ -689,7 +971,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
         if !matches!(self.policy, MuxPolicy::FixedPriority) {
             return Ok(());
         }
-        let mut rest: &[Option<VcConfig<P>>] = &self.vcs;
+        let mut rest: &[Option<VcConfig>] = &self.vcs;
         // bound: at most `V` iterations (`rest` shrinks by one each step).
         while let Some((first, tail)) = rest.split_first() {
             if let Some(v) = first {
@@ -712,93 +994,128 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     }
 
     /// Checks the relations between the parameters (LNK-078).
-    fn checked(self) -> Result<Self> {
-        let bad = |f| Error::new(ErrorKind::InvalidConfig).with_field(f);
-        P::check_channel(&self.channel, &self.vcs)?;
-        self.check_fixed_priority()?;
-        let mc_ocf = P::mc_ocf(&self.channel).is_some();
-        let mc_fsh = P::mc_fsh(&self.channel).is_some();
-        if self.vcs().any(|v| mc_ocf && P::vc_ocf(&v.params).is_some()) {
-            return Err(bad(field::OCF_FLAG));
+    const fn checked(self) -> Result<Self> {
+        if let Err(e) = self.channel.check_channel(&self.vcs) {
+            return Err(e);
         }
-        if self.vcs().any(|v| mc_fsh && P::vc_fsh(&v.params).is_some()) {
-            return Err(bad(field::FSH_LEN));
+        if let Err(e) = self.check_fixed_priority() {
+            return Err(e);
         }
-        for bypass in [false, true] {
-            if self.frame_len() <= self.overhead(None, bypass)
-                || self
-                    .vcs()
-                    .any(|v| self.frame_len() <= self.overhead(Some(v), bypass))
-            {
-                return Err(bad(field::FRAME_LEN));
+        let mc_ocf = self.channel.mc_ocf().is_some();
+        let mc_fsh = self.channel.mc_fsh().is_some();
+        let frame_len = self.frame_len();
+        if frame_len <= self.overhead(None, false) || frame_len <= self.overhead(None, true) {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+        }
+        let oid_vc_id = self.channel.oid_vc();
+        let mut oid_vc_ref: Option<&VcConfig> = None;
+        let mut rest: &[Option<VcConfig>] = &self.vcs;
+        // bound: at most `V` iterations (`rest` shrinks by one each step).
+        while let Some((slot, tail)) = rest.split_first() {
+            if let Some(v) = slot {
+                if mc_ocf && v.params.vc_ocf().is_some() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::OCF_FLAG));
+                }
+                if mc_fsh && v.params.vc_fsh().is_some() {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN));
+                }
+                if frame_len <= self.overhead(Some(v), false)
+                    || frame_len <= self.overhead(Some(v), true)
+                {
+                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
+                }
+                if v.vc() == oid_vc_id {
+                    oid_vc_ref = Some(v);
+                }
             }
+            rest = tail;
         }
-        if self.data_len(self.oid_vc().map(|(_, v)| v), P::OID_BYPASS) <= P::SDU_HEADER_LEN {
-            return Err(bad(field::FRAME_LEN));
+        if self.data_len(oid_vc_ref, self.channel.oid_bypass()) <= self.channel.sdu_header_len() {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
         }
         Ok(self)
     }
 
     /// The VCs in ascending VCID order.
-    fn vcs(&self) -> impl Iterator<Item = &VcConfig<P>> {
+    fn vcs(&self) -> impl Iterator<Item = &VcConfig> {
         self.vcs.iter().flatten()
     }
 
     /// The VC with the VCID `id` and its position.
-    fn find(&self, id: u8) -> Option<(usize, &VcConfig<P>)> {
-        self.vcs().enumerate().find(|(_, v)| v.id() == id)
+    fn find(&self, id: u8) -> Option<(usize, &VcConfig)> {
+        self.vcs().enumerate().find(|(_, v)| v.vc() == id)
     }
 
     /// The frame an OID frame is built as: the dedicated VC (TM) or none (AOS, USLP).
-    fn oid_vc(&self) -> Option<(usize, &VcConfig<P>)> {
-        self.find(P::oid_vc(&self.channel).into())
+    fn oid_vc(&self) -> Option<(usize, &VcConfig)> {
+        self.find(self.channel.oid_vc())
     }
 
     /// The Transfer Frame Secondary Header of a frame of `vc`: its own, else the MC's (TM).
-    fn fsh(&self, vc: Option<&VcConfig<P>>) -> Option<Fsh> {
-        vc.and_then(|v| P::vc_fsh(&v.params))
-            .or_else(|| P::mc_fsh(&self.channel))
+    const fn fsh(&self, vc: Option<&VcConfig>) -> Option<Fsh> {
+        match vc {
+            Some(v) if v.params.vc_fsh().is_some() => v.params.vc_fsh(),
+            _ => self.channel.mc_fsh(),
+        }
     }
 
     /// Whether a frame of `vc` has a Transfer Frame Secondary Header.
-    fn has_fsh(&self, vc: Option<&VcConfig<P>>) -> bool {
+    const fn has_fsh(&self, vc: Option<&VcConfig>) -> bool {
         self.fsh(vc).is_some()
     }
 
     /// The octets of the Transfer Frame Secondary Header or Insert Zone of a frame of `vc`.
-    fn secondary_len(&self, vc: Option<&VcConfig<P>>) -> usize {
-        self.fsh(vc)
-            .map_or(self.insert_zone_len(), |f| f.total_len())
+    const fn secondary_len(&self, vc: Option<&VcConfig>) -> usize {
+        match self.fsh(vc) {
+            Some(f) => f.total_len(),
+            None => self.insert_zone_len(),
+        }
     }
 
     /// Whether a frame of `vc` has an OCF (LNK-033).
-    fn has_ocf(&self, vc: Option<&VcConfig<P>>) -> bool {
-        vc.is_some_and(|v| P::vc_ocf(&v.params).is_some()) || P::mc_ocf(&self.channel).is_some()
+    const fn has_ocf(&self, vc: Option<&VcConfig>) -> bool {
+        let vc_ocf = match vc {
+            Some(v) => v.params.vc_ocf().is_some(),
+            None => false,
+        };
+        vc_ocf || self.channel.mc_ocf().is_some()
     }
 
     /// The layout of the fields of a frame of `vc`, which leaves the data field open.
-    fn spec(&self, vc: Option<&VcConfig<P>>, bypass: bool) -> LayoutSpec {
+    const fn spec(&self, vc: Option<&VcConfig>, bypass: bool) -> LayoutSpec {
+        let vc_params = match vc {
+            Some(v) => Some(&v.params),
+            None => None,
+        };
+        let security = match vc {
+            Some(v) => v.security(),
+            None => SecurityLayout::NONE,
+        };
         LayoutSpec {
             frame_len: self.frame_len(),
-            primary_header_len: P::primary_header_len(&P::header_extension(
-                &self.channel,
-                vc.map(|v| &v.params),
-                bypass,
-            )),
+            primary_header_len: self.channel.primary_header_len(vc_params, bypass),
             secondary_len: self.secondary_len(vc),
-            security: vc.map_or(SecurityLayout::NONE, VcConfig::security),
+            security,
             ocf: self.has_ocf(vc),
             fecf: self.fecf(),
         }
     }
 
     /// The octets of a frame of `vc` other than its data field.
-    fn overhead(&self, vc: Option<&VcConfig<P>>, bypass: bool) -> usize {
-        self.spec(vc, bypass).overhead()
+    const fn overhead(&self, vc: Option<&VcConfig>, bypass: bool) -> usize {
+        let spec = self.spec(vc, bypass);
+        let ocf = if spec.ocf { OCF_LEN } else { 0 };
+        let fecf = if spec.fecf { FECF_LEN } else { 0 };
+        spec.primary_header_len
+            .saturating_add(spec.secondary_len)
+            .saturating_add(spec.security.header_len())
+            .saturating_add(spec.security.trailer_len())
+            .saturating_add(ocf)
+            .saturating_add(fecf)
     }
 
     /// The octets of the data field of a frame of `vc` for the flag `bypass`.
-    fn data_len(&self, vc: Option<&VcConfig<P>>, bypass: bool) -> usize {
+    const fn data_len(&self, vc: Option<&VcConfig>, bypass: bool) -> usize {
         self.frame_len().saturating_sub(self.overhead(vc, bypass))
     }
 
@@ -814,7 +1131,7 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub const fn channel(&self) -> &P::Channel {
+    pub const fn channel(&self) -> &MuxChannel {
         &self.channel
     }
 
@@ -822,16 +1139,16 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub fn frame_len(&self) -> usize {
-        P::physical(&self.channel).frame_len()
+    pub const fn frame_len(&self) -> usize {
+        self.channel.frame_len()
     }
 
     /// Whether frames have a FECF.
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub fn fecf(&self) -> bool {
-        P::physical(&self.channel).fecf()
+    pub const fn fecf(&self) -> bool {
+        self.channel.fecf()
     }
 
     /// The multiplexing policy (LNK-031).
@@ -842,8 +1159,8 @@ impl<P: MuxProtocol, const V: usize> ChannelMuxConfig<P, V> {
 
     /// The octets of the Insert Zone, 0 if none (LNK-034).
     #[must_use]
-    pub fn insert_zone_len(&self) -> usize {
-        P::physical(&self.channel).insert_zone_len()
+    pub const fn insert_zone_len(&self) -> usize {
+        self.channel.insert_zone_len()
     }
 
     /// The number of VCs.
@@ -888,10 +1205,10 @@ impl VcCounts {
 
 /// What the mux keeps of an offered field besides its octets (LNK-076).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Held<T> {
+struct Held {
     len: usize,
     kind: CopFrameKind,
-    pointer: T,
+    pointer: u16,
     given_count: Option<u64>,
 }
 
@@ -907,8 +1224,8 @@ struct Held<T> {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelMux<P: MuxProtocol, const V: usize, const F: usize> {
-    head: ChannelMuxHead<P, V>,
+pub struct ChannelMux<const V: usize, const F: usize> {
+    head: ChannelMuxHead<V>,
     bufs: ChannelMuxBuffers<V, F>,
 }
 
@@ -916,9 +1233,9 @@ pub struct ChannelMux<P: MuxProtocol, const V: usize, const F: usize> {
 ///
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelMuxHead<P: MuxProtocol, const V: usize> {
-    config: ChannelMuxConfig<P, V>,
-    held: [Option<Held<P::Pointer>>; V],
+pub struct ChannelMuxHead<const V: usize> {
+    config: ChannelMuxConfig<V>,
+    held: [Option<Held>; V],
     vc_ocf: [Option<[u8; OCF_LEN]>; V],
     vc_fsh: [Option<Fsh>; V],
     kernel: MuxKernel,
@@ -953,39 +1270,59 @@ impl<const V: usize, const F: usize> ChannelMuxBuffers<V, F> {
     }
 }
 
-impl<P: MuxProtocol, const V: usize> ChannelMuxHead<P, V> {
-    /// Sets the OCF and Secondary Header slots to their configured values.
-    fn init_slots(&mut self) {
-        self.kernel.mc_ocf = P::mc_ocf(&self.config.channel);
-        self.kernel.mc_fsh = P::mc_fsh(&self.config.channel);
-        for ((v, ocf), fsh) in self
-            .config
-            .vcs
-            .iter()
-            .zip(self.vc_ocf.iter_mut())
-            .zip(self.vc_fsh.iter_mut())
-        {
-            let params = v.as_ref().map(|v| v.params);
-            *ocf = params.and_then(|p| P::vc_ocf(&p));
-            *fsh = params.and_then(|p| P::vc_fsh(&p));
+impl<const V: usize> ChannelMuxHead<V> {
+    /// Computes the initial VC OCF and Secondary Header slot arrays from `vcs`.
+    const fn init_vc_slots(
+        vcs: &[Option<VcConfig>; V],
+    ) -> ([Option<[u8; OCF_LEN]>; V], [Option<Fsh>; V]) {
+        let mut vc_ocf = [None; V];
+        let mut vc_fsh = [None; V];
+        let mut src: &[Option<VcConfig>] = vcs;
+        let mut d_ocf: &mut [Option<[u8; OCF_LEN]>] = &mut vc_ocf;
+        let mut d_fsh: &mut [Option<Fsh>] = &mut vc_fsh;
+        // bound: at most `V` iterations (`src`, `d_ocf`, and `d_fsh` shrink by one each step).
+        while let (Some((v, s_tail)), Some((o, o_tail)), Some((f, f_tail))) = (
+            src.split_first(),
+            d_ocf.split_first_mut(),
+            d_fsh.split_first_mut(),
+        ) {
+            if let Some(v) = v {
+                *o = v.params.vc_ocf();
+                *f = v.params.vc_fsh();
+            }
+            src = s_tail;
+            d_ocf = o_tail;
+            d_fsh = f_tail;
         }
+        (vc_ocf, vc_fsh)
+    }
+
+    /// Sets the OCF and Secondary Header slots to their configured values.
+    const fn init_slots(&mut self) {
+        self.kernel.mc_ocf = self.config.channel.mc_ocf();
+        self.kernel.mc_fsh = self.config.channel.mc_fsh();
+        let (vc_ocf, vc_fsh) = Self::init_vc_slots(&self.config.vcs);
+        self.vc_ocf = vc_ocf;
+        self.vc_fsh = vc_fsh;
         self.kernel.insert_fresh = false;
     }
 }
 
-impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
+impl<const V: usize, const F: usize> ChannelMux<V, F> {
     /// A mux with no field offered, the counts at 0, and the OID generator at its start
-    /// (LNK-032, LNK-036).
+    /// (LNK-032, LNK-036, RS-012).
     ///
     /// # Errors
     /// `CapacityExceeded` (`frame_len`) if the frame is longer than `F` octets.
-    pub fn new(config: ChannelMuxConfig<P, V>) -> Result<Self> {
+    pub const fn new(config: ChannelMuxConfig<V>) -> Result<Self> {
         let idle = config.idle_pattern;
-        let head = Self::new_head(config)?;
-        Ok(Self {
-            head,
-            bufs: ChannelMuxBuffers::with_idle(idle),
-        })
+        match Self::new_head(config) {
+            Ok(head) => Ok(Self {
+                head,
+                bufs: ChannelMuxBuffers::with_idle(idle),
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     /// The offset of the head field, for the in-place build of the C ABI (CABI-040). Not part of
@@ -997,18 +1334,20 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     #[doc(hidden)]
     pub const BUFFERS_OFFSET: usize = core::mem::offset_of!(Self, bufs);
 
-    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
-    const fn new_head_with_slots(
-        config: ChannelMuxConfig<P, V>,
-        frame_len: usize,
-        mc_ocf: Option<[u8; OCF_LEN]>,
-        mc_fsh: Option<Fsh>,
-        vc_ocf: [Option<[u8; OCF_LEN]>; V],
-        vc_fsh: [Option<Fsh>; V],
-    ) -> Result<ChannelMuxHead<P, V>> {
-        if frame_len > F {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::FRAME_LEN));
+    /// The head of a mux with no field offered: the part of [`Self::new`] that is built from
+    /// the configuration.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    ///
+    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-030…LNK-036, LNK-076, LNK-082, RS-012; docs/04-engines.md §2.4.
+    pub const fn new_head(config: ChannelMuxConfig<V>) -> Result<ChannelMuxHead<V>> {
+        if let Err(e) = Self::check_capacity(&config) {
+            return Err(e);
         }
+        let mc_ocf = config.channel.mc_ocf();
+        let mc_fsh = config.channel.mc_fsh();
+        let (vc_ocf, vc_fsh) = ChannelMuxHead::<V>::init_vc_slots(&config.vcs);
         Ok(ChannelMuxHead {
             config,
             held: [None; V],
@@ -1016,45 +1355,6 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             vc_fsh,
             kernel: MuxKernel::new(mc_ocf, mc_fsh),
         })
-    }
-
-    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
-    const fn new_with_slots(
-        config: ChannelMuxConfig<P, V>,
-        frame_len: usize,
-        mc_ocf: Option<[u8; OCF_LEN]>,
-        mc_fsh: Option<Fsh>,
-        vc_ocf: [Option<[u8; OCF_LEN]>; V],
-        vc_fsh: [Option<Fsh>; V],
-    ) -> Result<Self> {
-        let idle = config.idle_pattern;
-        match Self::new_head_with_slots(config, frame_len, mc_ocf, mc_fsh, vc_ocf, vc_fsh) {
-            Ok(head) => Ok(Self {
-                head,
-                bufs: ChannelMuxBuffers::with_idle(idle),
-            }),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// The head of a mux with no field offered: the part of [`Self::new`] that is built from
-    /// the configuration.
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
-    pub fn new_head(config: ChannelMuxConfig<P, V>) -> Result<ChannelMuxHead<P, V>> {
-        Self::check_capacity(&config)?;
-        let mut head = ChannelMuxHead {
-            config,
-            held: [None; V],
-            vc_ocf: [None; V],
-            vc_fsh: [None; V],
-            kernel: MuxKernel::new(None, None),
-        };
-        head.init_slots();
-        Ok(head)
     }
 
     /// Puts every slot at its configured value (LNK-033, LNK-034): the head's OCF and Secondary
@@ -1075,7 +1375,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         self.init_slots();
     }
 
-    fn check_capacity(config: &ChannelMuxConfig<P, V>) -> Result<()> {
+    const fn check_capacity(config: &ChannelMuxConfig<V>) -> Result<()> {
         if config.frame_len() > F {
             Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::FRAME_LEN))
         } else {
@@ -1087,7 +1387,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     ///
     /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
-    pub const fn config(&self) -> &ChannelMuxConfig<P, V> {
+    pub const fn config(&self) -> &ChannelMuxConfig<V> {
         &self.head.config
     }
 
@@ -1123,20 +1423,21 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     /// - `SetInsert`: `InvalidField` (`insert_zone_len`) without an Insert Zone, `LengthMismatch`
     ///   (`insert_zone_len`).
     /// - `Opportunity`: `BufferTooSmall` if `out` is shorter than the frame (LNK-075).
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) if the protocol differs (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: MuxInput<'_, P, V>,
+        input: MuxInput<'_, V>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<MuxActions<P>> {
+    ) -> Result<MuxActions> {
         self.step_inner(input, out.as_target())
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: MuxInput<'_, P, V>,
+        input: MuxInput<'_, V>,
         out: &mut B,
-    ) -> Result<MuxActions<P>> {
+    ) -> Result<MuxActions> {
         let mut actions = MuxActions::new();
         match input {
             MuxInput::Offer(offer) => {
@@ -1159,6 +1460,11 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             }
             MuxInput::Opportunity => self.opportunity(out, &mut actions)?,
             MuxInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .channel
+                    .link_protocol()
+                    .check_same(config.channel.link_protocol())?;
                 Self::check_capacity(&config)?;
                 let octets = self.held_octets();
                 let mut new_counts = [VcCounts::ZERO; V];
@@ -1190,18 +1496,18 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             .fold(0_usize, |n, h| n.saturating_add(h.len))
     }
 
-    fn try_offer(&mut self, offer: &Offer<'_, P>) -> Result<()> {
+    fn try_offer(&mut self, offer: &Offer<'_>) -> Result<()> {
         let Some(((vc, slot), held)) = self
             .head
             .config
             .vcs()
             .zip(self.bufs.slots.iter_mut())
             .zip(self.head.held.iter_mut())
-            .find(|((v, _), _)| v.vc().into() == offer.vc.into())
+            .find(|((v, _), _)| v.vc() == offer.vc)
         else {
             return Err(Error::new(ErrorKind::UnknownChannel));
         };
-        let admitted = P::admit(&vc.params, &offer.meta)?;
+        let admitted = vc.params.admit(&offer.meta)?;
         if offer.field.len()
             != self
                 .head
@@ -1228,13 +1534,13 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// The position of the VC of `scope` (`None` for the MC).
-    fn scope_pos(&self, scope: Scope<P::Vc>) -> Result<Option<usize>> {
+    fn scope_pos(&self, scope: Scope) -> Result<Option<usize>> {
         match scope {
             Scope::Mc => Ok(None),
             Scope::Vc(id) => self
                 .head
                 .config
-                .find(id.into())
+                .find(id)
                 .map(|(pos, _)| Some(pos))
                 .ok_or(Error::new(ErrorKind::UnknownChannel)),
         }
@@ -1244,7 +1550,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     fn opportunity<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         out: &mut B,
-        actions: &mut MuxActions<P>,
+        actions: &mut MuxActions,
     ) -> Result<()> {
         let frame_len = self.head.config.frame_len();
         if out.capacity() < frame_len {
@@ -1276,7 +1582,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
             pick.vc_pos,
             given_count,
             fields.kind.bypass_flag(),
-            P::MC_COUNT,
+            self.head.config.channel.mc_count(),
             fields.oid,
             remaining_octets,
             self.head.config.insert_zone_len(),
@@ -1302,7 +1608,7 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// Chooses the VC of the next frame by the policy, on a copy of the policy state (LNK-031).
-    fn pick(&self) -> (Selector, Pick<P>) {
+    fn pick(&self) -> (Selector, Pick) {
         let cfg = &self.head.config;
         let held = &self.head.held;
         let mut selector = self.head.kernel.selector;
@@ -1336,14 +1642,14 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     }
 
     /// The values of the primary header: the counts are those of the frame selected (LNK-032).
-    fn fields(&self, pick: &Pick<P>) -> FrameFields<P> {
+    fn fields(&self, pick: &Pick) -> FrameFields {
         let cfg = &self.head.config;
         let vc = pick
             .vc
             .as_ref()
-            .map_or_else(|| P::oid_vc(&cfg.channel), VcConfig::vc);
+            .map_or_else(|| cfg.channel.oid_vc(), VcConfig::vc);
         let kind = pick.held.map_or(
-            if P::OID_BYPASS {
+            if cfg.channel.oid_bypass() {
                 CopFrameKind::Bd
             } else {
                 CopFrameKind::Ad
@@ -1373,15 +1679,12 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
     fn write_frame(
         &mut self,
         writer: &mut FrameWriter<'_, Fixed, Unsealed>,
-        pick: &Pick<P>,
-        fields: &FrameFields<P>,
+        pick: &Pick,
+        fields: &FrameFields,
     ) -> Result<()> {
-        P::write_primary_header(
-            &P::primary_header(
-                &self.head.config.channel,
-                pick.vc.as_ref().map(|v| &v.params),
-                fields,
-            )?,
+        self.head.config.channel.write_primary_header(
+            pick.vc.as_ref().map(|v| &v.params),
+            fields,
             writer.primary_header_mut(),
         )?;
         self.head.kernel.write_secondary_and_ocf(
@@ -1395,9 +1698,12 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
         let data = writer.data_field_mut();
         if fields.oid {
             let (head, zone) = data
-                .split_at_mut_checked(P::SDU_HEADER_LEN)
+                .split_at_mut_checked(self.head.config.channel.sdu_header_len())
                 .ok_or(Error::new(ErrorKind::InternalError))?;
-            P::write_oid_data_header(data_len, head);
+            self.head
+                .config
+                .channel
+                .write_oid_data_header(data_len, head);
             self.head.kernel.oid.fill(zone);
         } else {
             let slot = pick
@@ -1412,14 +1718,14 @@ impl<P: MuxProtocol, const V: usize, const F: usize> ChannelMux<P, V, F> {
 
 /// The frame an `Opportunity` builds: the VC whose field it carries, or the OID frame.
 #[derive(Debug, Clone, Copy)]
-struct Pick<P: MuxProtocol> {
+struct Pick {
     /// The position of the VC whose field is sent; none for an OID frame.
     selected: Option<usize>,
     /// The position of the VC whose parameters the frame has (TM: the dedicated VC of an OID
     /// frame).
     vc_pos: Option<usize>,
-    vc: Option<VcConfig<P>>,
-    held: Option<Held<P::Pointer>>,
+    vc: Option<VcConfig>,
+    held: Option<Held>,
 }
 
 /// A range of the frame as an action range.
@@ -1445,7 +1751,7 @@ mod uslp;
 #[cfg(feature = "uslp")]
 pub use uslp::{UslpChannel, UslpOffer, UslpVc};
 
-impl<P: MuxProtocol, const V: usize, const F: usize> StateIntegrity for ChannelMux<P, V, F> {
+impl<const V: usize, const F: usize> StateIntegrity for ChannelMux<V, F> {
     fn state_digest(&self) -> StateDigest {
         let mut h = self
             .head
@@ -1481,41 +1787,43 @@ mod tests {
     use aldis_core::ids::{SpacecraftId, VcId};
 
     use super::{
-        AosChannel, AosVc, ChannelMux, ChannelMuxConfig, MuxInput, Offer, VcConfig, VcCounts,
+        AosChannel, AosVc, ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta,
+        MuxVcParams, Offer, VcConfig, VcCounts,
     };
     use crate::policy::MuxPolicy;
-    use crate::protocol::Aos;
 
-    fn mux(cycle_in_use: bool) -> ChannelMux<Aos, 2, 32> {
+    fn mux(cycle_in_use: bool) -> ChannelMux<2, 32> {
         let physical =
             AosPhysicalChannelConfig::new(28, false, 0, true, AosEdition::Issue5).unwrap();
-        let channel = AosChannel::new(
-            physical,
-            SpacecraftId::<10>::new(421).unwrap(),
-            cycle_in_use,
-        )
-        .unwrap();
+        let channel = MuxChannel::Aos(
+            AosChannel::new(
+                physical,
+                SpacecraftId::<10>::new(421).unwrap(),
+                cycle_in_use,
+            )
+            .unwrap(),
+        );
         let config = AosVirtualChannelConfig::new(
             SpacecraftId::<10>::new(421).unwrap(),
             VcId::<6>::new(1).unwrap(),
             DataFieldContent::VcaSdu,
         )
         .unwrap();
-        let vc = VcConfig::<Aos>::new(AosVc::new(config));
+        let vc = VcConfig::new(MuxVcParams::Aos(AosVc::new(config)));
         ChannelMux::new(ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc]).unwrap())
             .unwrap()
     }
 
     /// The VC Frame Count and the signaling octet of the next frame of VC 1.
-    fn next(mux: &mut ChannelMux<Aos, 2, 32>) -> (u32, u8) {
+    fn next(mux: &mut ChannelMux<2, 32>) -> (u32, u8) {
         let mut out = [0_u8; 32];
         let field = [0_u8; 20];
         let _offer = mux
             .step(
                 MuxInput::Offer(Offer {
-                    vc: VcId::<6>::from_const::<1>(),
+                    vc: 1,
                     field: &field,
-                    meta: (),
+                    meta: MuxOfferMeta::Aos,
                 }),
                 &mut out,
             )
@@ -1614,25 +1922,26 @@ mod tests {
         );
         let physical =
             AosPhysicalChannelConfig::new(28, false, 0, true, AosEdition::Issue5).unwrap();
-        let channel =
-            AosChannel::new(physical, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
-        let vc1 = VcConfig::<Aos>::new(AosVc::new(
+        let channel = MuxChannel::Aos(
+            AosChannel::new(physical, SpacecraftId::<10>::new(421).unwrap(), false).unwrap(),
+        );
+        let vc1 = VcConfig::new(MuxVcParams::Aos(AosVc::new(
             AosVirtualChannelConfig::new(
                 SpacecraftId::<10>::new(421).unwrap(),
                 VcId::<6>::new(1).unwrap(),
                 DataFieldContent::VcaSdu,
             )
             .unwrap(),
-        ));
-        let vc2 = VcConfig::<Aos>::new(AosVc::new(
+        )));
+        let vc2 = VcConfig::new(MuxVcParams::Aos(AosVc::new(
             AosVirtualChannelConfig::new(
                 SpacecraftId::<10>::new(421).unwrap(),
                 VcId::<6>::new(2).unwrap(),
                 DataFieldContent::VcaSdu,
             )
             .unwrap(),
-        ));
-        let mut m: ChannelMux<Aos, 2, 32> = ChannelMux::new(
+        )));
+        let mut m: ChannelMux<2, 32> = ChannelMux::new(
             ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc2]).unwrap(),
         )
         .unwrap();
@@ -1644,14 +1953,14 @@ mod tests {
         let _r1 = m.step(MuxInput::Reconfigure(reordered), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 2);
         // Reconfigure introducing a brand-new VC (VC 3) that was not in the previous config.
-        let vc3 = VcConfig::<Aos>::new(AosVc::new(
+        let vc3 = VcConfig::new(MuxVcParams::Aos(AosVc::new(
             AosVirtualChannelConfig::new(
                 SpacecraftId::<10>::new(421).unwrap(),
                 VcId::<6>::new(3).unwrap(),
                 DataFieldContent::VcaSdu,
             )
             .unwrap(),
-        ));
+        )));
         let with_new = ChannelMuxConfig::new(channel, MuxPolicy::RoundRobin, &[vc1, vc3]).unwrap();
         let _r2 = m.step(MuxInput::Reconfigure(with_new), &mut out).unwrap();
         assert_eq!(next(&mut m).0, 3);
@@ -1663,9 +1972,9 @@ mod tests {
             let field = [0_u8; 20];
             let _offer = mux.step(
                 MuxInput::Offer(Offer {
-                    vc: VcId::<6>::new(1).unwrap(),
+                    vc: 1,
                     field: &field,
-                    meta: (),
+                    meta: MuxOfferMeta::Aos,
                 }),
                 &mut out,
             )?;
@@ -1695,25 +2004,27 @@ mod tests {
         use aldis_core::{Error, ErrorKind};
 
         let pc = AosPhysicalChannelConfig::new(32, false, 4, true, AosEdition::Issue5).unwrap();
-        let channel = AosChannel::new(pc, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
+        let channel = MuxChannel::Aos(
+            AosChannel::new(pc, SpacecraftId::<10>::new(421).unwrap(), false).unwrap(),
+        );
         let make_vc = |id: u8| {
-            VcConfig::<Aos>::new(AosVc::new(
+            VcConfig::new(MuxVcParams::Aos(AosVc::new(
                 AosVirtualChannelConfig::new(
                     SpacecraftId::<10>::new(421).unwrap(),
                     VcId::<6>::new(id).unwrap(),
                     DataFieldContent::VcaSdu,
                 )
                 .unwrap(),
-            ))
+            )))
         };
         // Out-of-order insertion matches `new`.
-        let mut from_iter = ChannelMuxConfig::<Aos, 3>::try_from_iter(
+        let mut from_iter = ChannelMuxConfig::<3>::try_from_iter(
             channel,
             MuxPolicy::RoundRobin,
             [Ok(make_vc(5)), Ok(make_vc(1)), Ok(make_vc(3))],
         )
         .unwrap();
-        let from_new = ChannelMuxConfig::<Aos, 3>::new(
+        let from_new = ChannelMuxConfig::<3>::new(
             channel,
             MuxPolicy::RoundRobin,
             &[make_vc(1), make_vc(3), make_vc(5)],
@@ -1724,7 +2035,7 @@ mod tests {
         assert_eq!(from_iter, from_new.with_insert_zone_fill(0xA5).unwrap());
 
         // Duplicate VCID is rejected.
-        let dup = ChannelMuxConfig::<Aos, 3>::try_from_iter(
+        let dup = ChannelMuxConfig::<3>::try_from_iter(
             channel,
             MuxPolicy::RoundRobin,
             [Ok(make_vc(2)), Ok(make_vc(2))],
@@ -1732,7 +2043,7 @@ mod tests {
         assert_eq!(dup.unwrap_err().kind(), ErrorKind::InvalidConfig);
 
         // Exceeding capacity V is rejected.
-        let over = ChannelMuxConfig::<Aos, 2>::try_from_iter(
+        let over = ChannelMuxConfig::<2>::try_from_iter(
             channel,
             MuxPolicy::RoundRobin,
             [Ok(make_vc(1)), Ok(make_vc(2)), Ok(make_vc(3))],
@@ -1740,7 +2051,7 @@ mod tests {
         assert_eq!(over.unwrap_err().kind(), ErrorKind::CapacityExceeded);
 
         // Iterator error propagates immediately.
-        let prop = ChannelMuxConfig::<Aos, 2>::try_from_iter(
+        let prop = ChannelMuxConfig::<2>::try_from_iter(
             channel,
             MuxPolicy::RoundRobin,
             [Err(Error::new(ErrorKind::OutOfRange))],
@@ -1750,11 +2061,11 @@ mod tests {
         // set_insert_zone_fill without an Insert Zone fails.
         let pc_no_iz =
             AosPhysicalChannelConfig::new(32, false, 0, true, AosEdition::Issue5).unwrap();
-        let ch_no_iz =
-            AosChannel::new(pc_no_iz, SpacecraftId::<10>::new(421).unwrap(), false).unwrap();
+        let ch_no_iz = MuxChannel::Aos(
+            AosChannel::new(pc_no_iz, SpacecraftId::<10>::new(421).unwrap(), false).unwrap(),
+        );
         let mut cfg_no_iz =
-            ChannelMuxConfig::<Aos, 2>::new(ch_no_iz, MuxPolicy::RoundRobin, &[make_vc(1)])
-                .unwrap();
+            ChannelMuxConfig::<2>::new(ch_no_iz, MuxPolicy::RoundRobin, &[make_vc(1)]).unwrap();
         assert_eq!(
             cfg_no_iz.set_insert_zone_fill(0xAA).unwrap_err().kind(),
             ErrorKind::InvalidConfig

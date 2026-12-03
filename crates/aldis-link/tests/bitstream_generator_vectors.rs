@@ -11,7 +11,6 @@
 use aldis_link::bitstream::{
     BitstreamGenerator, BitstreamGeneratorConfig, BitstreamInput, BitstreamOutput,
 };
-use aldis_link::protocol::Aos;
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
 use serde_json::{Map, Value, json};
 
@@ -24,8 +23,8 @@ fn num(v: &Value) -> u64 {
     v.as_u64().unwrap_or_else(|| panic!("{v} is not a number"))
 }
 
-fn config(c: &Map<String, Value>) -> BitstreamGeneratorConfig<Aos> {
-    BitstreamGeneratorConfig::<Aos>::new(
+fn config(c: &Map<String, Value>) -> BitstreamGeneratorConfig {
+    BitstreamGeneratorConfig::new(
         aldis_core::ids::VcId::<6>::new(u8::try_from(num(&c["vc"])).unwrap()).unwrap(),
         usize::try_from(num(&c["field_len"])).unwrap(),
         hex::decode(c["idle_pattern_hex"].as_str().unwrap()).unwrap()[0],
@@ -50,7 +49,7 @@ fn the_bitstream_generator_scenarios_match_exactly() {
         if scenario.scenario.superseded.is_some() {
             continue;
         }
-        let mut engine = BitstreamGenerator::<Aos, Q>::new(config(scenario.config));
+        let mut engine = BitstreamGenerator::<Q>::new(config(scenario.config));
         let mut area = vec![0xEE_u8; 16];
         for (i, step) in scenario.steps.iter().enumerate() {
             let (key, v) = step.input.iter().next().unwrap();

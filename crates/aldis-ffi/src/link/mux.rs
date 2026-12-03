@@ -21,8 +21,6 @@
 //! `ALDIS_LINK_MAX_FRAME_OCTETS` octets (CABI-030); it is built in place (`crate::handle::place`,
 //! OI-91), so its field slots are not on the stack.
 
-use core::fmt::Debug;
-
 #[cfg(feature = "aos")]
 use aldis::aos::{
     AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent as AosContent,
@@ -50,17 +48,11 @@ use aldis::link::mux::UslpOffer;
 use aldis::link::mux::UslpVc;
 use aldis::link::mux::{
     CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxBuffers, ChannelMuxConfig, ChannelMuxHead, Cop,
-    FrameClass, Fsh, MAX_FSH_DATA, MuxActions, MuxInput, MuxOutput, MuxProtocol, MuxStatus, Offer,
-    Scope, VcConfig,
+    FrameClass, Fsh, MAX_FSH_DATA, MuxActions, MuxChannel, MuxInput, MuxOfferMeta, MuxOutput,
+    MuxVcParams, Offer, Scope, VcConfig,
 };
 use aldis::link::policy::{MuxPolicy, Weight};
-#[cfg(feature = "aos")]
-use aldis::link::protocol::Aos;
-use aldis::link::protocol::Route;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::Tm;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
+use aldis::link::protocol::{LinkProtocol, Route};
 #[cfg(feature = "tm")]
 use aldis::tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
@@ -75,12 +67,11 @@ use super::common::{aldis_link_content, aldis_link_scope, fill_actions, range};
 use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_MAX_VIRTUAL_CHANNELS};
 use crate::handle::{self, Storage};
+#[cfg(feature = "uslp")]
+use crate::link::aldis_link_channel_t;
 #[cfg(feature = "aos")]
 use crate::link::aos_params;
-use crate::link::{
-    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag, qos,
-    unsupported_protocol,
-};
+use crate::link::{aldis_link_occupancy_t, aldis_link_protocol, qos, unsupported_protocol};
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
 
@@ -95,41 +86,15 @@ pub const ALDIS_CHANNEL_MUX_MAX_ACTIONS: usize = 2;
 
 const _: () = assert!(ALDIS_CHANNEL_MUX_MAX_ACTIONS == CHANNEL_MUX_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_channel_mux_t` (CABI-031): the tag and the largest of the engines
-/// of TM, AOS, and USLP at the build capacities; the build fails when it outgrows it.
-pub const ALDIS_CHANNEL_MUX_WORDS: usize = 2548;
+/// 64-bit words of one `aldis_channel_mux_t` (CABI-031): the handle slot and the engine at the
+/// build capacities; the build fails when it outgrows it.
+pub const ALDIS_CHANNEL_MUX_WORDS: usize = 2551;
 
 const _: () =
     assert!(size_of::<crate::handle::Slot<ChannelMuxState>>() <= ALDIS_CHANNEL_MUX_WORDS * 8);
 
-type Mx<P> = ChannelMux<P, V, F>;
-
-handle::engine_enum! {
-    /// The `ChannelMux` of the protocol chosen at `aldis_channel_mux_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    // The variants differ in size only when there are several (a subset has fewer, GEN-009).
-    #[cfg_attr(
-        all(feature = "tm", feature = "aos", feature = "uslp"),
-        expect(
-            clippy::large_enum_variant,
-            reason = "the variants are written in place by the init function; the storage holds the largest"
-        )
-    )]
-    pub(crate) enum ChannelMuxState {
-        /// TM.
-        #[cfg(feature = "tm")]
-        Tm(Mx<Tm>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM),
-        /// AOS.
-        #[cfg(feature = "aos")]
-        Aos(Mx<Aos>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS),
-        /// USLP.
-        #[cfg(feature = "uslp")]
-        Uslp(Mx<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `ChannelMux` state stored in an `aldis_channel_mux_t` slot (LNK-001).
+pub(crate) type ChannelMuxState = ChannelMux<V, F>;
 
 /// The multiplexing policy of a `ChannelMux` (LNK-031).
 ///
@@ -556,39 +521,6 @@ fn aos_edition(c: &aldis_channel_mux_config_t) -> Result<AosEdition> {
     Ok(aos_params(&channel)?.edition)
 }
 
-/// A protocol of the `ChannelMux` in the C ABI: its configuration from the flat struct.
-trait MxProtocol: MuxProtocol {
-    /// The members of a VC that the protocol reads before it has the identifiers of the VC and
-    /// the channel: the codec's configuration of the VC is built from them and those (D6 of the
-    /// M6 plan keeps the order in which the members are refused).
-    type Members: Copy + Debug;
-
-    /// The channel parameters of `c`.
-    fn channel(c: &aldis_channel_mux_config_t) -> Result<Self::Channel>;
-
-    /// The protocol's members of the VC `vc`.
-    fn members(vc: &aldis_channel_mux_vc_t) -> Result<Self::Members>;
-
-    /// The parameters of the VC `id` of the channel `channel` with the Security Header and
-    /// Trailer lengths `security`: the codec's configuration of the VC with the engine's extras.
-    ///
-    /// # Errors
-    /// What the codec's constructors refuse of the VC: for AOS, VCID 63, the OID VC.
-    fn vc_params(
-        channel: &Self::Channel,
-        id: Self::Vc,
-        security: SecurityLayout,
-        members: Self::Members,
-    ) -> Result<Self::VcParams>;
-
-    /// The metadata of an offer from the members of the flat input: those the protocol has.
-    ///
-    /// # Errors
-    /// `InvalidField` for a member the protocol's frames cannot have (LNK-076): the route
-    /// (`map_id`) or the COP-1 block (`cop_in_effect`) of a TM or AOS offer.
-    fn offer_meta(flat: FlatOffer) -> Result<Self::OfferMeta>;
-}
-
 /// The members of the flat input of an offer, whichever protocol reads it.
 #[derive(Debug, Clone, Copy)]
 struct FlatOffer {
@@ -619,72 +551,63 @@ struct TmMembers {
     fsh: Option<Fsh>,
 }
 
-#[cfg(feature = "tm")]
-impl MxProtocol for Tm {
-    type Members = TmMembers;
-
-    fn channel(c: &aldis_channel_mux_config_t) -> Result<TmChannel> {
-        let scid = SpacecraftId::<10>::try_from(c.scid)?;
-        let oid_vc = VcId::<3>::try_from(c.tm_oid_vc)?;
-        let physical = TmPhysicalChannelConfig::new(c.frame_len, flag(c.fecf)?)?;
-        let mut channel = TmChannel::new(physical, scid, oid_vc);
-        channel.mc_ocf = initial_ocf(c.mc_ocf, c.mc_ocf_init)?;
-        channel.mc_fsh = initial_fsh(c.mc_fsh_len, &c.mc_fsh_init)?;
-        Ok(channel)
-    }
-
-    fn members(vc: &aldis_channel_mux_vc_t) -> Result<TmMembers> {
-        let content = match parse::<aldis_link_content>(vc.role)? {
-            aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => DataFieldContent::Packets,
-            aldis_link_content::ALDIS_LINK_CONTENT_VCA => DataFieldContent::VcaSdu,
-            aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM
-            | aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => {
-                return Err(
-                    Error::new(ErrorKind::InvalidConfig).with_field(field::DATA_FIELD_CONTENT)
-                );
-            }
-        };
-        Ok(TmMembers {
-            content,
-            ocf: initial_ocf(vc.ocf, vc.ocf_init)?,
-            fsh: initial_fsh(vc.fsh_len, &vc.fsh_init)?,
-        })
-    }
-
-    fn vc_params(
-        _: &TmChannel,
-        id: VcId<3>,
-        security: SecurityLayout,
-        members: TmMembers,
-    ) -> Result<TmVc> {
-        let mut config = TmVirtualChannelConfig::new(id, members.content).with_security(security);
-        if members.ocf.is_some() {
-            config = config.with_ocf();
-        }
-        if let Some(fsh) = members.fsh {
-            config = config.with_fsh(fsh.fsh_len().ok_or(fsh_len_error())?);
-        }
-        let mut params = TmVc::new(config);
-        if let Some(ocf) = members.ocf {
-            params = params.with_initial_ocf(ocf)?;
-        }
-        if let Some(fsh) = members.fsh {
-            params = params.with_initial_fsh(fsh)?;
-        }
-        Ok(params)
-    }
-
-    fn offer_meta(flat: FlatOffer) -> Result<TmOffer> {
-        flat.refuse_route_and_cop()?;
-        Ok(TmOffer {
-            pointer: flat.pointer.map(FirstHeaderPointer::try_from).transpose()?,
-        })
-    }
-}
-
 /// `InvalidConfig` (`fsh_len`).
+#[cfg(feature = "tm")]
 const fn fsh_len_error() -> Error {
     Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN)
+}
+
+#[cfg(feature = "tm")]
+fn tm_channel(c: &aldis_channel_mux_config_t) -> Result<TmChannel> {
+    let scid = SpacecraftId::<10>::try_from(c.scid)?;
+    let oid_vc = VcId::<3>::try_from(c.tm_oid_vc)?;
+    let physical = TmPhysicalChannelConfig::new(c.frame_len, flag(c.fecf)?)?;
+    let mut channel = TmChannel::new(physical, scid, oid_vc);
+    channel.mc_ocf = initial_ocf(c.mc_ocf, c.mc_ocf_init)?;
+    channel.mc_fsh = initial_fsh(c.mc_fsh_len, &c.mc_fsh_init)?;
+    Ok(channel)
+}
+
+#[cfg(feature = "tm")]
+fn tm_members(vc: &aldis_channel_mux_vc_t) -> Result<TmMembers> {
+    let content = match parse::<aldis_link_content>(vc.role)? {
+        aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => DataFieldContent::Packets,
+        aldis_link_content::ALDIS_LINK_CONTENT_VCA => DataFieldContent::VcaSdu,
+        aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM
+        | aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => {
+            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::DATA_FIELD_CONTENT));
+        }
+    };
+    Ok(TmMembers {
+        content,
+        ocf: initial_ocf(vc.ocf, vc.ocf_init)?,
+        fsh: initial_fsh(vc.fsh_len, &vc.fsh_init)?,
+    })
+}
+
+#[cfg(feature = "tm")]
+fn tm_vc(vc: &aldis_channel_mux_vc_t) -> Result<VcConfig> {
+    let members = tm_members(vc)?;
+    let id = VcId::<3>::try_from(vc.vc_id)?;
+    let weight = Weight::new(vc.weight)?;
+    let security = SecurityLayout::new(vc.sec_header_len, vc.sec_trailer_len)?;
+    let mut config = TmVirtualChannelConfig::new(id, members.content).with_security(security);
+    if members.ocf.is_some() {
+        config = config.with_ocf();
+    }
+    if let Some(fsh) = members.fsh {
+        config = config.with_fsh(fsh.fsh_len().ok_or(fsh_len_error())?);
+    }
+    let mut params = TmVc::new(config);
+    if let Some(ocf) = members.ocf {
+        params = params.with_initial_ocf(ocf)?;
+    }
+    if let Some(fsh) = members.fsh {
+        params = params.with_initial_fsh(fsh)?;
+    }
+    Ok(VcConfig::new(MuxVcParams::Tm(params))
+        .with_priority(vc.priority)
+        .with_weight(weight))
 }
 
 /// The members of an AOS VC.
@@ -696,74 +619,73 @@ struct AosMembers {
 }
 
 #[cfg(feature = "aos")]
-impl MxProtocol for Aos {
-    type Members = AosMembers;
-
-    fn channel(c: &aldis_channel_mux_config_t) -> Result<AosChannel> {
-        let scid = SpacecraftId::<10>::try_from(c.scid)?;
-        let edition = aos_edition(c)?;
-        let fhec = flag(c.aos_fhec)?;
-        let cycle_in_use = flag(c.aos_cycle_in_use)?;
-        let physical = AosPhysicalChannelConfig::new(
-            c.frame_len,
-            fhec,
-            c.insert_zone_len,
-            flag(c.fecf)?,
-            edition,
-        );
-        let physical = match physical {
-            Ok(physical) => physical,
-            Err(e) => {
-                // The channel's own checks came before the frame's: the SCID of the edition,
-                // then the OID VCID (D6 of the M6 plan).
-                if scid.get() > edition.max_scid() {
-                    return Err(
-                        Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID)
-                    );
-                }
-                return Err(oid_vc_listed(c).err().unwrap_or(e));
+fn aos_channel(c: &aldis_channel_mux_config_t) -> Result<AosChannel> {
+    let scid = SpacecraftId::<10>::try_from(c.scid)?;
+    let edition = aos_edition(c)?;
+    let fhec = flag(c.aos_fhec)?;
+    let cycle_in_use = flag(c.aos_cycle_in_use)?;
+    let physical =
+        AosPhysicalChannelConfig::new(c.frame_len, fhec, c.insert_zone_len, flag(c.fecf)?, edition);
+    let physical = match physical {
+        Ok(physical) => physical,
+        Err(e) => {
+            // The channel's own checks came before the frame's: the SCID of the edition,
+            // then the OID VCID (D6 of the M6 plan).
+            if scid.get() > edition.max_scid() {
+                return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::SPACECRAFT_ID));
             }
-        };
-        AosChannel::new(physical, scid, cycle_in_use)
-    }
-
-    fn members(vc: &aldis_channel_mux_vc_t) -> Result<AosMembers> {
-        // The mux takes any role for AOS.
-        let content = match parse::<aldis_link_content>(vc.role)? {
-            aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => AosContent::Mpdu,
-            aldis_link_content::ALDIS_LINK_CONTENT_VCA => AosContent::VcaSdu,
-            aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => AosContent::Bpdu,
-            // The mux has no "unserved" VC; its frames then carry whatever is offered.
-            aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => AosContent::IdleData,
-        };
-        Ok(AosMembers {
-            content,
-            ocf: initial_ocf(vc.ocf, vc.ocf_init)?,
-        })
-    }
-
-    fn vc_params(
-        channel: &AosChannel,
-        id: VcId<6>,
-        security: SecurityLayout,
-        members: AosMembers,
-    ) -> Result<AosVc> {
-        // The content comes from the VC's `role`; the mux does not read it.
-        let mut config = AosVirtualChannelConfig::new(channel.scid(), id, members.content)?
-            .with_security(security);
-        if members.ocf.is_some() {
-            config = config.with_ocf();
+            return Err(oid_vc_listed(c).err().unwrap_or(e));
         }
-        let params = AosVc::new(config);
-        match members.ocf {
-            Some(ocf) => params.with_initial_ocf(ocf),
-            None => Ok(params),
-        }
-    }
+    };
+    AosChannel::new(physical, scid, cycle_in_use)
+}
 
-    fn offer_meta(flat: FlatOffer) -> Result<()> {
-        flat.refuse_route_and_cop()
+#[cfg(feature = "aos")]
+fn aos_members(vc: &aldis_channel_mux_vc_t) -> Result<AosMembers> {
+    // The mux takes any role for AOS.
+    let content = match parse::<aldis_link_content>(vc.role)? {
+        aldis_link_content::ALDIS_LINK_CONTENT_PACKETS => AosContent::Mpdu,
+        aldis_link_content::ALDIS_LINK_CONTENT_VCA => AosContent::VcaSdu,
+        aldis_link_content::ALDIS_LINK_CONTENT_BITSTREAM => AosContent::Bpdu,
+        // The mux has no "unserved" VC; its frames then carry whatever is offered.
+        aldis_link_content::ALDIS_LINK_CONTENT_UNSERVED => AosContent::IdleData,
+    };
+    Ok(AosMembers {
+        content,
+        ocf: initial_ocf(vc.ocf, vc.ocf_init)?,
+    })
+}
+
+#[cfg(feature = "aos")]
+fn aos_vc_params(
+    channel: &AosChannel,
+    id: VcId<6>,
+    security: SecurityLayout,
+    members: AosMembers,
+) -> Result<AosVc> {
+    // The content comes from the VC's `role`; the mux does not read it.
+    let mut config =
+        AosVirtualChannelConfig::new(channel.scid(), id, members.content)?.with_security(security);
+    if members.ocf.is_some() {
+        config = config.with_ocf();
     }
+    let params = AosVc::new(config);
+    match members.ocf {
+        Some(ocf) => params.with_initial_ocf(ocf),
+        None => Ok(params),
+    }
+}
+
+#[cfg(feature = "aos")]
+fn aos_vc(channel: &AosChannel, vc: &aldis_channel_mux_vc_t) -> Result<VcConfig> {
+    let members = aos_members(vc)?;
+    let id = VcId::<6>::try_from(vc.vc_id)?;
+    let weight = Weight::new(vc.weight)?;
+    let security = SecurityLayout::new(vc.sec_header_len, vc.sec_trailer_len)?;
+    let params = aos_vc_params(channel, id, security, members)?;
+    Ok(VcConfig::new(MuxVcParams::Aos(params))
+        .with_priority(vc.priority)
+        .with_weight(weight))
 }
 
 /// The members of a USLP VC.
@@ -778,94 +700,80 @@ struct UslpMembers {
 }
 
 #[cfg(feature = "uslp")]
-impl MxProtocol for Uslp {
-    type Members = UslpMembers;
+fn uslp_channel(c: &aldis_channel_mux_config_t) -> Result<UslpChannel> {
+    let scid = SpacecraftId::<16>::try_from(c.scid)?;
+    let source_or_destination = SourceOrDestination::from_bit(flag(c.uslp_destination)?);
+    let oid_vcf_len = VcfCountLen::new(c.uslp_oid_vcf_len)?;
+    let mc_ocf = initial_ocf(c.mc_ocf, c.mc_ocf_init)?;
+    let physical = UslpPhysical::new(
+        TransferFrameType::Fixed,
+        c.frame_len,
+        c.insert_zone_len,
+        flag(c.fecf)?,
+    )
+    .map_err(|e| oid_vc_listed(c).err().unwrap_or(e))?;
+    UslpChannel::new(physical, scid, source_or_destination, oid_vcf_len, mc_ocf)
+}
 
-    fn channel(c: &aldis_channel_mux_config_t) -> Result<UslpChannel> {
-        let scid = SpacecraftId::<16>::try_from(c.scid)?;
-        let source_or_destination = SourceOrDestination::from_bit(flag(c.uslp_destination)?);
-        let oid_vcf_len = VcfCountLen::new(c.uslp_oid_vcf_len)?;
-        let mc_ocf = initial_ocf(c.mc_ocf, c.mc_ocf_init)?;
-        let physical = UslpPhysical::new(
-            TransferFrameType::Fixed,
-            c.frame_len,
-            c.insert_zone_len,
-            flag(c.fecf)?,
-        )
-        .map_err(|e| oid_vc_listed(c).err().unwrap_or(e))?;
-        UslpChannel::new(physical, scid, source_or_destination, oid_vcf_len, mc_ocf)
+#[cfg(feature = "uslp")]
+fn uslp_members(vc: &aldis_channel_mux_vc_t) -> Result<UslpMembers> {
+    let members = UslpMembers {
+        map: MapId::<4>::try_from(vc.uslp_map)?,
+        qos: qos(vc.uslp_qos)?,
+        vcf_len_sc: VcfCountLen::new(vc.uslp_vcf_len_sc)?,
+        vcf_len_exp: VcfCountLen::new(vc.uslp_vcf_len_exp)?,
+        cop: flag(vc.uslp_cop)?,
+    };
+    // The first check of `UslpVc::new`, which the identifiers of the VC come after.
+    UslpVc::check_count_len(members.cop, members.vcf_len_sc)?;
+    Ok(members)
+}
+
+#[cfg(feature = "uslp")]
+fn uslp_vc(channel: &UslpChannel, vc: &aldis_channel_mux_vc_t) -> Result<VcConfig> {
+    let members = uslp_members(vc)?;
+    let id = VcId::<6>::try_from(vc.vc_id)?;
+    let weight = Weight::new(vc.weight)?;
+    let security = SecurityLayout::new(vc.sec_header_len, vc.sec_trailer_len)?;
+    let mut params = VcParams::new(TransferFrameType::Fixed);
+    params.vcf_count_len_sequence = members.vcf_len_sc;
+    params.vcf_count_len_expedited = members.vcf_len_exp;
+    params.security = SecurityScope::Vc(security);
+    // "Inclusion of OCF Required" of the master channel is that of every VC (732.1 §4.1.5.3).
+    if channel.mc_ocf().is_some() {
+        params.ocf = OcfUse::Required;
     }
+    let config = UslpVcConfig::new(channel.scid, id, params)?;
+    let uslp = UslpVc::new(config, members.map, members.qos, members.cop)?;
+    Ok(VcConfig::new(MuxVcParams::Uslp(uslp))
+        .with_priority(vc.priority)
+        .with_weight(weight))
+}
 
-    fn members(vc: &aldis_channel_mux_vc_t) -> Result<UslpMembers> {
-        let members = UslpMembers {
-            map: MapId::<4>::try_from(vc.uslp_map)?,
-            qos: qos(vc.uslp_qos)?,
-            vcf_len_sc: VcfCountLen::new(vc.uslp_vcf_len_sc)?,
-            vcf_len_exp: VcfCountLen::new(vc.uslp_vcf_len_exp)?,
-            cop: flag(vc.uslp_cop)?,
-        };
-        // The first check of `UslpVc::new`, which the identifiers of the VC come after.
-        UslpVc::check_count_len(members.cop, members.vcf_len_sc)?;
-        Ok(members)
-    }
-
-    fn vc_params(
-        channel: &UslpChannel,
-        id: VcId<6>,
-        security: SecurityLayout,
-        members: UslpMembers,
-    ) -> Result<UslpVc> {
-        let mut params = VcParams::new(TransferFrameType::Fixed);
-        params.vcf_count_len_sequence = members.vcf_len_sc;
-        params.vcf_count_len_expedited = members.vcf_len_exp;
-        params.security = SecurityScope::Vc(security);
-        // "Inclusion of OCF Required" of the master channel is that of every VC (732.1
-        // §4.1.5.3).
-        if <Self as MuxProtocol>::mc_ocf(channel).is_some() {
-            params.ocf = OcfUse::Required;
+/// Validates a VC's protocol members, VCID, weight, and security layout before building the
+/// channel (D6 of the M6 plan).
+fn check_vc_common(vc: &aldis_channel_mux_vc_t, proto: aldis_link_protocol) -> Result<()> {
+    match proto {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
+            let _ = tm_members(vc)?;
+            let _ = VcId::<3>::try_from(vc.vc_id)?;
         }
-        let config = UslpVcConfig::new(channel.scid, id, params)?;
-        UslpVc::new(config, members.map, members.qos, members.cop)
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
+            let _ = aos_members(vc)?;
+            let _ = VcId::<6>::try_from(vc.vc_id)?;
+        }
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
+            let _ = uslp_members(vc)?;
+            let _ = VcId::<6>::try_from(vc.vc_id)?;
+        }
+        _ => return Err(unsupported_protocol()),
     }
-
-    fn offer_meta(flat: FlatOffer) -> Result<UslpOffer> {
-        Ok(UslpOffer {
-            route: flat.route,
-            cop: flat.cop,
-        })
-    }
-}
-
-/// A VC of `c` as it was read, before the channel is: the members of the protocol, the VC, and
-/// the policy's parameters.
-#[derive(Debug, Clone, Copy)]
-struct RawVc<P: MxProtocol> {
-    members: P::Members,
-    id: P::Vc,
-    priority: u8,
-    weight: Weight,
-    security: SecurityLayout,
-}
-
-/// The VC `vc` as it was read: its members, then its identifier, weight, and Security Header and
-/// Trailer lengths, in the order in which they are refused (LNK-031, LNK-035).
-fn mx_read<P: MxProtocol>(vc: &aldis_channel_mux_vc_t) -> Result<RawVc<P>> {
-    let members = P::members(vc)?;
-    Ok(RawVc {
-        members,
-        id: P::Vc::try_from(vc.vc_id)?,
-        priority: vc.priority,
-        weight: Weight::new(vc.weight)?,
-        security: SecurityLayout::new(vc.sec_header_len, vc.sec_trailer_len)?,
-    })
-}
-
-/// The VC `raw` of the channel `channel` in the protocol `P`.
-fn mx_vc<P: MxProtocol>(channel: &P::Channel, raw: &RawVc<P>) -> Result<VcConfig<P>> {
-    let params = P::vc_params(channel, raw.id, raw.security, raw.members)?;
-    Ok(VcConfig::<P>::new(params)
-        .with_priority(raw.priority)
-        .with_weight(raw.weight))
+    let _ = Weight::new(vc.weight)?;
+    let _ = SecurityLayout::new(vc.sec_header_len, vc.sec_trailer_len)?;
+    Ok(())
 }
 
 /// `InvalidConfig` (`vc_id`) when VCID 63, the OID VC, is listed on an AOS or USLP channel: the
@@ -880,31 +788,60 @@ fn oid_vc_listed(c: &aldis_channel_mux_config_t) -> Result<()> {
     }
 }
 
-/// The mux configuration of `c` for the protocol `P`.
-fn mx_config<P: MxProtocol>(c: &aldis_channel_mux_config_t) -> Result<ChannelMuxConfig<P, V>> {
-    // Only the first `vc_count` entries are read, and no staging `[VcConfig<P>; V]` array is
+/// Builds one VC entry for `channel`.
+fn build_vc(channel: &MuxChannel, vc: &aldis_channel_mux_vc_t) -> Result<VcConfig> {
+    match channel {
+        #[cfg(feature = "tm")]
+        MuxChannel::Tm(_) => tm_vc(vc),
+        #[cfg(feature = "aos")]
+        MuxChannel::Aos(ch) => aos_vc(ch, vc),
+        #[cfg(feature = "uslp")]
+        MuxChannel::Uslp(ch) => uslp_vc(ch, vc),
+    }
+}
+
+/// The mux configuration of `c`.
+fn mx_config(c: &aldis_channel_mux_config_t) -> Result<ChannelMuxConfig<V>> {
+    let proto = parse::<aldis_link_protocol>(c.protocol)?;
+    if matches!(proto, aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC) {
+        return Err(unsupported_protocol());
+    }
+    // Only the first `vc_count` entries are read, and no staging `[VcConfig; V]` array is
     // allocated on the stack (VER-011). The refusals keep their order (D6 of the M6 plan): those
     // of every entry's members first, then the channel's, the policy's, the capacity's, and last
     // those of building the entries.
     for vc in c.vcs.iter().take(c.vc_count) {
-        let _ = mx_read::<P>(vc)?;
+        check_vc_common(vc, proto)?;
     }
-    let channel = P::channel(c)?;
+    let channel = match proto {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => MuxChannel::Tm(tm_channel(c)?),
+        #[cfg(not(feature = "tm"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => MuxChannel::Aos(aos_channel(c)?),
+        #[cfg(not(feature = "aos"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => MuxChannel::Uslp(uslp_channel(c)?),
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+    };
     let policy = policy(c.policy)?;
     if c.vc_count > V {
         return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
     }
     for vc in c.vcs.iter().take(c.vc_count) {
-        let raw = mx_read::<P>(vc)?;
-        let _ = mx_vc::<P>(&channel, &raw)?;
+        let _ = build_vc(&channel, vc)?;
     }
-    let mut config = ChannelMuxConfig::<P, V>::try_from_iter(
+    let mut config = ChannelMuxConfig::<V>::try_from_iter(
         channel,
         policy,
-        c.vcs.iter().take(c.vc_count).map(|vc| {
-            let raw = mx_read::<P>(vc)?;
-            mx_vc::<P>(&channel, &raw)
-        }),
+        c.vcs
+            .iter()
+            .take(c.vc_count)
+            .map(|vc| build_vc(&channel, vc)),
     )?;
     if c.insert_zone_len > 0 {
         config.set_insert_zone_fill(c.insert_idle_pattern)?;
@@ -914,23 +851,17 @@ fn mx_config<P: MxProtocol>(c: &aldis_channel_mux_config_t) -> Result<ChannelMux
 
 // SAFETY: `head` and `bufs` are the only fields of `ChannelMux`, offsets come from `offset_of!`,
 // and `ChannelMuxBuffers` is plain octets and integers, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: MuxProtocol, const NV: usize, const NF: usize> ChannelMux<P, NV, NF> {
-    Head = ChannelMuxHead<P, NV>;
+handle::impl_in_place!(unsafe <const NV: usize, const NF: usize> ChannelMux<NV, NF> {
+    Head = ChannelMuxHead<NV>;
     Buffers = ChannelMuxBuffers<NV, NF>;
     finish = place_slots;
 });
 
 /// The scope of an input that names one (LNK-033).
-///
-/// # Errors
-/// `UnknownChannel` for a VCID that the protocol's identifier cannot hold, which names no VC the
-/// engine has (LNK-033).
-fn scope<P: MxProtocol>(input: &aldis_channel_mux_input_t) -> Result<Scope<P::Vc>> {
+fn scope(input: &aldis_channel_mux_input_t) -> Result<Scope> {
     Ok(match parse::<aldis_link_scope>(input.scope)? {
         aldis_link_scope::ALDIS_LINK_SCOPE_MASTER_CHANNEL => Scope::Mc,
-        aldis_link_scope::ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL => Scope::Vc(
-            P::Vc::try_from(input.vc_id).map_err(|_| Error::new(ErrorKind::UnknownChannel))?,
-        ),
+        aldis_link_scope::ALDIS_LINK_SCOPE_VIRTUAL_CHANNEL => Scope::Vc(input.vc_id),
     })
 }
 
@@ -961,21 +892,56 @@ fn flat_offer(input: &aldis_channel_mux_input_t) -> Result<FlatOffer> {
     })
 }
 
+/// Parses `flat` into the offer metadata of `proto`.
+fn offer_meta(proto: LinkProtocol, flat: FlatOffer) -> Result<MuxOfferMeta> {
+    match proto {
+        #[cfg(feature = "tm")]
+        LinkProtocol::Tm => {
+            flat.refuse_route_and_cop()?;
+            Ok(MuxOfferMeta::Tm(TmOffer {
+                pointer: flat.pointer.map(FirstHeaderPointer::try_from).transpose()?,
+            }))
+        }
+        #[cfg(feature = "aos")]
+        LinkProtocol::Aos => {
+            flat.refuse_route_and_cop()?;
+            Ok(MuxOfferMeta::Aos)
+        }
+        #[cfg(feature = "uslp")]
+        LinkProtocol::Uslp => Ok(MuxOfferMeta::Uslp(UslpOffer {
+            route: flat.route,
+            cop: flat.cop,
+        })),
+        _ => Err(unsupported_protocol()),
+    }
+}
+
+/// Default empty metadata for `proto`, used when the VC is unknown so the engine reports
+/// `UnknownChannel`.
+fn default_offer_meta(proto: LinkProtocol) -> Result<MuxOfferMeta> {
+    match proto {
+        #[cfg(feature = "tm")]
+        LinkProtocol::Tm => Ok(MuxOfferMeta::Tm(TmOffer::default())),
+        #[cfg(feature = "aos")]
+        LinkProtocol::Aos => Ok(MuxOfferMeta::Aos),
+        #[cfg(feature = "uslp")]
+        LinkProtocol::Uslp => Ok(MuxOfferMeta::Uslp(UslpOffer::default())),
+        _ => Err(unsupported_protocol()),
+    }
+}
+
 /// The offered field of `input`, with `data` as its octets (LNK-076).
 ///
 /// A member the protocol has not is refused here, but only for a VC that is configured: for
 /// another VC the engine says `UnknownChannel`, as it does for any offer.
-fn offer<'a, P: MxProtocol>(
-    engine: &mut Mx<P>,
+fn offer<'a>(
+    engine: &mut ChannelMuxState,
     input: &aldis_channel_mux_input_t,
     data: &'a [u8],
-) -> Result<Offer<'a, P>> {
+) -> Result<Offer<'a>> {
     let flat = flat_offer(input)?;
-    // A VCID the protocol's identifier cannot hold names no configured VC, as for any offer.
-    let Ok(vc) = P::Vc::try_from(input.vc_id) else {
-        return Err(engine.refuse(Error::new(ErrorKind::UnknownChannel)));
-    };
-    let meta = match P::offer_meta(flat) {
+    let proto = engine.config().channel().link_protocol();
+    let meta = match offer_meta(proto, flat) {
         Ok(meta) => meta,
         Err(e)
             if engine
@@ -985,17 +951,17 @@ fn offer<'a, P: MxProtocol>(
         {
             return Err(engine.refuse(e));
         }
-        Err(_) => P::OfferMeta::default(),
+        Err(_) => default_offer_meta(proto)?,
     };
     Ok(Offer {
-        vc,
+        vc: input.vc_id,
         field: data,
         meta,
     })
 }
 
 /// The C form of an action of the mux.
-fn mx_action<P: MxProtocol>(output: &MuxOutput<P>) -> aldis_channel_mux_action_t {
+fn mx_action(output: &MuxOutput) -> aldis_channel_mux_action_t {
     match output {
         MuxOutput::Transmit(t) => aldis_channel_mux_action_t {
             kind: ALDIS_CHANNEL_MUX_ACTION_TRANSMIT,
@@ -1003,7 +969,7 @@ fn mx_action<P: MxProtocol>(output: &MuxOutput<P>) -> aldis_channel_mux_action_t
                 FrameClass::Data => ALDIS_LINK_FRAME_CLASS_DATA,
                 FrameClass::Oid => ALDIS_LINK_FRAME_CLASS_OID,
             },
-            vc_id: t.vc.into(),
+            vc_id: t.vc,
             frame: range(t.frame),
             security_header: range(t.security_header),
             data: range(t.data),
@@ -1022,28 +988,28 @@ fn mx_action<P: MxProtocol>(output: &MuxOutput<P>) -> aldis_channel_mux_action_t
     }
 }
 
-/// One step of `engine`, in the protocol `P` (API-057): the actions in their C form.
-fn mx_run<P: MxProtocol>(
-    engine: &mut Mx<P>,
+/// One step of `engine` (API-057, CABI-040): the actions in their C form.
+fn mx_run(
+    engine: &mut ChannelMuxState,
     input: &aldis_channel_mux_input_t,
     data: &[u8],
     area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_channel_mux_actions_t> {
-    let list: MuxActions<P> = match parse::<aldis_channel_mux_input>(input.kind)? {
+    let list: MuxActions = match parse::<aldis_channel_mux_input>(input.kind)? {
         aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_OFFER => {
             let offered = offer(engine, input, data)?;
             engine.step(MuxInput::Offer(offered), area)?
         }
         aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_SET_OCF => engine.step(
             MuxInput::SetOcf {
-                scope: scope::<P>(input)?,
+                scope: scope(input)?,
                 ocf: ocf_octets(input.ocf),
             },
             area,
         )?,
         aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_SET_FSH => engine.step(
             MuxInput::SetFsh {
-                scope: scope::<P>(input)?,
+                scope: scope(input)?,
                 data,
             },
             area,
@@ -1055,87 +1021,12 @@ fn mx_run<P: MxProtocol>(
             engine.step(MuxInput::Opportunity, area)?
         }
         aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_RECONFIGURE => {
-            engine.step(MuxInput::Reconfigure(mx_config::<P>(&input.config)?), area)?
+            engine.step(MuxInput::Reconfigure(mx_config(&input.config)?), area)?
         }
     };
     let mut result = aldis_channel_mux_actions_t::default();
     result.count = fill_actions(&list, &mut result.items, mx_action);
     Ok(result)
-}
-
-impl ChannelMuxState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_channel_mux_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_channel_mux_actions_t> {
-        let reconfigure = parse::<aldis_channel_mux_input>(input.kind)?
-            == aldis_channel_mux_input::ALDIS_CHANNEL_MUX_INPUT_RECONFIGURE;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want: aldis_link_protocol| {
-            protocol(&aldis_link_channel_t {
-                protocol: input.config.protocol,
-                ..aldis_link_channel_t::default()
-            })
-            .map(|p| p == want)
-        };
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM)? {
-                    return Err(unsupported_protocol());
-                }
-                mx_run(e, input, data, area)
-            }
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS)? {
-                    return Err(unsupported_protocol());
-                }
-                mx_run(e, input, data, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                mx_run(e, input, data, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> MuxStatus {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => *e.status(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
-}
-
-/// Builds the engine of the protocol `P` from `cfg` in `storage`. Not inlined: each protocol's head
-/// is a temporary of its own call, so the stack of `aldis_channel_mux_init` holds the largest one,
-/// not the sum of the three (VER-011).
-///
-/// # Safety
-/// As for `handle::init_with`.
-#[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
-#[inline(never)]
-unsafe fn mx_init<P: MxProtocol>(
-    storage: *mut aldis_channel_mux_t,
-    cfg: &aldis_channel_mux_config_t,
-) -> Result<()>
-where
-    ChannelMuxState: handle::Variant<Mx<P>>,
-{
-    let head = Mx::<P>::new_head(mx_config::<P>(cfg)?)?;
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::init_variant::<_, Mx<P>>(storage, head) }
 }
 
 /// Places a `ChannelMux` with no field offered in `storage` (LNK-030, LNK-036; CABI-031,
@@ -1179,33 +1070,10 @@ pub unsafe extern "C" fn aldis_channel_mux_init(
                 &[(storage.cast::<u8>(), size_of::<aldis_channel_mux_t>())],
             )
         }?;
-        match parse::<aldis_link_protocol>(cfg.protocol)? {
-            #[cfg(feature = "tm")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
-                // NULL and alignment.
-                unsafe { mx_init::<Tm>(storage, cfg) }
-            }
-            #[cfg(not(feature = "tm"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-            #[cfg(feature = "aos")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
-                // NULL and alignment.
-                unsafe { mx_init::<Aos>(storage, cfg) }
-            }
-            #[cfg(not(feature = "aos"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-            #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `mx_init` checks
-                // NULL and alignment.
-                unsafe { mx_init::<Uslp>(storage, cfg) }
-            }
-            #[cfg(not(feature = "uslp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-        }
+        let head = ChannelMuxState::new_head(mx_config(cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+        // checks NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -1223,7 +1091,7 @@ impl handle::Step for aldis_channel_mux_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_channel_mux_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, area)?);
+        actions.set(mx_run(state, input, data, area)?);
         Ok(())
     }
 }
@@ -1356,8 +1224,8 @@ mod tests {
                 role,
                 ..aldis_channel_mux_vc_t::default()
             };
-            let members = <Aos as MxProtocol>::members(&vc).unwrap();
-            let params = <Aos as MxProtocol>::vc_params(
+            let members = aos_members(&vc).unwrap();
+            let params = aos_vc_params(
                 &aos_channel,
                 VcId::<6>::try_from(1).unwrap(),
                 SecurityLayout::NONE,

@@ -2,7 +2,7 @@
 //! LNK-003, LNK-074, LNK-075).
 //!
 //! Separating SDU assembly, packet-tiling validation, sequence-violation handling, and output
-//! writing from `<P: ReassemblerProtocol, const M: usize, const S: usize>` compiles the
+//! writing from `<const M: usize, const S: usize>` compiles the
 //! reassembly logic once instead of once per protocol, MAP count, and buffer capacity.
 
 use aldis_core::engine::{Actions, OutRange};

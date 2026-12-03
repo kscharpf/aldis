@@ -8,6 +8,7 @@
     reason = "test arithmetic on small literals"
 )]
 
+use super::Uslp;
 use super::protocol::DownlinkProtocol;
 use super::tests::{CRC_MISMATCH, HK, PAYLOAD, Rec, Recorder, event, packet};
 use super::{
@@ -19,7 +20,6 @@ use crate::telemetry::Telemetry;
 use crate::{Fop1Directive, GroundError};
 use aldis::core::ocf::Ocf;
 use aldis::core::oid::OidGenerator;
-use aldis::link::protocol::Uslp;
 use aldis::uslp::{
     FirstHeaderPointer, FrameContent, FrameFields, FrameKind, SourceOrDestination, TfdfHeader,
     TfdzOffset, TfdzRule, Upid, UslpMapId, encode, encode_oid,

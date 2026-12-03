@@ -1,7 +1,7 @@
 //! Non-generic state-machine kernel for [`super::CltuPacker`] (LNK-044, LNK-002, LNK-003,
 //! LNK-074, LNK-075, LNK-078).
 //!
-//! Separating the protocol-agnostic state machine from `<P: CltuProtocol, const U: usize>`
+//! Separating the protocol-agnostic state machine from `<const U: usize>`
 //! compiles the unit-packing logic once instead of once per protocol and buffer capacity.
 
 use aldis_core::engine::OutRange;

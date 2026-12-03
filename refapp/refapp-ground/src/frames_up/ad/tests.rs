@@ -12,8 +12,8 @@ use aldis::cop1::{Fop1, Fop1Config, Fop1Target, FrameKind, HeldKind, TimeoutType
 use aldis::core::ErrorKind;
 use aldis::core::ids::{SpacecraftId, VcId};
 use aldis::core::time::{Duration, Instant};
-use aldis::link::protocol::Tc;
 use aldis::tc::PhysicalChannelConfig;
+use aldis::tc::TcFormat as Tc;
 use core::num::NonZeroU8;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, cop1, tc};
 use refapp_scenario::{Apid, Output};

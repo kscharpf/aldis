@@ -1,27 +1,35 @@
-//! The protocol trait of the link engines (LNK-001, D3 of the M4 plan).
+//! Protocol types and parameters shared by the link engines (LNK-001).
 //!
-//! An engine is generic over a [`Protocol`] and has one implementation for each protocol it
-//! serves: [`Tm`], [`Tc`], [`Aos`], and [`Uslp`], the frame formats of the codecs (features
-//! `tm`, `tc`, `aos`, `uslp`). An engine instance serves exactly one protocol; the geometry of the
-//! frames is the codec's [`FrameFormat`], and the other differences between the protocols are the
-//! associated constants and functions of the trait and the protocol's parameters, not runtime
-//! checks of frames (LNK-001).
+//! Each engine is a single concrete type configured with a closed protocol-channel enum over the
+//! frame protocols it serves (TM, TC, AOS, USLP — gated by features `tm`, `tc`, `aos`, `uslp`,
+//! GEN-009). An engine instance serves one protocol for its lifetime (LNK-003).
 //!
-//! `PacketProtocol` adds what the `PacketGenerator` and the `PacketExtractor` need: where the
-//! First Header Pointer is, what its values mean, and the data field header that carries it
-//! (docs/04-engines.md §2.1). It exists with the feature `spp` or `epp`, as the engines do
-//! (GEN-009); `Tm` and `Aos` implement it with either, and `Uslp` only with `epp`, because USLP
-//! fills a fixed-length TFDZ with an Encapsulation Idle Packet and the extractor delimits one
-//! (732.1 §4.1.4.3.4; LNK-013, LNK-063).
+//! [`PacketProtocolConfig`] and [`PacketChannel`] carry what `PacketGenerator` and
+//! `PacketExtractor` need: where the First Header Pointer is, what its values mean, and the data
+//! field header that carries it (docs/04-engines.md §2.1). They exist with feature `spp` or `epp`
+//! (GEN-009); TM and AOS are available with either, and USLP only with `epp`, because USLP fills a
+//! fixed-length TFDZ with an Encapsulation Idle Packet and the extractor delimits one (732.1
+//! §4.1.4.3.4; LNK-013, LNK-063).
 
-use core::fmt::Debug;
-
-#[cfg(any(feature = "spp", feature = "epp"))]
-use aldis_core::Result;
 use aldis_core::ids::MapId;
-use aldis_core::{Error, FrameFormat};
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
+use aldis_core::{Error, FrameFormat, Result};
 
-#[cfg(any(feature = "spp", feature = "epp"))]
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
 use crate::common::IdlePacketKind;
 use crate::common::Qos;
 
@@ -38,57 +46,40 @@ pub enum LinkProtocol {
     Uslp,
 }
 
-/// A frame protocol, as a type parameter of an engine (LNK-001, D3 of the M4 plan).
-///
-/// It is the [`FrameFormat`] of its codec, which carries the geometry of the frames, with the
-/// identifier width and the id of the protocol.
-pub trait Protocol: FrameFormat {
-    /// The protocol this type stands for.
-    const ID: LinkProtocol;
+impl LinkProtocol {
+    /// Const-evaluable equality on [`LinkProtocol`].
+    #[cfg(any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp"))]
+    pub(crate) const fn eq(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Tm, Self::Tm)
+                | (Self::Tc, Self::Tc)
+                | (Self::Aos, Self::Aos)
+                | (Self::Uslp, Self::Uslp)
+        )
+    }
 
-    /// The Virtual Channel Identifier of the protocol (132.0 §4.1.2.5; 232.0 §4.1.2.6; 732.0
-    /// §4.1.2.3; 732.1 §4.1.2.5): its width is the protocol's.
-    type Vc: Copy + Debug + Eq + TryFrom<u8, Error = Error> + Into<u8>;
-}
+    /// Rejects a reconfiguration that attempts to change an engine's protocol (LNK-003).
+    #[cfg(any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp"))]
+    pub(crate) const fn check_same(self, next: Self) -> aldis_core::Result<()> {
+        if self.eq(next) {
+            Ok(())
+        } else {
+            Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidConfig)
+                .with_field(aldis_core::field::LINK_PROTOCOL))
+        }
+    }
 
-/// The TM protocol (LNK-001): the frame format of `aldis-tm`.
-#[cfg(feature = "tm")]
-pub use aldis_tm::TmFormat as Tm;
-
-/// The TC protocol (LNK-001): the frame format of `aldis-tc`.
-#[cfg(feature = "tc")]
-pub use aldis_tc::TcFormat as Tc;
-
-/// The AOS protocol (LNK-001): the frame format of `aldis-aos`.
-#[cfg(feature = "aos")]
-pub use aldis_aos::AosFormat as Aos;
-
-/// The USLP protocol (LNK-001): the frame format of `aldis-uslp`.
-#[cfg(feature = "uslp")]
-pub use aldis_uslp::UslpFormat as Uslp;
-
-#[cfg(feature = "tm")]
-impl Protocol for Tm {
-    const ID: LinkProtocol = LinkProtocol::Tm;
-    type Vc = aldis_core::ids::VcId<3>;
-}
-
-#[cfg(feature = "tc")]
-impl Protocol for Tc {
-    const ID: LinkProtocol = LinkProtocol::Tc;
-    type Vc = aldis_core::ids::VcId<6>;
-}
-
-#[cfg(feature = "aos")]
-impl Protocol for Aos {
-    const ID: LinkProtocol = LinkProtocol::Aos;
-    type Vc = aldis_core::ids::VcId<6>;
-}
-
-#[cfg(feature = "uslp")]
-impl Protocol for Uslp {
-    const ID: LinkProtocol = LinkProtocol::Uslp;
-    type Vc = aldis_core::ids::VcId<6>;
+    /// Rejects a frame whose protocol does not match the receiver's configured protocol (LNK-001).
+    #[cfg(any(feature = "tm", feature = "tc", feature = "aos", feature = "uslp"))]
+    pub(crate) const fn check_frame(self, frame: Self) -> aldis_core::Result<()> {
+        if self.eq(frame) {
+            Ok(())
+        } else {
+            Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidField)
+                .with_field(aldis_core::field::LINK_PROTOCOL))
+        }
+    }
 }
 
 /// What a First Header Pointer says about the packets of a data field (132.0 §4.1.2.7.6; 732.0
@@ -132,115 +123,220 @@ pub enum IdleField {
     Pattern,
 }
 
-/// A protocol whose fixed-length data fields carry packets with a First Header Pointer: TM, AOS,
-/// and USLP rule `000` (docs/04-engines.md §2.1).
-///
-/// The trait exists with the feature `spp` or `epp` (GEN-009); `Uslp` implements it only with
-/// `epp` (LNK-013, LNK-063).
-#[cfg(any(feature = "spp", feature = "epp"))]
-pub trait PacketProtocol: Protocol {
-    /// The parameters of the protocol that the engines need and that other protocols lack: the
-    /// AOS edition, the USLP UPID, MAP, and `QoS`. Plain data (API-041).
-    type Params: Copy + Debug + Eq;
+/// Protocol-specific parameters for packet engines (`PacketGenerator` and `PacketExtractor`)
+/// (LNK-001, RS-020; docs/04-engines.md §2.1).
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PacketProtocolConfig {
+    /// TM Space Data Link Protocol (132.0-B-3).
+    #[cfg(feature = "tm")]
+    Tm,
+    /// AOS Space Data Link Protocol (732.0-B-5).
+    #[cfg(feature = "aos")]
+    Aos(AosParams),
+    /// Unified Space Data Link Protocol (732.1-B-3, rule `000`, requires `epp`).
+    #[cfg(all(feature = "uslp", feature = "epp"))]
+    Uslp(UslpParams),
+}
 
-    /// Whether the extractor delimits an Encapsulation Idle Packet whatever the valid-PVN set,
-    /// because the sender fills a fixed-length TFDZ with one (USLP rule `000`, 732.1
-    /// §4.1.4.3.4; LNK-063).
-    const DELIMITS_IDLE_EIP: bool;
+/// The protocol and Virtual Channel a `PacketGenerator` serves (LNK-001, RS-020).
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PacketChannel {
+    /// TM Virtual Channel (0 to 7).
+    #[cfg(feature = "tm")]
+    Tm {
+        /// Virtual Channel Identifier.
+        vc: aldis_core::ids::VcId<3>,
+    },
+    /// AOS Virtual Channel (0 to 63) and edition.
+    #[cfg(feature = "aos")]
+    Aos {
+        /// Virtual Channel Identifier.
+        vc: aldis_core::ids::VcId<6>,
+        /// AOS edition parameters.
+        params: AosParams,
+    },
+    /// USLP Virtual Channel (0 to 63) and UPID/MAP/QoS parameters (rule `000`, requires `epp`).
+    #[cfg(all(feature = "uslp", feature = "epp"))]
+    Uslp {
+        /// Virtual Channel Identifier.
+        vc: aldis_core::ids::VcId<6>,
+        /// USLP TFDF parameters.
+        params: UslpParams,
+    },
+}
 
-    /// The First Header Pointer of the frame header, which the extractor takes with the data
-    /// field: the 11-bit field of TM (132.0 §4.1.2.7.6), `()` where the pointer is in the data
-    /// field (AOS, USLP).
-    type HeaderPointer: Copy + Debug + Eq;
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
+impl PacketChannel {
+    /// The frame protocol of this channel (LNK-001).
+    #[must_use]
+    pub const fn protocol(&self) -> LinkProtocol {
+        self.protocol_config().protocol()
+    }
 
-    /// The pointer of a data field the generator gives out, in the codec's type: the 11-bit
-    /// First Header Pointer of TM (132.0 §4.1.2.7.6), the classified `M_PDU` pointer of AOS,
-    /// whose width is the edition's (732.0 §4.1.4.2.2), and the First Header Pointer of USLP
-    /// rule `000` (732.1 §4.1.4.2.4.3–4).
-    type FieldPointer: Copy + Debug + Eq;
+    /// The protocol-specific parameters of this channel.
+    #[must_use]
+    pub const fn protocol_config(&self) -> PacketProtocolConfig {
+        match *self {
+            #[cfg(feature = "tm")]
+            Self::Tm { .. } => PacketProtocolConfig::Tm,
+            #[cfg(feature = "aos")]
+            Self::Aos { params, .. } => PacketProtocolConfig::Aos(params),
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp { params, .. } => PacketProtocolConfig::Uslp(params),
+        }
+    }
 
-    /// The idle packet the protocol fixes, or `None` where the VC chooses (USLP: always an
-    /// Encapsulation Idle Packet of exactly the remainder, 732.1 §4.1.4.3.4; LNK-013).
-    const IDLE_KIND: Option<IdlePacketKind>;
+    /// The raw Virtual Channel Identifier.
+    #[must_use]
+    pub const fn vc_id(&self) -> u8 {
+        match *self {
+            #[cfg(feature = "tm")]
+            Self::Tm { vc } => vc.get(),
+            #[cfg(feature = "aos")]
+            Self::Aos { vc, .. } => vc.get(),
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp { vc, .. } => vc.get(),
+        }
+    }
+}
+
+#[cfg(all(
+    any(feature = "spp", feature = "epp"),
+    any(
+        feature = "tm",
+        feature = "aos",
+        all(feature = "uslp", feature = "epp")
+    )
+))]
+impl PacketProtocolConfig {
+    /// The frame protocol identifier (LNK-001).
+    #[must_use]
+    pub const fn protocol(&self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => LinkProtocol::Tm,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => LinkProtocol::Aos,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => LinkProtocol::Uslp,
+        }
+    }
+
+    /// The data field header length in octets (TM: 0, AOS `M_PDU`: 2, USLP rule `000`: 3).
+    pub(crate) const fn packet_header_len(self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => aldis_tm::TmFormat::PACKET_HEADER_LEN,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => aldis_aos::AosFormat::PACKET_HEADER_LEN,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => aldis_uslp::UslpFormat::PACKET_HEADER_LEN,
+        }
+    }
+
+    /// Whether the extractor delimits an Encapsulation Idle Packet whatever the valid-PVN set
+    /// (USLP rule `000`, 732.1 §4.1.4.3.4; LNK-063).
+    pub(crate) const fn delimits_idle_eip(self) -> bool {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => false,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => false,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => true,
+        }
+    }
+
+    /// The fixed idle packet kind of the protocol, or `None` where the VC chooses (LNK-013).
+    pub(crate) const fn idle_kind(self) -> Option<IdlePacketKind> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => None,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => None,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => Some(IdlePacketKind::Encapsulation),
+        }
+    }
 
     /// How the field of only idle data is built (LNK-014).
-    const IDLE_FIELD: IdleField;
+    pub(crate) const fn idle_field(self) -> IdleField {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => IdleField::Packets,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => IdleField::Pattern,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => IdleField::Packets,
+        }
+    }
 
     /// The longest packet zone whose every offset has a pointer value of the protocol
     /// (132.0 §4.1.2.7.6.3–5; 732.0 §4.1.4.2.2.3–5; 732.1 §4.1.4.2.4.3–4).
-    fn max_zone_len(params: &Self::Params) -> usize;
-
-    /// The pointer for `pointer`, in the codec's type.
-    ///
-    /// # Errors
-    /// `OutOfRange` (`first_header_pointer`) for an offset the pointer cannot hold, and
-    /// `InvalidState` for `OnlyIdle` where the protocol has no such pointer value (USLP).
-    fn encode_pointer(params: &Self::Params, pointer: Pointer) -> Result<Self::FieldPointer>;
-
-    /// The First Header Pointer of the frame header that carries a field with `pointer`, as the
-    /// `FrameReceiver` hands it to the extractor with the data field: TM's, none where the
-    /// pointer is in the data field (AOS, USLP) (132.0 §4.1.2.7.6; LNK-060).
-    fn header_pointer(pointer: Self::FieldPointer) -> Option<Self::HeaderPointer>;
-
-    /// The raw pointer field of `pointer`, for a caller that carries it in its own format (132.0
-    /// §4.1.2.7.6; 732.0 §4.1.4.2.2; 732.1 §4.1.4.2.4.3–4; LNK-011, LNK-076).
-    fn raw_pointer(pointer: Self::FieldPointer) -> u16;
-
-    /// Writes the data field header for `pointer` into `header`, which holds
-    /// [`PACKET_HEADER_LEN`](FrameFormat::PACKET_HEADER_LEN) octets; writes nothing for TM.
-    /// `pointer` comes from [`encode_pointer`](Self::encode_pointer) with the same `params`: AOS
-    /// writes the raw value of the edition it was built for.
-    fn write_header(params: &Self::Params, pointer: Self::FieldPointer, header: &mut [u8]);
-
-    /// Reads a data field: the pointer and the packet zone (LNK-060, LNK-064). `header_pointer`
-    /// is the First Header Pointer of the frame header (TM, required); AOS and USLP carry the
-    /// pointer in `field` and ignore it.
-    ///
-    /// # Errors
-    /// `InvalidField` (`first_header_pointer`) for a TM field without a pointer;
-    /// `Malformed` (`first_header_pointer` or `fhp_lvo_pointer`) for an offset outside the zone;
-    /// the data field errors of the codec (AOS `M_PDU` header, USLP TFDF header and rule).
-    fn parse<'a>(
-        params: &Self::Params,
-        header_pointer: Option<Self::HeaderPointer>,
-        field: &'a [u8],
-    ) -> Result<ParsedField<'a>>;
-
-    /// The MAP and `QoS` the field is sent on, for protocols that route by them (USLP).
-    fn route(params: &Self::Params) -> Option<Route>;
-}
-
-#[cfg(feature = "tm")]
-mod tm_impl {
-    /// The parameters of a TM VC that the packet engines need: none, because the pointer is a
-    /// field of the frame header with one width (132.0 §4.1.2.7.6; LNK-011).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-    pub struct TmParams;
-
-    /// The `PacketProtocol` of TM, with a packet codec compiled in (GEN-009).
-    #[cfg(any(feature = "spp", feature = "epp"))]
-    mod packets {
-        use aldis_core::{Error, ErrorKind, Result, field};
-        use aldis_tm::{FirstHeaderPointer, PacketOffset, PacketPointer};
-
-        use super::TmParams;
-        use crate::common::IdlePacketKind;
-        use crate::protocol::{IdleField, PacketProtocol, ParsedField, Pointer, Route, Tm};
-
-        impl PacketProtocol for Tm {
-            type Params = TmParams;
-            type HeaderPointer = FirstHeaderPointer;
-            type FieldPointer = FirstHeaderPointer;
-            const DELIMITS_IDLE_EIP: bool = false;
-            const IDLE_KIND: Option<IdlePacketKind> = None;
-            const IDLE_FIELD: IdleField = IdleField::Packets;
-
-            fn max_zone_len(_: &TmParams) -> usize {
-                usize::from(PacketOffset::MAX).saturating_add(1)
+    #[expect(
+        clippy::as_conversions,
+        reason = "lossless widening u16 -> usize on 16-bit+ targets"
+    )]
+    pub(crate) const fn max_zone_len(self) -> usize {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => (aldis_tm::PacketOffset::MAX as usize).saturating_add(1),
+            #[cfg(feature = "aos")]
+            Self::Aos(p) => {
+                (aldis_aos::PacketPointer::max_offset(p.edition) as usize).saturating_add(1)
             }
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => (aldis_uslp::TfdzOffset::MAX as usize).saturating_add(1),
+        }
+    }
 
-            fn encode_pointer(_: &TmParams, pointer: Pointer) -> Result<FirstHeaderPointer> {
-                Ok(match pointer {
+    /// The MAP and `QoS` the field is sent on (USLP only).
+    pub(crate) const fn route(self) -> Option<Route> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => None,
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => None,
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(p) => Some(Route {
+                map: p.map(),
+                qos: p.qos(),
+            }),
+        }
+    }
+
+    /// Encodes `pointer`, writes the data field header into `header` (nothing for TM), and
+    /// returns the raw pointer value (LNK-011, LNK-076).
+    pub(crate) fn encode_pointer(self, pointer: Pointer) -> Result<u16> {
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => {
+                use aldis_core::field;
+                use aldis_tm::{FirstHeaderPointer, PacketOffset, PacketPointer};
+                let raw = match pointer {
                     Pointer::StartsAt(n) => u16::try_from(n)
                         .ok()
                         .and_then(PacketOffset::new)
@@ -252,25 +348,97 @@ mod tm_impl {
                         ))?,
                     Pointer::NoStart => FirstHeaderPointer::NO_PACKET_START,
                     Pointer::OnlyIdle => FirstHeaderPointer::ONLY_IDLE_DATA,
-                })
+                };
+                Ok(raw.get())
             }
-
-            fn header_pointer(pointer: FirstHeaderPointer) -> Option<FirstHeaderPointer> {
-                Some(pointer)
+            #[cfg(feature = "aos")]
+            Self::Aos(params) => {
+                use aldis_aos::{PacketOffset, PacketPointer};
+                use aldis_core::field;
+                let edition = params.edition;
+                match pointer {
+                    Pointer::StartsAt(n) => {
+                        let offset = u16::try_from(n)
+                            .ok()
+                            .filter(|&n| n <= PacketPointer::max_offset(edition))
+                            .and_then(PacketOffset::new)
+                            .ok_or(Error::out_of_range(
+                                field::FIRST_HEADER_POINTER,
+                                u64::from(PacketPointer::max_offset(edition)),
+                                crate::common::len_u64(n),
+                            ))?;
+                        Ok(offset.get())
+                    }
+                    Pointer::NoStart => Ok(PacketPointer::no_packet_start_raw(edition)),
+                    Pointer::OnlyIdle => Ok(PacketPointer::only_idle_data_raw(edition)),
+                }
             }
-
-            fn raw_pointer(pointer: FirstHeaderPointer) -> u16 {
-                pointer.get()
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => {
+                use aldis_core::{ErrorKind, field};
+                use aldis_uslp::{FirstHeaderPointer, TfdzOffset};
+                let fhp = match pointer {
+                    Pointer::StartsAt(n) => u16::try_from(n)
+                        .ok()
+                        .and_then(TfdzOffset::new)
+                        .map(FirstHeaderPointer::PacketStartsAt)
+                        .ok_or(Error::out_of_range(
+                            field::FHP_LVO_POINTER,
+                            u64::from(TfdzOffset::MAX),
+                            crate::common::len_u64(n),
+                        ))?,
+                    Pointer::NoStart => FirstHeaderPointer::NoPacketStartOrEnd,
+                    Pointer::OnlyIdle => return Err(Error::new(ErrorKind::InvalidState)),
+                };
+                Ok(fhp.raw())
             }
+        }
+    }
 
-            fn write_header(_: &TmParams, _: FirstHeaderPointer, _: &mut [u8]) {}
+    /// Writes the data field header for `raw_pointer` (from [`Self::encode_pointer`]) into
+    /// `header`; writes nothing for TM.
+    pub(crate) fn write_header(self, raw_pointer: u16, header: &mut [u8]) {
+        let _ = (raw_pointer, &header);
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => {}
+            #[cfg(feature = "aos")]
+            Self::Aos(_) => {
+                for (d, s) in header.iter_mut().zip(raw_pointer.to_be_bytes()) {
+                    *d = s;
+                }
+            }
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(params) => {
+                use aldis_uslp::{FirstHeaderPointer, TfdfHeader, TfdzRule};
+                let fhp = FirstHeaderPointer::from_raw(raw_pointer);
+                let h = TfdfHeader {
+                    rule: TfdzRule::PacketsSpanningFrames(fhp),
+                    upid: params.upid(),
+                };
+                for (d, s) in header.iter_mut().zip(h.octets()) {
+                    *d = s;
+                }
+            }
+        }
+    }
 
-            fn parse<'a>(
-                _: &TmParams,
-                header_pointer: Option<FirstHeaderPointer>,
-                field: &'a [u8],
-            ) -> Result<ParsedField<'a>> {
-                let raw = header_pointer.ok_or(
+    /// Reads a data field: the pointer and the packet zone (LNK-060, LNK-064).
+    ///
+    /// `header_pointer` is the 11-bit First Header Pointer of the TM frame header (required for
+    /// TM, ignored for AOS and USLP).
+    pub(crate) fn parse(
+        self,
+        header_pointer: Option<u16>,
+        field: &[u8],
+    ) -> Result<ParsedField<'_>> {
+        let _ = header_pointer;
+        match self {
+            #[cfg(feature = "tm")]
+            Self::Tm => {
+                use aldis_core::{ErrorKind, field};
+                use aldis_tm::{FirstHeaderPointer, PacketPointer};
+                let raw = header_pointer.and_then(FirstHeaderPointer::new).ok_or(
                     Error::new(ErrorKind::InvalidField).with_field(field::FIRST_HEADER_POINTER),
                 )?;
                 let pointer = match PacketPointer::classify(raw, field.len())? {
@@ -283,128 +451,9 @@ mod tm_impl {
                     zone: field,
                 })
             }
-
-            fn route(_: &TmParams) -> Option<Route> {
-                None
-            }
-        }
-    }
-}
-
-#[cfg(feature = "tm")]
-pub use tm_impl::TmParams;
-
-#[cfg(feature = "aos")]
-mod aos_impl {
-    use aldis_aos::{AosEdition, PacketPointer};
-
-    /// The parameters of an AOS VC that the packet engines need: the edition of the standard,
-    /// which sets the width of the First Header Pointer (732.0 §4.1.4.2.1.4; AOS-003).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-    pub struct AosParams {
-        /// 732.0-B-5 (default) or the Issue 4 pointer of 11 bits.
-        pub edition: AosEdition,
-    }
-
-    /// The pointer of an `M_PDU` that a generator gives out (732.0 §4.1.4.2.2).
-    ///
-    /// It is checked against the edition of its VC when it is built, so that its raw field value
-    /// fits the edition's pointer field (732.0 §4.1.4.2.1.4; AOS-003, LNK-011, RS-020). Only
-    /// `PacketProtocol::encode_pointer` builds one.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct AosPointer {
-        pointer: PacketPointer,
-        raw: u16,
-    }
-
-    impl AosPointer {
-        /// The classified pointer, in the codec's type.
-        ///
-        /// Requirements: LNK-011, AOS-003; docs/04-engines.md §2.1.
-        #[must_use]
-        pub const fn pointer(self) -> PacketPointer {
-            self.pointer
-        }
-
-        /// The raw pointer field, in the width of the edition of the VC.
-        ///
-        /// Requirements: LNK-011, AOS-003; docs/04-engines.md §2.1.
-        #[must_use]
-        pub const fn raw(self) -> u16 {
-            self.raw
-        }
-    }
-
-    /// The `PacketProtocol` of AOS, with a packet codec compiled in (GEN-009).
-    #[cfg(any(feature = "spp", feature = "epp"))]
-    mod packets {
-        use aldis_aos::{Mpdu, PacketOffset, PacketPointer};
-        use aldis_core::{Error, Result, field};
-
-        use super::{AosParams, AosPointer};
-        use crate::common::IdlePacketKind;
-        use crate::protocol::{Aos, IdleField, PacketProtocol, ParsedField, Pointer, Route};
-
-        impl PacketProtocol for Aos {
-            type Params = AosParams;
-            type HeaderPointer = ();
-            type FieldPointer = AosPointer;
-            const DELIMITS_IDLE_EIP: bool = false;
-            const IDLE_KIND: Option<IdlePacketKind> = None;
-            const IDLE_FIELD: IdleField = IdleField::Pattern;
-
-            fn max_zone_len(params: &AosParams) -> usize {
-                usize::from(PacketPointer::max_offset(params.edition)).saturating_add(1)
-            }
-
-            fn encode_pointer(params: &AosParams, pointer: Pointer) -> Result<AosPointer> {
-                let edition = params.edition;
-                let (pointer, raw) = match pointer {
-                    Pointer::StartsAt(n) => {
-                        let offset = u16::try_from(n)
-                            .ok()
-                            .filter(|&n| n <= PacketPointer::max_offset(edition))
-                            .and_then(PacketOffset::new)
-                            .ok_or(Error::out_of_range(
-                                field::FIRST_HEADER_POINTER,
-                                u64::from(PacketPointer::max_offset(edition)),
-                                crate::common::len_u64(n),
-                            ))?;
-                        (PacketPointer::StartsAt(offset), offset.get())
-                    }
-                    Pointer::NoStart => (
-                        PacketPointer::NoPacketStart,
-                        PacketPointer::no_packet_start_raw(edition),
-                    ),
-                    Pointer::OnlyIdle => (
-                        PacketPointer::OnlyIdleData,
-                        PacketPointer::only_idle_data_raw(edition),
-                    ),
-                };
-                Ok(AosPointer { pointer, raw })
-            }
-
-            fn header_pointer(_: AosPointer) -> Option<()> {
-                None
-            }
-
-            fn raw_pointer(pointer: AosPointer) -> u16 {
-                pointer.raw()
-            }
-
-            fn write_header(_: &AosParams, pointer: AosPointer, header: &mut [u8]) {
-                // The Issue 4 pointer has 11 bits in the low bits of the two octets, and the 5 spare
-                // bits above it are zero (732.0-B-4 §4.1.4.2.1.4), which the raw value already is.
-                for (d, s) in header.iter_mut().zip(pointer.raw().to_be_bytes()) {
-                    *d = s;
-                }
-            }
-
-            fn parse<'a>(
-                params: &AosParams,
-                _: Option<()>,
-                field: &'a [u8],
-            ) -> Result<ParsedField<'a>> {
+            #[cfg(feature = "aos")]
+            Self::Aos(params) => {
+                use aldis_aos::{Mpdu, PacketPointer};
                 let mpdu = Mpdu::decode(field, params.edition)?;
                 let pointer = match mpdu.pointer() {
                     PacketPointer::StartsAt(n) => Pointer::StartsAt(usize::from(n.get())),
@@ -416,16 +465,49 @@ mod aos_impl {
                     zone: mpdu.packet_zone(),
                 })
             }
-
-            fn route(_: &AosParams) -> Option<Route> {
-                None
+            #[cfg(all(feature = "uslp", feature = "epp"))]
+            Self::Uslp(_) => {
+                use aldis_uslp::{FirstHeaderPointer, PacketField, TfdfHeader};
+                Ok(match TfdfHeader::parse_packet_field(field)? {
+                    PacketField::OnlyIdle { zone } => ParsedField {
+                        pointer: Pointer::OnlyIdle,
+                        zone,
+                    },
+                    PacketField::Packets {
+                        pointer: FirstHeaderPointer::PacketStartsAt(n),
+                        zone,
+                    } => ParsedField {
+                        pointer: Pointer::StartsAt(usize::from(n.get())),
+                        zone,
+                    },
+                    PacketField::Packets {
+                        pointer: FirstHeaderPointer::NoPacketStartOrEnd,
+                        zone,
+                    } => ParsedField {
+                        pointer: Pointer::NoStart,
+                        zone,
+                    },
+                })
             }
         }
     }
 }
 
 #[cfg(feature = "aos")]
-pub use aos_impl::{AosParams, AosPointer};
+mod aos_impl {
+    use aldis_aos::AosEdition;
+
+    /// The parameters of an AOS VC that the packet engines need: the edition of the standard,
+    /// which sets the width of the First Header Pointer (732.0 §4.1.4.2.1.4; AOS-003).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+    pub struct AosParams {
+        /// 732.0-B-5 (default) or the Issue 4 pointer of 11 bits.
+        pub edition: AosEdition,
+    }
+}
+
+#[cfg(feature = "aos")]
+pub use aos_impl::AosParams;
 
 #[cfg(feature = "uslp")]
 mod uslp_impl {
@@ -458,9 +540,7 @@ mod uslp_impl {
                 Ok(Self { upid, map, qos })
             }
         }
-    }
 
-    impl UslpParams {
         /// The USLP Protocol Identifier of the TFDFs (732.1 §4.1.4.2.3); never "Only Idle Data".
         #[must_use]
         pub const fn upid(&self) -> Upid {
@@ -481,106 +561,39 @@ mod uslp_impl {
             self.qos
         }
     }
-
-    /// The `PacketProtocol` of USLP: only with `epp`, because rule `000` fills the TFDZ with an
-    /// Encapsulation Idle Packet (732.1 §4.1.4.3.4; LNK-013, LNK-063, GEN-009).
-    #[cfg(feature = "epp")]
-    mod packets {
-        use aldis_core::{Error, ErrorKind, Result, field};
-        use aldis_uslp::{FirstHeaderPointer, PacketField, TfdfHeader, TfdzOffset, TfdzRule};
-
-        use super::UslpParams;
-        use crate::common::IdlePacketKind;
-        use crate::protocol::{IdleField, PacketProtocol, ParsedField, Pointer, Route, Uslp};
-
-        impl PacketProtocol for Uslp {
-            type Params = UslpParams;
-            type HeaderPointer = ();
-            type FieldPointer = FirstHeaderPointer;
-            const DELIMITS_IDLE_EIP: bool = true;
-            const IDLE_KIND: Option<IdlePacketKind> = Some(IdlePacketKind::Encapsulation);
-            const IDLE_FIELD: IdleField = IdleField::Packets;
-
-            fn max_zone_len(_: &UslpParams) -> usize {
-                usize::from(TfdzOffset::MAX).saturating_add(1)
-            }
-
-            fn encode_pointer(_: &UslpParams, pointer: Pointer) -> Result<FirstHeaderPointer> {
-                match pointer {
-                    Pointer::StartsAt(n) => u16::try_from(n)
-                        .ok()
-                        .and_then(TfdzOffset::new)
-                        .map(FirstHeaderPointer::PacketStartsAt)
-                        .ok_or(Error::out_of_range(
-                            field::FHP_LVO_POINTER,
-                            u64::from(TfdzOffset::MAX),
-                            crate::common::len_u64(n),
-                        )),
-                    Pointer::NoStart => Ok(FirstHeaderPointer::NoPacketStartOrEnd),
-                    Pointer::OnlyIdle => Err(Error::new(ErrorKind::InvalidState)),
-                }
-            }
-
-            fn header_pointer(_: FirstHeaderPointer) -> Option<()> {
-                None
-            }
-
-            fn raw_pointer(pointer: FirstHeaderPointer) -> u16 {
-                pointer.raw()
-            }
-
-            fn write_header(params: &UslpParams, pointer: FirstHeaderPointer, header: &mut [u8]) {
-                let h = TfdfHeader {
-                    rule: TfdzRule::PacketsSpanningFrames(pointer),
-                    upid: params.upid,
-                };
-                for (d, s) in header.iter_mut().zip(h.octets()) {
-                    *d = s;
-                }
-            }
-
-            // The UPID of the field is not compared with the configured one: the UPID names the
-            // service of the TFDZ (732.1 §4.1.4.2.3), and the FrameReceiver routes a TFDF to this
-            // extractor by VC and MAP and by that service (LNK-050, LNK-081, WP-5), so a TFDF of
-            // another service never reaches it. Only the idle UPID is read, because an OID frame
-            // carries it on a VC that has packets (732.1 §4.1.4.1.9); the codec reads it before the
-            // rule (`TfdfHeader::parse_packet_field`).
-            fn parse<'a>(
-                _: &UslpParams,
-                _: Option<()>,
-                field: &'a [u8],
-            ) -> Result<ParsedField<'a>> {
-                Ok(match TfdfHeader::parse_packet_field(field)? {
-                    PacketField::OnlyIdle { zone } => ParsedField {
-                        pointer: Pointer::OnlyIdle,
-                        zone,
-                    },
-                    PacketField::Packets {
-                        pointer: FirstHeaderPointer::PacketStartsAt(n),
-                        zone,
-                    } => ParsedField {
-                        pointer: Pointer::StartsAt(usize::from(n.get())),
-                        zone,
-                    },
-                    PacketField::Packets {
-                        pointer: FirstHeaderPointer::NoPacketStartOrEnd,
-                        zone,
-                    } => ParsedField {
-                        pointer: Pointer::NoStart,
-                        zone,
-                    },
-                })
-            }
-
-            fn route(params: &UslpParams) -> Option<Route> {
-                Some(Route {
-                    map: params.map,
-                    qos: params.qos,
-                })
-            }
-        }
-    }
 }
 
 #[cfg(feature = "uslp")]
 pub use uslp_impl::UslpParams;
+
+#[cfg(all(test, feature = "tm", feature = "uslp", feature = "epp"))]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use aldis_core::ErrorKind;
+    use aldis_core::ids::MapId;
+    use aldis_uslp::Upid;
+
+    use super::{PacketProtocolConfig, Pointer, UslpParams};
+    use crate::common::Qos;
+
+    #[test]
+    fn only_idle_pointer_encoding_for_tm_and_uslp() {
+        // req: LNK-014
+        assert_eq!(
+            PacketProtocolConfig::Tm
+                .encode_pointer(Pointer::OnlyIdle)
+                .unwrap(),
+            aldis_tm::FirstHeaderPointer::ONLY_IDLE_DATA.get()
+        );
+        let uslp = UslpParams::new(
+            Upid::Packets,
+            MapId::<4>::new(0).unwrap(),
+            Qos::SequenceControlled,
+        )
+        .unwrap();
+        let err = PacketProtocolConfig::Uslp(uslp)
+            .encode_pointer(Pointer::OnlyIdle)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidState);
+    }
+}

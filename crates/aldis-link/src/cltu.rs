@@ -25,18 +25,13 @@
 //! data unit of the configuration, and fails with `BufferTooSmall` when the area is shorter.
 //! `Flush` returns at most one unit and writes at most `U` octets; `Reconfigure` writes nothing.
 
-use core::marker::PhantomData;
 use core::num::NonZeroU16;
 
 use aldis_core::engine::{Actions, OutRange};
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, Occupancy, Qos};
-use crate::protocol::Protocol;
-#[cfg(feature = "tc")]
-use crate::protocol::Tc;
-#[cfg(feature = "uslp")]
-use crate::protocol::Uslp;
+use crate::protocol::LinkProtocol;
 
 mod kernel;
 use kernel::{CltuKernel, CltuLimits, KernelInput};
@@ -47,21 +42,40 @@ use kernel::{CltuKernel, CltuLimits, KernelInput};
 /// frame fills it; `Flush` and `Reconfigure` return one action.
 pub const CLTU_PACKER_MAX_ACTIONS: usize = 2;
 
-/// A frame protocol whose frames the `CltuPacker` groups (LNK-001): TC and USLP.
-pub trait CltuProtocol: Protocol {
+/// The frame protocol a `CltuPacker` serves (LNK-001, RS-020): TC or USLP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CltuProtocol {
+    /// TC Space Data Link Protocol (232.0-B-4): no truncated frames.
+    #[cfg(feature = "tc")]
+    Tc,
+    /// Unified Space Data Link Protocol (732.1-B-3): supports truncated frames (Annex D).
+    #[cfg(feature = "uslp")]
+    Uslp,
+}
+
+impl CltuProtocol {
+    /// The protocol identifier (LNK-001).
+    #[must_use]
+    pub const fn link_protocol(self) -> LinkProtocol {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc => LinkProtocol::Tc,
+            #[cfg(feature = "uslp")]
+            Self::Uslp => LinkProtocol::Uslp,
+        }
+    }
+
     /// Whether the protocol has truncated frames (732.1 Annex D), which never share a unit with
     /// non-truncated ones.
-    const TRUNCATED_FRAMES: bool;
-}
-
-#[cfg(feature = "tc")]
-impl CltuProtocol for Tc {
-    const TRUNCATED_FRAMES: bool = false;
-}
-
-#[cfg(feature = "uslp")]
-impl CltuProtocol for Uslp {
-    const TRUNCATED_FRAMES: bool = true;
+    #[must_use]
+    pub const fn truncated_frames(self) -> bool {
+        match self {
+            #[cfg(feature = "tc")]
+            Self::Tc => false,
+            #[cfg(feature = "uslp")]
+            Self::Uslp => true,
+        }
+    }
 }
 
 /// The Repetitions parameter of the data unit given to the coding sublayer: the number of times
@@ -100,14 +114,15 @@ impl Repetitions {
 ///
 /// Built only by [`new`](Self::new), which checks the parameters (API-040, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CltuPackerConfig<P: CltuProtocol> {
+pub struct CltuPackerConfig {
+    protocol: CltuProtocol,
     max_frames: usize,
     max_unit_len: usize,
-    protocol: PhantomData<P>,
 }
 
-impl<P: CltuProtocol> CltuPackerConfig<P> {
-    /// A packer whose units hold at most `max_frames` frames and `max_unit_len` octets.
+impl CltuPackerConfig {
+    /// A packer for `protocol` whose units hold at most `max_frames` frames and `max_unit_len`
+    /// octets.
     ///
     /// `max_unit_len` is the Maximum Length of Data Unit of TC (232.0 Table 5-1); USLP has no
     /// such parameter (732.1 Table 5-1), and there it is the project's bound on a unit and the
@@ -116,18 +131,28 @@ impl<P: CltuProtocol> CltuPackerConfig<P> {
     /// # Errors
     /// `InvalidConfig` (`max_frames_per_unit`) for 0 frames (LNK-078), (`max_unit_len`) for 0
     /// octets.
-    pub const fn new(max_frames: usize, max_unit_len: usize) -> Result<Self> {
+    pub const fn new(
+        protocol: CltuProtocol,
+        max_frames: usize,
+        max_unit_len: usize,
+    ) -> Result<Self> {
         if max_frames == 0 {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_FRAMES_PER_UNIT))
         } else if max_unit_len == 0 {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::MAX_UNIT_LEN))
         } else {
             Ok(Self {
+                protocol,
                 max_frames,
                 max_unit_len,
-                protocol: PhantomData,
             })
         }
+    }
+
+    /// The protocol the packer serves (LNK-001).
+    #[must_use]
+    pub const fn protocol(&self) -> CltuProtocol {
+        self.protocol
     }
 
     /// The Maximum Number of Transfer Frames Given to the Coding Sublayer as a Single Data Unit.
@@ -163,13 +188,13 @@ pub struct FrameIn<'a> {
 
 /// An input of the `CltuPacker` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CltuInput<'a, P: CltuProtocol> {
+pub enum CltuInput<'a> {
     /// The next frame, in the order of transmission (LNK-044).
     AddFrame(FrameIn<'a>),
     /// Return the unit in progress, if any (LNK-044).
     Flush,
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(CltuPackerConfig<P>),
+    Reconfigure(CltuPackerConfig),
 }
 
 /// A data unit for the coding sublayer (LNK-044, API-054).
@@ -250,8 +275,8 @@ enum Unit {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CltuPacker<P: CltuProtocol, const U: usize> {
-    head: CltuPackerHead<P>,
+pub struct CltuPacker<const U: usize> {
+    head: CltuPackerHead,
     bufs: CltuPackerBuffers<U>,
 }
 
@@ -259,8 +284,8 @@ pub struct CltuPacker<P: CltuProtocol, const U: usize> {
 ///
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CltuPackerHead<P: CltuProtocol> {
-    config: CltuPackerConfig<P>,
+pub struct CltuPackerHead {
+    config: CltuPackerConfig,
     kernel: CltuKernel,
 }
 
@@ -280,14 +305,14 @@ impl<const U: usize> CltuPackerBuffers<U> {
     pub const ZERO: Self = Self { unit: [0; U] };
 }
 
-impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
+impl<const U: usize> CltuPacker<U> {
     /// A packer with no frame held.
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_unit_len`) if the Maximum Length of Data Unit exceeds `U`.
     ///
     /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
-    pub const fn new(config: CltuPackerConfig<P>) -> Result<Self> {
+    pub const fn new(config: CltuPackerConfig) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
                 head,
@@ -313,7 +338,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     /// As [`Self::new`].
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
-    pub const fn new_head(config: CltuPackerConfig<P>) -> Result<CltuPackerHead<P>> {
+    pub const fn new_head(config: CltuPackerConfig) -> Result<CltuPackerHead> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
         }
@@ -323,7 +348,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         })
     }
 
-    const fn check_capacity(config: &CltuPackerConfig<P>) -> Result<()> {
+    const fn check_capacity(config: &CltuPackerConfig) -> Result<()> {
         if config.max_unit_len > U {
             Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_UNIT_LEN))
         } else {
@@ -335,7 +360,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     ///
     /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
-    pub const fn config(&self) -> &CltuPackerConfig<P> {
+    pub const fn config(&self) -> &CltuPackerConfig {
         &self.head.config
     }
 
@@ -356,16 +381,22 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
     ///   for a truncated frame on a protocol that has none, `BufferTooSmall` if `out` is shorter
     ///   than twice the Maximum Length of Data Unit (LNK-075).
     /// - `Flush`: `BufferTooSmall` if `out` is shorter than the Maximum Length of Data Unit.
-    /// - `Reconfigure`: `CapacityExceeded` as for [`new`](Self::new).
+    /// - `Reconfigure`: `InvalidConfig` (`link_protocol`) for another protocol (LNK-003),
+    ///   `CapacityExceeded` as for [`new`](Self::new).
     pub fn step(
         &mut self,
-        input: CltuInput<'_, P>,
+        input: CltuInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<CltuActions> {
         let kernel_input = match input {
             CltuInput::AddFrame(frame) => KernelInput::AddFrame(frame),
             CltuInput::Flush => KernelInput::Flush,
             CltuInput::Reconfigure(config) => {
+                self.head
+                    .config
+                    .protocol
+                    .link_protocol()
+                    .check_same(config.protocol.link_protocol())?;
                 Self::check_capacity(&config)?;
                 self.head.config = config;
                 KernelInput::Reconfigure
@@ -374,7 +405,7 @@ impl<P: CltuProtocol, const U: usize> CltuPacker<P, U> {
         let limits = CltuLimits {
             max_frames: self.head.config.max_frames,
             max_unit_len: self.head.config.max_unit_len,
-            truncated_frames: P::TRUNCATED_FRAMES,
+            truncated_frames: self.head.config.protocol.truncated_frames(),
         };
         self.head
             .kernel

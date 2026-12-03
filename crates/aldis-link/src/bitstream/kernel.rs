@@ -1,7 +1,7 @@
 //! Non-generic state-machine kernel for [`super::BitstreamGenerator`] (LNK-021, LNK-002, LNK-003,
 //! LNK-074, LNK-075).
 //!
-//! Separating the bit queue and release logic from `<P: BitstreamProtocol, const Q: usize>`
+//! Separating the bit queue and release logic from `<const Q: usize>`
 //! compiles the bitstream-generation logic once instead of once per protocol and queue capacity.
 
 use aldis_core::{Error, ErrorKind, Result, field};

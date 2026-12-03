@@ -21,22 +21,19 @@
 //! (LNK-015), and the segmenter serves `ALDIS_LINK_MAX_MAP_CHANNELS` MAPs (CABI-030). It is built
 //! in place (`crate::handle::place`, OI-91), so the queue is not on the stack.
 
+use aldis::core::ids::{MapId, VcId};
 #[cfg(feature = "uslp")]
 use aldis::core::time::Duration;
 use aldis::core::time::Instant;
 use aldis::core::{Error, ErrorKind, Result, field};
-#[cfg(feature = "tc")]
-use aldis::link::protocol::Tc;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
 #[cfg(feature = "tc")]
 use aldis::link::segmenter::TcSegmenterParams;
 #[cfg(feature = "uslp")]
 use aldis::link::segmenter::UslpSegmenterParams;
 use aldis::link::segmenter::{
     MAP_SEGMENTER_MAX_ACTIONS, MapEntry, MapSegmenter, MapSegmenterBuffers, MapSegmenterConfig,
-    MapSegmenterHead, SegmenterActions, SegmenterInput, SegmenterOutput, SegmenterProtocol,
-    SegmenterService, SegmenterStatus,
+    MapSegmenterHead, SegmenterActions, SegmenterChannel, SegmenterInput, SegmenterOutput,
+    SegmenterService,
 };
 #[cfg(feature = "tc")]
 use aldis::tc::{MAX_FRAME_LEN as TC_MAX_FRAME_LEN, PhysicalChannelConfig as TcPhysical};
@@ -48,8 +45,8 @@ use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_MAP_CHANNELS, ALDIS_LINK_PACKET_QUEUE_OCTETS};
 use crate::handle::{self, Storage};
 use crate::link::{
-    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag, qos,
-    qos_code, unsupported_protocol,
+    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, qos, qos_code,
+    unsupported_protocol,
 };
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
@@ -64,29 +61,14 @@ const Q: usize = ALDIS_LINK_PACKET_QUEUE_OCTETS;
 pub const ALDIS_MAP_SEGMENTER_MAX_ACTIONS: usize = 1;
 const _: () = assert!(ALDIS_MAP_SEGMENTER_MAX_ACTIONS == MAP_SEGMENTER_MAX_ACTIONS);
 
-/// 64-bit words of one `aldis_map_segmenter_t` (CABI-031): the tag and the larger of the engines
-/// of TC and USLP at the build capacities; the build fails when it outgrows it.
-pub const ALDIS_MAP_SEGMENTER_WORDS: usize = 1172;
+/// 64-bit words of one `aldis_map_segmenter_t` (CABI-031): the handle slot and the engine at the
+/// build capacities; the build fails when it outgrows it.
+pub const ALDIS_MAP_SEGMENTER_WORDS: usize = 1171;
 const _: () =
     assert!(size_of::<crate::handle::Slot<MapSegmenterState>>() <= ALDIS_MAP_SEGMENTER_WORDS * 8);
 
-type Sg<P> = MapSegmenter<P, M, Q>;
-
-handle::engine_enum! {
-    /// The `MapSegmenter` of the protocol chosen at `aldis_map_segmenter_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum MapSegmenterState {
-        /// TC.
-        #[cfg(feature = "tc")]
-        Tc(Sg<Tc>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC),
-        /// USLP.
-        #[cfg(feature = "uslp")]
-        Uslp(Sg<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `MapSegmenter` state stored in an `aldis_map_segmenter_t` slot (LNK-001).
+pub(crate) type MapSegmenterState = MapSegmenter<M, Q>;
 
 /// The kind of an `aldis_map_segmenter_input_t` (LNK-040…LNK-043, LNK-012, LNK-003; API-057).
 ///
@@ -296,21 +278,8 @@ pub struct aldis_map_segmenter_status_t {
     pub queue: aldis_link_occupancy_t,
 }
 
-/// The protocol-specific part of the segmenter configuration (LNK-001).
-trait SgProtocol: SegmenterProtocol {
-    /// The parameters of the VC.
-    fn channel(c: &aldis_map_segmenter_config_t) -> Result<Self::Channel>;
-    /// The MAP `m`.
-    fn entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry<Self>>;
-}
-
-/// The MAP `m` with the service and the parameters the protocol read from it.
-fn sg_entry<P: SegmenterProtocol>(
-    m: &aldis_map_segmenter_map_t,
-    service: SegmenterService,
-    params: P::MapParams,
-) -> Result<MapEntry<P>> {
-    let mut entry = MapEntry::<P>::new(P::Map::try_from(m.map_id)?, service, params);
+/// Applies the segmentation and blocking flags to a MAP entry.
+fn sg_flags(mut entry: MapEntry, m: &aldis_map_segmenter_map_t) -> Result<MapEntry> {
     if flag(m.segmentation)? {
         entry = entry.with_segmentation(m.max_sdu_len)?;
     }
@@ -321,28 +290,28 @@ fn sg_entry<P: SegmenterProtocol>(
 }
 
 #[cfg(feature = "tc")]
-impl SgProtocol for Tc {
-    fn channel(c: &aldis_map_segmenter_config_t) -> Result<TcSegmenterParams> {
-        // The configuration gives the FECF and no frame length, and the segmenter reads only
-        // the FECF: the longest frame the standard allows stands for the channel's (232.0
-        // §4.1.3.1.2).
-        let physical = TcPhysical::new(TC_MAX_FRAME_LEN, flag(c.tc_fecf)?)?;
-        Ok(if flag(c.tc_segment_header)? {
-            TcSegmenterParams::with_segment_header(physical)
-        } else {
-            TcSegmenterParams::without_segment_header(physical, flag(c.tc_blocking)?)
-        })
-    }
+fn tc_channel(c: &aldis_map_segmenter_config_t) -> Result<SegmenterChannel> {
+    // The configuration gives the FECF and no frame length, and the segmenter reads only
+    // the FECF: the longest frame the standard allows stands for the channel's (232.0
+    // §4.1.3.1.2).
+    let physical = TcPhysical::new(TC_MAX_FRAME_LEN, flag(c.tc_fecf)?)?;
+    Ok(SegmenterChannel::Tc(if flag(c.tc_segment_header)? {
+        TcSegmenterParams::with_segment_header(physical)
+    } else {
+        TcSegmenterParams::without_segment_header(physical, flag(c.tc_blocking)?)
+    }))
+}
 
-    fn entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry<Self>> {
-        match parse::<aldis_map_service>(m.service)? {
-            aldis_map_service::ALDIS_MAP_SERVICE_ANY => {
-                sg_entry::<Self>(m, SegmenterService::Any, ())
-            }
-            aldis_map_service::ALDIS_MAP_SERVICE_PACKETS
-            | aldis_map_service::ALDIS_MAP_SERVICE_SDU
-            | aldis_map_service::ALDIS_MAP_SERVICE_OCTET_STREAM => Err(wrong_service()),
-        }
+#[cfg(feature = "tc")]
+fn tc_entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry> {
+    match parse::<aldis_map_service>(m.service)? {
+        aldis_map_service::ALDIS_MAP_SERVICE_ANY => sg_flags(
+            MapEntry::tc(MapId::<6>::try_from(m.map_id)?, SegmenterService::Any),
+            m,
+        ),
+        aldis_map_service::ALDIS_MAP_SERVICE_PACKETS
+        | aldis_map_service::ALDIS_MAP_SERVICE_SDU
+        | aldis_map_service::ALDIS_MAP_SERVICE_OCTET_STREAM => Err(wrong_service()),
     }
 }
 
@@ -356,33 +325,58 @@ fn upid(bits: u8) -> Result<Upid> {
 }
 
 #[cfg(feature = "uslp")]
-impl SgProtocol for Uslp {
-    fn channel(c: &aldis_map_segmenter_config_t) -> Result<UslpSegmenterParams> {
-        let mut vc = VcParams::new(TransferFrameType::Variable);
-        vc.vcf_count_len_sequence = VcfCountLen::new(c.uslp_vcf_len_sc)?;
-        vc.vcf_count_len_expedited = VcfCountLen::new(c.uslp_vcf_len_exp)?;
-        UslpSegmenterParams::new(vc)
-    }
-
-    fn entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry<Self>> {
-        let service = match parse::<aldis_map_service>(m.service)? {
-            aldis_map_service::ALDIS_MAP_SERVICE_PACKETS => SegmenterService::Packets,
-            aldis_map_service::ALDIS_MAP_SERVICE_SDU => SegmenterService::Sdu,
-            aldis_map_service::ALDIS_MAP_SERVICE_OCTET_STREAM => SegmenterService::OctetStream {
-                release_deadline: Duration::from_micros(m.release_deadline_us),
-            },
-            aldis_map_service::ALDIS_MAP_SERVICE_ANY => return Err(wrong_service()),
-        };
-        sg_entry::<Self>(m, service, upid(m.uslp_upid)?)
-    }
+fn uslp_channel(c: &aldis_map_segmenter_config_t) -> Result<SegmenterChannel> {
+    let mut vc = VcParams::new(TransferFrameType::Variable);
+    vc.vcf_count_len_sequence = VcfCountLen::new(c.uslp_vcf_len_sc)?;
+    vc.vcf_count_len_expedited = VcfCountLen::new(c.uslp_vcf_len_exp)?;
+    Ok(SegmenterChannel::Uslp(UslpSegmenterParams::new(vc)?))
 }
 
-/// The segmenter configuration of `c` for the protocol `P`.
-fn sg_config<P: SgProtocol>(c: &aldis_map_segmenter_config_t) -> Result<MapSegmenterConfig<P, M>> {
-    let channel = P::channel(c)?;
-    let vc = P::Vc::try_from(c.channel.vc_id)?;
+#[cfg(feature = "uslp")]
+fn uslp_entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry> {
+    let service = match parse::<aldis_map_service>(m.service)? {
+        aldis_map_service::ALDIS_MAP_SERVICE_PACKETS => SegmenterService::Packets,
+        aldis_map_service::ALDIS_MAP_SERVICE_SDU => SegmenterService::Sdu,
+        aldis_map_service::ALDIS_MAP_SERVICE_OCTET_STREAM => SegmenterService::OctetStream {
+            release_deadline: Duration::from_micros(m.release_deadline_us),
+        },
+        aldis_map_service::ALDIS_MAP_SERVICE_ANY => return Err(wrong_service()),
+    };
+    sg_flags(
+        MapEntry::uslp(MapId::<4>::try_from(m.map_id)?, service, upid(m.uslp_upid)?),
+        m,
+    )
+}
+
+/// The segmenter configuration of `c`.
+fn sg_config(c: &aldis_map_segmenter_config_t) -> Result<MapSegmenterConfig<M>> {
+    let proto = protocol(&c.channel)?;
+    let channel = match proto {
+        #[cfg(feature = "tc")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_channel(c)?,
+        #[cfg(not(feature = "tc"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_channel(c)?,
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+        | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+    };
+    let vc = VcId::<6>::try_from(c.channel.vc_id)?;
     let mut table = [None; M];
-    let count = listed(&c.maps, c.map_count, P::entry, &mut table)?;
+    let count = listed(
+        &c.maps,
+        c.map_count,
+        |m| match proto {
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_entry(m),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_entry(m),
+            _ => Err(unsupported_protocol()),
+        },
+        &mut table,
+    )?;
     // The first entry fills the array; only the first `count` of it are given on. Without an
     // entry there is nothing to list.
     let first = table.first().copied().flatten().filter(|_| count > 0);
@@ -405,14 +399,14 @@ fn sg_config<P: SgProtocol>(c: &aldis_map_segmenter_config_t) -> Result<MapSegme
 
 // SAFETY: `head` and `bufs` are the only fields of `MapSegmenter`, offsets come from
 // `offset_of!`, and `MapSegmenterBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: SegmenterProtocol, const NM: usize, const NQ: usize> MapSegmenter<P, NM, NQ> {
-    Head = MapSegmenterHead<P, NM>;
+handle::impl_in_place!(unsafe <const NM: usize, const NQ: usize> MapSegmenter<NM, NQ> {
+    Head = MapSegmenterHead<NM>;
     Buffers = MapSegmenterBuffers<NQ>;
 });
 
-/// One step of `engine`, in the protocol `P` (API-057).
-fn sg_run<P: SgProtocol>(
-    engine: &mut Sg<P>,
+/// One step of `engine` (API-057, CABI-040).
+fn sg_run(
+    engine: &mut MapSegmenterState,
     input: &aldis_map_segmenter_input_t,
     data: &[u8],
     now: Instant,
@@ -421,19 +415,19 @@ fn sg_run<P: SgProtocol>(
     let input = match parse::<aldis_map_segmenter_input>(input.kind)? {
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_SUBMIT_PACKET => {
             SegmenterInput::SubmitPacket {
-                map: P::Map::try_from(input.map_id)?,
+                map: input.map_id,
                 packet: data,
             }
         }
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_SUBMIT_SDU => {
             SegmenterInput::SubmitSdu {
-                map: P::Map::try_from(input.map_id)?,
+                map: input.map_id,
                 sdu: data,
             }
         }
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_SUBMIT_OCTETS => {
             SegmenterInput::SubmitOctets {
-                map: P::Map::try_from(input.map_id)?,
+                map: input.map_id,
                 octets: data,
             }
         }
@@ -443,79 +437,28 @@ fn sg_run<P: SgProtocol>(
         },
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_TIMEOUT => SegmenterInput::Timeout,
         aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_RECONFIGURE => {
-            SegmenterInput::Reconfigure(sg_config::<P>(&input.config)?)
+            SegmenterInput::Reconfigure(sg_config(&input.config)?)
         }
     };
     let list = engine.step(input, now, area)?;
     Ok(sg_actions(&list))
 }
 
-impl MapSegmenterState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_map_segmenter_input_t,
-        data: &[u8],
-        now: Instant,
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_map_segmenter_actions_t> {
-        let reconfigure = parse::<aldis_map_segmenter_input>(input.kind)?
-            == aldis_map_segmenter_input::ALDIS_MAP_SEGMENTER_INPUT_RECONFIGURE;
-        let ch = &input.config.channel;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want| protocol(ch).map(|p| p == want);
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC)? {
-                    return Err(unsupported_protocol());
-                }
-                sg_run(e, input, data, now, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                sg_run(e, input, data, now, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> SegmenterStatus {
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => e.next_deadline(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => e.next_deadline(),
-        }
-    }
-}
-
 /// The C form of the actions of one step.
-fn sg_actions<P: SegmenterProtocol>(list: &SegmenterActions<P>) -> aldis_map_segmenter_actions_t {
+fn sg_actions(list: &SegmenterActions) -> aldis_map_segmenter_actions_t {
     let mut result = aldis_map_segmenter_actions_t::default();
     result.count = fill_actions(list, &mut result.items, sg_action);
     result
 }
 
-fn sg_action<P: SegmenterProtocol>(output: &SegmenterOutput<P>) -> aldis_map_segmenter_action_t {
+fn sg_action(output: &SegmenterOutput) -> aldis_map_segmenter_action_t {
     match output {
         SegmenterOutput::Fdu(f) => aldis_map_segmenter_action_t {
             kind: ALDIS_MAP_SEGMENTER_ACTION_FDU,
             handle: f.handle,
-            vc_id: f.vc.into(),
+            vc_id: f.vc.get(),
             map_present: u8::from(f.map.is_some()),
-            map_id: f.map.map_or(0, Into::into),
+            map_id: f.map.unwrap_or(0),
             qos: qos_code(f.qos),
             framing: framing_code(f.framing),
             fdu: range(f.fdu),
@@ -527,25 +470,6 @@ fn sg_action<P: SegmenterProtocol>(output: &SegmenterOutput<P>) -> aldis_map_seg
             ..aldis_map_segmenter_action_t::default()
         },
     }
-}
-
-/// Initializes a `MapSegmenter` for one protocol in its own stack frame so TC and USLP init
-/// frames do not overlap on the stack (VER-011).
-///
-/// # Safety
-/// As for `handle::init_variant`.
-#[expect(unsafe_code, reason = "initializes caller storage in place (GEN-071)")]
-#[inline(never)]
-unsafe fn sg_init<P: SgProtocol>(
-    storage: *mut aldis_map_segmenter_t,
-    cfg: &aldis_map_segmenter_config_t,
-) -> Result<()>
-where
-    MapSegmenterState: handle::Variant<Sg<P>>,
-{
-    let head = Sg::<P>::new_head(sg_config::<P>(cfg)?)?;
-    // SAFETY: forwarded from the caller.
-    unsafe { handle::init_variant::<_, Sg<P>>(storage, head) }
 }
 
 /// Places a `MapSegmenter` with an empty queue in `storage` (LNK-040, LNK-042; CABI-031,
@@ -580,26 +504,10 @@ pub unsafe extern "C" fn aldis_map_segmenter_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tc")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
-                // NULL and alignment.
-                unsafe { sg_init::<Tc>(storage, &cfg) }
-            }
-            #[cfg(not(feature = "tc"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-            #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `sg_init` checks
-                // NULL and alignment.
-                unsafe { sg_init::<Uslp>(storage, &cfg) }
-            }
-            #[cfg(not(feature = "uslp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-        }
+        let head = MapSegmenterState::new_head(sg_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+        // checks NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -618,7 +526,7 @@ impl handle::TimedStep for aldis_map_segmenter_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_map_segmenter_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, now, area)?);
+        actions.set(sg_run(state, input, data, now, area)?);
         Ok(())
     }
 }

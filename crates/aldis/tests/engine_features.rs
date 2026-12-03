@@ -14,7 +14,6 @@
 use aldis::cop1::{Farm1, Fop1};
 use aldis::link::extractor::PacketExtractor;
 use aldis::link::generator::PacketGenerator;
-use aldis::link::protocol::Tm;
 use aldis::link::receiver::{TcChannel, TmChannel};
 
 #[test]
@@ -26,8 +25,8 @@ fn engines_are_nameable_through_the_facade() {
         core::any::type_name::<Farm1>(),
         core::any::type_name::<TmChannel>(),
         core::any::type_name::<TcChannel>(),
-        core::any::type_name::<PacketGenerator<Tm, 24, 64>>(),
-        core::any::type_name::<PacketExtractor<Tm, 24, 64>>(),
+        core::any::type_name::<PacketGenerator<24, 64>>(),
+        core::any::type_name::<PacketExtractor<24, 64>>(),
     ];
     assert!(names.iter().all(|name| !name.is_empty()));
 }

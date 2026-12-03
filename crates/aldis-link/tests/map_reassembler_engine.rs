@@ -12,52 +12,46 @@
 use ReassemblyEvent::{GapDiscard, SduTooLong, SequenceViolation, UnknownMap};
 use aldis_core::ErrorKind;
 use aldis_core::field;
-use aldis_core::ids::{MapId, VcId};
+use aldis_core::ids::VcId;
 use aldis_link::extractor::PacketRun;
-use aldis_link::protocol::{Tc, Uslp};
 use aldis_link::reassembler::{
-    FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerConfig, ReassemblerInput,
-    ReassemblerMap, ReassemblerOutput, ReassemblyEvent, TcReassemblerParams, UslpFdu,
+    FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerConfig, ReassemblerActions,
+    ReassemblerChannel, ReassemblerInput, ReassemblerMap, ReassemblerOutput, ReassemblyEvent,
+    TcReassemblerParams,
 };
 
 const M: usize = 4;
 const S: usize = 16;
 
-type TcEngine = MapReassembler<Tc, M, S>;
-type UslpEngine = MapReassembler<Uslp, M, S>;
+type Engine = MapReassembler<M, S>;
 
 const fn vc(n: u8) -> VcId<6> {
     VcId::<6>::new(n).unwrap()
 }
 
-const fn tc_map(id: u8) -> aldis_tc::TcMapId {
-    aldis_tc::TcMapId::new(id).unwrap()
-}
-
-const fn um(id: u8) -> MapId<4> {
-    MapId::<4>::new(id).unwrap()
-}
-
 /// TC VC 1: MAP 1 SDUs, MAP 2 packets, MAP 3 SDUs of at most 6 octets.
-fn tc_engine() -> TcEngine {
+fn tc_engine() -> Engine {
     let maps = [
-        ReassemblerMap::<Tc>::sdu(vc(1), tc_map(1), S).unwrap(),
-        ReassemblerMap::<Tc>::packets(vc(1), tc_map(2), S).unwrap(),
-        ReassemblerMap::<Tc>::sdu(vc(1), tc_map(3), 6).unwrap(),
+        ReassemblerMap::sdu(vc(1), 1, S).unwrap(),
+        ReassemblerMap::packets(vc(1), 2, S).unwrap(),
+        ReassemblerMap::sdu(vc(1), 3, 6).unwrap(),
     ];
-    let cfg = MapReassemblerConfig::new(TcReassemblerParams::with_segment_header(), &maps);
-    TcEngine::new(cfg.unwrap()).unwrap()
+    let cfg = MapReassemblerConfig::new(
+        ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header()),
+        &maps,
+    );
+    Engine::new(cfg.unwrap()).unwrap()
 }
 
 /// USLP: VC 1 has MAP 0 SDUs, MAP 1 packets, MAP 2 a stream; VC 2 has MAP 0 SDUs.
-fn uslp_engine() -> UslpEngine {
+fn uslp_engine() -> Engine {
     let maps = [
-        ReassemblerMap::<Uslp>::sdu(vc(1), um(0), S).unwrap(),
-        ReassemblerMap::<Uslp>::packets(vc(1), um(1), S).unwrap(),
-        ReassemblerMap::<Uslp>::octet_stream(vc(1), um(2)),
-        ReassemblerMap::<Uslp>::sdu(vc(2), um(0), 6).unwrap(),
+        ReassemblerMap::sdu(vc(1), 0, S).unwrap(),
+        ReassemblerMap::packets(vc(1), 1, S).unwrap(),
+        ReassemblerMap::octet_stream(vc(1), 2),
+        ReassemblerMap::sdu(vc(2), 0, 6).unwrap(),
     ];
-    UslpEngine::new(MapReassemblerConfig::new((), &maps).unwrap()).unwrap()
+    Engine::new(MapReassemblerConfig::new(ReassemblerChannel::Uslp, &maps).unwrap()).unwrap()
 }
 
 /// A variable-length TFDF: rule bits, UPID 5, the TFDZ.
@@ -85,15 +79,12 @@ enum Got {
     Discarded(usize),
 }
 
-fn convert<P: aldis_link::reassembler::ReassemblerProtocol>(
-    a: &aldis_link::reassembler::ReassemblerActions<P>,
-    area: &[u8],
-) -> Vec<Got> {
+fn convert(a: &ReassemblerActions, area: &[u8]) -> Vec<Got> {
     a.iter()
         .map(|o| match *o {
-            ReassemblerOutput::Event { event, vc, map } => Got::Event(event, vc.into(), map.into()),
+            ReassemblerOutput::Event { event, vc, map } => Got::Event(event, vc.into(), map),
             ReassemblerOutput::Sdu { vc, map, sdu } => {
-                Got::Sdu(vc.into(), map.into(), sdu.slice(area).unwrap().to_vec())
+                Got::Sdu(vc.into(), map, sdu.slice(area).unwrap().to_vec())
             }
             ReassemblerOutput::Packets {
                 vc,
@@ -106,7 +97,7 @@ fn convert<P: aldis_link::reassembler::ReassemblerProtocol>(
                     .map(<[u8]>::to_vec)
                     .collect();
                 assert_eq!(p.len(), count);
-                Got::Packets(vc.into(), map.into(), p)
+                Got::Packets(vc.into(), map, p)
             }
             ReassemblerOutput::StreamData {
                 vc,
@@ -115,7 +106,7 @@ fn convert<P: aldis_link::reassembler::ReassemblerProtocol>(
                 after_gap,
             } => Got::Stream(
                 vc.into(),
-                map.into(),
+                map,
                 data.slice(area).unwrap().to_vec(),
                 after_gap,
             ),
@@ -126,11 +117,12 @@ fn convert<P: aldis_link::reassembler::ReassemblerProtocol>(
 
 type Failure = (ErrorKind, Option<aldis_core::FieldId>);
 
-fn tc(e: &mut TcEngine, data: &[u8]) -> Result<Vec<Got>, Failure> {
+fn tc(e: &mut Engine, data: &[u8]) -> Result<Vec<Got>, Failure> {
     let mut area = [0xEE_u8; 64];
     let input = ReassemblerInput::Fdu(FduIn {
         vc: vc(1),
-        meta: (),
+        map: 0,
+        gap: false,
         data,
     });
     let r = e.step(input, &mut area);
@@ -138,11 +130,12 @@ fn tc(e: &mut TcEngine, data: &[u8]) -> Result<Vec<Got>, Failure> {
         .map_err(|e| (e.kind(), e.field()))
 }
 
-fn uslp(e: &mut UslpEngine, v: u8, map: u8, gap: bool, data: &[u8]) -> Result<Vec<Got>, Failure> {
+fn uslp(e: &mut Engine, v: u8, map: u8, gap: bool, data: &[u8]) -> Result<Vec<Got>, Failure> {
     let mut area = [0xEE_u8; 64];
     let input = ReassemblerInput::Fdu(FduIn {
         vc: vc(v),
-        meta: UslpFdu { map: um(map), gap },
+        map,
+        gap,
         data,
     });
     let r = e.step(input, &mut area);
@@ -160,16 +153,16 @@ fn spp(total: usize) -> Vec<u8> {
 #[test]
 fn configurations_are_checked() {
     // req: LNK-073, LNK-078, API-040
-    let tcp = TcReassemblerParams::with_segment_header();
-    let e = ReassemblerMap::<Tc>::sdu(vc(1), tc_map(1), 0).unwrap_err();
+    let tcp = ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header());
+    let e = ReassemblerMap::sdu(vc(1), 1, 0).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::InvalidConfig, Some(field::MAX_SDU_LEN))
     );
-    assert!(ReassemblerMap::<Tc>::packets(vc(1), tc_map(1), 0).is_err());
-    let first = ReassemblerMap::<Tc>::sdu(vc(1), tc_map(1), 8).unwrap();
-    let cfg = |maps: &[ReassemblerMap<Tc>]| {
-        MapReassemblerConfig::<Tc, 2>::new(tcp, maps)
+    assert!(ReassemblerMap::packets(vc(1), 1, 0).is_err());
+    let first = ReassemblerMap::sdu(vc(1), 1, 8).unwrap();
+    let cfg = |maps: &[ReassemblerMap]| {
+        MapReassemblerConfig::<2>::new(tcp, maps)
             .err()
             .map(|e| (e.kind(), e.field()))
     };
@@ -177,35 +170,32 @@ fn configurations_are_checked() {
     assert_eq!(cfg(&[]), map_id);
     assert_eq!(cfg(&[first, first]), map_id);
     // The same MAP Identifier on another VC is another MAP.
-    let other_vc = ReassemblerMap::<Tc>::sdu(vc(2), tc_map(1), 8).unwrap();
+    let other_vc = ReassemblerMap::sdu(vc(2), 1, 8).unwrap();
     assert_eq!(cfg(&[first, other_vc]), None);
-    let third = ReassemblerMap::<Tc>::sdu(vc(1), tc_map(2), 8).unwrap();
+    let third = ReassemblerMap::sdu(vc(1), 2, 8).unwrap();
     assert_eq!(
         cfg(&[first, other_vc, third]),
         Some((ErrorKind::CapacityExceeded, Some(field::MAP_ID)))
     );
     // The maximum SDU length is checked against the capacity of the engine (LNK-073).
-    let big = ReassemblerMap::<Tc>::sdu(vc(1), tc_map(1), S + 1).unwrap();
-    let config = MapReassemblerConfig::<Tc, 1>::new(tcp, &[big]).unwrap();
-    let e = MapReassembler::<Tc, 1, S>::new(config).unwrap_err();
+    let big = ReassemblerMap::sdu(vc(1), 1, S + 1).unwrap();
+    let config = MapReassemblerConfig::<1>::new(tcp, &[big]).unwrap();
+    let e = MapReassembler::<1, S>::new(config).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN))
     );
-    let big = ReassemblerMap::<Uslp>::sdu(vc(1), um(1), S + 1).unwrap();
-    let config = MapReassemblerConfig::<Uslp, M>::new((), &[big]).unwrap();
-    let e = UslpEngine::new(config).unwrap_err();
+    let big = ReassemblerMap::sdu(vc(1), 1, S + 1).unwrap();
+    let config = MapReassemblerConfig::<M>::new(ReassemblerChannel::Uslp, &[big]).unwrap();
+    let e = Engine::new(config).unwrap_err();
     assert_eq!(
         (e.kind(), e.field()),
         (ErrorKind::CapacityExceeded, Some(field::MAX_SDU_LEN))
     );
     // The accessors.
     assert_eq!(big.max_sdu_len(), Some(S + 1));
-    assert_eq!(
-        ReassemblerMap::<Uslp>::octet_stream(vc(1), um(0)).max_sdu_len(),
-        None
-    );
-    assert_eq!((first.vc(), first.id()), (vc(1), tc_map(1)));
+    assert_eq!(ReassemblerMap::octet_stream(vc(1), 0).max_sdu_len(), None);
+    assert_eq!((first.vc(), first.id()), (vc(1), 1));
     assert_eq!(first.service(), aldis_link::common::MapService::Sdu);
     let engine = tc_engine();
     assert_eq!(engine.config().maps().count(), 3);
@@ -219,9 +209,13 @@ fn configurations_are_checked() {
     assert_eq!(engine.status().assembly.current(), 3);
 }
 
-fn config_one(max: usize) -> MapReassemblerConfig<Tc, M> {
-    let map = ReassemblerMap::<Tc>::sdu(vc(1), tc_map(1), max).unwrap();
-    MapReassemblerConfig::new(TcReassemblerParams::with_segment_header(), &[map]).unwrap()
+fn config_one(max: usize) -> MapReassemblerConfig<M> {
+    let map = ReassemblerMap::sdu(vc(1), 1, max).unwrap();
+    MapReassemblerConfig::new(
+        ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header()),
+        &[map],
+    )
+    .unwrap()
 }
 
 #[test]
@@ -577,7 +571,8 @@ fn an_area_that_is_too_short_fails_the_input_and_changes_nothing() {
     let data = [0x81, 4, 5, 6, 7];
     let input = ReassemblerInput::Fdu(FduIn {
         vc: vc(1),
-        meta: (),
+        map: 0,
+        gap: false,
         data: &data,
     });
     let r = e.step(input, &mut short);
@@ -593,7 +588,8 @@ fn an_area_that_is_too_short_fails_the_input_and_changes_nothing() {
     let mut none = [0_u8; 0];
     let unknown = ReassemblerInput::Fdu(FduIn {
         vc: vc(1),
-        meta: (),
+        map: 0,
+        gap: false,
         data: &[0xC9, 1],
     });
     assert_eq!(e.step(unknown, &mut none).unwrap().len(), 1);
@@ -606,10 +602,10 @@ fn a_tc_fdu_needs_user_data_and_a_vc_without_a_segment_header_is_one_map() {
     let none = Err((ErrorKind::InvalidField, Some(field::FRAME_DATA_FIELD)));
     assert_eq!(tc(&mut e, &[]), none);
     assert_eq!(tc(&mut e, &[0xC1]), none);
-    let packets = ReassemblerMap::<Tc>::packets(vc(1), tc_map(0), S).unwrap();
-    let plain = TcReassemblerParams::without_segment_header();
-    let cfg = MapReassemblerConfig::<Tc, M>::new(plain, &[packets]).unwrap();
-    let mut e = TcEngine::new(cfg).unwrap();
+    let packets = ReassemblerMap::packets(vc(1), 0, S).unwrap();
+    let plain = ReassemblerChannel::Tc(TcReassemblerParams::without_segment_header());
+    let cfg = MapReassemblerConfig::<M>::new(plain, &[packets]).unwrap();
+    let mut e = Engine::new(cfg).unwrap();
     assert_eq!(tc(&mut e, &[]), none);
     // The whole FDU is packets, whatever its first octet looks like.
     let block = [spp(8), vec![0xFD, 0x04, 1, 2]].concat();
@@ -625,7 +621,8 @@ fn a_tc_fdu_needs_user_data_and_a_vc_without_a_segment_header_is_one_map() {
     let mut area = [0_u8; 64];
     let other = ReassemblerInput::Fdu(FduIn {
         vc: vc(2),
-        meta: (),
+        map: 0,
+        gap: false,
         data: &block,
     });
     let a = e.step(other, &mut area).unwrap();
@@ -639,8 +636,8 @@ fn reconfigure_discards_the_sdus_in_progress_and_takes_the_new_maps() {
     uslp(&mut e, 1, 0, false, &variable(0b100, &[1, 2, 3]));
     uslp(&mut e, 2, 0, false, &variable(0b100, &[4, 5]));
     let mut area = [0_u8; 8];
-    let map = ReassemblerMap::<Uslp>::sdu(vc(3), um(7), S).unwrap();
-    let cfg = MapReassemblerConfig::<Uslp, M>::new((), &[map]).unwrap();
+    let map = ReassemblerMap::sdu(vc(3), 7, S).unwrap();
+    let cfg = MapReassemblerConfig::<M>::new(ReassemblerChannel::Uslp, &[map]).unwrap();
     let a = e
         .step(ReassemblerInput::Reconfigure(cfg), &mut area)
         .unwrap();
@@ -736,11 +733,12 @@ fn a_gap_names_the_first_map_in_the_order_of_configuration() {
     // LNK-070 in 04) that the engine takes the first MAP of the configuration that had an SDU in progress, not the first MAP
     // by Identifier or by the order in which the SDUs began.
     let maps = [
-        ReassemblerMap::<Uslp>::sdu(vc(1), um(2), S).unwrap(),
-        ReassemblerMap::<Uslp>::sdu(vc(1), um(0), S).unwrap(),
-        ReassemblerMap::<Uslp>::sdu(vc(1), um(1), S).unwrap(),
+        ReassemblerMap::sdu(vc(1), 2, S).unwrap(),
+        ReassemblerMap::sdu(vc(1), 0, S).unwrap(),
+        ReassemblerMap::sdu(vc(1), 1, S).unwrap(),
     ];
-    let mut e = UslpEngine::new(MapReassemblerConfig::new((), &maps).unwrap()).unwrap();
+    let mut e =
+        Engine::new(MapReassemblerConfig::new(ReassemblerChannel::Uslp, &maps).unwrap()).unwrap();
     // The SDU of MAP 0 begins first, then that of MAP 2.
     uslp(&mut e, 1, 0, false, &variable(0b100, &[1]));
     uslp(&mut e, 1, 2, false, &variable(0b100, &[2, 2]));

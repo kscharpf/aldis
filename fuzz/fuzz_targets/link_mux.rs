@@ -14,11 +14,11 @@ use aldis_core::ErrorKind;
 use aldis_core::ids::{MapId, SpacecraftId, VcId};
 use aldis_link::common::Qos;
 use aldis_link::mux::{
-    AosChannel, AosVc, CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxConfig, MuxInput, MuxOutput,
-    MuxProtocol, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel, UslpOffer, UslpVc, VcConfig,
+    AosChannel, AosVc, CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput,
+    MuxOfferMeta, MuxOutput, MuxVcParams, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel,
+    UslpOffer, UslpVc, VcConfig,
 };
 use aldis_link::policy::MuxPolicy;
-use aldis_link::protocol::{Aos, Tm, Uslp};
 use aldis_tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
@@ -40,17 +40,17 @@ fn policy(u: &mut Unstructured<'_>) -> Result<MuxPolicy> {
     })
 }
 
-fn tm_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<Tm, V> {
+fn tm_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<V> {
     let vc = |id: u8, content, priority| {
         let config = TmVirtualChannelConfig::new(VcId::<3>::new(id).unwrap(), content);
-        VcConfig::<Tm>::new(TmVc::new(config)).with_priority(priority)
+        VcConfig::new(MuxVcParams::Tm(TmVc::new(config))).with_priority(priority)
     };
     ChannelMuxConfig::new(
-        TmChannel::new(
+        MuxChannel::Tm(TmChannel::new(
             TmPhysicalChannelConfig::new(frame_len, true).unwrap(),
             SpacecraftId::<10>::new(165).unwrap(),
             VcId::<3>::new(7).unwrap(),
-        ),
+        )),
         policy,
         &[
             vc(1, DataFieldContent::Packets, 1),
@@ -62,7 +62,7 @@ fn tm_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<Tm, V> {
     .unwrap()
 }
 
-fn aos_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<Aos, V> {
+fn aos_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<V> {
     let vc = |id: u8, priority| {
         let config = AosVirtualChannelConfig::new(
             SpacecraftId::<10>::new(421).unwrap(),
@@ -70,22 +70,25 @@ fn aos_config(policy: MuxPolicy, frame_len: usize) -> ChannelMuxConfig<Aos, V> {
             AosContent::VcaSdu,
         )
         .unwrap();
-        VcConfig::<Aos>::new(AosVc::new(config)).with_priority(priority)
+        VcConfig::new(MuxVcParams::Aos(AosVc::new(config))).with_priority(priority)
     };
     ChannelMuxConfig::new(
-        AosChannel::new(
-            AosPhysicalChannelConfig::new(frame_len, false, 0, true, AosEdition::Issue5).unwrap(),
-            SpacecraftId::<10>::new(421).unwrap(),
-            false,
-        )
-        .unwrap(),
+        MuxChannel::Aos(
+            AosChannel::new(
+                AosPhysicalChannelConfig::new(frame_len, false, 0, true, AosEdition::Issue5)
+                    .unwrap(),
+                SpacecraftId::<10>::new(421).unwrap(),
+                false,
+            )
+            .unwrap(),
+        ),
         policy,
         &[vc(1, 1), vc(2, 2)],
     )
     .unwrap()
 }
 
-fn uslp_config(policy: MuxPolicy, frame_len: usize, cop: bool) -> ChannelMuxConfig<Uslp, V> {
+fn uslp_config(policy: MuxPolicy, frame_len: usize, cop: bool) -> ChannelMuxConfig<V> {
     let vc = |id: u8| {
         let mut params = VcParams::new(TransferFrameType::Fixed);
         params.vcf_count_len_sequence = VcfCountLen::new(2).unwrap();
@@ -96,7 +99,7 @@ fn uslp_config(policy: MuxPolicy, frame_len: usize, cop: bool) -> ChannelMuxConf
             params,
         )
         .unwrap();
-        VcConfig::<Uslp>::new(
+        VcConfig::new(MuxVcParams::Uslp(
             UslpVc::new(
                 config,
                 MapId::<4>::new(3).unwrap(),
@@ -104,57 +107,44 @@ fn uslp_config(policy: MuxPolicy, frame_len: usize, cop: bool) -> ChannelMuxConf
                 cop,
             )
             .unwrap(),
-        )
+        ))
         .with_priority(id)
     };
     ChannelMuxConfig::new(
-        UslpChannel::new(
-            UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, frame_len, 0, true).unwrap(),
-            SpacecraftId::<16>::new(0x1234).unwrap(),
-            SourceOrDestination::Source,
-            VcfCountLen::NONE,
-            None,
-        )
-        .unwrap(),
+        MuxChannel::Uslp(
+            UslpChannel::new(
+                UslpPhysicalChannelConfig::new(TransferFrameType::Fixed, frame_len, 0, true)
+                    .unwrap(),
+                SpacecraftId::<16>::new(0x1234).unwrap(),
+                SourceOrDestination::Source,
+                VcfCountLen::NONE,
+                None,
+            )
+            .unwrap(),
+        ),
         policy,
         &[vc(1), vc(2)],
     )
     .unwrap()
 }
 
-/// The metadata of an offer from the First Header Pointer of a TM offer, the member the others lack.
-trait FromPointer {
-    fn from_pointer(pointer: Option<u16>) -> Self;
-}
-
-impl FromPointer for TmOffer {
-    fn from_pointer(pointer: Option<u16>) -> Self {
-        Self {
+fn offer_meta(channel: &MuxChannel, pointer: Option<u16>) -> MuxOfferMeta {
+    match channel {
+        MuxChannel::Tm(_) => MuxOfferMeta::Tm(TmOffer {
             pointer: pointer.map(|p| FirstHeaderPointer::new(p).unwrap()),
-        }
-    }
-}
-
-impl FromPointer for () {
-    fn from_pointer(_: Option<u16>) -> Self {}
-}
-
-impl FromPointer for UslpOffer {
-    fn from_pointer(_: Option<u16>) -> Self {
-        Self::default()
+        }),
+        MuxChannel::Aos(_) => MuxOfferMeta::Aos,
+        MuxChannel::Uslp(_) => MuxOfferMeta::Uslp(UslpOffer::default()),
     }
 }
 
 /// Runs a sequence of inputs; `fresh` builds the configuration for a policy and frame length.
-fn walk<P: MuxProtocol>(
+fn walk(
     u: &mut Unstructured<'_>,
-    fresh: &dyn Fn(MuxPolicy, usize) -> ChannelMuxConfig<P, V>,
-) -> Result<()>
-where
-    P::OfferMeta: FromPointer,
-{
+    fresh: &dyn Fn(MuxPolicy, usize) -> ChannelMuxConfig<V>,
+) -> Result<()> {
     let frame_len = u.int_in_range(20..=F)?;
-    let mut mux = ChannelMux::<P, V, F>::new(fresh(policy(u)?, frame_len)).unwrap();
+    let mut mux = ChannelMux::<V, F>::new(fresh(policy(u)?, frame_len)).unwrap();
     let mut out = [0_u8; F];
     for _ in 0..u.int_in_range(1..=80)? {
         let field_octets = {
@@ -163,27 +153,30 @@ where
         };
         let ocf = [u.arbitrary()?; 4];
         let input = match u.int_in_range(0..=9)? {
-            0..=3 => MuxInput::Offer(Offer {
-                vc: P::Vc::try_from(u.int_in_range(0..=7)?).unwrap(),
-                field: &field_octets,
-                meta: P::OfferMeta::from_pointer(if u.arbitrary()? {
+            0..=3 => {
+                let pointer = if u.arbitrary()? {
                     Some(u.int_in_range(0..=0x7FF)?)
                 } else {
                     None
-                }),
-            }),
+                };
+                MuxInput::Offer(Offer {
+                    vc: u.int_in_range(0..=7)?,
+                    field: &field_octets,
+                    meta: offer_meta(mux.config().channel(), pointer),
+                })
+            }
             4 | 5 => MuxInput::Opportunity,
             6 => MuxInput::SetOcf {
                 scope: if u.arbitrary()? {
                     Scope::Mc
                 } else {
-                    Scope::Vc(P::Vc::try_from(u.int_in_range(0..=7)?).unwrap())
+                    Scope::Vc(u.int_in_range(0..=7)?)
                 },
                 ocf,
             },
             7 => MuxInput::SetInsert(&field_octets[..field_octets.len().min(4)]),
             8 => MuxInput::SetFsh {
-                scope: Scope::Vc(P::Vc::try_from(u.int_in_range(0..=7)?).unwrap()),
+                scope: Scope::Vc(u.int_in_range(0..=7)?),
                 data: &field_octets[..field_octets.len().min(4)],
             },
             _ => {
@@ -215,9 +208,9 @@ fuzz_target!(|data: &[u8]| {
     let mut u = Unstructured::new(data);
     // An input too short for a scenario ends it.
     let _ = match u.int_in_range(0..=2) {
-        Ok(0) => walk::<Tm>(&mut u, &tm_config),
-        Ok(1) => walk::<Aos>(&mut u, &aos_config),
-        Ok(_) => walk::<Uslp>(&mut u, &|p, l| uslp_config(p, l, false)),
+        Ok(0) => walk(&mut u, &tm_config),
+        Ok(1) => walk(&mut u, &aos_config),
+        Ok(_) => walk(&mut u, &|p, l| uslp_config(p, l, false)),
         Err(e) => Err(e),
     };
 });

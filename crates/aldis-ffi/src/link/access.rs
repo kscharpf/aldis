@@ -9,18 +9,11 @@
 //! leaves the engine as it was and writes no actions (API-058).
 
 use aldis::core::Result;
+use aldis::core::ids::VcId;
 use aldis::link::access::{
-    ACCESS_GENERATOR_MAX_ACTIONS, AccessActions, AccessGenerator, AccessGeneratorBuffers,
-    AccessGeneratorConfig, AccessGeneratorHead, AccessInput, AccessOutput, AccessProtocol,
+    ACCESS_GENERATOR_MAX_ACTIONS, AccessActions, AccessChannel, AccessGenerator,
+    AccessGeneratorBuffers, AccessGeneratorConfig, AccessGeneratorHead, AccessInput, AccessOutput,
 };
-#[cfg(feature = "aos")]
-use aldis::link::protocol::Aos;
-#[cfg(feature = "tm")]
-use aldis::link::protocol::Tm;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
-#[cfg(feature = "uslp")]
-use aldis::uslp::LastValidOctet;
 
 use super::common::{fill_actions, range};
 use crate::abi::{self, Out};
@@ -30,7 +23,7 @@ use crate::handle::{self, Storage};
 use crate::link::uslp_params;
 use crate::link::{
     RouteFields, aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol,
-    protocol_tag, unsupported_protocol, vc,
+    unsupported_protocol,
 };
 use crate::mirror::{mirror, parse};
 use crate::range::aldis_range_t;
@@ -43,31 +36,13 @@ pub const ALDIS_ACCESS_GENERATOR_MAX_ACTIONS: usize = 1;
 const _: () = assert!(ALDIS_ACCESS_GENERATOR_MAX_ACTIONS == ACCESS_GENERATOR_MAX_ACTIONS);
 
 /// 64-bit words of one `aldis_access_generator_t` (CABI-031).
-pub const ALDIS_ACCESS_GENERATOR_WORDS: usize = 1040;
+pub const ALDIS_ACCESS_GENERATOR_WORDS: usize = 1039;
 const _: () = assert!(
     size_of::<crate::handle::Slot<AccessGeneratorState>>() <= ALDIS_ACCESS_GENERATOR_WORDS * 8
 );
 
-type Ag<P> = AccessGenerator<P, Q>;
-
-handle::engine_enum! {
-    /// The `AccessGenerator` of the protocol chosen at `aldis_access_generator_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum AccessGeneratorState {
-        /// TM.
-        #[cfg(feature = "tm")]
-        Tm(Ag<Tm>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM),
-        /// AOS.
-        #[cfg(feature = "aos")]
-        Aos(Ag<Aos>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS),
-        /// USLP.
-        #[cfg(feature = "uslp")]
-        Uslp(Ag<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `AccessGenerator` of the protocol chosen at `aldis_access_generator_init` (LNK-001).
+pub(crate) type AccessGeneratorState = AccessGenerator<Q>;
 
 /// The kind of an `aldis_access_generator_input_t` (LNK-020, LNK-003; API-057).
 ///
@@ -224,12 +199,31 @@ pub struct aldis_access_generator_status_t {
     pub queue: aldis_link_occupancy_t,
 }
 
-/// The `AccessGenerator` configuration of `c` for the protocol `P` with the parameters `params`.
-fn ag_config<P: AccessProtocol>(
-    c: &aldis_access_generator_config_t,
-    params: P::Params,
-) -> Result<AccessGeneratorConfig<P>> {
-    let mut config = AccessGeneratorConfig::<P>::new(vc::<P>(&c.channel)?, params, c.field_len)?;
+/// The `AccessGenerator` configuration of `c`.
+fn ag_config(c: &aldis_access_generator_config_t) -> Result<AccessGeneratorConfig> {
+    let channel = match protocol(&c.channel)? {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => AccessChannel::Tm {
+            vc: VcId::<3>::try_from(c.channel.vc_id)?,
+        },
+        #[cfg(not(feature = "tm"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => AccessChannel::Aos {
+            vc: VcId::<6>::try_from(c.channel.vc_id)?,
+        },
+        #[cfg(not(feature = "aos"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => AccessChannel::Uslp {
+            vc: VcId::<6>::try_from(c.channel.vc_id)?,
+            params: uslp_params(&c.channel)?,
+        },
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+    };
+    let mut config = AccessGeneratorConfig::new(channel, c.field_len)?;
     if c.max_sdu_len != 0 {
         config = config.with_max_sdu_len(c.max_sdu_len)?;
     }
@@ -238,18 +232,16 @@ fn ag_config<P: AccessProtocol>(
 
 // SAFETY: `head` and `bufs` are the only fields of `AccessGenerator`, offsets come from
 // `offset_of!`, and `AccessGeneratorBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: AccessProtocol, const NQ: usize> AccessGenerator<P, NQ> {
-    Head = AccessGeneratorHead<P>;
+handle::impl_in_place!(unsafe <const NQ: usize> AccessGenerator<NQ> {
+    Head = AccessGeneratorHead;
     Buffers = AccessGeneratorBuffers<NQ>;
 });
 
-/// One step of `engine`, in the protocol `P` (API-057).
-fn ag_run<P: AccessProtocol>(
-    engine: &mut Ag<P>,
+/// One step of `engine` (API-057).
+fn ag_run(
+    engine: &mut AccessGeneratorState,
     input: &aldis_access_generator_input_t,
     data: &[u8],
-    params: Result<P::Params>,
-    lvo: fn(P::Pointer) -> u16,
     area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_access_generator_actions_t> {
     let input = match parse::<aldis_access_generator_input>(input.kind)? {
@@ -258,95 +250,42 @@ fn ag_run<P: AccessProtocol>(
         }
         aldis_access_generator_input::ALDIS_ACCESS_GENERATOR_INPUT_RELEASE => AccessInput::Release,
         aldis_access_generator_input::ALDIS_ACCESS_GENERATOR_INPUT_RECONFIGURE => {
-            AccessInput::Reconfigure(ag_config(&input.config, params?)?)
+            AccessInput::Reconfigure(ag_config(&input.config)?)
         }
     };
     let list = engine.step(input, area)?;
-    Ok(ag_actions(&list, lvo))
+    Ok(ag_actions(&list))
 }
 
-/// Fails unless a reconfiguration names the protocol of the engine (LNK-003).
-fn keeps_protocol(input: &aldis_access_generator_input_t, want: aldis_link_protocol) -> Result<()> {
-    let reconfigure = parse::<aldis_access_generator_input>(input.kind)?
-        == aldis_access_generator_input::ALDIS_ACCESS_GENERATOR_INPUT_RECONFIGURE;
-    if reconfigure && protocol(&input.config.channel)? != want {
-        return Err(unsupported_protocol());
-    }
-    Ok(())
-}
-
-impl AccessGeneratorState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_access_generator_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_access_generator_actions_t> {
-        match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => {
-                keeps_protocol(input, aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM)?;
-                ag_run(e, input, data, Ok(()), |p| match p {}, area)
-            }
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => {
-                keeps_protocol(input, aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS)?;
-                ag_run(e, input, data, Ok(()), |p| match p {}, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                keeps_protocol(input, aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)?;
-                let ch = &input.config.channel;
-                ag_run(e, input, data, uslp_params(ch), LastValidOctet::raw, area)
-            }
-        }
-    }
-
-    fn status(&self) -> aldis_access_generator_status_t {
-        let s = match self {
-            #[cfg(feature = "tm")]
-            Self::Tm(e) => *e.status(),
-            #[cfg(feature = "aos")]
-            Self::Aos(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        };
-        aldis_access_generator_status_t {
-            sdus_in: s.sdus_in.get(),
-            fields_out: s.fields_out.get(),
-            refused: s.refused.get(),
-            would_block: s.would_block.get(),
-            discarded_octets: s.discarded_octets.get(),
-            queue: s.queue.into(),
-        }
+fn ag_status(engine: &AccessGeneratorState) -> aldis_access_generator_status_t {
+    let s = engine.status();
+    aldis_access_generator_status_t {
+        sdus_in: s.sdus_in.get(),
+        fields_out: s.fields_out.get(),
+        refused: s.refused.get(),
+        would_block: s.would_block.get(),
+        discarded_octets: s.discarded_octets.get(),
+        queue: s.queue.into(),
     }
 }
 
-/// The C form of the actions of one step; `lvo` is the raw Last Valid Octet Pointer of a pointer
-/// of the protocol (LNK-020).
-fn ag_actions<P: AccessProtocol>(
-    list: &AccessActions<P>,
-    lvo: fn(P::Pointer) -> u16,
-) -> aldis_access_generator_actions_t {
+/// The C form of the actions of one step (LNK-020).
+fn ag_actions(list: &AccessActions) -> aldis_access_generator_actions_t {
     let mut result = aldis_access_generator_actions_t::default();
-    result.count = fill_actions(list, &mut result.items, |o| ag_action(o, lvo));
+    result.count = fill_actions(list, &mut result.items, ag_action);
     result
 }
 
-fn ag_action<P: AccessProtocol>(
-    output: &AccessOutput<P>,
-    lvo: fn(P::Pointer) -> u16,
-) -> aldis_access_generator_action_t {
+fn ag_action(output: &AccessOutput) -> aldis_access_generator_action_t {
     match output {
         AccessOutput::DataField(f) => {
             let route = RouteFields::from(f.route);
             aldis_access_generator_action_t {
                 kind: ALDIS_ACCESS_GENERATOR_ACTION_DATA_FIELD,
-                vc_id: f.vc.into(),
+                vc_id: f.vc,
                 field: range(f.field),
                 pointer_present: u8::from(f.pointer.is_some()),
-                pointer: f.pointer.map_or(0, lvo),
+                pointer: f.pointer.unwrap_or(0),
                 route_present: route.present,
                 map_id: route.map_id,
                 qos: route.qos,
@@ -389,36 +328,10 @@ pub unsafe extern "C" fn aldis_access_generator_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tm")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => {
-                let head = Ag::new_head(ag_config(&cfg, ())?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Ag<Tm>>(storage, head) }
-            }
-            #[cfg(not(feature = "tm"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => Err(unsupported_protocol()),
-            #[cfg(feature = "aos")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => {
-                let head = Ag::new_head(ag_config(&cfg, ())?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Ag<Aos>>(storage, head) }
-            }
-            #[cfg(not(feature = "aos"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-            #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                let head = Ag::new_head(ag_config(&cfg, uslp_params(&cfg.channel)?)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Ag<Uslp>>(storage, head) }
-            }
-            #[cfg(not(feature = "uslp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-        }
+        let head = AccessGenerator::<Q>::new_head(ag_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -436,7 +349,7 @@ impl handle::Step for aldis_access_generator_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_access_generator_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, area)?);
+        actions.set(ag_run(state, input, data, area)?);
         Ok(())
     }
 }
@@ -494,7 +407,7 @@ pub unsafe extern "C" fn aldis_access_generator_status(
     err: *mut crate::aldis_error_detail_t,
 ) -> u32 {
     // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
-    unsafe { handle::read_out(h, status, err, AccessGeneratorState::status) }
+    unsafe { handle::read_out(h, status, err, ag_status) }
 }
 
 /// Releases the storage: later calls on it fail with `ALDIS_ERR_INVALID_HANDLE` (CABI-032). An

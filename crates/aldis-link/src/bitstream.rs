@@ -11,13 +11,12 @@
 //! output area and fails with `BufferTooSmall` when the area is shorter. The other inputs write
 //! nothing.
 
-use core::fmt::Debug;
-
+use aldis_aos::{BitstreamPointer, ValidBitCount};
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::ids::VcId;
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use crate::common::{Counter, Occupancy};
-use crate::protocol::Protocol;
 
 mod kernel;
 use kernel::BitstreamKernel;
@@ -26,49 +25,30 @@ use kernel::BitstreamKernel;
 /// `DataField`, `Reconfigure` at most one `Discarded` (LNK-074, docs/04-engines.md §4).
 pub const BITSTREAM_GENERATOR_MAX_ACTIONS: usize = 1;
 
-/// A frame protocol whose VCs carry Bitstream data: AOS (LNK-001, LNK-021).
-pub trait BitstreamProtocol: Protocol {
-    /// The octets of the `B_PDU` header (732.0 §4.1.4.3.1).
-    const HEADER_LEN: usize;
-    /// The longest Bitstream Data Zone in octets: the longest whose every bit index lies below
-    /// the two reserved pointer values (732.0 §4.1.4.3.3.4 note; AOS-018, OI-53).
-    const MAX_ZONE_LEN: usize;
-    /// The Bitstream Data Pointer of the protocol, in the codec's type (732.0 §4.1.4.3.3).
-    type Pointer: Copy + Debug + Eq;
-
-    /// The pointer of a zone of `zone_bits` bits whose first `valid_bits` bits are user data:
-    /// all valid for a full zone, only idle data for no valid bit, else the index of the last
-    /// valid bit (732.0 §4.1.4.3.3.2–4; LNK-021).
-    ///
-    /// # Errors
-    /// `OutOfRange` (`bitstream_data_pointer`) for a count of valid bits that the pointer cannot
-    /// hold, which a zone of at most [`MAX_ZONE_LEN`](Self::MAX_ZONE_LEN) octets never has.
-    fn pointer(valid_bits: usize, zone_bits: usize) -> Result<Self::Pointer>;
-
-    /// Writes the `B_PDU` header for `pointer` into `header`, [`HEADER_LEN`](Self::HEADER_LEN)
-    /// octets, the Reserved Spare `00` (732.0 §4.1.4.3.1; GEN-052).
-    fn write_header(pointer: Self::Pointer, header: &mut [u8]);
-}
+/// The octets of the AOS `B_PDU` header (732.0 §4.1.4.3.1).
+const HEADER_LEN: usize = aldis_aos::bpdu::BPDU_HEADER_LEN;
+/// The longest Bitstream Data Zone in octets (732.0 §4.1.4.3.3.4 note; AOS-018, OI-53).
+const MAX_ZONE_LEN: usize = aldis_aos::bpdu::MAX_BITSTREAM_ZONE_LEN;
 
 /// The configuration of a `BitstreamGenerator` (LNK-021, LNK-078).
 ///
 /// Built only by [`new`](Self::new) (API-040, RS-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BitstreamGeneratorConfig<P: BitstreamProtocol> {
-    vc: P::Vc,
+pub struct BitstreamGeneratorConfig {
+    vc: VcId<6>,
     field_len: usize,
     idle_pattern: u8,
 }
 
-impl<P: BitstreamProtocol> BitstreamGeneratorConfig<P> {
-    /// The configuration of VC `vc` whose `B_PDU` is `field_len` octets, header included, with
+impl BitstreamGeneratorConfig {
+    /// The configuration of AOS VC `vc` whose `B_PDU` is `field_len` octets, header included, with
     /// the idle pattern `idle_pattern` (LNK-021).
     ///
     /// # Errors
     /// `InvalidConfig` (`field_len`) unless the zone holds 1 to 2 047 octets.
-    pub const fn new(vc: P::Vc, field_len: usize, idle_pattern: u8) -> Result<Self> {
-        let zone = field_len.saturating_sub(P::HEADER_LEN);
-        if zone == 0 || zone > P::MAX_ZONE_LEN {
+    pub const fn new(vc: VcId<6>, field_len: usize, idle_pattern: u8) -> Result<Self> {
+        let zone = field_len.saturating_sub(HEADER_LEN);
+        if zone == 0 || zone > MAX_ZONE_LEN {
             Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FIELD_LEN))
         } else {
             Ok(Self {
@@ -83,7 +63,7 @@ impl<P: BitstreamProtocol> BitstreamGeneratorConfig<P> {
     ///
     /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn vc(&self) -> P::Vc {
+    pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
@@ -103,15 +83,13 @@ impl<P: BitstreamProtocol> BitstreamGeneratorConfig<P> {
 
     /// The bits of the Bitstream Data Zone.
     const fn zone_bits(&self) -> usize {
-        self.field_len
-            .saturating_sub(P::HEADER_LEN)
-            .saturating_mul(8)
+        self.field_len.saturating_sub(HEADER_LEN).saturating_mul(8)
     }
 }
 
 /// An input of the `BitstreamGenerator` (docs/04-engines.md §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BitstreamInput<'a, P: BitstreamProtocol> {
+pub enum BitstreamInput<'a> {
     /// Bits for the stream (LNK-021).
     SubmitBits {
         /// The bits, most significant first and left-aligned.
@@ -122,25 +100,25 @@ pub enum BitstreamInput<'a, P: BitstreamProtocol> {
     /// Give out the next `B_PDU` (LNK-021).
     Release,
     /// Replace the configuration between data units (LNK-003, GEN-061).
-    Reconfigure(BitstreamGeneratorConfig<P>),
+    Reconfigure(BitstreamGeneratorConfig),
 }
 
 /// A `B_PDU` the generator gives out, for the multiplexer's `Offer` (LNK-076, API-054).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BitstreamField<P: BitstreamProtocol> {
+pub struct BitstreamField {
     /// The VCID of the generator.
-    pub vc: P::Vc,
+    pub vc: VcId<6>,
     /// Where the `B_PDU` is in the output area.
     pub field: OutRange,
     /// The Bitstream Data Pointer, which the field also holds.
-    pub pointer: P::Pointer,
+    pub pointer: BitstreamPointer,
 }
 
 /// An action of the `BitstreamGenerator` (API-057).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BitstreamOutput<P: BitstreamProtocol> {
+pub enum BitstreamOutput {
     /// A `B_PDU`, in the output area (LNK-021).
-    DataField(BitstreamField<P>),
+    DataField(BitstreamField),
     /// `Reconfigure` discarded the queued bits, counted in whole octets (LNK-003).
     Discarded {
         /// The octets that held the bits.
@@ -149,7 +127,7 @@ pub enum BitstreamOutput<P: BitstreamProtocol> {
 }
 
 /// The actions of one input of the `BitstreamGenerator` (LNK-074).
-pub type BitstreamActions<P> = Actions<BitstreamOutput<P>, BITSTREAM_GENERATOR_MAX_ACTIONS>;
+pub type BitstreamActions = Actions<BitstreamOutput, BITSTREAM_GENERATOR_MAX_ACTIONS>;
 
 /// The read-only status of a `BitstreamGenerator`, for housekeeping telemetry (API-056, LNK-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -211,8 +189,8 @@ fn set_bit(octets: &mut [u8], i: usize, value: bool) {
 /// of the two fields.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BitstreamGenerator<P: BitstreamProtocol, const Q: usize> {
-    head: BitstreamGeneratorHead<P>,
+pub struct BitstreamGenerator<const Q: usize> {
+    head: BitstreamGeneratorHead,
     bufs: BitstreamGeneratorBuffers<Q>,
 }
 
@@ -220,8 +198,8 @@ pub struct BitstreamGenerator<P: BitstreamProtocol, const Q: usize> {
 ///
 /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BitstreamGeneratorHead<P: BitstreamProtocol> {
-    config: BitstreamGeneratorConfig<P>,
+pub struct BitstreamGeneratorHead {
+    config: BitstreamGeneratorConfig,
     kernel: BitstreamKernel,
 }
 
@@ -241,12 +219,12 @@ impl<const Q: usize> BitstreamGeneratorBuffers<Q> {
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
-impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
+impl<const Q: usize> BitstreamGenerator<Q> {
     /// A generator with an empty queue.
     ///
     /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn new(config: BitstreamGeneratorConfig<P>) -> Self {
+    pub const fn new(config: BitstreamGeneratorConfig) -> Self {
         Self {
             head: Self::new_head(config),
             bufs: BitstreamGeneratorBuffers::ZERO,
@@ -267,7 +245,7 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn new_head(config: BitstreamGeneratorConfig<P>) -> BitstreamGeneratorHead<P> {
+    pub const fn new_head(config: BitstreamGeneratorConfig) -> BitstreamGeneratorHead {
         BitstreamGeneratorHead {
             config,
             kernel: BitstreamKernel::new(),
@@ -278,7 +256,7 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     ///
     /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
-    pub const fn config(&self) -> &BitstreamGeneratorConfig<P> {
+    pub const fn config(&self) -> &BitstreamGeneratorConfig {
         &self.head.config
     }
 
@@ -299,17 +277,17 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     /// - `Release`: `BufferTooSmall` if `out` is shorter than the `B_PDU` (LNK-075).
     pub fn step(
         &mut self,
-        input: BitstreamInput<'_, P>,
+        input: BitstreamInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
-    ) -> Result<BitstreamActions<P>> {
+    ) -> Result<BitstreamActions> {
         self.step_inner(input, out.as_target())
     }
 
     fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
-        input: BitstreamInput<'_, P>,
+        input: BitstreamInput<'_>,
         out: &mut B,
-    ) -> Result<BitstreamActions<P>> {
+    ) -> Result<BitstreamActions> {
         let mut actions = BitstreamActions::new();
         match input {
             BitstreamInput::SubmitBits { bits, bit_len } => {
@@ -336,17 +314,19 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     fn release<B: aldis_core::OutputBuffer + ?Sized>(
         &mut self,
         out: &mut B,
-    ) -> Result<BitstreamField<P>> {
+    ) -> Result<BitstreamField> {
         let field_len = self.head.config.field_len;
         let area = out
             .init_range(0, field_len)
             .ok_or(Error::buffer_too_small(field_len))?;
         let (header, zone) = area
-            .split_at_mut_checked(P::HEADER_LEN)
+            .split_at_mut_checked(HEADER_LEN)
             .ok_or(Error::new(ErrorKind::InternalError))?;
         let zone_bits = self.head.config.zone_bits();
-        let pointer = P::pointer(self.head.kernel.bits(), zone_bits)?;
-        P::write_header(pointer, header);
+        let pointer = aos_pointer(self.head.kernel.bits(), zone_bits)?;
+        for (d, s) in header.iter_mut().zip(pointer.header_octets()) {
+            *d = s;
+        }
         self.head.kernel.write_release(
             &mut self.bufs.queue,
             zone_bits,
@@ -361,42 +341,23 @@ impl<P: BitstreamProtocol, const Q: usize> BitstreamGenerator<P, Q> {
     }
 }
 
-#[cfg(feature = "aos")]
-mod aos_impl {
-    use aldis_aos::{BitstreamPointer, ValidBitCount};
-    use aldis_core::{Error, Result, field};
-
-    use super::BitstreamProtocol;
-    use crate::protocol::Aos;
-
-    impl BitstreamProtocol for Aos {
-        const HEADER_LEN: usize = aldis_aos::bpdu::BPDU_HEADER_LEN;
-        const MAX_ZONE_LEN: usize = aldis_aos::bpdu::MAX_BITSTREAM_ZONE_LEN;
-        type Pointer = BitstreamPointer;
-
-        fn pointer(valid_bits: usize, zone_bits: usize) -> Result<BitstreamPointer> {
-            if valid_bits >= zone_bits {
-                Ok(BitstreamPointer::AllValid)
-            } else if valid_bits == 0 {
-                Ok(BitstreamPointer::OnlyIdle)
-            } else {
-                u16::try_from(valid_bits)
-                    .ok()
-                    .and_then(ValidBitCount::new)
-                    .map(BitstreamPointer::ValidBits)
-                    .ok_or(Error::out_of_range(
-                        field::BITSTREAM_DATA_POINTER,
-                        u64::from(ValidBitCount::MAX),
-                        crate::common::len_u64(valid_bits),
-                    ))
-            }
-        }
-
-        fn write_header(pointer: BitstreamPointer, header: &mut [u8]) {
-            for (d, s) in header.iter_mut().zip(pointer.header_octets()) {
-                *d = s;
-            }
-        }
+/// The AOS Bitstream Data Pointer for `valid_bits` in a zone of `zone_bits` bits (732.0
+/// §4.1.4.3.3.2–4; LNK-021).
+fn aos_pointer(valid_bits: usize, zone_bits: usize) -> Result<BitstreamPointer> {
+    if valid_bits >= zone_bits {
+        Ok(BitstreamPointer::AllValid)
+    } else if valid_bits == 0 {
+        Ok(BitstreamPointer::OnlyIdle)
+    } else {
+        u16::try_from(valid_bits)
+            .ok()
+            .and_then(ValidBitCount::new)
+            .map(BitstreamPointer::ValidBits)
+            .ok_or(Error::out_of_range(
+                field::BITSTREAM_DATA_POINTER,
+                u64::from(ValidBitCount::MAX),
+                crate::common::len_u64(valid_bits),
+            ))
     }
 }
 

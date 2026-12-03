@@ -2,7 +2,7 @@
 //! LNK-003, LNK-074, LNK-075).
 //!
 //! Separating packet queueing, idle completion, and release-deadline state from
-//! `<P: PacketProtocol, const D: usize, const Q: usize>` compiles the generation logic once
+//! `<const D: usize, const Q: usize>` compiles the generation logic once
 //! instead of once per protocol and buffer capacity.
 
 use aldis_core::time::{Duration, Instant};

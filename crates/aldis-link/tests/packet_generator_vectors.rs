@@ -15,9 +15,8 @@ use aldis_link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
 use aldis_link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis_link::protocol::{Aos, Tm, Uslp};
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
-use common::{Proto, num, pvns};
+use common::{num, packet_channel, pvns};
 use serde_json::{Map, Value, json};
 
 const FILES: [&str; 4] = [
@@ -31,11 +30,9 @@ const FILES: [&str; 4] = [
 /// 24-octet zone).
 const D: usize = 27;
 
-fn config<P: Proto>(c: &Map<String, Value>) -> PacketGeneratorConfig<P> {
-    let vc = u8::try_from(num(&c["vc"])).unwrap();
-    let mut config = PacketGeneratorConfig::<P>::new(
-        P::Vc::try_from(vc).unwrap(),
-        P::params(c),
+fn config(c: &Map<String, Value>) -> PacketGeneratorConfig {
+    let mut config = PacketGeneratorConfig::new(
+        packet_channel(c),
         usize::try_from(num(&c["field_len"])).unwrap(),
         ValidPvns::from_versions(&pvns(c)).unwrap(),
         usize::try_from(num(&c["max_packet_len"])).unwrap(),
@@ -62,16 +59,16 @@ fn config<P: Proto>(c: &Map<String, Value>) -> PacketGeneratorConfig<P> {
     config
 }
 
-fn output<P: Proto>(o: &GeneratorOutput<P>, area: &[u8]) -> Value {
+fn output(o: &GeneratorOutput, area: &[u8]) -> Value {
     match o {
         GeneratorOutput::DataField(f) => {
             let mut v = Map::new();
-            v.insert("vc".to_owned(), json!(Into::<u8>::into(f.vc)));
+            v.insert("vc".to_owned(), json!(f.vc));
             v.insert(
                 "field_hex".to_owned(),
                 json!(hex::encode(f.field.slice(area).unwrap())),
             );
-            v.insert("fhp".to_owned(), json!(P::raw_pointer(f.pointer)));
+            v.insert("fhp".to_owned(), json!(f.pointer));
             if let Some(route) = f.route {
                 v.insert("map".to_owned(), json!(route.map.get()));
                 v.insert(
@@ -90,10 +87,8 @@ fn output<P: Proto>(o: &GeneratorOutput<P>, area: &[u8]) -> Value {
     }
 }
 
-fn run_scenarios<P: Proto, const Q: usize>(
-    scenario: &aldis_testkit::ResolvedScenario<'_>,
-) -> Vec<String> {
-    let mut engine = PacketGenerator::<P, D, Q>::new(config::<P>(scenario.config)).unwrap();
+fn run_scenarios<const Q: usize>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
+    let mut engine = PacketGenerator::<D, Q>::new(config(scenario.config)).unwrap();
     let mut area = vec![0u8; D];
     for (i, step) in scenario.steps.iter().enumerate() {
         let now = Instant::from_micros(step.at_us);
@@ -106,9 +101,7 @@ fn run_scenarios<P: Proto, const Q: usize>(
             }
             "release" => GeneratorInput::Release,
             "timeout" => GeneratorInput::Timeout,
-            "reconfigure" => {
-                GeneratorInput::Reconfigure(config::<P>(v["config"].as_object().unwrap()))
-            }
+            "reconfigure" => GeneratorInput::Reconfigure(config(v["config"].as_object().unwrap())),
             other => panic!("unknown input {other}"),
         };
         let got: Vec<Value> = match engine.step(input, now, area.as_mut_slice()) {
@@ -168,15 +161,10 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             continue;
         }
         let queue = num(&scenario.config["queue_capacity"]);
-        let protocol = scenario.config["protocol"].as_str().unwrap();
-        failures.extend(match (protocol, queue) {
-            ("tm", 64) => run_scenarios::<Tm, 64>(scenario),
-            ("tm", 48) => run_scenarios::<Tm, 48>(scenario),
-            ("aos", 64) => run_scenarios::<Aos, 64>(scenario),
-            ("aos", 48) => run_scenarios::<Aos, 48>(scenario),
-            ("uslp", 64) => run_scenarios::<Uslp, 64>(scenario),
-            ("uslp", 48) => run_scenarios::<Uslp, 48>(scenario),
-            other => panic!("no engine for {other:?}"),
+        failures.extend(match queue {
+            64 => run_scenarios::<64>(scenario),
+            48 => run_scenarios::<48>(scenario),
+            other => panic!("no engine for queue {other}"),
         });
     }
     (resolved.len(), failures)

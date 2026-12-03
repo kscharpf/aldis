@@ -15,11 +15,8 @@
     reason = "tests fail loudly by design"
 )]
 
-#[path = "common/mod.rs"]
-mod common;
-
 use aldis_aos::AosEdition;
-use aldis_core::ids::MapId;
+use aldis_core::ids::{MapId, VcId};
 use aldis_core::time::{Duration, Instant};
 use aldis_link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
 use aldis_link::extractor::{
@@ -28,10 +25,9 @@ use aldis_link::extractor::{
 use aldis_link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis_link::protocol::{Aos, AosParams, PacketProtocol, Tm, TmParams, Uslp, UslpParams};
+use aldis_link::protocol::{AosParams, PacketChannel, PacketProtocolConfig, UslpParams};
 use aldis_testkit::strategies;
 use aldis_testkit::strategies::proptest::prelude::*;
-use aldis_tm::FirstHeaderPointer;
 use aldis_uslp::Upid;
 
 /// Failing cases are saved here and replayed first.
@@ -131,10 +127,10 @@ struct Trip {
 }
 
 /// Feeds the field of a `DataField` action to the extractor, as the `FrameReceiver` would.
-fn extract<P: PacketProtocol, const EM: usize, const ED: usize>(
-    extractor: &mut PacketExtractor<P, EM, ED>,
+fn extract<const EM: usize, const ED: usize>(
+    extractor: &mut PacketExtractor<EM, ED>,
     field: &[u8],
-    pointer: Option<P::HeaderPointer>,
+    pointer: Option<u16>,
     trip: &mut Trip,
 ) {
     let mut area = vec![0u8; EM + ED];
@@ -164,9 +160,9 @@ fn extract<P: PacketProtocol, const EM: usize, const ED: usize>(
 
 /// One step of the sending side: the release deadline has passed, and the generator is asked for
 /// a field, which the extractor takes. Returns whether a field came out.
-fn flush<P: common::Proto>(
-    generator: &mut PacketGenerator<P, D, Q>,
-    extractor: &mut PacketExtractor<P, M, D>,
+fn flush(
+    generator: &mut PacketGenerator<D, Q>,
+    extractor: &mut PacketExtractor<M, D>,
     now: &mut u64,
     trip: &mut Trip,
 ) -> bool {
@@ -184,15 +180,15 @@ fn flush<P: common::Proto>(
         if let GeneratorOutput::DataField(f) = a {
             any = true;
             let field = f.field.slice(&area).unwrap().to_vec();
-            extract(extractor, &field, P::header_pointer(f.pointer), trip);
+            extract(extractor, &field, Some(f.pointer), trip);
         }
     }
     any
 }
 
 /// Runs `ops` through a generator of `field_len` octets and an extractor, then flushes.
-fn round_trip<P: common::Proto>(
-    params: P::Params,
+fn round_trip(
+    channel: PacketChannel,
     field_len: usize,
     pvns: ValidPvns,
     policy: IdlePolicy,
@@ -200,20 +196,15 @@ fn round_trip<P: common::Proto>(
     pattern: u8,
     ops: &[Op],
 ) -> Trip {
-    let config = PacketGeneratorConfig::<P>::new(
-        P::Vc::try_from(1).unwrap(),
-        params,
-        field_len,
-        pvns,
-        MAX_PACKET,
-    )
-    .unwrap()
-    .with_idle(policy, kind, pattern)
-    .unwrap()
-    .with_release_deadline(DEADLINE);
-    let mut generator = PacketGenerator::<P, D, Q>::new(config).unwrap();
-    let ext_config = PacketExtractorConfig::<P>::new(params, pvns, MAX_PACKET).unwrap();
-    let mut extractor = PacketExtractor::<P, M, D>::new(ext_config).unwrap();
+    let proto = channel.protocol_config();
+    let config = PacketGeneratorConfig::new(channel, field_len, pvns, MAX_PACKET)
+        .unwrap()
+        .with_idle(policy, kind, pattern)
+        .unwrap()
+        .with_release_deadline(DEADLINE);
+    let mut generator = PacketGenerator::<D, Q>::new(config).unwrap();
+    let ext_config = PacketExtractorConfig::new(proto, pvns, MAX_PACKET).unwrap();
+    let mut extractor = PacketExtractor::<M, D>::new(ext_config).unwrap();
     let mut trip = Trip {
         sent: Vec::new(),
         received: Vec::new(),
@@ -304,7 +295,8 @@ proptest! {
     ) {
         // req: VER-023, LNK-011, LNK-012, LNK-013, LNK-014, LNK-060, LNK-061, LNK-063
         let policy = if idle_field { IdlePolicy::IdleField } else { IdlePolicy::Oid };
-        check(&round_trip::<Tm>(TmParams, field_len, p, policy, idle_kind(p, eip), pattern, &list))?;
+        let ch = PacketChannel::Tm { vc: VcId::<3>::new(1).unwrap() };
+        check(&round_trip(ch, field_len, p, policy, idle_kind(p, eip), pattern, &list))?;
     }
 
     #[test]
@@ -318,8 +310,9 @@ proptest! {
         let params = AosParams {
             edition: if issue4 { AosEdition::Issue4Compatible } else { AosEdition::Issue5 },
         };
-        check(&round_trip::<Aos>(
-            params, field_len, p, IdlePolicy::Oid, idle_kind(p, eip), pattern, &list,
+        let ch = PacketChannel::Aos { vc: VcId::<6>::new(1).unwrap(), params };
+        check(&round_trip(
+            ch, field_len, p, IdlePolicy::Oid, idle_kind(p, eip), pattern, &list,
         ))?;
     }
 
@@ -331,8 +324,9 @@ proptest! {
         // req: VER-023, LNK-011, LNK-013, LNK-060, LNK-063, LNK-064
         let params = UslpParams::new(Upid::Packets, MapId::<4>::new(2).unwrap(), Qos::Expedited)
             .unwrap();
-        check(&round_trip::<Uslp>(
-            params, field_len, p, IdlePolicy::Oid, IdlePacketKind::Encapsulation, pattern, &list,
+        let ch = PacketChannel::Uslp { vc: VcId::<6>::new(1).unwrap(), params };
+        check(&round_trip(
+            ch, field_len, p, IdlePolicy::Oid, IdlePacketKind::Encapsulation, pattern, &list,
         ))?;
     }
 
@@ -354,7 +348,7 @@ proptest! {
         deliver_idle in any::<bool>(),
     ) {
         // req: LNK-074, API-057, API-058, VER-023
-        let config = PacketExtractorConfig::<Tm>::new(TmParams, ValidPvns::BOTH, 40)
+        let config = PacketExtractorConfig::new(PacketProtocolConfig::Tm, ValidPvns::BOTH, 40)
             .unwrap()
             .with_delivery(
                 if deliver_incomplete {
@@ -368,12 +362,12 @@ proptest! {
                     aldis_link::extractor::IdlePackets::Drop
                 },
             );
-        let mut extractor = PacketExtractor::<Tm, M, 24>::new(config).unwrap();
+        let mut extractor = PacketExtractor::<M, 24>::new(config).unwrap();
         let mut area = vec![0u8; M + 24];
         for (field, pointer, gap) in &fields {
             let input = ExtractorInput::DataField(FieldIn {
                 field,
-                header_pointer: Some(FirstHeaderPointer::new(*pointer).unwrap()),
+                header_pointer: Some(*pointer),
                 gap: *gap,
             });
             match extractor.step(input, area.as_mut_slice()) {

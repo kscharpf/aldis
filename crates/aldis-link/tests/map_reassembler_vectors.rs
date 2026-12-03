@@ -7,12 +7,11 @@
     reason = "test-only harness: malformed vectors must fail loudly (RS-018)"
 )]
 
-use aldis_core::ids::{MapId, VcId};
+use aldis_core::ids::VcId;
 use aldis_link::extractor::PacketRun;
-use aldis_link::protocol::{Tc, Uslp};
 use aldis_link::reassembler::{
-    MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerMap, ReassemblerOutput,
-    ReassemblerProtocol, ReassemblerStatus, ReassemblyEvent, TcReassemblerParams, UslpFdu,
+    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerChannel, ReassemblerInput,
+    ReassemblerMap, ReassemblerOutput, ReassemblerStatus, ReassemblyEvent, TcReassemblerParams,
 };
 use aldis_testkit::{ScenarioFile, VectorFile, hex};
 use serde_json::{Map, Value, json};
@@ -42,60 +41,48 @@ fn max_sdu_len(m: &Value) -> usize {
         .map_or(S, |n| usize::try_from(num(n)).unwrap())
 }
 
-/// A protocol of the scenarios, with its configuration and inputs from a scenario.
-trait Proto: ReassemblerProtocol<Vc = VcId<6>> {
-    fn config(c: &Map<String, Value>) -> MapReassemblerConfig<Self, M>;
-    /// The `(vc, meta)` of an `fdu` input.
-    fn meta(v: &Value) -> Self::Meta;
-}
-
-impl Proto for Tc {
-    fn config(c: &Map<String, Value>) -> MapReassemblerConfig<Self, M> {
-        let vc = VcId::<6>::new(small(&c["vc"])).unwrap();
-        let maps: Vec<_> = c["maps"]
-            .as_array()
+fn config(c: &Map<String, Value>) -> MapReassemblerConfig<M> {
+    match c["protocol"].as_str().unwrap() {
+        "tc" => {
+            let vc = VcId::<6>::new(small(&c["vc"])).unwrap();
+            let maps: Vec<_> = c["maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    let id = small(&m["map"]);
+                    match m["service"].as_str().unwrap() {
+                        "packets" => ReassemblerMap::packets(vc, id, S).unwrap(),
+                        "sdu" => ReassemblerMap::sdu(vc, id, max_sdu_len(m)).unwrap(),
+                        other => panic!("unknown service {other}"),
+                    }
+                })
+                .collect();
+            MapReassemblerConfig::new(
+                ReassemblerChannel::Tc(TcReassemblerParams::with_segment_header()),
+                &maps,
+            )
             .unwrap()
-            .iter()
-            .map(|m| {
-                let id = aldis_tc::TcMapId::new(small(&m["map"])).unwrap();
-                match m["service"].as_str().unwrap() {
-                    "packets" => ReassemblerMap::<Self>::packets(vc, id, S).unwrap(),
-                    "sdu" => ReassemblerMap::<Self>::sdu(vc, id, max_sdu_len(m)).unwrap(),
-                    other => panic!("unknown service {other}"),
-                }
-            })
-            .collect();
-        MapReassemblerConfig::new(TcReassemblerParams::with_segment_header(), &maps).unwrap()
-    }
-
-    fn meta(_: &Value) {}
-}
-
-impl Proto for Uslp {
-    fn config(c: &Map<String, Value>) -> MapReassemblerConfig<Self, M> {
-        let maps: Vec<_> = c["maps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| {
-                let vc = VcId::<6>::new(small(&m["vc"])).unwrap();
-                let id = MapId::<4>::new(small(&m["map"])).unwrap();
-                match m["service"].as_str().unwrap() {
-                    "packets" => ReassemblerMap::<Self>::packets(vc, id, S).unwrap(),
-                    "sdu" => ReassemblerMap::<Self>::sdu(vc, id, max_sdu_len(m)).unwrap(),
-                    "octet_stream" => ReassemblerMap::<Self>::octet_stream(vc, id),
-                    other => panic!("unknown service {other}"),
-                }
-            })
-            .collect();
-        MapReassemblerConfig::new((), &maps).unwrap()
-    }
-
-    fn meta(v: &Value) -> UslpFdu {
-        UslpFdu {
-            map: MapId::<4>::new(small(&v["map"])).unwrap(),
-            gap: v["gap"].as_bool().unwrap(),
         }
+        "uslp" => {
+            let maps: Vec<_> = c["maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    let vc = VcId::<6>::new(small(&m["vc"])).unwrap();
+                    let id = small(&m["map"]);
+                    match m["service"].as_str().unwrap() {
+                        "packets" => ReassemblerMap::packets(vc, id, S).unwrap(),
+                        "sdu" => ReassemblerMap::sdu(vc, id, max_sdu_len(m)).unwrap(),
+                        "octet_stream" => ReassemblerMap::octet_stream(vc, id),
+                        other => panic!("unknown service {other}"),
+                    }
+                })
+                .collect();
+            MapReassemblerConfig::new(ReassemblerChannel::Uslp, &maps).unwrap()
+        }
+        other => panic!("no engine for {other}"),
     }
 }
 
@@ -119,15 +106,15 @@ fn counter(s: &ReassemblerStatus, name: &str) -> u64 {
 }
 
 /// The outputs of the vectors for an action: a run of packets is one output for each packet.
-fn outputs<P: ReassemblerProtocol>(o: &ReassemblerOutput<P>, area: &[u8]) -> Vec<Value> {
+fn outputs(o: &ReassemblerOutput, area: &[u8]) -> Vec<Value> {
     match *o {
         ReassemblerOutput::Event { event, vc, map } => {
             vec![
-                json!({"reassembly_event": {"kind": event_name(event), "vc": Into::<u8>::into(vc), "map": Into::<u8>::into(map)}}),
+                json!({"reassembly_event": {"kind": event_name(event), "vc": vc.get(), "map": map}}),
             ]
         }
         ReassemblerOutput::Sdu { vc, map, sdu } => vec![json!({"deliver": {
-            "kind": "Sdu", "vc": Into::<u8>::into(vc), "map": Into::<u8>::into(map), "data_hex": hex::encode(sdu.slice(area).unwrap()),
+            "kind": "Sdu", "vc": vc.get(), "map": map, "data_hex": hex::encode(sdu.slice(area).unwrap()),
         }})],
         ReassemblerOutput::StreamData {
             vc,
@@ -137,8 +124,8 @@ fn outputs<P: ReassemblerProtocol>(o: &ReassemblerOutput<P>, area: &[u8]) -> Vec
         } => {
             let mut d = Map::new();
             d.insert("kind".to_owned(), json!("Sdu"));
-            d.insert("vc".to_owned(), json!(Into::<u8>::into(vc)));
-            d.insert("map".to_owned(), json!(Into::<u8>::into(map)));
+            d.insert("vc".to_owned(), json!(vc.get()));
+            d.insert("map".to_owned(), json!(map));
             d.insert("octet_stream".to_owned(), json!(true));
             d.insert(
                 "data_hex".to_owned(),
@@ -161,7 +148,7 @@ fn outputs<P: ReassemblerProtocol>(o: &ReassemblerOutput<P>, area: &[u8]) -> Vec
                 .into_iter()
                 .map(|p| {
                     json!({"deliver": {
-                        "kind": "Packet", "vc": Into::<u8>::into(vc), "map": Into::<u8>::into(map), "pvn": PacketRun::pvn(p).unwrap().get(),
+                        "kind": "Packet", "vc": vc.get(), "map": map, "pvn": PacketRun::pvn(p).unwrap().get(),
                         "data_hex": hex::encode(p), "incomplete": false,
                     }})
                 })
@@ -173,9 +160,9 @@ fn outputs<P: ReassemblerProtocol>(o: &ReassemblerOutput<P>, area: &[u8]) -> Vec
     }
 }
 
-fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
-    let config = P::config(scenario.config);
-    let mut engine = MapReassembler::<P, M, S>::new(config).unwrap();
+fn run_scenario(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec<String> {
+    let config = config(scenario.config);
+    let mut engine = MapReassembler::<M, S>::new(config).unwrap();
     let mut area = vec![0xEE_u8; AREA];
     for (i, step) in scenario.steps.iter().enumerate() {
         let (key, v) = step.input.iter().next().unwrap();
@@ -183,9 +170,10 @@ fn run_scenario<P: Proto>(scenario: &aldis_testkit::ResolvedScenario<'_>) -> Vec
         let got: Vec<Value> = match key.as_str() {
             "fdu" => {
                 data = hex::decode(v["data_hex"].as_str().unwrap()).unwrap();
-                let input = ReassemblerInput::Fdu(aldis_link::reassembler::FduIn {
+                let input = ReassemblerInput::Fdu(FduIn {
                     vc: VcId::<6>::new(small(&v["vc"])).unwrap(),
-                    meta: P::meta(v),
+                    map: v.get("map").map_or(0, small),
+                    gap: v.get("gap").is_some_and(|g| g.as_bool().unwrap()),
                     data: &data,
                 });
                 area.fill(0xEE);
@@ -246,11 +234,7 @@ fn run_file(name: &str) -> (usize, Vec<String>) {
             // A superseded case is kept for the record and not run (TV-021).
             continue;
         }
-        failures.extend(match scenario.config["protocol"].as_str().unwrap() {
-            "tc" => run_scenario::<Tc>(scenario),
-            "uslp" => run_scenario::<Uslp>(scenario),
-            other => panic!("no engine for {other}"),
-        });
+        failures.extend(run_scenario(scenario));
     }
     (resolved.len(), failures)
 }

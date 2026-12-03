@@ -19,21 +19,15 @@
 //! `ALDIS_LINK_MAX_FRAME_OCTETS` octets, the longest SDU of a MAP (LNK-073; CABI-030). It is
 //! built in place (`crate::handle::place`, OI-91), so the buffers are not on the stack.
 
-#[cfg(feature = "uslp")]
-use aldis::core::ids::MapId;
+use aldis::core::ids::VcId;
 use aldis::core::{Error, ErrorKind, Result, field};
-#[cfg(feature = "tc")]
-use aldis::link::protocol::Tc;
-#[cfg(feature = "uslp")]
-use aldis::link::protocol::Uslp;
+use aldis::link::protocol::LinkProtocol;
 #[cfg(feature = "tc")]
 use aldis::link::reassembler::TcReassemblerParams;
-#[cfg(feature = "uslp")]
-use aldis::link::reassembler::UslpFdu;
 use aldis::link::reassembler::{
     FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerBuffers,
-    MapReassemblerConfig, MapReassemblerHead, ReassemblerActions, ReassemblerInput, ReassemblerMap,
-    ReassemblerOutput, ReassemblerProtocol, ReassemblerStatus, ReassemblyEvent,
+    MapReassemblerConfig, MapReassemblerHead, ReassemblerActions, ReassemblerChannel,
+    ReassemblerInput, ReassemblerMap, ReassemblerOutput, ReassemblyEvent,
 };
 
 use super::common::{aldis_map_service, fill_actions, listed, range, wrong_service};
@@ -41,7 +35,7 @@ use crate::abi::{self, Out, flag};
 use crate::capacities::{ALDIS_LINK_MAX_FRAME_OCTETS, ALDIS_LINK_MAX_MAP_CHANNELS};
 use crate::handle::{self, Storage};
 use crate::link::{
-    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol, protocol_tag,
+    aldis_link_channel_t, aldis_link_occupancy_t, aldis_link_protocol, protocol,
     unsupported_protocol,
 };
 use crate::mirror::{mirror, parse};
@@ -58,28 +52,13 @@ pub const ALDIS_MAP_REASSEMBLER_MAX_ACTIONS: usize = 2;
 const _: () = assert!(ALDIS_MAP_REASSEMBLER_MAX_ACTIONS == MAP_REASSEMBLER_MAX_ACTIONS);
 
 /// 64-bit words of one `aldis_map_reassembler_t` (CABI-031).
-pub const ALDIS_MAP_REASSEMBLER_WORDS: usize = 4174;
+pub const ALDIS_MAP_REASSEMBLER_WORDS: usize = 4173;
 const _: () = assert!(
     size_of::<crate::handle::Slot<MapReassemblerState>>() <= ALDIS_MAP_REASSEMBLER_WORDS * 8
 );
 
-type Ra<P> = MapReassembler<P, M, S>;
-
-handle::engine_enum! {
-    /// The `MapReassembler` of the protocol chosen at `aldis_map_reassembler_init` (LNK-001).
-    #[expect(
-        dead_code,
-        reason = "the variants are written in place by the init function, not constructed"
-    )]
-    pub(crate) enum MapReassemblerState {
-        /// TC.
-        #[cfg(feature = "tc")]
-        Tc(Ra<Tc>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC),
-        /// USLP.
-        #[cfg(feature = "uslp")]
-        Uslp(Ra<Uslp>) = protocol_tag(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP),
-    }
-}
+/// The `MapReassembler` state stored in an `aldis_map_reassembler_t` slot (LNK-001).
+pub(crate) type MapReassemblerState = MapReassembler<M, S>;
 
 /// The kind of an `aldis_map_reassembler_input_t` (LNK-070, LNK-003; API-057).
 ///
@@ -299,68 +278,45 @@ pub struct aldis_map_reassembler_status_t {
     pub assembly: aldis_link_occupancy_t,
 }
 
-/// The protocol-specific part of the reassembler configuration and inputs (LNK-001).
-trait RaProtocol: ReassemblerProtocol {
-    /// The parameters of the VCs.
-    fn channel(c: &aldis_map_reassembler_config_t) -> Result<Self::Channel>;
-    /// What the caller adds to the data of the FDU of `input`.
-    fn meta(input: &aldis_map_reassembler_input_t) -> Result<Self::Meta>;
-}
-
-#[cfg(feature = "tc")]
-impl RaProtocol for Tc {
-    fn channel(c: &aldis_map_reassembler_config_t) -> Result<TcReassemblerParams> {
-        Ok(if flag(c.tc_segment_header)? {
-            TcReassemblerParams::with_segment_header()
-        } else {
-            TcReassemblerParams::without_segment_header()
-        })
-    }
-
-    fn meta(input: &aldis_map_reassembler_input_t) -> Result<()> {
-        // The gap flag is a member of USLP only: TC does not read it (CABI-040; OI-92).
-        let _ = input;
-        Ok(())
-    }
-}
-
-#[cfg(feature = "uslp")]
-impl RaProtocol for Uslp {
-    fn channel(_: &aldis_map_reassembler_config_t) -> Result<()> {
-        Ok(())
-    }
-
-    fn meta(input: &aldis_map_reassembler_input_t) -> Result<UslpFdu> {
-        Ok(UslpFdu {
-            map: MapId::<4>::try_from(input.map_id)?,
-            gap: flag(input.gap)?,
-        })
-    }
-}
-
-/// The MAP `m` of the protocol `P` (LNK-070, LNK-073).
-fn ra_map<P: ReassemblerProtocol>(m: &aldis_map_reassembler_map_t) -> Result<ReassemblerMap<P>> {
-    let vc = P::Vc::try_from(m.vc_id)?;
-    let id = P::Map::try_from(m.map_id)?;
+/// The MAP `m` (LNK-070, LNK-073).
+fn ra_map(m: &aldis_map_reassembler_map_t) -> Result<ReassemblerMap> {
+    let vc = VcId::<6>::try_from(m.vc_id)?;
     match parse::<aldis_map_service>(m.service)? {
         aldis_map_service::ALDIS_MAP_SERVICE_PACKETS => {
-            ReassemblerMap::<P>::packets(vc, id, m.max_sdu_len)
+            ReassemblerMap::packets(vc, m.map_id, m.max_sdu_len)
         }
-        aldis_map_service::ALDIS_MAP_SERVICE_SDU => ReassemblerMap::<P>::sdu(vc, id, m.max_sdu_len),
+        aldis_map_service::ALDIS_MAP_SERVICE_SDU => {
+            ReassemblerMap::sdu(vc, m.map_id, m.max_sdu_len)
+        }
         aldis_map_service::ALDIS_MAP_SERVICE_OCTET_STREAM => {
-            Ok(ReassemblerMap::<P>::octet_stream(vc, id))
+            Ok(ReassemblerMap::octet_stream(vc, m.map_id))
         }
         aldis_map_service::ALDIS_MAP_SERVICE_ANY => Err(wrong_service()),
     }
 }
 
-/// The reassembler configuration of `c` for the protocol `P`.
-fn ra_config<P: RaProtocol>(
-    c: &aldis_map_reassembler_config_t,
-) -> Result<MapReassemblerConfig<P, M>> {
-    let channel = P::channel(c)?;
+/// The reassembler configuration of `c`.
+fn ra_config(c: &aldis_map_reassembler_config_t) -> Result<MapReassemblerConfig<M>> {
+    let channel = match protocol(&c.channel)? {
+        #[cfg(feature = "tc")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
+            ReassemblerChannel::Tc(if flag(c.tc_segment_header)? {
+                TcReassemblerParams::with_segment_header()
+            } else {
+                TcReassemblerParams::without_segment_header()
+            })
+        }
+        #[cfg(not(feature = "tc"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => ReassemblerChannel::Uslp,
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
+        | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+    };
     let mut table = [None; M];
-    let count = listed(&c.maps, c.map_count, ra_map::<P>, &mut table)?;
+    let count = listed(&c.maps, c.map_count, ra_map, &mut table)?;
     // The first entry fills the array; only the first `count` of it are given on. Without an
     // entry there is nothing to list.
     let first = table.first().copied().flatten().filter(|_| count > 0);
@@ -383,73 +339,39 @@ fn ra_config<P: RaProtocol>(
 
 // SAFETY: `head` and `bufs` are the only fields of `MapReassembler`, offsets come from
 // `offset_of!`, and `MapReassemblerBuffers` is plain octet arrays, valid when zeroed (OI-91).
-handle::impl_in_place!(unsafe <P: ReassemblerProtocol, const NM: usize, const NS: usize> MapReassembler<P, NM, NS> {
-    Head = MapReassemblerHead<P, NM>;
+handle::impl_in_place!(unsafe <const NM: usize, const NS: usize> MapReassembler<NM, NS> {
+    Head = MapReassemblerHead<NM>;
     Buffers = MapReassemblerBuffers<NM, NS>;
 });
 
-/// One step of `engine`, in the protocol `P` (API-057).
-fn ra_run<P: RaProtocol>(
-    engine: &mut Ra<P>,
+/// One step of `engine` (API-057, CABI-040).
+fn ra_run(
+    engine: &mut MapReassemblerState,
     input: &aldis_map_reassembler_input_t,
     data: &[u8],
     area: &mut crate::abi::UninitBuf<'_>,
 ) -> Result<aldis_map_reassembler_actions_t> {
     let input = match parse::<aldis_map_reassembler_input>(input.kind)? {
         aldis_map_reassembler_input::ALDIS_MAP_REASSEMBLER_INPUT_FDU => {
+            // The gap flag is a member of USLP only: TC does not read it (CABI-040; OI-92).
+            let gap = if engine.config().channel().link_protocol() == LinkProtocol::Uslp {
+                flag(input.gap)?
+            } else {
+                false
+            };
             ReassemblerInput::Fdu(FduIn {
-                vc: P::Vc::try_from(input.vc_id)?,
-                meta: P::meta(input)?,
+                vc: VcId::<6>::try_from(input.vc_id)?,
+                map: input.map_id,
+                gap,
                 data,
             })
         }
         aldis_map_reassembler_input::ALDIS_MAP_REASSEMBLER_INPUT_RECONFIGURE => {
-            ReassemblerInput::Reconfigure(ra_config::<P>(&input.config)?)
+            ReassemblerInput::Reconfigure(ra_config(&input.config)?)
         }
     };
     let list = engine.step(input, area)?;
     Ok(ra_actions(&list))
-}
-
-impl MapReassemblerState {
-    /// One step: the input is parsed once into the engine's type (CABI-040).
-    fn step(
-        &mut self,
-        input: &aldis_map_reassembler_input_t,
-        data: &[u8],
-        area: &mut crate::abi::UninitBuf<'_>,
-    ) -> Result<aldis_map_reassembler_actions_t> {
-        let reconfigure = parse::<aldis_map_reassembler_input>(input.kind)?
-            == aldis_map_reassembler_input::ALDIS_MAP_REASSEMBLER_INPUT_RECONFIGURE;
-        let ch = &input.config.channel;
-        // A reconfiguration keeps the protocol of the engine (LNK-003).
-        let same = |want| protocol(ch).map(|p| p == want);
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC)? {
-                    return Err(unsupported_protocol());
-                }
-                ra_run(e, input, data, area)
-            }
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => {
-                if reconfigure && !same(aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP)? {
-                    return Err(unsupported_protocol());
-                }
-                ra_run(e, input, data, area)
-            }
-        }
-    }
-
-    const fn status(&self) -> ReassemblerStatus {
-        match self {
-            #[cfg(feature = "tc")]
-            Self::Tc(e) => *e.status(),
-            #[cfg(feature = "uslp")]
-            Self::Uslp(e) => *e.status(),
-        }
-    }
 }
 
 const fn event_code(event: ReassemblyEvent) -> u32 {
@@ -462,26 +384,26 @@ const fn event_code(event: ReassemblyEvent) -> u32 {
 }
 
 /// The C form of the actions of one step.
-fn ra_actions<P: RaProtocol>(list: &ReassemblerActions<P>) -> aldis_map_reassembler_actions_t {
+fn ra_actions(list: &ReassemblerActions) -> aldis_map_reassembler_actions_t {
     let mut result = aldis_map_reassembler_actions_t::default();
     result.count = fill_actions(list, &mut result.items, ra_action);
     result
 }
 
-fn ra_action<P: RaProtocol>(output: &ReassemblerOutput<P>) -> aldis_map_reassembler_action_t {
+fn ra_action(output: &ReassemblerOutput) -> aldis_map_reassembler_action_t {
     let none = aldis_map_reassembler_action_t::default();
     match *output {
         ReassemblerOutput::Event { event, vc, map } => aldis_map_reassembler_action_t {
             kind: ALDIS_MAP_REASSEMBLER_ACTION_EVENT,
             event: event_code(event),
-            vc_id: vc.into(),
-            map_id: map.into(),
+            vc_id: vc.get(),
+            map_id: map,
             ..none
         },
         ReassemblerOutput::Sdu { vc, map, sdu } => aldis_map_reassembler_action_t {
             kind: ALDIS_MAP_REASSEMBLER_ACTION_SDU,
-            vc_id: vc.into(),
-            map_id: map.into(),
+            vc_id: vc.get(),
+            map_id: map,
             data: range(sdu),
             ..none
         },
@@ -492,8 +414,8 @@ fn ra_action<P: RaProtocol>(output: &ReassemblerOutput<P>) -> aldis_map_reassemb
             count,
         } => aldis_map_reassembler_action_t {
             kind: ALDIS_MAP_REASSEMBLER_ACTION_PACKETS,
-            vc_id: vc.into(),
-            map_id: map.into(),
+            vc_id: vc.get(),
+            map_id: map,
             data: range(run),
             count,
             ..none
@@ -505,8 +427,8 @@ fn ra_action<P: RaProtocol>(output: &ReassemblerOutput<P>) -> aldis_map_reassemb
             after_gap,
         } => aldis_map_reassembler_action_t {
             kind: ALDIS_MAP_REASSEMBLER_ACTION_STREAM_DATA,
-            vc_id: vc.into(),
-            map_id: map.into(),
+            vc_id: vc.get(),
+            map_id: map,
             data: range(data),
             after_gap: u8::from(after_gap),
             ..none
@@ -549,28 +471,10 @@ pub unsafe extern "C" fn aldis_map_reassembler_init(
         // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
         // alignment.
         let cfg = unsafe { abi::read(cfg) }?;
-        match protocol(&cfg.channel)? {
-            #[cfg(feature = "tc")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => {
-                let head = Ra::new_head(ra_config::<Tc>(&cfg)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Ra<Tc>>(storage, head) }
-            }
-            #[cfg(not(feature = "tc"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => Err(unsupported_protocol()),
-            #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => {
-                let head = Ra::new_head(ra_config::<Uslp>(&cfg)?)?;
-                // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_variant`
-                // checks NULL and alignment.
-                unsafe { handle::init_variant::<_, Ra<Uslp>>(storage, head) }
-            }
-            #[cfg(not(feature = "uslp"))]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => Err(unsupported_protocol()),
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
-            | aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => Err(unsupported_protocol()),
-        }
+        let head = MapReassemblerState::new_head(ra_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine`
+        // checks NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
     })
 }
 
@@ -588,7 +492,7 @@ impl handle::Step for aldis_map_reassembler_t {
         area: &mut crate::abi::UninitBuf<'_>,
         actions: Out<'_, aldis_map_reassembler_actions_t>,
     ) -> Result<()> {
-        actions.set(state.step(input, data, area)?);
+        actions.set(ra_run(state, input, data, area)?);
         Ok(())
     }
 }

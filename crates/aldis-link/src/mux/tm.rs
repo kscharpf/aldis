@@ -2,16 +2,14 @@
 
 use aldis_core::ids::{SpacecraftId, VcId};
 use aldis_core::layout::OCF_LEN;
-use aldis_core::security::SecurityLayout;
 use aldis_core::{CopFrameKind, Error, ErrorKind, FrameFormat, Result, field};
 use aldis_tm::TmPhysicalChannelConfig;
 use aldis_tm::{
-    DataFieldContent, FirstHeaderPointer, FshLen, McFrameCount, SegmentLengthId, TmPrimaryHeader,
-    TmVirtualChannelConfig, VcFrameCount,
+    DataFieldContent, FirstHeaderPointer, FshLen, McFrameCount, SegmentLengthId, TmFormat,
+    TmPrimaryHeader, TmVirtualChannelConfig, VcFrameCount,
 };
 
-use super::{Admitted, FrameFields, Fsh, MuxProtocol, VcConfig};
-use crate::protocol::Tm;
+use super::{Admitted, FrameFields, Fsh, MuxVcParams, VcConfig};
 
 /// The parameters of the physical channel and master channel of a TM mux (132.0 §5.1,
 /// §5.2; LNK-030, LNK-033).
@@ -119,6 +117,18 @@ impl TmVc {
     pub const fn config(&self) -> &TmVirtualChannelConfig {
         &self.config
     }
+
+    pub(super) const fn vc_ocf(&self) -> Option<[u8; OCF_LEN]> {
+        if self.config.ocf() {
+            Some(self.ocf)
+        } else {
+            None
+        }
+    }
+
+    pub(super) const fn vc_fsh(&self) -> Option<Fsh> {
+        self.fsh
+    }
 }
 
 /// What a TM offer carries besides its field: the First Header Pointer of the frame header
@@ -130,15 +140,16 @@ pub struct TmOffer {
     pub pointer: Option<FirstHeaderPointer>,
 }
 
-const fn tm_check_channel(channel: &TmChannel, vcs: &[Option<VcConfig<Tm>>]) -> Result<()> {
+pub(super) const fn check_channel(channel: &TmChannel, vcs: &[Option<VcConfig>]) -> Result<()> {
     let mut rest = vcs;
-    let mut found: Option<&VcConfig<Tm>> = None;
+    let mut found: Option<&TmVc> = None;
     // bound: at most `vcs.len()` iterations (`rest` shrinks by one each step).
     while let Some((slot, tail)) = rest.split_first() {
         if let Some(v) = slot
-            && v.params.config.vcid().get() == channel.oid_vc.get()
+            && let MuxVcParams::Tm(tm_vc) = &v.params
+            && tm_vc.config.vcid().get() == channel.oid_vc.get()
         {
-            found = Some(v);
+            found = Some(tm_vc);
             break;
         }
         rest = tail;
@@ -146,8 +157,7 @@ const fn tm_check_channel(channel: &TmChannel, vcs: &[Option<VcConfig<Tm>>]) -> 
     let Some(oid) = found else {
         return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
     };
-    if matches!(oid.params.config.content(), DataFieldContent::Packets)
-        && oid.params.config.security().is_none()
+    if matches!(oid.config.content(), DataFieldContent::Packets) && oid.config.security().is_none()
     {
         Ok(())
     } else {
@@ -155,264 +165,45 @@ const fn tm_check_channel(channel: &TmChannel, vcs: &[Option<VcConfig<Tm>>]) -> 
     }
 }
 
-const fn tm_overhead(channel: &TmChannel, vc: Option<&VcConfig<Tm>>) -> usize {
-    let fsh = match vc {
-        Some(v) if v.params.fsh.is_some() => v.params.fsh,
-        _ => channel.mc_fsh,
-    };
-    let secondary_len = match fsh {
-        Some(f) => f.total_len(),
-        None => 0,
-    };
-    let (sec_h, sec_t, vc_ocf) = match vc {
-        Some(v) => {
-            let s = v.params.config.security();
-            (s.header_len(), s.trailer_len(), v.params.config.ocf())
+pub(super) const fn admit(vc: &TmVc, meta: TmOffer) -> Result<Admitted> {
+    let pointer = match (vc.config.content(), meta.pointer) {
+        (DataFieldContent::Packets, Some(pointer)) => pointer.get(),
+        (DataFieldContent::VcaSdu, None) => FirstHeaderPointer::ZERO.get(),
+        (DataFieldContent::Packets, None) | (DataFieldContent::VcaSdu, Some(_)) => {
+            return Err(Error::new(ErrorKind::InvalidField).with_field(field::FIRST_HEADER_POINTER));
         }
-        None => (0, 0, false),
     };
-    let ocf = if vc_ocf || channel.mc_ocf.is_some() {
-        OCF_LEN
-    } else {
-        0
-    };
-    let fecf = if channel.physical.fecf() { 2 } else { 0 };
-    Tm::PRIMARY_HEADER_LEN
-        .saturating_add(secondary_len)
-        .saturating_add(sec_h)
-        .saturating_add(sec_t)
-        .saturating_add(ocf)
-        .saturating_add(fecf)
+    Ok(Admitted {
+        kind: CopFrameKind::Ad,
+        given_count: None,
+        pointer,
+    })
 }
 
-impl<const V: usize> super::ChannelMuxConfig<Tm, V> {
-    /// Const-evaluable counterpart of [`Self::new`] for TM (LNK-030…LNK-036, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(
-        channel: TmChannel,
-        policy: super::MuxPolicy,
-        vcs: &[VcConfig<Tm>],
-    ) -> Result<Self> {
-        if vcs.len() > V {
-            return Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::CAPACITY));
-        }
-        let mut sorted = [None; V];
-        let mut outer = vcs;
-        // bound: at most `V` iterations (`outer` shrinks by one each step).
-        while let Some((v, o_tail)) = outer.split_first() {
-            let vid = v.params.config.vcid().get();
-            let mut rank = 0usize;
-            let mut inner = vcs;
-            // bound: at most `V` iterations (`inner` shrinks by one each step).
-            while let Some((o, i_tail)) = inner.split_first() {
-                if o.params.config.vcid().get() < vid {
-                    rank = rank.saturating_add(1);
-                }
-                inner = i_tail;
-            }
-            let mut dst: &mut [Option<VcConfig<Tm>>] = &mut sorted;
-            let mut pos = 0usize;
-            // bound: at most `V` iterations (`dst` shrinks by one each step).
-            while let Some((slot, d_tail)) = dst.split_first_mut() {
-                if pos == rank {
-                    if slot.is_some() {
-                        return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::VC_ID));
-                    }
-                    *slot = Some(*v);
-                }
-                pos = pos.saturating_add(1);
-                dst = d_tail;
-            }
-            outer = o_tail;
-        }
-        let cfg = Self {
-            channel,
-            policy,
-            idle_pattern: 0,
-            vcs: sorted,
-            count: vcs.len(),
-        };
-        if let Err(e) = tm_check_channel(&cfg.channel, &cfg.vcs) {
-            return Err(e);
-        }
-        if let Err(e) = cfg.check_fixed_priority() {
-            return Err(e);
-        }
-        let mc_ocf = cfg.channel.mc_ocf.is_some();
-        let mc_fsh = cfg.channel.mc_fsh.is_some();
-        let frame_len = cfg.channel.physical.frame_len();
-        if frame_len <= tm_overhead(&cfg.channel, None) {
-            return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-        }
-        let mut rest: &[Option<VcConfig<Tm>>] = &cfg.vcs;
-        // bound: at most `V` iterations (`rest` shrinks by one each step).
-        while let Some((slot, tail)) = rest.split_first() {
-            if let Some(v) = slot {
-                if mc_ocf && v.params.config.ocf() {
-                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::OCF_FLAG));
-                }
-                if mc_fsh && v.params.fsh.is_some() {
-                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FSH_LEN));
-                }
-                if frame_len <= tm_overhead(&cfg.channel, Some(v)) {
-                    return Err(Error::new(ErrorKind::InvalidConfig).with_field(field::FRAME_LEN));
-                }
-            }
-            rest = tail;
-        }
-        Ok(cfg)
-    }
-
-    /// Const-evaluable counterpart of [`Self::with_insert_zone_fill`] for TM (LNK-034, RS-012).
-    ///
-    /// # Errors
-    /// Always `InvalidConfig` (`insert_zone_len`): TM has no Insert Zone.
-    pub const fn with_insert_zone_fill_const(self, _idle_pattern: u8) -> Result<Self> {
-        Err(Error::new(ErrorKind::InvalidConfig).with_field(field::INSERT_ZONE_LEN))
-    }
-}
-
-impl<const V: usize, const F: usize> super::ChannelMux<Tm, V, F> {
-    const fn init_vc_slots(
-        vcs: &[Option<VcConfig<Tm>>; V],
-    ) -> ([Option<[u8; OCF_LEN]>; V], [Option<Fsh>; V]) {
-        let mut vc_ocf = [None; V];
-        let mut vc_fsh = [None; V];
-        let mut src: &[Option<VcConfig<Tm>>] = vcs;
-        let mut d_ocf: &mut [Option<[u8; OCF_LEN]>] = &mut vc_ocf;
-        let mut d_fsh: &mut [Option<Fsh>] = &mut vc_fsh;
-        // bound: at most `V` iterations (`src`, `d_ocf`, and `d_fsh` shrink by one each step).
-        while let (Some((v, s_tail)), Some((o, o_tail)), Some((f, f_tail))) = (
-            src.split_first(),
-            d_ocf.split_first_mut(),
-            d_fsh.split_first_mut(),
-        ) {
-            if let Some(v) = v {
-                *o = if v.params.config.ocf() {
-                    Some(v.params.ocf)
-                } else {
-                    None
-                };
-                *f = v.params.fsh;
-            }
-            src = s_tail;
-            d_ocf = o_tail;
-            d_fsh = f_tail;
-        }
-        (vc_ocf, vc_fsh)
-    }
-
-    /// Const-evaluable counterpart of [`Self::new`] for TM (LNK-030…LNK-036, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new`].
-    pub const fn new_const(config: super::ChannelMuxConfig<Tm, V>) -> Result<Self> {
-        let frame_len = config.channel.physical.frame_len();
-        let mc_ocf = config.channel.mc_ocf;
-        let mc_fsh = config.channel.mc_fsh;
-        let (vc_ocf, vc_fsh) = Self::init_vc_slots(&config.vcs);
-        Self::new_with_slots(config, frame_len, mc_ocf, mc_fsh, vc_ocf, vc_fsh)
-    }
-
-    /// Const-evaluable counterpart of [`Self::new_head`] for TM (CABI-040, RS-012).
-    ///
-    /// # Errors
-    /// As [`Self::new_head`].
-    pub const fn new_head_const(
-        config: super::ChannelMuxConfig<Tm, V>,
-    ) -> Result<super::ChannelMuxHead<Tm, V>> {
-        let frame_len = config.channel.physical.frame_len();
-        let mc_ocf = config.channel.mc_ocf;
-        let mc_fsh = config.channel.mc_fsh;
-        let (vc_ocf, vc_fsh) = Self::init_vc_slots(&config.vcs);
-        Self::new_head_with_slots(config, frame_len, mc_ocf, mc_fsh, vc_ocf, vc_fsh)
-    }
-}
-
-impl MuxProtocol for Tm {
-    type Channel = TmChannel;
-    type VcParams = TmVc;
-    type OfferMeta = TmOffer;
-    type Pointer = FirstHeaderPointer;
-    const INSERT_ZONE: bool = false;
-    const MC_COUNT: bool = true;
-    const OID_BYPASS: bool = false;
-
-    fn physical(channel: &TmChannel) -> &TmPhysicalChannelConfig {
-        &channel.physical
-    }
-
-    fn oid_vc(channel: &TmChannel) -> VcId<3> {
-        channel.oid_vc
-    }
-
-    fn mc_ocf(channel: &TmChannel) -> Option<[u8; OCF_LEN]> {
-        channel.mc_ocf
-    }
-
-    fn mc_fsh(channel: &TmChannel) -> Option<Fsh> {
-        channel.mc_fsh
-    }
-
-    fn vc_id(vc: &TmVc) -> VcId<3> {
-        vc.config.vcid()
-    }
-
-    fn security(vc: &TmVc) -> SecurityLayout {
-        vc.config.security()
-    }
-
-    fn vc_ocf(vc: &TmVc) -> Option<[u8; OCF_LEN]> {
-        vc.config.ocf().then_some(vc.ocf)
-    }
-
-    fn vc_fsh(vc: &TmVc) -> Option<Fsh> {
-        vc.fsh
-    }
-
-    fn admit(vc: &TmVc, meta: &TmOffer) -> Result<Admitted<FirstHeaderPointer>> {
-        let pointer = match (vc.config.content(), meta.pointer) {
-            (DataFieldContent::Packets, Some(pointer)) => pointer,
-            (DataFieldContent::VcaSdu, None) => FirstHeaderPointer::ZERO,
-            (DataFieldContent::Packets, None) | (DataFieldContent::VcaSdu, Some(_)) => {
-                return Err(
-                    Error::new(ErrorKind::InvalidField).with_field(field::FIRST_HEADER_POINTER)
-                );
-            }
-        };
-        Ok(Admitted {
-            kind: CopFrameKind::Ad,
-            given_count: None,
-            pointer,
-        })
-    }
-
-    fn check_channel(channel: &TmChannel, vcs: &[Option<VcConfig<Self>>]) -> Result<()> {
-        tm_check_channel(channel, vcs)
-    }
-
-    fn header_extension(_: &TmChannel, _: Option<&TmVc>, _: bool) {}
-
-    fn primary_header(
-        channel: &TmChannel,
-        vc: Option<&TmVc>,
-        f: &FrameFields<Self>,
-    ) -> Result<TmPrimaryHeader> {
-        Ok(TmPrimaryHeader {
-            scid: channel.scid,
-            vcid: f.vc,
-            ocf_flag: f.ocf,
-            mc_frame_count: McFrameCount::wrapping(f.mc_count),
-            vc_frame_count: VcFrameCount::wrapping(f.vc_count),
-            fsh_flag: f.secondary,
-            // Synchronization Flag 1 for a `VCA_SDU`; Packet Order Flag 0 and Segment Length
-            // Identifier 11 (132.0 §4.1.2.7).
-            sync_flag: !f.oid && vc.is_some_and(|v| v.config.content().sync_flag()),
-            packet_order_flag: false,
-            segment_length_id: SegmentLengthId::NO_SEGMENTS,
-            first_header_pointer: f.pointer.unwrap_or(FirstHeaderPointer::ONLY_IDLE_DATA),
-        })
-    }
+pub(super) fn write_primary_header(
+    channel: &TmChannel,
+    vc: Option<&TmVc>,
+    f: &FrameFields,
+    out: &mut [u8],
+) -> Result<()> {
+    let vcid = VcId::<3>::try_from(f.vc)?;
+    let fhp = match f.pointer {
+        Some(raw) => FirstHeaderPointer::try_from(raw)?,
+        None => FirstHeaderPointer::ONLY_IDLE_DATA,
+    };
+    let hdr = TmPrimaryHeader {
+        scid: channel.scid,
+        vcid,
+        ocf_flag: f.ocf,
+        mc_frame_count: McFrameCount::wrapping(f.mc_count),
+        vc_frame_count: VcFrameCount::wrapping(f.vc_count),
+        fsh_flag: f.secondary,
+        // Synchronization Flag 1 for a `VCA_SDU`; Packet Order Flag 0 and Segment Length
+        // Identifier 11 (132.0 §4.1.2.7).
+        sync_flag: !f.oid && vc.is_some_and(|v| v.config.content().sync_flag()),
+        packet_order_flag: false,
+        segment_length_id: SegmentLengthId::NO_SEGMENTS,
+        first_header_pointer: fhp,
+    };
+    TmFormat::write_primary_header(&hdr, out)
 }

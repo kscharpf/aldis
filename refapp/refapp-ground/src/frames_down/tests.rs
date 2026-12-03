@@ -5,6 +5,7 @@
     reason = "test arithmetic on small literals"
 )]
 
+use super::Tm;
 use super::{
     CLCW_CHANGED, Downlink, EXTRACTION_ERROR, FRAME_DISCARDED, FRAME_DISCONTINUITY, FRAME_GAP,
     FRAME_REJECTED, FrameDownlink, PARTIAL_DISCARDED,
@@ -13,7 +14,6 @@ use crate::{GroundNode, telemetry};
 use aldis::core::ids::{Apid, SeqCount, VcId};
 use aldis::core::ocf::Ocf;
 use aldis::core::oid::OidGenerator;
-use aldis::link::protocol::Tm;
 use aldis::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
 use aldis::tm::{
     DataFieldStatus, McFrameCount, PacketOffset, PacketPointer, TmFrameContent, TmFrameFields,
