@@ -15,15 +15,12 @@
 use aldis_core::engine::{Actions, OutRange};
 #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
 use aldis_core::ids::VcId;
-use aldis_core::{Error, ErrorKind, FrameFormat, Result, field};
+use aldis_core::{Error, ErrorKind, FrameFormat, OutputBuffer, Result, field};
 
 use crate::common::{Counter, Occupancy};
 #[cfg(feature = "uslp")]
 use crate::protocol::UslpParams;
 use crate::protocol::{LinkProtocol, Route};
-
-mod kernel;
-use kernel::AccessKernel;
 
 /// The most actions one input of the `AccessGenerator` returns: `Release` returns at most one
 /// `DataField`, `Reconfigure` at most one `Discarded` (LNK-074, docs/04-engines.md §4).
@@ -332,7 +329,185 @@ pub struct AccessGenerator<const Q: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGeneratorHead {
     config: AccessGeneratorConfig,
-    kernel: AccessKernel,
+    queue_len: usize,
+    sent: usize,
+    octets: usize,
+    status: AccessStatus,
+}
+
+impl AccessGeneratorHead {
+    const fn new(config: AccessGeneratorConfig) -> Self {
+        Self {
+            config,
+            queue_len: 0,
+            sent: 0,
+            octets: 0,
+            status: AccessStatus::ZERO,
+        }
+    }
+
+    fn step<B: OutputBuffer + ?Sized>(
+        &mut self,
+        queue: &mut [u8],
+        input: AccessInput<'_>,
+        out: &mut B,
+    ) -> Result<AccessActions> {
+        let mut actions = AccessActions::new();
+        match input {
+            AccessInput::SubmitSdu(sdu) => {
+                self.submit(queue, sdu)?;
+            }
+            AccessInput::Release => {
+                if let Some(field) = self.release(queue, out)? {
+                    actions = AccessActions::one(AccessOutput::DataField(field));
+                }
+            }
+            AccessInput::Reconfigure(config) => {
+                self.config
+                    .channel
+                    .protocol()
+                    .check_same(config.channel.protocol())?;
+                check_capacity(&config, queue.len())?;
+                self.config = config;
+                let octets = self.octets;
+                self.queue_len = 0;
+                self.sent = 0;
+                self.octets = 0;
+                self.status.discarded_octets.add(octets);
+                self.status.queue.set(0);
+                if octets > 0 {
+                    actions = AccessActions::one(AccessOutput::Discarded { octets });
+                }
+            }
+        }
+        Ok(actions)
+    }
+
+    /// `SubmitSdu` (LNK-020).
+    fn submit(&mut self, queue: &mut [u8], sdu: &[u8]) -> Result<()> {
+        if let Err(e) = self.check_sdu(sdu) {
+            self.status.refused.incr();
+            return Err(e);
+        }
+        let needed = sdu.len().saturating_add(PREFIX);
+        if needed > queue.len().saturating_sub(self.queue_len) {
+            self.status.would_block.incr();
+            return Err(Error::new(ErrorKind::WouldBlock));
+        }
+        // The length fits 16 bits: `new` limits the zone and `with_max_sdu_len` the SDU to
+        // `MAX_SDU`, and `check_sdu` has refused a longer one.
+        let [.., a, b] = sdu.len().to_be_bytes();
+        let queued = [a, b].into_iter().chain(sdu.iter().copied());
+        for (d, s) in queue.iter_mut().skip(self.queue_len).zip(queued) {
+            *d = s;
+        }
+        self.queue_len = self.queue_len.saturating_add(needed);
+        self.octets = self.octets.saturating_add(sdu.len());
+        self.status.sdus_in.incr();
+        self.status.queue.set(self.octets);
+        Ok(())
+    }
+
+    /// The checks of `SubmitSdu` that depend on the SDU only (LNK-020).
+    const fn check_sdu(&self, sdu: &[u8]) -> Result<()> {
+        let mismatch = Error::new(ErrorKind::LengthMismatch).with_field(field::SDU_LEN);
+        let wrong_len = if self.config.channel.spanning() {
+            sdu.is_empty()
+        } else {
+            sdu.len() != self.config.field_len
+        };
+        if wrong_len {
+            return Err(mismatch);
+        }
+        if sdu.len() > self.config.max_sdu_len {
+            return Err(Error::out_of_range(
+                field::MAX_SDU_LEN,
+                crate::common::len_u64(self.config.max_sdu_len),
+                crate::common::len_u64(sdu.len()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `Release` (LNK-020).
+    fn release<B: OutputBuffer + ?Sized>(
+        &mut self,
+        queue: &mut [u8],
+        out: &mut B,
+    ) -> Result<Option<AccessField>> {
+        let field_len = self.config.field_len;
+        if self.queue_len == 0 {
+            return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
+        }
+        let prefix = queue
+            .first_chunk::<PREFIX>()
+            .ok_or(Error::new(ErrorKind::InternalError))?;
+        let len = usize::from(u16::from_be_bytes(*prefix));
+        let zone_len = self.config.zone_len();
+        let remaining = len.saturating_sub(self.sent);
+        let done = remaining <= zone_len;
+        let take = remaining.min(zone_len);
+        let continuation = self.sent > 0;
+        #[cfg(feature = "uslp")]
+        let pointer = match &self.config.channel {
+            AccessChannel::Uslp { .. } => {
+                Some(uslp_pointer(done.then(|| remaining.saturating_sub(1)))?)
+            }
+            #[cfg(any(feature = "tm", feature = "aos"))]
+            _ => None,
+        };
+        let area = out
+            .init_range(0, field_len)
+            .ok_or(Error::buffer_too_small(field_len))?;
+        let (header, zone) = area
+            .split_at_mut_checked(self.config.channel.sdu_header_len())
+            .ok_or(Error::new(ErrorKind::InternalError))?;
+        #[cfg(feature = "uslp")]
+        if let (AccessChannel::Uslp { params, .. }, Some(ptr)) = (&self.config.channel, pointer) {
+            write_uslp_header(*params, continuation, ptr, header);
+        }
+        #[cfg(not(feature = "uslp"))]
+        let _ = (header, continuation);
+        let from = PREFIX.saturating_add(self.sent);
+        let sdu = queue
+            .iter()
+            .skip(from)
+            .take(take)
+            .copied()
+            .chain(core::iter::repeat(self.config.idle_pattern));
+        // bound: `zone` has `zone_len` octets, and `zip` stops at its end.
+        for (d, s) in zone.iter_mut().zip(sdu) {
+            *d = s;
+        }
+        if done {
+            let gone = len.saturating_add(PREFIX);
+            self.queue_len = crate::common::remove_range(queue, self.queue_len, 0, gone);
+            self.sent = 0;
+        } else {
+            self.sent = self.sent.saturating_add(take);
+        }
+        self.octets = self.octets.saturating_sub(take);
+        self.status.fields_out.incr();
+        self.status.queue.set(self.octets);
+        #[cfg(feature = "uslp")]
+        let raw_pointer = pointer.map(aldis_uslp::LastValidOctet::raw);
+        #[cfg(not(feature = "uslp"))]
+        let raw_pointer: Option<u16> = None;
+        Ok(Some(AccessField {
+            vc: self.config.channel.vc_id(),
+            field: OutRange::new(0, field_len),
+            pointer: raw_pointer,
+            route: self.config.channel.route(),
+        }))
+    }
+}
+
+const fn check_capacity(config: &AccessGeneratorConfig, cap: usize) -> Result<()> {
+    if config.max_sdu_len.saturating_add(PREFIX) > cap {
+        Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_SDU_LEN))
+    } else {
+        Ok(())
+    }
 }
 
 /// The SDU queue of an [`AccessGenerator`]: `Q` octets, valid when all zero, which is the empty
@@ -385,21 +560,10 @@ impl<const Q: usize> AccessGenerator<Q> {
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const fn new_head(config: AccessGeneratorConfig) -> Result<AccessGeneratorHead> {
-        if let Err(e) = Self::check_capacity(&config) {
+        if let Err(e) = check_capacity(&config, Q) {
             return Err(e);
         }
-        Ok(AccessGeneratorHead {
-            config,
-            kernel: AccessKernel::new(),
-        })
-    }
-
-    const fn check_capacity(config: &AccessGeneratorConfig) -> Result<()> {
-        if config.max_sdu_len.saturating_add(PREFIX) > Q {
-            Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_SDU_LEN))
-        } else {
-            Ok(())
-        }
+        Ok(AccessGeneratorHead::new(config))
     }
 
     /// The configuration in force.
@@ -413,7 +577,7 @@ impl<const Q: usize> AccessGenerator<Q> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &AccessStatus {
-        self.head.kernel.status()
+        &self.head.status
     }
 
     /// Runs one input (API-057).
@@ -433,93 +597,7 @@ impl<const Q: usize> AccessGenerator<Q> {
         input: AccessInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<AccessActions> {
-        self.step_inner(input, out.as_target())
-    }
-
-    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: AccessInput<'_>,
-        out: &mut B,
-    ) -> Result<AccessActions> {
-        let mut actions = AccessActions::new();
-        match input {
-            AccessInput::SubmitSdu(sdu) => {
-                self.head.kernel.submit(
-                    &mut self.bufs.queue,
-                    self.head.config.channel.spanning(),
-                    self.head.config.field_len,
-                    self.head.config.max_sdu_len,
-                    sdu,
-                )?;
-            }
-            AccessInput::Release => {
-                if let Some(field) = self.release(out)? {
-                    actions = AccessActions::one(AccessOutput::DataField(field));
-                }
-            }
-            AccessInput::Reconfigure(config) => {
-                self.head
-                    .config
-                    .channel
-                    .protocol()
-                    .check_same(config.channel.protocol())?;
-                Self::check_capacity(&config)?;
-                self.head.config = config;
-                let octets = self.head.kernel.reconfigure();
-                if octets > 0 {
-                    actions = AccessActions::one(AccessOutput::Discarded { octets });
-                }
-            }
-        }
-        Ok(actions)
-    }
-
-    /// `Release` (LNK-020).
-    fn release<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        out: &mut B,
-    ) -> Result<Option<AccessField>> {
-        let field_len = self.head.config.field_len;
-        let zone_len = self.head.config.zone_len();
-        let Some(plan) = self.head.kernel.plan_release(&self.bufs.queue, zone_len)? else {
-            return crate::common::check_empty_area(out.capacity(), field_len).map(|()| None);
-        };
-        #[cfg(feature = "uslp")]
-        let pointer = match &self.head.config.channel {
-            AccessChannel::Uslp { .. } => Some(uslp_pointer(plan.end_offset)?),
-            #[cfg(any(feature = "tm", feature = "aos"))]
-            _ => None,
-        };
-        let area = out
-            .init_range(0, field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
-        let (header, zone) = area
-            .split_at_mut_checked(self.head.config.channel.sdu_header_len())
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        #[cfg(feature = "uslp")]
-        if let (AccessChannel::Uslp { params, .. }, Some(ptr)) =
-            (&self.head.config.channel, pointer)
-        {
-            write_uslp_header(*params, plan.continuation, ptr, header);
-        }
-        #[cfg(not(feature = "uslp"))]
-        let _ = header;
-        self.head.kernel.write_release(
-            &mut self.bufs.queue,
-            plan,
-            self.head.config.idle_pattern,
-            zone,
-        );
-        #[cfg(feature = "uslp")]
-        let raw_pointer = pointer.map(aldis_uslp::LastValidOctet::raw);
-        #[cfg(not(feature = "uslp"))]
-        let raw_pointer: Option<u16> = None;
-        Ok(Some(AccessField {
-            vc: self.head.config.channel.vc_id(),
-            field: OutRange::new(0, field_len),
-            pointer: raw_pointer,
-            route: self.head.config.channel.route(),
-        }))
+        self.head.step(&mut self.bufs.queue, input, out.as_target())
     }
 }
 
@@ -557,5 +635,47 @@ fn write_uslp_header(
     };
     for (d, s) in header.iter_mut().zip(tfdf.octets()) {
         *d = s;
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use aldis_core::ErrorKind;
+    #[cfg(any(feature = "tm", feature = "aos", feature = "uslp"))]
+    use aldis_core::ids::VcId;
+
+    use super::{AccessChannel, AccessGeneratorConfig, AccessGeneratorHead};
+
+    #[test]
+    fn release_refuses_truncated_prefix() {
+        // req: GEN-020, LNK-020
+        #[cfg(feature = "tm")]
+        let channel = AccessChannel::Tm {
+            vc: VcId::new(0).unwrap(),
+        };
+        #[cfg(all(not(feature = "tm"), feature = "aos"))]
+        let channel = AccessChannel::Aos {
+            vc: VcId::new(0).unwrap(),
+        };
+        #[cfg(all(not(feature = "tm"), not(feature = "aos"), feature = "uslp"))]
+        let channel = AccessChannel::Uslp {
+            vc: VcId::new(0).unwrap(),
+            params: crate::protocol::UslpParams::new(
+                aldis_uslp::Upid::Packets,
+                aldis_core::ids::MapId::new(0).unwrap(),
+                crate::common::Qos::SequenceControlled,
+            )
+            .unwrap(),
+        };
+        let config = AccessGeneratorConfig::new(channel, 8).unwrap();
+        let mut head = AccessGeneratorHead::new(config);
+        head.queue_len = 1;
+        let mut queue = [0_u8; 1];
+        let mut out = [0_u8; 8];
+        assert_eq!(
+            head.release(&mut queue, &mut out[..]).unwrap_err().kind(),
+            ErrorKind::InternalError
+        );
     }
 }

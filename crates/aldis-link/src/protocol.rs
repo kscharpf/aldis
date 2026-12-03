@@ -259,6 +259,7 @@ impl PacketProtocolConfig {
 
     /// Whether the extractor delimits an Encapsulation Idle Packet whatever the valid-PVN set
     /// (USLP rule `000`, 732.1 §4.1.4.3.4; LNK-063).
+    #[cfg(feature = "epp")]
     pub(crate) const fn delimits_idle_eip(self) -> bool {
         match self {
             #[cfg(feature = "tm")]
