@@ -1161,7 +1161,13 @@ pub proof fn lemma_roundtrip_nanos_bound_4_to_10(ns: u32, f: u8)
     lemma_div_cancel(k * n, m, s);
     assert(spec_fine_to_nanos(k * s) == (k * n) / m);
     if ns == 0 {
+        assert((ns as int) * m == 0) by (nonlinear_arith)
+            requires ns == 0;
+        lemma_div_unique(0, n, 0, 0);
         assert(k == 0);
+        assert(k * n == 0) by (nonlinear_arith)
+            requires k == 0;
+        lemma_div_unique(0, m, 0, 0);
         assert((k * n) / m == 0);
     } else {
         assert((ns as int) >= 1);
