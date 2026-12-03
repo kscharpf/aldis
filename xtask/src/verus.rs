@@ -14,7 +14,10 @@ use crate::repo;
 pub const VERUS_VERSION: &str = "0.2026.11.22.1ce6a59";
 
 /// Verified production Rust modules, relative to the repository root.
-const PROOFS: &[&str] = &["crates/aldis-cop1/src/fop1/kernel.rs"];
+const PROOFS: &[&str] = &[
+    "crates/aldis-cop1/src/fop1/kernel.rs",
+    "crates/aldis-spp/src/kernel.rs",
+];
 
 /// Extracts the release string from `verus --version` output (`Version: <ver>`).
 fn parse_version(stdout: &str) -> Option<String> {

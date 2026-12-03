@@ -5,9 +5,8 @@ use aldis_core::{Error, Result};
 
 use crate::config::{PacketData, SppConfig, check_parts};
 use crate::field;
-use crate::header::{
-    PRIMARY_HEADER_LEN, PacketFields, SpacePacketHeader, UNFINISHED_VERSION, len_u64,
-};
+use crate::header::{PRIMARY_HEADER_LEN, PacketFields, SpacePacketHeader, len_u64};
+use crate::kernel::UNFINISHED_VERSION;
 
 /// Writes a header and the concatenated `parts` into the start of `out`; returns the total
 /// length. The caller has checked the parts (SPP-005) and the length (SPP-006).
