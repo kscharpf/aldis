@@ -43,7 +43,7 @@ use crate::common::{Counter, MapService, Occupancy, Qos};
 use crate::protocol::LinkProtocol;
 
 mod kernel;
-use kernel::{MapMeta, QosAllowance, SegmenterKernel};
+use kernel::{QosAllowance, SegmenterKernel};
 
 /// The most actions one input of the `MapSegmenter` returns: `NextFdu` returns at most one `Fdu`,
 /// `Reconfigure` at most one `Discarded`, the other inputs none (LNK-074, docs/04-engines.md §4).
@@ -943,17 +943,7 @@ impl<const M: usize, const Q: usize> MapSegmenter<M, Q> {
                 u64::from(map),
             ));
         }
-        let found = self.head.config.lookup(map).map(|(i, m)| {
-            (
-                i,
-                MapMeta {
-                    id: m.id,
-                    service: m.service,
-                    max_sdu_len: m.max_sdu_len,
-                    blocking: m.blocking,
-                },
-            )
-        });
+        let found = self.head.config.lookup(map);
         let zone_len = self.head.config.zone_len();
         self.head.kernel.submit(
             &mut self.bufs.queue,

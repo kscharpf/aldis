@@ -6,54 +6,20 @@
 //! reassembly logic once instead of once per protocol, MAP count, and buffer capacity.
 
 use aldis_core::engine::{Actions, OutRange};
+use aldis_core::ids::VcId;
 use aldis_core::{Error, ErrorKind, OutputBuffer, Result, field};
 
 use super::{
-    Assembly, MAP_REASSEMBLER_MAX_ACTIONS, ReassemblerStatus, ReassemblyEvent, Unit, check_packets,
-    count_packets_of, set_assembly,
+    Assembly, ReassemblerActions, ReassemblerMap, ReassemblerOutput, ReassemblerStatus,
+    ReassemblyEvent, Unit, check_packets, count_packets_of, set_assembly,
 };
 use crate::common::MapService;
 
-/// Protocol-independent metadata of a configured MAP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MapMeta {
-    pub(super) service: MapService,
-    pub(super) max_sdu_len: usize,
-}
-
-impl MapMeta {
-    const fn max_sdu(self) -> Option<usize> {
-        match self.service {
-            MapService::OctetStream => None,
-            MapService::Packets | MapService::Sdu => Some(self.max_sdu_len),
-        }
-    }
-}
-
-/// Non-generic action emitted by [`ReassemblerKernel`], mapped to [`super::ReassemblerOutput`]
-/// by the thin protocol wrapper.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum KernelAction {
-    /// A reassembly event; `use_gap_map` selects the gap-named MAP when `true`.
-    Event {
-        event: ReassemblyEvent,
-        use_gap_map: bool,
-    },
-    /// A reassembled SDU in the output area.
-    Sdu { sdu: OutRange },
-    /// Complete packets in the output area.
-    Packets { run: OutRange, count: usize },
-    /// Octets of a stream in the output area.
-    StreamData { data: OutRange, after_gap: bool },
-}
-
-/// Non-generic action list of [`ReassemblerKernel`].
-pub(super) type KernelActions = Actions<KernelAction, MAP_REASSEMBLER_MAX_ACTIONS>;
-
-/// The output area and non-generic actions of one input.
+/// The output area and actions of one input.
 struct Cx<'a, B: OutputBuffer + ?Sized> {
+    vc: VcId<6>,
     out: &'a mut B,
-    actions: KernelActions,
+    actions: ReassemblerActions,
 }
 
 impl<B: OutputBuffer + ?Sized> Cx<'_, B> {
@@ -106,7 +72,7 @@ impl ReassemblerKernel {
 
     /// Checks a parsed FDU for a configured MAP before any state change (API-058).
     pub(super) fn check(
-        meta: MapMeta,
+        map: &ReassemblerMap,
         unit: Unit<'_>,
         fixed_length: bool,
         gap: bool,
@@ -118,46 +84,54 @@ impl ReassemblerKernel {
         let data = match unit {
             Unit::Idle => return Ok(()),
             Unit::Stream(data) => {
-                if meta.service != MapService::OctetStream {
+                if map.service != MapService::OctetStream {
                     return Err(rule);
                 }
                 data
             }
             Unit::Whole(data) | Unit::First(data) | Unit::Continuing(data) | Unit::Last(data) => {
-                let fixed_ok = !fixed_length || meta.service == MapService::Sdu;
-                if meta.service == MapService::OctetStream || !fixed_ok {
+                let fixed_ok = !fixed_length || map.service == MapService::Sdu;
+                if map.service == MapService::OctetStream || !fixed_ok {
                     return Err(rule);
                 }
                 data
             }
         };
         // An octet stream assembles nothing: it needs the octets of the FDU only.
-        let held_max = meta.max_sdu().map_or(0, |max| max.saturating_sub(1));
+        let held_max = map.max_sdu_len().map_or(0, |max| max.saturating_sub(1));
         let needed = held_max.saturating_add(data.len());
         if area < needed {
             return Err(Error::buffer_too_small(needed));
         }
-        if meta.service == MapService::Packets {
+        if map.service == MapService::Packets {
             let held = slot.held();
             let active = buf
                 .get(..held)
                 .ok_or(Error::new(ErrorKind::InternalError))?;
-            check_packets(unit, gap, active, meta.max_sdu_len)?;
+            check_packets(unit, gap, active, map.max_sdu_len)?;
         }
         Ok(())
     }
 
     /// Applies a validated FDU after any protocol-level gap sweep; returns the emitted actions.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "non-generic FDU state transition taking borrowed slots, target MAP, and output buffer"
+    )]
     pub(super) fn apply_fdu<B: OutputBuffer + ?Sized>(
         &mut self,
         slots: &mut [Assembly],
+        vc: VcId<6>,
+        map: u8,
         gap_discarded: usize,
-        target: Option<(usize, MapMeta, &mut [u8])>,
+        gap_map: u8,
+        target: Option<(usize, &ReassemblerMap, &mut [u8])>,
         unit: Unit<'_>,
         gap: bool,
         out: &mut B,
-    ) -> Result<KernelActions> {
+    ) -> Result<ReassemblerActions> {
         let mut cx = Cx {
+            vc,
             out,
             actions: Actions::new(),
         };
@@ -165,12 +139,12 @@ impl ReassemblerKernel {
         if gap_discarded > 0 {
             self.status.discarded_octets.add(gap_discarded);
             self.refresh_occupancy(slots);
-            self.event(ReassemblyEvent::GapDiscard, true, &mut cx)?;
+            self.event(ReassemblyEvent::GapDiscard, gap_map, &mut cx)?;
         }
         match target {
-            None => self.event(ReassemblyEvent::UnknownMap, false, &mut cx)?,
-            Some((index, meta, buf)) => {
-                self.apply_map(slots, index, meta, buf, unit, gap, &mut cx)?;
+            None => self.event(ReassemblyEvent::UnknownMap, map, &mut cx)?,
+            Some((index, entry, buf)) => {
+                self.apply_map(slots, index, entry, buf, unit, gap, &mut cx)?;
             }
         }
         Ok(cx.actions)
@@ -180,7 +154,7 @@ impl ReassemblerKernel {
     fn event<B: OutputBuffer + ?Sized>(
         &mut self,
         event: ReassemblyEvent,
-        use_gap_map: bool,
+        map: u8,
         cx: &mut Cx<'_, B>,
     ) -> Result<()> {
         match event {
@@ -189,7 +163,11 @@ impl ReassemblerKernel {
             ReassemblyEvent::UnknownMap => self.status.unknown_maps.incr(),
             ReassemblyEvent::SduTooLong => self.status.sdus_too_long.incr(),
         }
-        cx.actions.push(KernelAction::Event { event, use_gap_map })
+        cx.actions.push(ReassemblerOutput::Event {
+            event,
+            vc: cx.vc,
+            map,
+        })
     }
 
     fn refresh_occupancy(&mut self, slots: &[Assembly]) {
@@ -219,7 +197,7 @@ impl ReassemblerKernel {
         &mut self,
         slots: &mut [Assembly],
         index: usize,
-        meta: MapMeta,
+        map: &ReassemblerMap,
         buf: &mut [u8],
         unit: Unit<'_>,
         gap: bool,
@@ -229,7 +207,7 @@ impl ReassemblerKernel {
         let max = match unit {
             Unit::Stream(_) | Unit::Idle => 0,
             Unit::Whole(_) | Unit::First(_) | Unit::Continuing(_) | Unit::Last(_) => {
-                meta.max_sdu().unwrap_or(0)
+                map.max_sdu_len().unwrap_or(0)
             }
         };
         let in_progress = Self::held(slots, index) > 0;
@@ -240,53 +218,55 @@ impl ReassemblerKernel {
             Unit::Stream(data) => {
                 let range = cx.write(&[], data)?;
                 self.status.delivered.incr();
-                cx.actions.push(KernelAction::StreamData {
+                cx.actions.push(ReassemblerOutput::StreamData {
+                    vc: map.vc,
+                    map: map.id,
                     data: range,
                     after_gap: gap,
                 })
             }
             Unit::Whole(data) => {
                 if self.drop_partial(slots, index) {
-                    self.event(violation, false, cx)?;
+                    self.event(violation, map.id, cx)?;
                 }
                 if data.len() > max {
-                    return self.event(too_long, false, cx);
+                    return self.event(too_long, map.id, cx);
                 }
-                Self::deliver(&mut self.status, meta.service, &[], data, cx)
+                Self::deliver(&mut self.status, map, &[], data, cx)
             }
             Unit::First(data) => {
                 if self.drop_partial(slots, index) {
-                    self.event(violation, false, cx)?;
+                    self.event(violation, map.id, cx)?;
                 }
                 if data.len() > max {
-                    return self.event(too_long, false, cx);
+                    return self.event(too_long, map.id, cx);
                 }
                 self.append(slots, index, buf, 0, data)
             }
             Unit::Continuing(data) => {
                 let held = Self::held(slots, index);
                 if !in_progress {
-                    return self.event(violation, false, cx);
+                    return self.event(violation, map.id, cx);
                 }
                 if held.saturating_add(data.len()) > max {
                     self.drop_partial(slots, index);
-                    return self.event(too_long, false, cx);
+                    return self.event(too_long, map.id, cx);
                 }
                 self.append(slots, index, buf, held, data)
             }
             Unit::Last(data) => {
                 let held = Self::held(slots, index);
                 if !in_progress {
-                    return self.event(violation, false, cx);
+                    return self.event(violation, map.id, cx);
                 }
                 if held.saturating_add(data.len()) > max {
                     self.drop_partial(slots, index);
-                    return self.event(too_long, false, cx);
+                    return self.event(too_long, map.id, cx);
                 }
                 let active = buf
                     .get(..held)
                     .ok_or(Error::new(ErrorKind::InternalError))?;
-                let result = Self::deliver(&mut self.status, meta.service, active, data, cx);
+                let result = Self::deliver(&mut self.status, map, active, data, cx);
                 set_assembly(slots, index, Assembly::Idle);
                 self.refresh_occupancy(slots);
                 result
@@ -318,21 +298,30 @@ impl ReassemblerKernel {
     /// Delivers `head` then `tail` as an SDU or as packets, by the service of the MAP.
     fn deliver<B: OutputBuffer + ?Sized>(
         status: &mut ReassemblerStatus,
-        service: MapService,
+        map: &ReassemblerMap,
         head: &[u8],
         tail: &[u8],
         cx: &mut Cx<'_, B>,
     ) -> Result<()> {
         let range = cx.write(head, tail)?;
-        match service {
+        match map.service {
             MapService::Packets => {
                 let count = count_packets_of(head, tail)?;
                 status.delivered.add(count);
-                cx.actions.push(KernelAction::Packets { run: range, count })
+                cx.actions.push(ReassemblerOutput::Packets {
+                    vc: map.vc,
+                    map: map.id,
+                    run: range,
+                    count,
+                })
             }
             MapService::Sdu | MapService::OctetStream => {
                 status.delivered.incr();
-                cx.actions.push(KernelAction::Sdu { sdu: range })
+                cx.actions.push(ReassemblerOutput::Sdu {
+                    vc: map.vc,
+                    map: map.id,
+                    sdu: range,
+                })
             }
         }
     }
@@ -342,22 +331,20 @@ impl ReassemblerKernel {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use aldis_core::ErrorKind;
+    use aldis_core::ids::VcId;
 
-    use super::{Assembly, Cx, KernelActions, MapMeta, ReassemblerKernel, Unit};
-    use crate::common::MapService;
+    use super::{Assembly, Cx, ReassemblerActions, ReassemblerKernel, ReassemblerMap, Unit};
 
     #[test]
     fn check_append_and_cx_write_refuse_corrupt_invariants() {
         // req: GEN-020, LNK-070, LNK-075
-        let meta = MapMeta {
-            service: MapService::Packets,
-            max_sdu_len: 16,
-        };
+        let vc = VcId::new(1).unwrap();
+        let map = ReassemblerMap::packets(vc, 0, 16).unwrap();
         let mut buf = [0_u8; 4];
         // `held > buf.len()` triggers `buf.get(..held)` error in `check`.
         assert_eq!(
             ReassemblerKernel::check(
-                meta,
+                &map,
                 Unit::Whole(&[1, 2]),
                 false,
                 false,
@@ -384,8 +371,9 @@ mod tests {
         // Short output buffer in `Cx::write`.
         let mut out = [0_u8; 2];
         let mut cx = Cx {
+            vc,
             out: &mut out[..],
-            actions: KernelActions::new(),
+            actions: ReassemblerActions::new(),
         };
         assert_eq!(
             cx.write(&[1, 2], &[3]).unwrap_err().kind(),

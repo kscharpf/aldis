@@ -50,7 +50,7 @@ use crate::packet::{self, Length};
 use crate::protocol::LinkProtocol;
 
 mod kernel;
-use kernel::{KernelAction, MapMeta, ReassemblerKernel};
+use kernel::ReassemblerKernel;
 
 /// The most actions one input of the `MapReassembler` returns (LNK-074, API-057).
 ///
@@ -671,11 +671,7 @@ impl<const M: usize, const S: usize> MapReassembler<M, S> {
         };
         let vc = input.vc;
         let found = self.head.config.lookup(vc, parsed.map);
-        if let Some((index, map)) = found {
-            let meta = MapMeta {
-                service: map.service,
-                max_sdu_len: map.max_sdu_len,
-            };
+        if let Some((index, ref map)) = found {
             let slot = self
                 .head
                 .slots
@@ -684,7 +680,7 @@ impl<const M: usize, const S: usize> MapReassembler<M, S> {
                 .unwrap_or(Assembly::Idle);
             let buf = self.bufs.maps.get(index).map_or(&[][..], |b| b.as_slice());
             if let Err(e) = ReassemblerKernel::check(
-                meta,
+                map,
                 parsed.unit,
                 parsed.fixed_length,
                 parsed.gap,
@@ -702,59 +698,28 @@ impl<const M: usize, const S: usize> MapReassembler<M, S> {
         } else {
             (0, parsed.map)
         };
-        let target = match found {
+        let target = match &found {
             None => None,
             Some((index, map)) => {
                 let buf = self
                     .bufs
                     .maps
-                    .get_mut(index)
+                    .get_mut(*index)
                     .ok_or(Error::new(ErrorKind::InternalError))?;
-                let meta = MapMeta {
-                    service: map.service,
-                    max_sdu_len: map.max_sdu_len,
-                };
-                Some((index, meta, buf.as_mut_slice()))
+                Some((*index, map, buf.as_mut_slice()))
             }
         };
-        let raw_actions = self.head.kernel.apply_fdu(
+        self.head.kernel.apply_fdu(
             &mut self.head.slots,
+            vc,
+            parsed.map,
             gap_discarded,
+            gap_map,
             target,
             parsed.unit,
             parsed.gap,
             out,
-        )?;
-        let lift = |a: KernelAction| match a {
-            KernelAction::Event { event, use_gap_map } => ReassemblerOutput::Event {
-                event,
-                vc,
-                map: if use_gap_map { gap_map } else { parsed.map },
-            },
-            KernelAction::Sdu { sdu } => ReassemblerOutput::Sdu {
-                vc,
-                map: parsed.map,
-                sdu,
-            },
-            KernelAction::Packets { run, count } => ReassemblerOutput::Packets {
-                vc,
-                map: parsed.map,
-                run,
-                count,
-            },
-            KernelAction::StreamData { data, after_gap } => ReassemblerOutput::StreamData {
-                vc,
-                map: parsed.map,
-                data,
-                after_gap,
-            },
-        };
-        let out_actions = match (raw_actions.get(0), raw_actions.get(1)) {
-            (None, _) => Actions::new(),
-            (Some(&a), None) => ReassemblerActions::one(lift(a)),
-            (Some(&a), Some(&b)) => ReassemblerActions::two(lift(a), lift(b)),
-        };
-        Ok(out_actions)
+        )
     }
 
     /// Clears all partial SDUs on `vc` after a gap; returns `(total_octets, named_map)`.
