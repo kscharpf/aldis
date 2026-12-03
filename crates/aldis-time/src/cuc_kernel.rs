@@ -527,8 +527,10 @@ proof fn lemma_fine_to_nanos_mul_bounds(hi: u128, lo: u128)
     assert((lo as int) * n < p64 * n && (hi as int) * n < p64 * n && p64 * n <= u128::MAX as int)
         by (nonlinear_arith)
         requires
-            0 <= lo as int < p64,
-            0 <= hi as int < p64,
+            0 <= (lo as int),
+            (lo as int) < p64,
+            0 <= (hi as int),
+            (hi as int) < p64,
             p64 == 0x1_0000_0000_0000_0000int,
             n == 1_000_000_000int;
 }
@@ -561,12 +563,15 @@ proof fn lemma_fine_to_nanos_sum_bound(
         && p64 * n <= u128::MAX as int
     ) by (nonlinear_arith)
         requires
-            0 <= lo as int < p64,
-            0 <= hi as int < p64,
+            0 <= (lo as int),
+            (lo as int) < p64,
+            0 <= (hi as int),
+            (hi as int) < p64,
             lo_prod as int == (lo as int) * n,
             hi_prod as int == (hi as int) * n,
-            lo_prod as int == (carry as int) * p64 + (lo_prod as int % p64),
-            0 <= lo_prod as int % p64 < p64,
+            lo_prod as int == (carry as int) * p64 + ((lo_prod as int) % p64),
+            0 <= (lo_prod as int) % p64,
+            (lo_prod as int) % p64 < p64,
             p64 == 0x1_0000_0000_0000_0000int,
             n == 1_000_000_000int;
 }
@@ -625,9 +630,11 @@ proof fn lemma_fine_to_nanos_exact(
     lemma_div_unique((fine as int) * n, p128, q, s * p64 + r);
     assert(q < n) by (nonlinear_arith)
         requires
-            0 <= fine as int < p128,
+            0 <= (fine as int),
+            (fine as int) < p128,
             (fine as int) * n == q * p128 + (s * p64 + r),
-            0 <= s * p64 + r < p128,
+            0 <= s * p64 + r,
+            s * p64 + r < p128,
             p128 > 0,
             n == 1_000_000_000int;
 }
@@ -685,10 +692,12 @@ proof fn lemma_nanos_fraction_bound(wide: u128, shifted: u128, fraction: u128)
     lemma_div_mod_fundamental(shifted as int, n);
     assert((fraction as int) < p98) by (nonlinear_arith)
         requires
-            0 <= wide as int < n,
+            0 <= (wide as int),
+            (wide as int) < n,
             shifted as int == (wide as int) * p98,
-            shifted as int == (fraction as int) * n + (shifted as int % n),
-            0 <= shifted as int % n < n,
+            shifted as int == (fraction as int) * n + ((shifted as int) % n),
+            0 <= (shifted as int) % n,
+            (shifted as int) % n < n,
             p98 > 0,
             n == 1_000_000_000int;
 }
@@ -942,8 +951,9 @@ pub proof fn lemma_roundtrip_nanos_no_future_time(ns: u32, f: u8)
     lemma_div_mod_fundamental((ns as int) * m, n);
     assert(0 <= k * n <= (ns as int) * m) by (nonlinear_arith)
         requires
-            (ns as int) * m == k * n + ((ns as int) * m % n),
-            0 <= (ns as int) * m % n < n,
+            (ns as int) * m == k * n + (((ns as int) * m) % n),
+            0 <= ((ns as int) * m) % n,
+            ((ns as int) * m) % n < n,
             k >= 0,
             n > 0;
     assert((k * s) * n == (k * n) * s) by (nonlinear_arith);
@@ -975,8 +985,9 @@ pub proof fn lemma_roundtrip_fine_no_future_time(v: u128, f: u8)
     lemma_div_mod_fundamental(k * n, m);
     assert(0 <= ns * m <= k * n) by (nonlinear_arith)
         requires
-            k * n == ns * m + (k * n % m),
-            0 <= k * n % m < m,
+            k * n == ns * m + ((k * n) % m),
+            0 <= (k * n) % m,
+            (k * n) % m < m,
             ns >= 0,
             m > 0;
     lemma_div_mono(ns * m, k * n, n);
@@ -1063,8 +1074,9 @@ pub proof fn lemma_roundtrip_fine_bound_2_to_3(v: u128, f: u8)
         assert(k >= 1);
         assert((k - 1) * n < ns * m) by (nonlinear_arith)
             requires
-                k * n == ns * m + (k * n % m),
-                0 <= k * n % m < m,
+                k * n == ns * m + ((k * n) % m),
+                0 <= (k * n) % m,
+                (k * n) % m < m,
                 m < n;
         lemma_div_mono((k - 1) * n, ns * m, n);
         lemma_div_unique((k - 1) * n, n, k - 1, 0);
@@ -1155,8 +1167,9 @@ pub proof fn lemma_roundtrip_nanos_bound_4_to_10(ns: u32, f: u8)
         assert((ns as int) >= 1);
         assert(((ns as int) - 1) * m < k * n) by (nonlinear_arith)
             requires
-                (ns as int) * m == k * n + ((ns as int) * m % n),
-                0 <= (ns as int) * m % n < n,
+                (ns as int) * m == k * n + (((ns as int) * m) % n),
+                0 <= ((ns as int) * m) % n,
+                ((ns as int) * m) % n < n,
                 n < m;
         lemma_div_mono(((ns as int) - 1) * m, k * n, m);
         lemma_div_unique(((ns as int) - 1) * m, m, (ns as int) - 1, 0);
