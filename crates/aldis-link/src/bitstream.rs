@@ -14,12 +14,9 @@
 use aldis_aos::{BitstreamPointer, ValidBitCount};
 use aldis_core::engine::{Actions, OutRange};
 use aldis_core::ids::VcId;
-use aldis_core::{Error, ErrorKind, Result, field};
+use aldis_core::{Error, ErrorKind, OutputBuffer, Result, field};
 
 use crate::common::{Counter, Occupancy};
-
-mod kernel;
-use kernel::BitstreamKernel;
 
 /// The most actions one input of the `BitstreamGenerator` returns: `Release` returns at most one
 /// `DataField`, `Reconfigure` at most one `Discarded` (LNK-074, docs/04-engines.md §4).
@@ -148,6 +145,18 @@ pub struct BitstreamStatus {
     pub queue: Occupancy,
 }
 
+impl BitstreamStatus {
+    const ZERO: Self = Self {
+        submissions: Counter::new(),
+        fields_out: Counter::new(),
+        idle_fields: Counter::new(),
+        refused: Counter::new(),
+        would_block: Counter::new(),
+        discarded_octets: Counter::new(),
+        queue: Occupancy::new(),
+    };
+}
+
 /// The mask of bit `i` of an octet, counting from the most significant bit (0 to 7).
 const fn mask(i: usize) -> u8 {
     match i % 8 {
@@ -200,7 +209,122 @@ pub struct BitstreamGenerator<const Q: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitstreamGeneratorHead {
     config: BitstreamGeneratorConfig,
-    kernel: BitstreamKernel,
+    bits: usize,
+    status: BitstreamStatus,
+}
+
+impl BitstreamGeneratorHead {
+    const fn new(config: BitstreamGeneratorConfig) -> Self {
+        Self {
+            config,
+            bits: 0,
+            status: BitstreamStatus::ZERO,
+        }
+    }
+
+    fn step<B: OutputBuffer + ?Sized>(
+        &mut self,
+        queue: &mut [u8],
+        input: BitstreamInput<'_>,
+        out: &mut B,
+    ) -> Result<BitstreamActions> {
+        let mut actions = BitstreamActions::new();
+        match input {
+            BitstreamInput::SubmitBits { bits, bit_len } => {
+                self.submit(queue, bits, bit_len)?;
+            }
+            BitstreamInput::Release => {
+                let field = self.release(queue, out)?;
+                actions = BitstreamActions::one(BitstreamOutput::DataField(field));
+            }
+            BitstreamInput::Reconfigure(config) => {
+                self.config = config;
+                let octets = self.bits.div_ceil(8);
+                self.bits = 0;
+                queue.fill(0);
+                self.status.discarded_octets.add(octets);
+                self.status.queue.set(0);
+                if octets > 0 {
+                    actions = BitstreamActions::one(BitstreamOutput::Discarded { octets });
+                }
+            }
+        }
+        Ok(actions)
+    }
+
+    /// `SubmitBits` (LNK-021).
+    fn submit(&mut self, queue: &mut [u8], bits: &[u8], bit_len: usize) -> Result<()> {
+        if bit_len == 0 || bit_len > bits.len().saturating_mul(8) {
+            self.status.refused.incr();
+            return Err(Error::new(ErrorKind::LengthMismatch).with_field(field::SDU_LEN));
+        }
+        if bit_len > queue.len().saturating_mul(8).saturating_sub(self.bits) {
+            self.status.would_block.incr();
+            return Err(Error::new(ErrorKind::WouldBlock));
+        }
+        for i in 0..bit_len {
+            set_bit(queue, self.bits.saturating_add(i), bit(bits, i));
+        }
+        self.bits = self.bits.saturating_add(bit_len);
+        self.status.submissions.incr();
+        self.status.queue.set(self.bits.div_ceil(8));
+        Ok(())
+    }
+
+    /// `Release` (LNK-021).
+    fn release<B: OutputBuffer + ?Sized>(
+        &mut self,
+        queue: &mut [u8],
+        out: &mut B,
+    ) -> Result<BitstreamField> {
+        let field_len = self.config.field_len;
+        let area = out
+            .init_range(0, field_len)
+            .ok_or(Error::buffer_too_small(field_len))?;
+        let (header, zone) = area
+            .split_at_mut_checked(HEADER_LEN)
+            .ok_or(Error::new(ErrorKind::InternalError))?;
+        let zone_bits = self.config.zone_bits();
+        let pointer = aos_pointer(self.bits, zone_bits)?;
+        for (d, s) in header.iter_mut().zip(pointer.header_octets()) {
+            *d = s;
+        }
+        let take = self.bits.min(zone_bits);
+        if self.bits == 0 {
+            self.status.idle_fields.incr();
+        }
+        let idle_pattern = self.config.idle_pattern;
+        for i in 0..zone_bits {
+            let value = if i < take {
+                bit(queue, i)
+            } else {
+                idle_pattern & mask(i) != 0
+            };
+            set_bit(zone, i, value);
+        }
+        self.consume(queue, take);
+        self.status.fields_out.incr();
+        Ok(BitstreamField {
+            vc: self.config.vc,
+            field: OutRange::new(0, field_len),
+            pointer,
+        })
+    }
+
+    /// Removes the first `n` bits of the queue (at most the queue holds) and shifts the rest to
+    /// the front.
+    fn consume(&mut self, queue: &mut [u8], n: usize) {
+        let left = self.bits.saturating_sub(n);
+        for i in 0..left {
+            let value = bit(queue, n.saturating_add(i));
+            set_bit(queue, i, value);
+        }
+        for i in left..self.bits {
+            set_bit(queue, i, false);
+        }
+        self.bits = left;
+        self.status.queue.set(left.div_ceil(8));
+    }
 }
 
 /// The bit queue of a [`BitstreamGenerator`]: `Q` octets, valid when all zero, which is the empty
@@ -246,10 +370,7 @@ impl<const Q: usize> BitstreamGenerator<Q> {
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn new_head(config: BitstreamGeneratorConfig) -> BitstreamGeneratorHead {
-        BitstreamGeneratorHead {
-            config,
-            kernel: BitstreamKernel::new(),
-        }
+        BitstreamGeneratorHead::new(config)
     }
 
     /// The configuration in force.
@@ -263,7 +384,7 @@ impl<const Q: usize> BitstreamGenerator<Q> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &BitstreamStatus {
-        self.head.kernel.status()
+        &self.head.status
     }
 
     /// Runs one input (API-057).
@@ -280,64 +401,7 @@ impl<const Q: usize> BitstreamGenerator<Q> {
         input: BitstreamInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<BitstreamActions> {
-        self.step_inner(input, out.as_target())
-    }
-
-    fn step_inner<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        input: BitstreamInput<'_>,
-        out: &mut B,
-    ) -> Result<BitstreamActions> {
-        let mut actions = BitstreamActions::new();
-        match input {
-            BitstreamInput::SubmitBits { bits, bit_len } => {
-                self.head
-                    .kernel
-                    .submit(&mut self.bufs.queue, bits, bit_len)?;
-            }
-            BitstreamInput::Release => {
-                let field = self.release(out)?;
-                actions = BitstreamActions::one(BitstreamOutput::DataField(field));
-            }
-            BitstreamInput::Reconfigure(config) => {
-                self.head.config = config;
-                let octets = self.head.kernel.reconfigure(&mut self.bufs.queue);
-                if octets > 0 {
-                    actions = BitstreamActions::one(BitstreamOutput::Discarded { octets });
-                }
-            }
-        }
-        Ok(actions)
-    }
-
-    /// `Release` (LNK-021).
-    fn release<B: aldis_core::OutputBuffer + ?Sized>(
-        &mut self,
-        out: &mut B,
-    ) -> Result<BitstreamField> {
-        let field_len = self.head.config.field_len;
-        let area = out
-            .init_range(0, field_len)
-            .ok_or(Error::buffer_too_small(field_len))?;
-        let (header, zone) = area
-            .split_at_mut_checked(HEADER_LEN)
-            .ok_or(Error::new(ErrorKind::InternalError))?;
-        let zone_bits = self.head.config.zone_bits();
-        let pointer = aos_pointer(self.head.kernel.bits(), zone_bits)?;
-        for (d, s) in header.iter_mut().zip(pointer.header_octets()) {
-            *d = s;
-        }
-        self.head.kernel.write_release(
-            &mut self.bufs.queue,
-            zone_bits,
-            self.head.config.idle_pattern,
-            zone,
-        );
-        Ok(BitstreamField {
-            vc: self.head.config.vc,
-            field: OutRange::new(0, field_len),
-            pointer,
-        })
+        self.head.step(&mut self.bufs.queue, input, out.as_target())
     }
 }
 

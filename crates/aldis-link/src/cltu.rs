@@ -28,13 +28,10 @@
 use core::num::NonZeroU16;
 
 use aldis_core::engine::{Actions, OutRange};
-use aldis_core::{Error, ErrorKind, Result, field};
+use aldis_core::{Error, ErrorKind, OutputBuffer, Result, field};
 
 use crate::common::{Counter, Occupancy, Qos};
 use crate::protocol::LinkProtocol;
-
-mod kernel;
-use kernel::{CltuKernel, CltuLimits, KernelInput};
 
 /// The most actions one input of the `CltuPacker` returns (LNK-074, docs/04-engines.md §4).
 ///
@@ -286,7 +283,205 @@ pub struct CltuPacker<const U: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CltuPackerHead {
     config: CltuPackerConfig,
-    kernel: CltuKernel,
+    len: usize,
+    unit: Unit,
+    status: CltuStatus,
+}
+
+impl CltuPackerHead {
+    const fn new(config: CltuPackerConfig) -> Self {
+        Self {
+            config,
+            len: 0,
+            unit: Unit::Empty,
+            status: CltuStatus::ZERO,
+        }
+    }
+
+    /// Runs one input against `unit_buf` and writes any completed data units into `out`.
+    fn step<B: OutputBuffer + ?Sized>(
+        &mut self,
+        unit_buf: &mut [u8],
+        input: CltuInput<'_>,
+        out: &mut B,
+    ) -> Result<CltuActions> {
+        let mut actions = CltuActions::new();
+        match input {
+            CltuInput::AddFrame(frame) => {
+                self.add_frame(unit_buf, &frame, out, &mut actions)?;
+            }
+            CltuInput::Flush => {
+                let area = self.config.max_unit_len;
+                if out.capacity() < area {
+                    return Err(Error::buffer_too_small(area));
+                }
+                if let Some(unit) = self.emit(unit_buf, out, 0)? {
+                    actions = CltuActions::one(CltuOutput::DataUnit(unit));
+                }
+            }
+            CltuInput::Reconfigure(config) => {
+                self.config
+                    .protocol
+                    .link_protocol()
+                    .check_same(config.protocol.link_protocol())?;
+                check_capacity(&config, unit_buf.len())?;
+                self.config = config;
+                let octets = self.len;
+                self.unit = Unit::Empty;
+                self.len = 0;
+                self.status.discarded_octets.add(octets);
+                self.status.pending.set(0);
+                if octets > 0 {
+                    actions = CltuActions::one(CltuOutput::Discarded { octets });
+                }
+            }
+        }
+        Ok(actions)
+    }
+
+    /// `AddFrame` (LNK-044).
+    fn add_frame<B: OutputBuffer + ?Sized>(
+        &mut self,
+        unit_buf: &mut [u8],
+        input: &FrameIn<'_>,
+        out: &mut B,
+        actions: &mut CltuActions,
+    ) -> Result<()> {
+        let max = self.config.max_unit_len;
+        let refuse = |status: &mut CltuStatus, e: Error| {
+            status.refused.incr();
+            e
+        };
+        if input.frame.is_empty() {
+            let e = Error::new(ErrorKind::LengthMismatch).with_field(field::FRAME_LEN);
+            return Err(refuse(&mut self.status, e));
+        }
+        if input.frame.len() > max {
+            let e = Error::out_of_range(
+                field::MAX_UNIT_LEN,
+                crate::common::len_u64(max),
+                crate::common::len_u64(input.frame.len()),
+            );
+            return Err(refuse(&mut self.status, e));
+        }
+        if input.truncated && !self.config.protocol.truncated_frames() {
+            let e = Error::new(ErrorKind::InvalidField).with_field(field::TRUNCATED_FRAME_LEN);
+            return Err(refuse(&mut self.status, e));
+        }
+        let area = max.saturating_mul(2);
+        if out.capacity() < area {
+            return Err(Error::buffer_too_small(area));
+        }
+        let repetitions = match input.qos {
+            Qos::Expedited => Repetitions::ONE,
+            Qos::SequenceControlled => input.repetitions,
+        };
+        let mut used = 0;
+        let mut first = None;
+        if let Unit::Open {
+            frames,
+            repetitions: held,
+            truncated,
+        } = self.unit
+        {
+            // Invariant: `Unit::Open` always holds `frames < max_frames` because reaching
+            // `max_frames` below emits immediately and resets the unit to `Unit::Empty`.
+            let fits = held == repetitions
+                && truncated == input.truncated
+                && self.len.saturating_add(input.frame.len()) <= max;
+            if !fits {
+                let unit = self.emit_open(unit_buf, frames, held, truncated, out, used)?;
+                used = unit.unit.end();
+                first = Some(unit);
+            }
+        }
+        // Append the frame to the unit in progress.
+        let frames = match self.unit {
+            Unit::Empty => 1,
+            Unit::Open { frames, .. } => frames.saturating_add(1),
+        };
+        let end = self.len.saturating_add(input.frame.len());
+        for (d, s) in unit_buf.iter_mut().skip(self.len).zip(input.frame) {
+            *d = *s;
+        }
+        self.len = end;
+        self.unit = Unit::Open {
+            frames,
+            repetitions,
+            truncated: input.truncated,
+        };
+        self.status.frames_in.incr();
+        self.status.pending.set(self.len);
+        let second = if frames >= self.config.max_frames || self.len >= max {
+            Some(self.emit_open(unit_buf, frames, repetitions, input.truncated, out, used)?)
+        } else {
+            None
+        };
+        *actions = match (first, second) {
+            (Some(a), Some(b)) => {
+                CltuActions::two(CltuOutput::DataUnit(a), CltuOutput::DataUnit(b))
+            }
+            (Some(a), None) | (None, Some(a)) => CltuActions::one(CltuOutput::DataUnit(a)),
+            (None, None) => CltuActions::new(),
+        };
+        Ok(())
+    }
+
+    /// Writes the unit in progress to `out` at `at`, and empties it (LNK-044).
+    fn emit<B: OutputBuffer + ?Sized>(
+        &mut self,
+        unit_buf: &[u8],
+        out: &mut B,
+        at: usize,
+    ) -> Result<Option<DataUnit>> {
+        let Unit::Open {
+            frames,
+            repetitions,
+            truncated,
+        } = self.unit
+        else {
+            return Ok(None);
+        };
+        self.emit_open(unit_buf, frames, repetitions, truncated, out, at)
+            .map(Some)
+    }
+
+    /// Writes an open unit to `out` at `at`, and empties it (LNK-044).
+    fn emit_open<B: OutputBuffer + ?Sized>(
+        &mut self,
+        unit_buf: &[u8],
+        frames: usize,
+        repetitions: Repetitions,
+        truncated: bool,
+        out: &mut B,
+        at: usize,
+    ) -> Result<DataUnit> {
+        let end = at.saturating_add(self.len);
+        let dst = out
+            .init_range(at, end)
+            .ok_or(Error::buffer_too_small(end))?;
+        for (d, s) in dst.iter_mut().zip(unit_buf.iter().take(self.len)) {
+            *d = *s;
+        }
+        self.len = 0;
+        self.unit = Unit::Empty;
+        self.status.units_out.incr();
+        self.status.pending.set(0);
+        Ok(DataUnit {
+            unit: OutRange::new(at, end.saturating_sub(at)),
+            frames,
+            repetitions,
+            truncated,
+        })
+    }
+}
+
+const fn check_capacity(config: &CltuPackerConfig, cap: usize) -> Result<()> {
+    if config.max_unit_len > cap {
+        Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_UNIT_LEN))
+    } else {
+        Ok(())
+    }
 }
 
 /// The unit buffer of a [`CltuPacker`]: `U` octets, valid when all zero, which is the empty
@@ -339,21 +534,10 @@ impl<const U: usize> CltuPacker<U> {
     ///
     /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     pub const fn new_head(config: CltuPackerConfig) -> Result<CltuPackerHead> {
-        if let Err(e) = Self::check_capacity(&config) {
+        if let Err(e) = check_capacity(&config, U) {
             return Err(e);
         }
-        Ok(CltuPackerHead {
-            config,
-            kernel: CltuKernel::new(),
-        })
-    }
-
-    const fn check_capacity(config: &CltuPackerConfig) -> Result<()> {
-        if config.max_unit_len > U {
-            Err(Error::new(ErrorKind::CapacityExceeded).with_field(field::MAX_UNIT_LEN))
-        } else {
-            Ok(())
-        }
+        Ok(CltuPackerHead::new(config))
     }
 
     /// The configuration in force.
@@ -367,7 +551,7 @@ impl<const U: usize> CltuPacker<U> {
     /// The status snapshot: counters and occupancy (API-056, LNK-002).
     #[must_use]
     pub const fn status(&self) -> &CltuStatus {
-        self.head.kernel.status()
+        &self.head.status
     }
 
     /// Runs one input (API-057). The packer has no timer (API-053).
@@ -388,27 +572,32 @@ impl<const U: usize> CltuPacker<U> {
         input: CltuInput<'_>,
         out: &mut (impl aldis_core::OutputBuffer + ?Sized),
     ) -> Result<CltuActions> {
-        let kernel_input = match input {
-            CltuInput::AddFrame(frame) => KernelInput::AddFrame(frame),
-            CltuInput::Flush => KernelInput::Flush,
-            CltuInput::Reconfigure(config) => {
-                self.head
-                    .config
-                    .protocol
-                    .link_protocol()
-                    .check_same(config.protocol.link_protocol())?;
-                Self::check_capacity(&config)?;
-                self.head.config = config;
-                KernelInput::Reconfigure
-            }
-        };
-        let limits = CltuLimits {
-            max_frames: self.head.config.max_frames,
-            max_unit_len: self.head.config.max_unit_len,
-            truncated_frames: self.head.config.protocol.truncated_frames(),
-        };
-        self.head
-            .kernel
-            .step(&mut self.bufs.unit, limits, kernel_input, out.as_target())
+        self.head.step(&mut self.bufs.unit, input, out.as_target())
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use aldis_core::ErrorKind;
+
+    use super::{CltuPackerConfig, CltuPackerHead, CltuProtocol, Repetitions};
+
+    #[test]
+    fn emit_open_refuses_short_output_buffer() {
+        // req: LNK-075, GEN-020
+        #[cfg(feature = "tc")]
+        let protocol = CltuProtocol::Tc;
+        #[cfg(all(not(feature = "tc"), feature = "uslp"))]
+        let protocol = CltuProtocol::Uslp;
+        let config = CltuPackerConfig::new(protocol, 1, 8).unwrap();
+        let mut head = CltuPackerHead::new(config);
+        head.len = 4;
+        let buf = [1_u8, 2, 3, 4];
+        let mut out = [0_u8; 2];
+        let err = head
+            .emit_open(&buf, 1, Repetitions::ONE, false, &mut out[..], 0)
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::BufferTooSmall);
     }
 }

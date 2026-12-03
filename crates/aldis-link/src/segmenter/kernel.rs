@@ -9,20 +9,11 @@ use aldis_core::time::Instant;
 use aldis_core::{Error, ErrorKind, Result, field};
 
 use super::{
-    Entry, Framing, Kind, MAX_ENTRY, PREFIX, Progress, SduPlan, SegmenterService, SegmenterStatus,
+    Entry, Framing, Kind, MAX_ENTRY, MapEntry, PREFIX, Progress, SduPlan, SegmenterStatus,
     StreamTimer, set_stream_timer,
 };
 use crate::common::{MapService, Qos};
 use crate::packet::{self, Length};
-
-/// Protocol-independent metadata of one configured MAP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MapMeta {
-    pub(super) id: u8,
-    pub(super) service: SegmenterService,
-    pub(super) max_sdu_len: Option<usize>,
-    pub(super) blocking: bool,
-}
 
 /// Protocol `QoS` allowances precomputed for the current `NextFdu` request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,19 +134,19 @@ impl SegmenterKernel {
     /// `SubmitPacket`, `SubmitSdu`, `SubmitOctets` (LNK-040, LNK-042).
     #[expect(
         clippy::too_many_arguments,
-        reason = "non-generic kernel step taking borrowed queue, stream timers, and pre-looked-up MAP metadata"
+        reason = "non-generic kernel step taking borrowed queue, stream timers, and pre-looked-up MAP entry"
     )]
     pub(super) fn submit(
         &mut self,
         queue: &mut [u8],
         streams: &mut [StreamTimer],
         kind: Kind,
-        map: Option<(usize, MapMeta)>,
+        map: Option<(usize, &MapEntry)>,
         zone_len: usize,
         data: &[u8],
         now: Instant,
     ) -> Result<()> {
-        let (map_index, meta) = match Self::check_submit(kind, map, zone_len, data) {
+        let (map_index, entry) = match Self::check_submit(kind, map, zone_len, data) {
             Ok(found) => found,
             Err(e) => {
                 self.status.refused.incr();
@@ -163,7 +154,7 @@ impl SegmenterKernel {
             }
         };
         let existing = if kind == Kind::Octets {
-            self.stream_entry(queue, meta.id)
+            self.stream_entry(queue, entry.id)
         } else {
             None
         };
@@ -185,7 +176,7 @@ impl SegmenterKernel {
                 .ok()
                 .ok_or(Error::new(ErrorKind::InternalError))?
                 .to_be_bytes();
-            self.insert_at(queue, self.queue_len, &[kind.tag(), meta.id, hi, lo]);
+            self.insert_at(queue, self.queue_len, &[kind.tag(), entry.id, hi, lo]);
             self.insert_at(queue, self.queue_len, data);
             if kind == Kind::Octets {
                 // The first octet of a TFDZ starts it (LNK-012).
@@ -206,12 +197,12 @@ impl SegmenterKernel {
     }
 
     /// The checks of a submission that depend on the input only (LNK-040, LNK-042).
-    fn check_submit(
+    fn check_submit<'a>(
         kind: Kind,
-        map: Option<(usize, MapMeta)>,
+        map: Option<(usize, &'a MapEntry)>,
         zone_len: usize,
         data: &[u8],
-    ) -> Result<(usize, MapMeta)> {
+    ) -> Result<(usize, &'a MapEntry)> {
         let (index, entry) = map.ok_or(Error::new(ErrorKind::UnknownChannel))?;
         let content = Error::new(ErrorKind::InvalidField).with_field(field::DATA_FIELD_CONTENT);
         let served = match (kind, entry.service.kind()) {
