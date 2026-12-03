@@ -1,6 +1,6 @@
 # Formal verification: the type system and Verus
 
-Two kinds of evidence in Aldis argue for a property of all inputs, not of sampled ones. The compiler proves what the types encode (§1), and the link check proves one property, absence of panics, for the whole exercised library (last row of §1). The deductive verifier Verus proves value-level and invariant properties directly on production Rust code, for every input without bounds (§2, [OI-42](../09-open-issues.md)). None of them replaces the tests, vectors, and fuzzing, which sample the input space. No requirement's verification method changes with this file.
+Two kinds of evidence in Aldis argue for a property of all inputs, not of sampled ones. The compiler proves what the types encode (§1), and the link check proves one property, absence of panics, for the whole exercised library (last row of §1). The deductive verifier Verus proves value-level and invariant properties directly on production Rust code, for every input without bounds (§2, [OI-42](../09-open-issues.md)). None of them replaces the tests, vectors, and fuzzing, which sample the input space. Requirements proven by Verus carry verification method **P** ([00 §5.3](../00-introduction.md#53-requirement-tables)) alongside their existing methods, traced through the gating `verus` check in `CHECK_REQUIREMENTS`.
 
 ## 1. Properties proven by the compiler
 

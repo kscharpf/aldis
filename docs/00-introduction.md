@@ -103,7 +103,7 @@ Requirements appear in tables with these columns:
 | ID | Requirement identifier |
 | Requirement | The SHALL statement |
 | Source | CCSDS clause (e.g. `133.0 §4.1.3.5.2`) or `—` for library-design requirements |
-| Verif. | **T** = unit/integration test · **V** = shared test vector · **F** = fuzzing/property test · **A** = analysis (tooling, e.g. panic-freedom link check) · **I** = inspection/review (records: [06 §8](06-verification.md#8-analysis-and-inspection-records)) |
+| Verif. | **T** = unit/integration test · **V** = shared test vector · **F** = fuzzing/property test · **A** = analysis (tooling, e.g. panic-freedom link check) · **I** = inspection/review (records: [06 §8](06-verification.md#8-analysis-and-inspection-records)) · **P** = deductive proof (verified for all inputs without bounds by `cargo xtask verus`) |
 
 Every requirement SHALL be traced to at least one verification artefact (see VER-020).
 
