@@ -65,6 +65,7 @@ pub mod finishing;
 pub mod format;
 pub mod ids;
 pub mod integrity;
+mod kernel;
 pub mod layout;
 pub mod lookup;
 pub mod mode;

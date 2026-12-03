@@ -189,7 +189,11 @@ pub const FFI_MIRI_LIST: PathList = PathList {
 /// by Verus (`cargo xtask verus`). `xtask` and `rust-toolchain.toml` are in `RUN`.
 pub const VERUS: PathList = PathList {
     name: "verus",
-    patterns: &["crates/aldis-cop1/src/fop1/kernel.rs"],
+    patterns: &[
+        "crates/aldis-cop1/src/fop1/kernel.rs",
+        "crates/aldis-core/src/kernel.rs",
+        "crates/aldis-sdls/src/kernel.rs",
+    ],
 };
 
 /// Read by the check `stack` (VER-011, GEN-022): the library crates and `aldis-ffi`, whose

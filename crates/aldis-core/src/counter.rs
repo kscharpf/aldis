@@ -7,6 +7,7 @@
 
 use crate::error::{Error, Result};
 use crate::field;
+use crate::kernel::{CounterClass, classify_counter, counter_distance, counter_mask, counter_next};
 
 /// Continuity of a received count relative to the previous one (CMN-031).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,11 +32,6 @@ pub struct ModCounter {
     value: u64,
 }
 
-const fn mask(bits: u8) -> u64 {
-    // wrap: cannot overflow, `bits` is validated in `1..=64` by `ModCounter::new` / `from_valid`
-    u64::MAX >> (64_u8.wrapping_sub(bits))
-}
-
 /// Constructs a counter from already-validated `bits` (1–64) and `value` (`<= mask(bits)`).
 pub(crate) const fn from_valid(bits: u8, value: u64) -> ModCounter {
     ModCounter { bits, value }
@@ -43,18 +39,11 @@ pub(crate) const fn from_valid(bits: u8, value: u64) -> ModCounter {
 
 /// Classifies `next` as received after `prev` (both masked to `bits`, 1–64; CMN-031).
 pub(crate) const fn classify_masked(bits: u8, prev: u64, next: u64) -> Continuity {
-    // wrap: modular, forward distance modulo 2^bits (CMN-031)
-    let d = next.wrapping_sub(prev) & mask(bits);
-    // wrap: cannot overflow, `bits` is in `1..=64`
-    let half = 1_u64 << (bits.wrapping_sub(1));
-    match d {
-        0 => Continuity::Repeat,
-        1 => Continuity::InSequence,
-        _ if d <= half => Continuity::Gap {
-            // wrap: cannot overflow, `d >= 2` in this arm
-            missing: d.wrapping_sub(1),
-        },
-        _ => Continuity::Backwards,
+    match classify_counter(bits, prev, next) {
+        CounterClass::InSequence => Continuity::InSequence,
+        CounterClass::Gap { missing } => Continuity::Gap { missing },
+        CounterClass::Repeat => Continuity::Repeat,
+        CounterClass::Backwards => Continuity::Backwards,
     }
 }
 
@@ -70,8 +59,9 @@ impl ModCounter {
         if bits > 64 {
             return Err(Error::out_of_range(field::BITS, 64, u64::from(bits)));
         }
-        if value & !mask(bits) != 0 {
-            return Err(Error::out_of_range(field::VALUE, mask(bits), value));
+        let mask = counter_mask(bits);
+        if value & !mask != 0 {
+            return Err(Error::out_of_range(field::VALUE, mask, value));
         }
         Ok(Self { bits, value })
     }
@@ -93,8 +83,7 @@ impl ModCounter {
     pub const fn next(self) -> Self {
         Self {
             bits: self.bits,
-            // wrap: modular, counter increments modulo 2^bits (CMN-030)
-            value: self.value.wrapping_add(1) & mask(self.bits),
+            value: counter_next(self.bits, self.value),
         }
     }
 
@@ -108,9 +97,8 @@ impl ModCounter {
     /// # Errors
     /// `OutOfRange` if `later` needs more than `bits` bits.
     pub fn distance_to(self, later: u64) -> Result<u64> {
-        // wrap: modular, forward distance modulo 2^bits (CMN-030)
         Self::new(self.bits, later)
-            .map(|later| later.value.wrapping_sub(self.value) & mask(self.bits))
+            .map(|later| counter_distance(self.bits, self.value, later.value))
     }
 
     /// Classifies `next` as received after `self` (CMN-031): distance 1 in sequence,
