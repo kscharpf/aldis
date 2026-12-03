@@ -229,7 +229,7 @@ proof fn lemma_bitand_mask_is_mod(x: u64, bits: u8)
             requires
                 p >= 1,
                 0 <= r < p,
-                0 <= bit0 as int <= 1,
+                0 <= (bit0 as int) <= 1,
                 x as int == 2 * (q * p + r) + (bit0 as int);
     }
 }
@@ -292,8 +292,8 @@ pub(crate) const fn counter_mask(bits: u8) -> u64 {
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     requires 1 <= bits <= 64,
     ensures
-        res as int == (value as int + 1) % (pow2(bits as nat) as int),
-        res <= counter_mask(bits),
+        (res as int) == (value as int + 1) % (pow2(bits as nat) as int),
+        (res as int) <= pow2(bits as nat) - 1,
 ))]
 pub(crate) const fn counter_next(bits: u8, value: u64) -> u64 {
     // wrap: modular, counter increments modulo 2^bits (CMN-030)
@@ -319,8 +319,8 @@ pub(crate) const fn counter_next(bits: u8, value: u64) -> u64 {
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     requires 1 <= bits <= 64,
     ensures
-        res as int == spec_counter_distance(bits, prev, next),
-        res <= counter_mask(bits),
+        (res as int) == spec_counter_distance(bits, prev, next),
+        (res as int) <= pow2(bits as nat) - 1,
 ))]
 pub(crate) const fn counter_distance(bits: u8, prev: u64, next: u64) -> u64 {
     // wrap: modular, forward distance modulo 2^bits (CMN-030, CMN-031)
@@ -348,15 +348,17 @@ pub(crate) const fn counter_distance(bits: u8, prev: u64, next: u64) -> u64 {
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     requires 1 <= bits <= 64,
     ensures
-        (res == CounterClass::Repeat) <==> (spec_counter_distance(bits, prev, next) == 0),
-        (res == CounterClass::InSequence) <==> (spec_counter_distance(bits, prev, next) == 1),
-        forall|missing: u64| (res == CounterClass::Gap { missing }) <==> (
-            2 <= spec_counter_distance(bits, prev, next) <= pow2((bits - 1) as nat) as int
-            && missing as int == spec_counter_distance(bits, prev, next) - 1
-        ),
-        (res == CounterClass::Backwards) <==> (
-            spec_counter_distance(bits, prev, next) > pow2((bits - 1) as nat) as int
-        ),
+        match res {
+            CounterClass::Repeat => spec_counter_distance(bits, prev, next) == 0,
+            CounterClass::InSequence => spec_counter_distance(bits, prev, next) == 1,
+            CounterClass::Gap { missing } => {
+                let d = spec_counter_distance(bits, prev, next);
+                2 <= d <= pow2((bits - 1) as nat) as int && (missing as int) == d - 1
+            }
+            CounterClass::Backwards => {
+                spec_counter_distance(bits, prev, next) > pow2((bits - 1) as nat) as int
+            }
+        }
 ))]
 #[expect(
     clippy::as_conversions,
@@ -397,15 +399,19 @@ pub(crate) const fn classify_counter(bits: u8, prev: u64, next: u64) -> CounterC
     ensures
         match res {
             Some(span) => {
+                let end_bit: int = bit_offset as int + width as int;
                 let span_bits: int = (span.last as int - span.first as int + 1) * 8;
                 1 <= width <= 64
-                && bit_offset as int + width as int <= buf_len as int * 8
+                && end_bit <= buf_len as int * 8
+                && (span.first as int) == (bit_offset as int) / 8
+                && (span.last as int) == (end_bit - 1) / 8
+                && (span.shift as int) == span_bits - (bit_offset as int) % 8 - (width as int)
                 && span.first <= span.last
                 && span.last < buf_len
                 && span.last as int - span.first as int <= 8
                 && span_bits <= 72
                 && (span.shift as int) + (width as int) <= span_bits
-                && span.mask as int == pow2(width as nat) - 1
+                && (span.mask as int) == pow2(width as nat) - 1
             }
             None => {
                 width == 0
