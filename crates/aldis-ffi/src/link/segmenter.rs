@@ -350,16 +350,14 @@ fn uslp_entry(m: &aldis_map_segmenter_map_t) -> Result<MapEntry> {
 
 /// The segmenter configuration of `c`.
 fn sg_config(c: &aldis_map_segmenter_config_t) -> Result<MapSegmenterConfig<M>> {
-    let (channel, parse_entry): (
-        SegmenterChannel,
-        fn(&aldis_map_segmenter_map_t) -> Result<MapEntry>,
-    ) = match protocol(&c.channel)? {
+    let proto = protocol(&c.channel)?;
+    let channel = match proto {
         #[cfg(feature = "tc")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => (tc_channel(c)?, tc_entry),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_channel(c)?,
         #[cfg(not(feature = "tc"))]
         aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
         #[cfg(feature = "uslp")]
-        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => (uslp_channel(c)?, uslp_entry),
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_channel(c)?,
         #[cfg(not(feature = "uslp"))]
         aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
         aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM
@@ -367,7 +365,18 @@ fn sg_config(c: &aldis_map_segmenter_config_t) -> Result<MapSegmenterConfig<M>> 
     };
     let vc = VcId::<6>::try_from(c.channel.vc_id)?;
     let mut table = [None; M];
-    let count = listed(&c.maps, c.map_count, parse_entry, &mut table)?;
+    let count = listed(
+        &c.maps,
+        c.map_count,
+        |m| match proto {
+            #[cfg(feature = "tc")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_entry(m),
+            #[cfg(feature = "uslp")]
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_entry(m),
+            _ => Err(unsupported_protocol()),
+        },
+        &mut table,
+    )?;
     // The first entry fills the array; only the first `count` of it are given on. Without an
     // entry there is nothing to list.
     let first = table.first().copied().flatten().filter(|_| count > 0);

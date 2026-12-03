@@ -89,7 +89,7 @@ pub enum Unit<'a> {
 
 /// An FDU or TFDF read by the protocol (LNK-070).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Parsed<'a> {
+pub(crate) struct Parsed<'a> {
     /// The MAP Identifier: from the Segment Header (TC), or given with the frame (USLP).
     pub map: u8,
     /// A gap was flagged on the field (LNK-051); always false on TC.

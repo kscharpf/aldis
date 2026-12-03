@@ -621,32 +621,47 @@ fn uslp_vc_entry(vc: &aldis_frame_receiver_vc_t) -> Result<VcEntry> {
 
 /// The receiver configuration of `c`.
 fn rx_config(c: &aldis_frame_receiver_config_t) -> Result<FrameReceiverConfig<V>> {
-    type ParseVc = fn(&aldis_frame_receiver_vc_t) -> Result<VcEntry>;
-    type ParseChannel = fn(&aldis_frame_receiver_config_t) -> Result<ReceiverChannel>;
-    let (parse_vc, parse_channel): (ParseVc, ParseChannel) =
-        match parse::<aldis_link_protocol>(c.protocol)? {
+    let proto = parse::<aldis_link_protocol>(c.protocol)?;
+    let mut parsed: [Option<VcEntry>; V] = [None; V];
+    for (slot, vc) in parsed.iter_mut().zip(&c.vcs).take(c.vc_count) {
+        let entry = match proto {
             #[cfg(feature = "tm")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => (tm_vc_entry, tm_channel),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => tm_vc_entry(vc)?,
             #[cfg(not(feature = "tm"))]
             aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
             #[cfg(feature = "tc")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => (tc_vc_entry, tc_channel),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_vc_entry(vc)?,
             #[cfg(not(feature = "tc"))]
             aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
             #[cfg(feature = "aos")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => (aos_vc_entry, aos_channel),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => aos_vc_entry(vc)?,
             #[cfg(not(feature = "aos"))]
             aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
             #[cfg(feature = "uslp")]
-            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => (uslp_vc_entry, uslp_channel),
+            aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_vc_entry(vc)?,
             #[cfg(not(feature = "uslp"))]
             aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
         };
-    let mut parsed: [Option<VcEntry>; V] = [None; V];
-    for (slot, vc) in parsed.iter_mut().zip(&c.vcs).take(c.vc_count) {
-        *slot = Some(parse_vc(vc)?);
+        *slot = Some(entry);
     }
-    let channel = parse_channel(c)?;
+    let channel = match proto {
+        #[cfg(feature = "tm")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => tm_channel(c)?,
+        #[cfg(not(feature = "tm"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TM => return Err(unsupported_protocol()),
+        #[cfg(feature = "tc")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => tc_channel(c)?,
+        #[cfg(not(feature = "tc"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+        #[cfg(feature = "aos")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => aos_channel(c)?,
+        #[cfg(not(feature = "aos"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => uslp_channel(c)?,
+        #[cfg(not(feature = "uslp"))]
+        aldis_link_protocol::ALDIS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+    };
     let config = match parsed.first().copied().flatten() {
         // Without an entry there is nothing to list.
         None => FrameReceiverConfig::<V>::new(channel, &[])?,
