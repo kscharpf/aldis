@@ -1,5 +1,5 @@
-//! Verified FOP-1 arithmetic and CLCW classification kernel (CCSDS 232.1-B-2 §5.1–§5.3;
-//! COP-001, COP-012, COP-015, GEN-020, GEN-024; OI-42 option (b)).
+//! Verified FOP-1 arithmetic, CLCW classification, and stateful transition kernel
+//! (CCSDS 232.1-B-2 §5.1–§5.3; COP-001, COP-012, COP-015, GEN-020, GEN-024; OI-42 option (b)).
 //!
 //! This module is compiled directly into `aldis-cop1` (`no_std`, zero external dependencies) and
 //! verified directly by Verus (`verus --edition=2024 --crate-type=lib
@@ -371,6 +371,711 @@ proof fn lemma_remove_acked_preserves_queue_invariant(v_s: u8, nn_r: u8, n_r: u8
             mod256_add(nn_r, mod256_sub(n_r, nn_r) + j) == mod256_add(n_r, j),
 {
     lemma_mod256_advance(nn_r, v_s, n_r);
+}
+
+} // verus!
+
+/// Flat, pure projection of the FOP-1 state variables governed by the inductive invariant
+/// (232.1 §5.1, §5.2; COP-001, COP-012, COP-015, GEN-020, GEN-024).
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fop1CoreState {
+    /// `V(S)`: N(S) of the next new Type-AD frame (232.1 §5.1.3).
+    pub(crate) v_s: u8,
+    /// `NN(R)`: N(S) of the oldest unacknowledged Type-AD frame (232.1 §5.1.8).
+    pub(crate) nn_r: u8,
+    /// `FOP_Sliding_Window_Width` `K` (232.1 §5.1.12).
+    pub(crate) k: u8,
+    /// `Sent_Queue` capacity `Q` (COP-015).
+    pub(crate) q: usize,
+    /// `Transmission_Count` (232.1 §5.1.10.4).
+    pub(crate) transmission_count: u8,
+    /// `Transmission_Limit` (232.1 §5.1.10.2).
+    pub(crate) transmission_limit: u8,
+    /// Number of Type-AD frames currently on `Sent_Queue` (232.1 §5.1.7).
+    pub(crate) sent_ad_len: usize,
+    /// Whether a Type-BC frame is currently on `Sent_Queue` (232.1 §5.1.7).
+    pub(crate) has_bc: bool,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Inductive invariant of the FOP-1 core state (232.1 §5.1–§5.3; COP-001, COP-012, COP-015).
+///
+/// In Table 5-1, `TransmitBc` runs only in S6 immediately after `Initialize` (which empties
+/// `Sent_Queue`), and `LookForFdu` runs only in S1/S2 where no Type-BC frame is queued, so
+/// `has_bc` and `sent_ad_len > 0` are mutually exclusive and total `Sent_Queue` occupancy never
+/// exceeds `q`.
+spec fn spec_fop1_invariant(s: Fop1CoreState) -> bool {
+    1 <= s.q && s.q <= 255
+    && 1 <= s.k && (s.k as usize) <= s.q
+    && s.transmission_count >= 1
+    && s.transmission_limit >= 1
+    && s.sent_ad_len as int == mod256_sub(s.v_s, s.nn_r)
+    && (s.has_bc ==> s.sent_ad_len == 0)
+    && s.sent_ad_len as int + (if s.has_bc { 1int } else { 0int }) <= s.q as int
+}
+
+/// Consecutive `N(S)` sequence-number invariant on the Type-AD frames of `Sent_Queue`:
+/// entry `i` carries `N(S) == (NN(R) + i) mod 256` (232.1 §5.1.7, §5.2.4, §5.2.8).
+spec fn spec_sent_ad_seq_valid(s: Fop1CoreState, ad_seq: Seq<u8>) -> bool {
+    ad_seq.len() == s.sent_ad_len as nat
+    && forall|i: int| 0 <= i < ad_seq.len() ==>
+        (#[trigger] ad_seq[i]) as int == mod256_add(s.nn_r, i)
+}
+
+/// Ghost representation of every state-mutating FOP-1 transition executed by `Draft::act`.
+enum Fop1Transition {
+    TransmitAd,
+    RemoveAcked { n_r: u8 },
+    PurgeSent,
+    Initialize,
+    SetVs { new_v_s: u8 },
+    InitiateRetransmission,
+    TransmitBc,
+    ReleaseBc,
+    SetSlidingWindowWidth { new_k: u8 },
+    SetTransmissionLimit { new_limit: u8 },
+}
+
+/// Guard condition under which `tr` is valid from `s` in CCSDS 232.1-B-2 Table 5-1.
+spec fn spec_transition_enabled(s: Fop1CoreState, tr: Fop1Transition) -> bool {
+    match tr {
+        Fop1Transition::TransmitAd => !s.has_bc && mod256_sub(s.v_s, s.nn_r) < s.k as int,
+        Fop1Transition::RemoveAcked { n_r } =>
+            mod256_sub(n_r, s.nn_r) <= mod256_sub(s.v_s, s.nn_r),
+        Fop1Transition::PurgeSent => true,
+        Fop1Transition::Initialize => true,
+        Fop1Transition::SetVs { .. } => s.sent_ad_len == 0,
+        Fop1Transition::InitiateRetransmission => true,
+        Fop1Transition::TransmitBc => s.sent_ad_len == 0 && !s.has_bc,
+        Fop1Transition::ReleaseBc => true,
+        Fop1Transition::SetSlidingWindowWidth { new_k } =>
+            new_k >= 1 && (new_k as usize) <= s.q,
+        Fop1Transition::SetTransmissionLimit { new_limit } => new_limit >= 1,
+    }
+}
+
+/// Mathematical post-state of `Fop1CoreState` after applying `tr`.
+spec fn spec_step_state(s: Fop1CoreState, tr: Fop1Transition) -> Fop1CoreState {
+    match tr {
+        Fop1Transition::TransmitAd => Fop1CoreState {
+            v_s: mod256_add(s.v_s, 1) as u8,
+            nn_r: s.nn_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: (s.sent_ad_len + 1) as usize,
+            has_bc: s.has_bc,
+        },
+        Fop1Transition::RemoveAcked { n_r } => {
+            let acked = mod256_sub(n_r, s.nn_r);
+            Fop1CoreState {
+                v_s: s.v_s,
+                nn_r: n_r,
+                k: s.k,
+                q: s.q,
+                transmission_count: 1,
+                transmission_limit: s.transmission_limit,
+                sent_ad_len: (s.sent_ad_len as int - acked) as usize,
+                has_bc: s.has_bc,
+            }
+        }
+        Fop1Transition::PurgeSent => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.v_s,
+            k: s.k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: 0,
+            has_bc: false,
+        },
+        Fop1Transition::Initialize => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.v_s,
+            k: s.k,
+            q: s.q,
+            transmission_count: 1,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: 0,
+            has_bc: false,
+        },
+        Fop1Transition::SetVs { new_v_s } => Fop1CoreState {
+            v_s: new_v_s,
+            nn_r: new_v_s,
+            k: s.k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: s.has_bc,
+        },
+        Fop1Transition::InitiateRetransmission => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.nn_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: if s.transmission_count < 255 {
+                (s.transmission_count + 1) as u8
+            } else {
+                255u8
+            },
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: s.has_bc,
+        },
+        Fop1Transition::TransmitBc => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.nn_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: 1,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: true,
+        },
+        Fop1Transition::ReleaseBc => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.nn_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: false,
+        },
+        Fop1Transition::SetSlidingWindowWidth { new_k } => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.nn_r,
+            k: new_k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: s.has_bc,
+        },
+        Fop1Transition::SetTransmissionLimit { new_limit } => Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: s.nn_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: s.transmission_count,
+            transmission_limit: new_limit,
+            sent_ad_len: s.sent_ad_len,
+            has_bc: s.has_bc,
+        },
+    }
+}
+
+/// Mathematical post-sequence of Type-AD `N(S)` values on `Sent_Queue` after applying `tr`.
+spec fn spec_step_ad_seq(s: Fop1CoreState, ad_seq: Seq<u8>, tr: Fop1Transition) -> Seq<u8> {
+    match tr {
+        Fop1Transition::TransmitAd => ad_seq.push(s.v_s),
+        Fop1Transition::RemoveAcked { n_r } => {
+            let acked = mod256_sub(n_r, s.nn_r);
+            ad_seq.subrange(acked, ad_seq.len() as int)
+        }
+        Fop1Transition::PurgeSent | Fop1Transition::Initialize => Seq::empty(),
+        Fop1Transition::SetVs { .. }
+        | Fop1Transition::InitiateRetransmission
+        | Fop1Transition::TransmitBc
+        | Fop1Transition::ReleaseBc
+        | Fop1Transition::SetSlidingWindowWidth { .. }
+        | Fop1Transition::SetTransmissionLimit { .. } => ad_seq,
+    }
+}
+
+} // verus!
+
+/// Initial FOP-1 core state for `Fop1Head::new` / `Fop1::new` (232.1 §5.1; OI-59, COP-015).
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        1 <= q && q <= 255,
+        1 <= k && (k as usize) <= q,
+        transmission_limit >= 1,
+    ensures
+        spec_fop1_invariant(res),
+        res.v_s == 0,
+        res.nn_r == 0,
+        res.k == k,
+        res.q == q,
+        res.transmission_count == 1,
+        res.transmission_limit == transmission_limit,
+        res.sent_ad_len == 0,
+        !res.has_bc,
+))]
+pub(crate) const fn initial_core_state(k: u8, q: usize, transmission_limit: u8) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: 0,
+        nn_r: 0,
+        k,
+        q,
+        transmission_count: 1,
+        transmission_limit,
+        sent_ad_len: 0,
+        has_bc: false,
+    }
+}
+
+/// Core state transition for Transmit Type-AD Frame (232.1 §5.2.4; COP-001, COP-015, GEN-024):
+/// advances `V(S) := (V(S) + 1) mod 256` and increments `sent_ad_len`, proving no queue overflow
+/// when `can_send_ad(v_s, nn_r, k)` and `window_fits_queue(k, q)`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        !s.has_bc,
+        mod256_sub(s.v_s, s.nn_r) < s.k as int,
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::TransmitAd),
+        res.v_s as int == mod256_add(s.v_s, 1),
+        res.nn_r == s.nn_r,
+        res.sent_ad_len as int == s.sent_ad_len as int + 1,
+        res.sent_ad_len <= res.q,
+        !res.has_bc,
+        mod256_add(s.nn_r, s.sent_ad_len as int) == s.v_s as int,
+))]
+pub(crate) const fn step_transmit_ad(s: Fop1CoreState) -> Fop1CoreState {
+    let next_v_s = next_seq_num(s.v_s);
+    let next_len = s.sent_ad_len.saturating_add(1);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_wrapping_add_one_u8(s.v_s);
+        lemma_mod256_inc_vs(s.nn_r, s.v_s);
+    }
+    Fop1CoreState {
+        v_s: next_v_s,
+        nn_r: s.nn_r,
+        k: s.k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: next_len,
+        has_bc: s.has_bc,
+    }
+}
+
+/// Core state transition for Remove Acknowledged Frames (232.1 §5.2.8; COP-001, COP-012):
+/// advances `NN(R) := N(R)`, resets `Transmission_Count := 1`, reduces `sent_ad_len` by
+/// `acked = (N(R) - NN(R)) mod 256`, and returns `(next_state, acked)`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        mod256_sub(n_r, s.nn_r) <= mod256_sub(s.v_s, s.nn_r),
+    ensures
+        spec_fop1_invariant(res.0),
+        res.0 == spec_step_state(s, Fop1Transition::RemoveAcked { n_r }),
+        res.1 as int == mod256_sub(n_r, s.nn_r),
+        res.0.v_s == s.v_s,
+        res.0.nn_r == n_r,
+        res.0.transmission_count == 1,
+        res.0.sent_ad_len as int == s.sent_ad_len as int - res.1 as int,
+        res.0.has_bc == s.has_bc,
+))]
+#[expect(
+    clippy::as_conversions,
+    reason = "u8 to usize is widening and lossless in const fn"
+)]
+pub(crate) const fn step_remove_acked(s: Fop1CoreState, n_r: u8) -> (Fop1CoreState, u8) {
+    let acked = acked_count(n_r, s.nn_r);
+    let next_len = s.sent_ad_len.saturating_sub(acked as usize);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_mod256_advance(s.nn_r, s.v_s, n_r);
+    }
+    (
+        Fop1CoreState {
+            v_s: s.v_s,
+            nn_r: n_r,
+            k: s.k,
+            q: s.q,
+            transmission_count: 1,
+            transmission_limit: s.transmission_limit,
+            sent_ad_len: next_len,
+            has_bc: s.has_bc,
+        },
+        acked,
+    )
+}
+
+/// Core state transition for Purge `Sent_Queue` (232.1 §5.2.2; OI-60): sets `NN(R) := V(S)` and
+/// empties both Type-AD and Type-BC entries.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::PurgeSent),
+        res.v_s == s.v_s,
+        res.nn_r == s.v_s,
+        res.sent_ad_len == 0,
+        !res.has_bc,
+))]
+pub(crate) const fn step_purge_sent(s: Fop1CoreState) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.v_s,
+        k: s.k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: 0,
+        has_bc: false,
+    }
+}
+
+/// Core state transition for Initialize (232.1 §5.2.14): purges `Sent_Queue`, sets `NN(R) := V(S)`,
+/// and resets `Transmission_Count := 1`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::Initialize),
+        res.v_s == s.v_s,
+        res.nn_r == s.v_s,
+        res.transmission_count == 1,
+        res.sent_ad_len == 0,
+        !res.has_bc,
+))]
+pub(crate) const fn step_initialize(s: Fop1CoreState) -> Fop1CoreState {
+    let purged = step_purge_sent(s);
+    Fop1CoreState {
+        v_s: purged.v_s,
+        nn_r: purged.nn_r,
+        k: purged.k,
+        q: purged.q,
+        transmission_count: 1,
+        transmission_limit: purged.transmission_limit,
+        sent_ad_len: purged.sent_ad_len,
+        has_bc: purged.has_bc,
+    }
+}
+
+/// Core state transition for `Set V(S)` / `Set V(S) := V*(R)` (232.1 Table 5-1 E27, E35):
+/// sets `V(S) := new_v_s` and `NN(R) := new_v_s` while `Sent_Queue` has no Type-AD frames.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        s.sent_ad_len == 0,
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::SetVs { new_v_s }),
+        res.v_s == new_v_s,
+        res.nn_r == new_v_s,
+        res.sent_ad_len == 0,
+))]
+pub(crate) const fn step_set_vs(s: Fop1CoreState, new_v_s: u8) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: new_v_s,
+        nn_r: new_v_s,
+        k: s.k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: s.has_bc,
+    }
+}
+
+/// Core state transition for Initiate AD / BC Retransmission (232.1 §5.2.7; GEN-020):
+/// saturating increment of `Transmission_Count`, preserving `>= 1`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::InitiateRetransmission),
+        res.transmission_count >= 1,
+))]
+pub(crate) const fn step_initiate_retransmission(s: Fop1CoreState) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.nn_r,
+        k: s.k,
+        q: s.q,
+        transmission_count: next_transmission_count(s.transmission_count),
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: s.has_bc,
+    }
+}
+
+/// Core state transition for Transmit Type-BC Frame (232.1 §5.2.5): queues the Type-BC master
+/// copy on an empty `Sent_Queue` and resets `Transmission_Count := 1`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        s.sent_ad_len == 0,
+        !s.has_bc,
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::TransmitBc),
+        res.transmission_count == 1,
+        res.has_bc,
+))]
+pub(crate) const fn step_transmit_bc(s: Fop1CoreState) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.nn_r,
+        k: s.k,
+        q: s.q,
+        transmission_count: 1,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: true,
+    }
+}
+
+/// Core state transition for Release Copy of BC Frame (232.1 §5.2.12): clears `has_bc`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::ReleaseBc),
+        !res.has_bc,
+))]
+pub(crate) const fn step_release_bc(s: Fop1CoreState) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.nn_r,
+        k: s.k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: false,
+    }
+}
+
+/// Core state transition for Set FOP Sliding Window Width (232.1 Table 5-1 E36; COP-015):
+/// preserves `1 <= k <= q`; shrinking `k` below current `outstanding` still preserves
+/// `sent_ad_len <= q` and blocks new Type-AD sends via `can_send_ad` until `outstanding < k`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        new_k >= 1,
+        (new_k as usize) <= s.q,
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::SetSlidingWindowWidth { new_k }),
+        res.k == new_k,
+        (res.sent_ad_len as int >= res.k as int) ==> !(mod256_sub(res.v_s, res.nn_r) < res.k as int),
+))]
+pub(crate) const fn step_set_sliding_window_width(s: Fop1CoreState, new_k: u8) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.nn_r,
+        k: new_k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: s.transmission_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: s.has_bc,
+    }
+}
+
+/// Core state transition for Set `Transmission_Limit` (232.1 Table 5-1 E38): preserves `>= 1`.
+#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
+    requires
+        spec_fop1_invariant(s),
+        new_limit >= 1,
+    ensures
+        spec_fop1_invariant(res),
+        res == spec_step_state(s, Fop1Transition::SetTransmissionLimit { new_limit }),
+        res.transmission_limit == new_limit,
+))]
+pub(crate) const fn step_set_transmission_limit(s: Fop1CoreState, new_limit: u8) -> Fop1CoreState {
+    Fop1CoreState {
+        v_s: s.v_s,
+        nn_r: s.nn_r,
+        k: s.k,
+        q: s.q,
+        transmission_count: s.transmission_count,
+        transmission_limit: new_limit,
+        sent_ad_len: s.sent_ad_len,
+        has_bc: s.has_bc,
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Inductive step theorem: every enabled FOP-1 transition preserves both `spec_fop1_invariant`
+/// and the consecutive `N(S)` sequence-number invariant `spec_sent_ad_seq_valid`.
+proof fn lemma_fop1_inductive_step(
+    s: Fop1CoreState,
+    ad_seq: Seq<u8>,
+    tr: Fop1Transition,
+)
+    requires
+        spec_fop1_invariant(s),
+        spec_sent_ad_seq_valid(s, ad_seq),
+        spec_transition_enabled(s, tr),
+    ensures
+        spec_fop1_invariant(spec_step_state(s, tr)),
+        spec_sent_ad_seq_valid(spec_step_state(s, tr), spec_step_ad_seq(s, ad_seq, tr)),
+{
+    let s2 = spec_step_state(s, tr);
+    let ad_seq2 = spec_step_ad_seq(s, ad_seq, tr);
+    match tr {
+        Fop1Transition::TransmitAd => {
+            lemma_wrapping_add_one_u8(s.v_s);
+            lemma_mod256_inc_vs(s.nn_r, s.v_s);
+            assert(mod256_add(s.v_s, 1) as u8 == s.v_s.wrapping_add(1u8));
+            assert(s2.sent_ad_len as int == mod256_sub(s2.v_s, s2.nn_r));
+            assert forall|i: int| 0 <= i < ad_seq2.len() implies
+                (#[trigger] ad_seq2[i]) as int == mod256_add(s2.nn_r, i)
+            by {
+                if i < ad_seq.len() {
+                    assert(ad_seq2[i] == ad_seq[i]);
+                } else {
+                    assert(i == ad_seq.len());
+                    assert(ad_seq2[i] == s.v_s);
+                }
+            }
+        }
+        Fop1Transition::RemoveAcked { n_r } => {
+            let acked = mod256_sub(n_r, s.nn_r);
+            lemma_mod256_advance(s.nn_r, s.v_s, n_r);
+            assert(s2.sent_ad_len as int == mod256_sub(s2.v_s, s2.nn_r));
+            assert forall|j: int| 0 <= j < ad_seq2.len() implies
+                (#[trigger] ad_seq2[j]) as int == mod256_add(s2.nn_r, j)
+            by {
+                assert(ad_seq2[j] == ad_seq[acked + j]);
+                assert(ad_seq[acked + j] as int == mod256_add(s.nn_r, acked + j));
+            }
+        }
+        Fop1Transition::PurgeSent
+        | Fop1Transition::Initialize
+        | Fop1Transition::SetVs { .. }
+        | Fop1Transition::InitiateRetransmission
+        | Fop1Transition::TransmitBc
+        | Fop1Transition::ReleaseBc
+        | Fop1Transition::SetSlidingWindowWidth { .. }
+        | Fop1Transition::SetTransmissionLimit { .. } => {}
+    }
+}
+
+/// Whether every step in `trace` is enabled from the state reached by the preceding steps.
+spec fn spec_valid_trace(
+    s: Fop1CoreState,
+    ad_seq: Seq<u8>,
+    trace: Seq<Fop1Transition>,
+) -> bool
+    decreases trace.len(),
+{
+    if trace.len() == 0 {
+        true
+    } else {
+        let tr = trace[0];
+        let s1 = spec_step_state(s, tr);
+        let ad_seq1 = spec_step_ad_seq(s, ad_seq, tr);
+        spec_transition_enabled(s, tr)
+            && spec_valid_trace(s1, ad_seq1, trace.subrange(1, trace.len() as int))
+    }
+}
+
+/// Final `(Fop1CoreState, ad_seq)` after executing `trace` from `(s, ad_seq)`.
+spec fn spec_run_trace(
+    s: Fop1CoreState,
+    ad_seq: Seq<u8>,
+    trace: Seq<Fop1Transition>,
+) -> (Fop1CoreState, Seq<u8>)
+    decreases trace.len(),
+{
+    if trace.len() == 0 {
+        (s, ad_seq)
+    } else {
+        let tr = trace[0];
+        let s1 = spec_step_state(s, tr);
+        let ad_seq1 = spec_step_ad_seq(s, ad_seq, tr);
+        spec_run_trace(s1, ad_seq1, trace.subrange(1, trace.len() as int))
+    }
+}
+
+/// Induction over arbitrary-length valid transition sequences from any invariant-satisfying state.
+proof fn lemma_fop1_trace_from_valid_state(
+    s: Fop1CoreState,
+    ad_seq: Seq<u8>,
+    trace: Seq<Fop1Transition>,
+)
+    requires
+        spec_fop1_invariant(s),
+        spec_sent_ad_seq_valid(s, ad_seq),
+        spec_valid_trace(s, ad_seq, trace),
+    ensures
+        ({
+            let (sf, ad_seq_f) = spec_run_trace(s, ad_seq, trace);
+            spec_fop1_invariant(sf) && spec_sent_ad_seq_valid(sf, ad_seq_f)
+        }),
+    decreases trace.len(),
+{
+    if trace.len() > 0 {
+        let tr = trace[0];
+        lemma_fop1_inductive_step(s, ad_seq, tr);
+        let s1 = spec_step_state(s, tr);
+        let ad_seq1 = spec_step_ad_seq(s, ad_seq, tr);
+        lemma_fop1_trace_from_valid_state(s1, ad_seq1, trace.subrange(1, trace.len() as int));
+    }
+}
+
+/// Full trace theorem: starting from any valid initial state (`Fop1::new`), every finite sequence
+/// of valid FOP-1 transitions preserves `spec_fop1_invariant` and `spec_sent_ad_seq_valid`.
+proof fn lemma_fop1_initial_trace_preserves_invariant(
+    k: u8,
+    q: usize,
+    transmission_limit: u8,
+    trace: Seq<Fop1Transition>,
+)
+    requires
+        1 <= q && q <= 255,
+        1 <= k && (k as usize) <= q,
+        transmission_limit >= 1,
+        ({
+            let s0 = Fop1CoreState {
+                v_s: 0,
+                nn_r: 0,
+                k,
+                q,
+                transmission_count: 1,
+                transmission_limit,
+                sent_ad_len: 0,
+                has_bc: false,
+            };
+            spec_valid_trace(s0, Seq::empty(), trace)
+        }),
+    ensures
+        ({
+            let s0 = Fop1CoreState {
+                v_s: 0,
+                nn_r: 0,
+                k,
+                q,
+                transmission_count: 1,
+                transmission_limit,
+                sent_ad_len: 0,
+                has_bc: false,
+            };
+            let (sf, ad_seq_f) = spec_run_trace(s0, Seq::empty(), trace);
+            spec_fop1_invariant(sf) && spec_sent_ad_seq_valid(sf, ad_seq_f)
+        }),
+{
+    let s0 = Fop1CoreState {
+        v_s: 0,
+        nn_r: 0,
+        k,
+        q,
+        transmission_count: 1,
+        transmission_limit,
+        sent_ad_len: 0,
+        has_bc: false,
+    };
+    lemma_fop1_trace_from_valid_state(s0, Seq::empty(), trace);
 }
 
 } // verus!
