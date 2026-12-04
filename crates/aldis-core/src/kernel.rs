@@ -141,13 +141,21 @@ proof fn lemma_div_mod_unique(x: int, d: int, q: int, r: int)
             d > 0,
             q0 == x / d,
             r0 == x % d;
-    assert(q0 == q && r0 == r) by (nonlinear_arith)
-        requires
-            d > 0,
-            x == q0 * d + r0,
-            0 <= r0 < d,
-            x == q * d + r,
-            0 <= r < d;
+    if q0 > q {
+        assert(q0 * d >= q * d + d) by (nonlinear_arith)
+            requires
+                q0 > q,
+                d > 0;
+        assert(false);
+    } else if q0 < q {
+        assert(q * d >= q0 * d + d) by (nonlinear_arith)
+            requires
+                q > q0,
+                d > 0;
+        assert(false);
+    }
+    assert(q0 == q);
+    assert(r0 == r);
 }
 
 proof fn lemma_mod_add_multiple(a: int, k: int, m: int)
