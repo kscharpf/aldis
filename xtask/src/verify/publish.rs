@@ -210,6 +210,23 @@ pub(super) fn preflight(dir: &Path, commit: &str, stale_ok: bool) -> Result<bool
     Ok(current)
 }
 
+/// Warning at the start of a non-publishing run (VER-058, VER-059): says so when `commit` does
+/// not contain the tip of `origin/main` or when `origin/main` cannot be fetched (for instance on
+/// a credential-less Nightly checkout or an offline run), without refusing the run.
+pub(super) fn non_publishing_warning(dir: &Path, commit: &str) -> Option<String> {
+    match contains_main(dir, commit) {
+        Ok(true) => None,
+        Ok(false) => Some(format!(
+            "verify: warning: {commit} does not contain the tip of origin/main (VER-058)"
+        )),
+        Err(_) => Some(
+            "verify: warning: origin/main could not be fetched; skipping stale-head check \
+             (VER-058)"
+                .to_owned(),
+        ),
+    }
+}
+
 /// The notice of a run that finished behind `main` (VER-058, VER-060), which `publish_in`
 /// prints: the headline, the GitHub Actions annotation when `github` says it is one, and the line
 /// for the job summary. `main` moved during the run; the record is published all the same.
