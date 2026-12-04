@@ -423,14 +423,15 @@ pub(crate) const fn bch_syndrome(cw: [u8; 8]) -> (syn: u8)
         syn < 128u8,
 {
     let info = [cw[0], cw[1], cw[2], cw[3], cw[4], cw[5], cw[6]];
+    let cw7 = cw[7];
     let expected_p = bch_parity(info);
-    let received_p = (cw[7] >> 1u8) ^ 0x7Fu8;
+    let received_p = (cw7 >> 1u8) ^ 0x7Fu8;
     let syn = expected_p ^ received_p;
     proof {
         assert(syn < 128u8) by (bit_vector)
             requires
                 expected_p < 128u8,
-                received_p == ((cw@[7] >> 1u8) ^ 0x7Fu8),
+                received_p == ((cw7 >> 1u8) ^ 0x7Fu8),
                 syn == (expected_p ^ received_p);
     }
     syn
