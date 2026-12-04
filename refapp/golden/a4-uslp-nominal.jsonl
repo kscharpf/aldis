@@ -1,4 +1,4 @@
-{"kind":"header","scenario":"aldis-refapp","scenario_version":1,"case":"a4-uslp-nominal","trace_version":1,"requirements":["APP-003","APP-045","APP-082","APP-083","APP-106","APP-175","APP-176","APP-177","APP-178","APP-179","APP-180","APP-181","APP-182","APP-183","APP-184","APP-185","APP-186","APP-188"]}
+{"kind":"header","scenario":"ccsds-refapp","scenario_version":1,"case":"a4-uslp-nominal","trace_version":1,"requirements":["APP-003","APP-045","APP-082","APP-083","APP-106","APP-175","APP-176","APP-177","APP-178","APP-179","APP-180","APP-181","APP-182","APP-183","APP-184","APP-185","APP-186","APP-188"]}
 {"t_us":0,"kind":"app_event","node":"ground","code":202,"name":"fop1_directive","args":[1,1,0]}
 {"t_us":0,"kind":"app_event","node":"ground","code":202,"name":"fop1_directive","args":[3,1,0]}
 {"t_us":0,"kind":"app_event","node":"ground","code":203,"name":"fop1_state","args":[1]}

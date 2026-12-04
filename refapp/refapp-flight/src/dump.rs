@@ -1,7 +1,7 @@
 //! The memory dump (docs/reference-application.md §3.3.4; APP-016).
 
-use aldis::core::Error;
-use aldis::spp::SegmenterState;
+use metal_ccsds::core::Error;
+use metal_ccsds::spp::SegmenterState;
 use refapp_scenario::generated::link;
 use refapp_scenario::{Duration, Instant, Output};
 

@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Project tooling for Aldis: spec lint, traceability, vectors, links, layering"
+description = "Project tooling for metal-ccsds: spec lint, traceability, vectors, links, layering"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,17 +9,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-aldis-testkit = { path = "../crates/aldis-testkit", features = ["schema"] }
+ccsds-testkit = { path = "../crates/ccsds-testkit", features = ["schema"] }
 # The codec crates, without default features, for `xtask layouts`, which derives the header
 # layouts by probing their encoders (VER-072).
-aldis-core = { path = "../crates/aldis-core", default-features = false }
-aldis-time = { path = "../crates/aldis-time", default-features = false }
-aldis-spp = { path = "../crates/aldis-spp", default-features = false }
-aldis-epp = { path = "../crates/aldis-epp", default-features = false }
-aldis-tm = { path = "../crates/aldis-tm", default-features = false }
-aldis-tc = { path = "../crates/aldis-tc", default-features = false }
-aldis-aos = { path = "../crates/aldis-aos", default-features = false }
-aldis-uslp = { path = "../crates/aldis-uslp", default-features = false }
+ccsds-core = { path = "../crates/ccsds-core", default-features = false }
+ccsds-time = { path = "../crates/ccsds-time", default-features = false }
+ccsds-spp = { path = "../crates/ccsds-spp", default-features = false }
+ccsds-epp = { path = "../crates/ccsds-epp", default-features = false }
+ccsds-tm = { path = "../crates/ccsds-tm", default-features = false }
+ccsds-tc = { path = "../crates/ccsds-tc", default-features = false }
+ccsds-aos = { path = "../crates/ccsds-aos", default-features = false }
+ccsds-uslp = { path = "../crates/ccsds-uslp", default-features = false }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 # Reads each member's `[lints]` table for `xtask unsafe-forbid` (VER-055). Already in Cargo.lock

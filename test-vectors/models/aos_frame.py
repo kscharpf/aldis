@@ -13,7 +13,7 @@ M_PDU Header of 5 spare bits and an 11-bit pointer); the readings of
 docs/standards/aos-frame.md (AOS-001...AOS-019, the anomaly list, OI-43) and the error kinds
 and field codes of docs/03-api-model.md §9 and §9.1. Parameters and code, no Blue Book text.
 
-Method, chosen to differ from the Rust codec (crates/aldis-aos): frames are assembled and
+Method, chosen to differ from the Rust codec (crates/ccsds-aos): frames are assembled and
 taken apart as strings of bits, field by field from the figure widths; the FECF is the
 remainder of a polynomial division of Python integers, X^16 M(X) + X^(n-16) L(X) modulo G(X)
 (§4.1.6.2.2), computed over the corrected header followed by the rest of the frame; the OID

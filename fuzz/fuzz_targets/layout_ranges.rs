@@ -4,9 +4,9 @@
 
 // req: CMN-040, CMN-041, API-070, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::layout::{FECF_LEN, FrameLayout, LayoutSpec, OCF_LEN};
-use aldis_core::security::SecurityLayout;
+use ccsds_core::ErrorKind;
+use ccsds_core::layout::{FECF_LEN, FrameLayout, LayoutSpec, OCF_LEN};
+use ccsds_core::security::SecurityLayout;
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

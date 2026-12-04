@@ -4,7 +4,7 @@
 //! bounds from the constants of these types, and the ground node's table upload and the flight
 //! node's table store use the types.
 
-use aldis::core::{Error, ErrorKind};
+use metal_ccsds::core::{Error, ErrorKind};
 
 /// A table ID: 1 to 255 (§3.3.6, APP-017).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ impl TableLength {
 
 #[cfg(test)]
 mod tests {
-    use aldis::core::ErrorKind;
+    use metal_ccsds::core::ErrorKind;
 
     use super::{TableId, TableLength};
 

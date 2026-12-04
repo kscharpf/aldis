@@ -5,7 +5,7 @@
 //! the clause each cites, and a function that sets the field. No offset or width is written
 //! here; the probe finds them.
 
-use aldis_core::FieldId;
+use ccsds_core::FieldId;
 
 use super::probe::{Field, Header, How};
 
@@ -40,7 +40,7 @@ const fn rejected(name: &'static str, id: FieldId, clause: &'static str) -> Fiel
 }
 
 /// The field a failed decode names.
-fn named<T>(result: Result<T, aldis_core::Error>) -> Option<FieldId> {
+fn named<T>(result: Result<T, ccsds_core::Error>) -> Option<FieldId> {
     result.err().and_then(|e| e.field())
 }
 
@@ -98,9 +98,9 @@ pub fn all() -> Vec<Header> {
 mod spp {
     //! The Space Packet Primary Header (133.0 §4.1.3).
 
-    use aldis_core::field;
-    use aldis_core::ids::{Apid, SeqCount};
-    use aldis_spp::{
+    use ccsds_core::field;
+    use ccsds_core::ids::{Apid, SeqCount};
+    use ccsds_spp::{
         MAX_PACKET_LEN, PRIMARY_HEADER_LEN, PacketFields, PacketType, SequenceFlags, SpacePacket,
         SppConfig, encode,
     };
@@ -164,7 +164,7 @@ mod spp {
         let full = baseline.clone();
         Header {
             title: "Space Packet primary header",
-            note: "Probed with `aldis_spp::encode`; the Packet Data Length is set through the \
+            note: "Probed with `ccsds_spp::encode`; the Packet Data Length is set through the \
 length of the data field, the Secondary Header Flag through a secondary header",
             bits: PRIMARY_HEADER_LEN * 8,
             baseline: super::head(baseline, PRIMARY_HEADER_LEN),
@@ -235,12 +235,12 @@ mod tm {
     //! The TM Transfer Frame Primary Header and the Secondary Header Identification Field
     //! (132.0 §4.1.2, §4.1.3.2).
 
-    use aldis_core::field;
-    use aldis_core::ids::{SpacecraftId, VcId};
-    use aldis_tm::header::{
+    use ccsds_core::field;
+    use ccsds_core::ids::{SpacecraftId, VcId};
+    use ccsds_tm::header::{
         FirstHeaderPointer, FshLen, McFrameCount, SegmentLengthId, TmPrimaryHeader, VcFrameCount,
     };
-    use aldis_tm::{TmFrame, TmPhysicalChannelConfig};
+    use ccsds_tm::{TmFrame, TmPhysicalChannelConfig};
 
     use super::{Field, Header, encoded, flag, named, rejected};
 
@@ -441,10 +441,10 @@ whose Secondary Header Flag is set",
 mod epp {
     //! The Encapsulation Packet header in each of its four lengths (133.1 §4.1.2).
 
-    use aldis_core::field;
-    use aldis_epp::config::MAX_DATA_LEN;
-    use aldis_epp::header::{Epi, EpiExtension, HeaderLen, HeaderSize, UserDefined};
-    use aldis_epp::{EncapsulationFields, EncapsulationPacket, EpiSet, EppConfig, ExtendedEpiSet};
+    use ccsds_core::field;
+    use ccsds_epp::config::MAX_DATA_LEN;
+    use ccsds_epp::header::{Epi, EpiExtension, HeaderLen, HeaderSize, UserDefined};
+    use ccsds_epp::{EncapsulationFields, EncapsulationPacket, EpiSet, EppConfig, ExtendedEpiSet};
 
     use super::{Field, Header, How, encoded, named, patch, rejected};
 
@@ -640,16 +640,16 @@ mod tc {
     //! The TC Transfer Frame Primary Header and Segment Header, and the CLCW (232.0 §4.1.2,
     //! §4.1.3.2.2, §4.2).
 
-    use aldis_core::field;
-    use aldis_core::ids::FrameSeqNum;
-    use aldis_core::lookup::{ChannelLookup, MapLookup, PhysicalLookup};
-    use aldis_core::security::SecurityLayout;
-    use aldis_tc::config::{MapConfig, PhysicalChannelConfig, SegmentHeaderUse, VcConfig};
-    use aldis_tc::header::{
+    use ccsds_core::field;
+    use ccsds_core::ids::FrameSeqNum;
+    use ccsds_core::lookup::{ChannelLookup, MapLookup, PhysicalLookup};
+    use ccsds_core::security::SecurityLayout;
+    use ccsds_tc::config::{MapConfig, PhysicalChannelConfig, SegmentHeaderUse, VcConfig};
+    use ccsds_tc::header::{
         FrameFields, FrameType, SegmentHeader, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId,
     };
-    use aldis_tc::writer::{FrameData, encode};
-    use aldis_tc::{
+    use ccsds_tc::writer::{FrameData, encode};
+    use ccsds_tc::{
         Clcw, ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, PRIMARY_HEADER_LEN, TcFrame,
     };
 
@@ -718,8 +718,8 @@ mod tc {
     /// The frame, whole.
     fn frame(p: P) -> Option<Vec<u8>> {
         let frame_type = FrameType::from_flags(
-            aldis_core::BypassFlag::from_bit(flag(p.bypass)?),
-            aldis_core::ControlCommandFlag::from_bit(flag(p.control)?),
+            ccsds_core::BypassFlag::from_bit(flag(p.bypass)?),
+            ccsds_core::ControlCommandFlag::from_bit(flag(p.control)?),
         )?;
         let fields = FrameFields {
             frame_type,
@@ -755,7 +755,7 @@ mod tc {
         let full = baseline.clone();
         Header {
             title: "TC Transfer Frame primary header",
-            note: "Probed with `aldis_tc::writer::encode` on a Physical Channel without an \
+            note: "Probed with `ccsds_tc::writer::encode` on a Physical Channel without an \
 FECF; the Frame Length is set through the length of the data field",
             bits: PRIMARY_HEADER_LEN * 8,
             baseline: head(baseline, PRIMARY_HEADER_LEN),
@@ -993,14 +993,14 @@ FECF; the Frame Length is set through the length of the data field",
 mod aos {
     //! The AOS Transfer Frame Primary Header (732.0 §4.1.2), in the edition of Issue 5.
 
-    use aldis_aos::config::{AosEdition, AosVirtualChannelConfig, DataFieldContent};
-    use aldis_aos::{
+    use ccsds_aos::config::{AosEdition, AosVirtualChannelConfig, DataFieldContent};
+    use ccsds_aos::{
         AosFrameContent, AosFrameFields, AosPhysicalChannelConfig, AosPrimaryHeader,
         FrameCountCycle, PduHeader, VcFrameCount, encode,
     };
-    use aldis_core::field;
-    use aldis_core::ids::{SpacecraftId, VcId};
-    use aldis_core::lookup::ChannelLookup;
+    use ccsds_core::field;
+    use ccsds_core::ids::{SpacecraftId, VcId};
+    use ccsds_core::lookup::ChannelLookup;
 
     use super::{Field, Header, How, encoded, flag, head, named, rejected};
 
@@ -1166,10 +1166,10 @@ mod aos {
                 "AOS Transfer Frame primary header"
             },
             note: if fhec {
-                "Probed with `aldis_aos::encode` on a Physical Channel with the FHEC, which the \
+                "Probed with `ccsds_aos::encode` on a Physical Channel with the FHEC, which the \
 writer computes from the other fields (Issue 5 edition)"
             } else {
-                "Probed with `aldis_aos::encode` on a Physical Channel without the FHEC (Issue 5 \
+                "Probed with `ccsds_aos::encode` on a Physical Channel without the FHEC (Issue 5 \
 edition: the two most significant SCID bits are bits 42–43)"
             },
             bits: len * 8,
@@ -1188,14 +1188,14 @@ mod uslp {
     //! The USLP Transfer Frame Primary Header, non-truncated and truncated (732.1 §4.1.2,
     //! Annex D1.3).
 
-    use aldis_core::field;
-    use aldis_core::ids::MapId;
-    use aldis_core::lookup::{ChannelLookup, MapLookup, PhysicalLookup};
-    use aldis_core::ocf::Ocf;
-    use aldis_core::security::SecurityLayout;
-    use aldis_uslp::config::TransferFrameType;
-    use aldis_uslp::writer::{FrameContent, FrameFields, encode, encode_truncated};
-    use aldis_uslp::{
+    use ccsds_core::field;
+    use ccsds_core::ids::MapId;
+    use ccsds_core::lookup::{ChannelLookup, MapLookup, PhysicalLookup};
+    use ccsds_core::ocf::Ocf;
+    use ccsds_core::security::SecurityLayout;
+    use ccsds_uslp::config::TransferFrameType;
+    use ccsds_uslp::writer::{FrameContent, FrameFields, encode, encode_truncated};
+    use ccsds_uslp::{
         ChannelFields, FrameKind, MapConfig, OcfUse, PhysicalChannelConfig, SecurityScope,
         SourceOrDestination, TfdfHeader, TfdzRule, TruncatedFrameLen, Upid, UslpFrame, UslpMapId,
         UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
@@ -1325,8 +1325,8 @@ mod uslp {
             vc_id: channel.vc_id,
             map_id: channel.map_id,
             kind: FrameKind::from_flags(
-                aldis_core::BypassFlag::from_bit(flag(p.bypass)?),
-                aldis_core::ControlCommandFlag::from_bit(flag(p.protocol)?),
+                ccsds_core::BypassFlag::from_bit(flag(p.bypass)?),
+                ccsds_core::ControlCommandFlag::from_bit(flag(p.protocol)?),
             )?,
             vcf_count: p.count,
         };
@@ -1368,7 +1368,7 @@ mod uslp {
         };
         Header {
             title: "USLP Transfer Frame primary header",
-            note: "Probed with `aldis_uslp::writer::encode` on a variable-length Physical \
+            note: "Probed with `ccsds_uslp::writer::encode` on a variable-length Physical \
 Channel, with the longest VCF Count (7 octets); the Frame Length is set through the length of the \
 TFDZ, the OCF Flag through an OCF, and the VCF Count Length through the Virtual Channel",
             bits: (7 + usize::from(VCF_LEN)) * 8,
@@ -1502,7 +1502,7 @@ TFDZ, the OCF Flag through an OCF, and the VCF Count Length through the Virtual 
         };
         Header {
             title: "USLP Transfer Frame truncated primary header",
-            note: "Probed with `aldis_uslp::writer::encode_truncated` on a Virtual Channel with \
+            note: "Probed with `ccsds_uslp::writer::encode_truncated` on a Virtual Channel with \
 a truncated frame length",
             bits: 32,
             baseline,
@@ -1572,8 +1572,8 @@ mod time {
     //! The first octet of the P-field of the binary time codes (301.0 §3.1.1, §3.2.2, §3.3.2,
     //! §3.4.2).
 
-    use aldis_core::field;
-    use aldis_time::{
+    use ccsds_core::field;
+    use ccsds_time::{
         CcsFormat, CcsVariation, CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CucEpoch, CucFormat,
         PField, PFieldTail, TimeCodeId,
     };

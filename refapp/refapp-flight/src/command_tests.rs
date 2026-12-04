@@ -5,10 +5,10 @@ extern crate std;
 
 use std::vec::Vec;
 
-use aldis::core::ErrorKind;
-use aldis::core::crc::{Crc16, crc16};
-use aldis::core::ids::{Apid, SeqCount};
-use aldis::spp::{
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::crc::{Crc16, crc16};
+use metal_ccsds::core::ids::{Apid, SeqCount};
+use metal_ccsds::spp::{
     PacketFields, PacketType, SequenceFlags, SpacePacket, SpacePacketWriter, SppConfig,
 };
 use refapp_scenario::generated::{apid, time};

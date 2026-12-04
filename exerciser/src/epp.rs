@@ -1,10 +1,10 @@
-//! Calls every public `aldis-epp` API (VER-010, M1 D7) and runs every `test-vectors/epp/` case
+//! Calls every public `ccsds-epp` API (VER-010, M1 D7) and runs every `test-vectors/epp/` case
 //! (`vector`). Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_core::{AnomalySet, DecodeMode, ErrorKind};
-use aldis_epp::{
+use ccsds_core::{AnomalySet, DecodeMode, ErrorKind};
+use ccsds_epp::{
     EncapsulationFields, EncapsulationHeader, EncapsulationPacket, EncapsulationWriter, Epi,
     EpiExtension, EpiSet, EppAnomaly, EppConfig, ExtendedEpiSet, HeaderLen, HeaderSize,
     UserDefined, encode, idle,
@@ -21,7 +21,7 @@ fn any_config() -> Option<EppConfig> {
     let ext = (0..=15).fold(ExtendedEpiSet::EMPTY, |s, e| {
         s.with(EpiExtension::new(e).unwrap_or_default())
     });
-    EppConfig::new(0, aldis_epp::config::MAX_DATA_LEN, epis, ext).ok()
+    EppConfig::new(0, ccsds_epp::config::MAX_DATA_LEN, epis, ext).ok()
 }
 
 fn ids_and_header(t: &mut Tally) {
@@ -159,7 +159,7 @@ fn config(t: &mut Tally) {
     t.check(EppConfig::new(bb(9), bb(8), set, xset).is_err());
 }
 
-/// Runs the `aldis-epp` group.
+/// Runs the `ccsds-epp` group.
 pub fn run(t: &mut Tally) {
     ids_and_header(t);
     view_and_writers(t);
@@ -234,7 +234,7 @@ fn wide(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// One `test-vectors/epp/` case, as `crates/aldis-epp/tests/vectors.rs` runs it.
+/// One `test-vectors/epp/` case, as `crates/ccsds-epp/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, out: &mut Out, scratch: &mut Scratch) -> Run {
     let p = case.params;
     let mode = if case.lenient {

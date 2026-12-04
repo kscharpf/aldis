@@ -15,7 +15,7 @@ use refapp_harness::sim;
 use refapp_harness::trace::{Dir, FaultKind, NodeId, Record};
 use refapp_scenario::{Delivered, Instant, Node, Output, StepInput};
 
-use aldis::tc::{ControlCommand, FrameType};
+use metal_ccsds::tc::{ControlCommand, FrameType};
 
 fn case(level: Level, end_us: u64, ops: Vec<OpsEntry>, faults: Vec<FaultEntry>) -> Case {
     Case {
@@ -375,7 +375,7 @@ fn the_ad_and_bc_frames_decode_by_level() {
     assert!(d.is_control());
     assert_eq!(d.control_command, Some(ControlCommand::Unlock));
     assert_eq!(d.segment_header, None);
-    let set_vr = ControlCommand::SetVr(aldis::core::ids::FrameSeqNum::new(9));
+    let set_vr = ControlCommand::SetVr(metal_ccsds::core::ids::FrameSeqNum::new(9));
     let d = decode_frame(&s, Level::Cop1, Variant::TmTc, Dir::Up, &bc(set_vr)).unwrap();
     assert_eq!(d.control_command, Some(set_vr));
     // A frame-level case has Type-BD frames only (APP-043).

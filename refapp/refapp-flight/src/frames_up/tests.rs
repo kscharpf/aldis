@@ -5,11 +5,11 @@ extern crate std;
 
 use std::vec::Vec;
 
-use aldis::core::ErrorKind;
-use aldis::core::ids::{Apid, FrameSeqNum, SeqCount};
-use aldis::core::security::SecurityLayout;
-use aldis::spp::{PacketFields, PacketType, SpacePacketWriter, SppConfig};
-use aldis::tc::{
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::ids::{Apid, FrameSeqNum, SeqCount};
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::spp::{PacketFields, PacketType, SpacePacketWriter, SppConfig};
+use metal_ccsds::tc::{
     FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig, SegmentHeader,
     SegmentHeaderUse, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId, VcConfig, VcTable, encode,
 };
@@ -80,7 +80,7 @@ fn packet(apid_value: u16, seq: u16, data: &[u8]) -> Vec<u8> {
     let fields = PacketFields {
         packet_type: PacketType::Telecommand,
         apid: Apid::new(apid_value).unwrap(),
-        sequence_flags: aldis::spp::SequenceFlags::Unsegmented,
+        sequence_flags: metal_ccsds::spp::SequenceFlags::Unsegmented,
         sequence_count: SeqCount::new(seq).unwrap(),
     };
     let mut w =

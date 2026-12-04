@@ -10,10 +10,10 @@ re-checks it after the fixes in `812deb1`; [Round 3](#round-3) re-checks the fix
 
 - **Date:** 2026-10-17
 - **Scope:** commits `86540e4` (Add the M1 plan: packets and time) and `4e087f3` (Address M0 post-review findings and M1 readiness gaps), 44 files, diffed against `main`
-- **Tests:** `aldis-core` and `aldis-testkit` tests pass
+- **Tests:** `ccsds-core` and `ccsds-testkit` tests pass
 
-None of the findings is a crash or a wrong wire value in `aldis-core`. The most serious are a
-layering rule that is now stricter than the spec (1) and the removal of the `aldis` crate's default feature
+None of the findings is a crash or a wrong wire value in `ccsds-core`. The most serious are a
+layering rule that is now stricter than the spec (1) and the removal of the `metal-ccsds` crate's default feature
 without a note (2).
 
 ### Findings
@@ -22,24 +22,24 @@ without a note (2).
 
 `xtask/src/layers.rs:95` · correctness
 
-Boundary crates (`aldis`, `aldis-ffi`) now fail GEN-001 for any third-party dependency that is not a
+Boundary crates (`metal-ccsds`, `ccsds-ffi`) now fail GEN-001 for any third-party dependency that is not a
 dev-dependency, build-dependencies included. GEN-001 only covers Layers 0–2
 (`docs/01-architecture.md` §2.1).
 
 **Failure scenario:** CABI-002 says the C header is generated with cbindgen. Adding `cbindgen` as a
-build-dependency of `aldis-ffi` gives `kind: "build"` in cargo metadata, which is not `dev`.
-`cargo xtask layers` (and `xtask ci`) then reports `GEN-001 aldis-ffi has third-party dependency cbindgen` and CI fails. The spec allows the dependency, but the tool forbids it.
+build-dependency of `ccsds-ffi` gives `kind: "build"` in cargo metadata, which is not `dev`.
+`cargo xtask layers` (and `xtask ci`) then reports `GEN-001 ccsds-ffi has third-party dependency cbindgen` and CI fails. The spec allows the dependency, but the tool forbids it.
 
 #### 2. Facade default feature removed without a note
 
-`crates/aldis/Cargo.toml:25` · correctness
+`crates/metal-ccsds/Cargo.toml:25` · correctness
 
-`default = ["core"]` was removed, so `aldis` with default features now re-exports nothing. Neither
+`default = ["core"]` was removed, so `metal-ccsds` with default features now re-exports nothing. Neither
 CHANGELOG nor the docs record this breaking change.
 
 **Failure scenario:** A user with `aldis = { path = ... }` and default features who writes
-`use aldis::core::crc::crc16;` could build before this commit. After it, the build fails with
-``could not find `core` in `aldis` ``, and nothing explains why.
+`use metal_ccsds::core::crc::crc16;` could build before this commit. After it, the build fails with
+``could not find `core` in `metal-ccsds` ``, and nothing explains why.
 
 #### 3. FixedVec equality check compares a value to its own copy
 
@@ -52,22 +52,22 @@ new `PartialEq`, which is meant to compare only elements `0..len`, is never real
 exerciser check still passes, because both sides are bit-identical copies. A regression in the new
 equality semantics goes unnoticed on target.
 
-#### 4. `std` feature not passed through in `aldis-framework` and `aldis-ffi`
+#### 4. `std` feature not passed through in `ccsds-framework` and `ccsds-ffi`
 
-`crates/aldis-framework/Cargo.toml:17` · correctness
+`crates/ccsds-framework/Cargo.toml:17` · correctness
 
 The PR passes `std` through to dependencies in spp, link, cop1 and aldis, but misses
-`aldis-framework` (its `std` only enables `aldis-core/std`, not `aldis-link/std` or `aldis-cop1/std`)
-and `aldis-ffi` (its `std = []` does not enable `aldis/std`).
+`ccsds-framework` (its `std` only enables `ccsds-core/std`, not `ccsds-link/std` or `ccsds-cop1/std`)
+and `ccsds-ffi` (its `std = []` does not enable `metal-ccsds/std`).
 
-**Failure scenario:** A host build of `aldis-ffi` with its default `std` feature, or
-`aldis-framework --features std`, compiles `aldis-link`, `aldis-cop1` and `aldis-tc` without
+**Failure scenario:** A host build of `ccsds-ffi` with its default `std` feature, or
+`ccsds-framework --features std`, compiles `ccsds-link`, `ccsds-cop1` and `ccsds-tc` without
 `std`. Once those crates gate `std::error::Error` impls or std adapters behind `std` (RS-011), the
 impls are missing in exactly the hosted builds that enable `std`.
 
 #### 5. Error-detail matching in test vectors is undocumented
 
-`crates/aldis-testkit/src/runner.rs:18` · correctness
+`crates/ccsds-testkit/src/runner.rs:18` · correctness
 
 Matching on error details (`ErrWith` and the `needed`/`expected`/`found`/`field` keys) was added to
 the shared vector contract without documentation. `Expect.values` is still documented as "Expected
@@ -92,22 +92,22 @@ done) pays for a full clean release rebuild. The deletion only exists to avoid s
 the produced rlibs from `cargo build --message-format=json` artifacts would avoid both the
 deletion and the rebuild.
 
-#### 7. VER-031 `aldis_core` symbol check always passes
+#### 7. VER-031 `ccsds_core` symbol check always passes
 
 `xtask/src/binaries.rs:190` · correctness
 
-The new VER-031 check that `aldis_core::` symbols are present is always met by
-`libaldis_core-*.rlib` itself, which is always in `deps/`. It says nothing about whether `aldis-spp`
-uses or links `aldis-core`.
+The new VER-031 check that `ccsds_core::` symbols are present is always met by
+`libccsds_core-*.rlib` itself, which is always in `deps/`. It says nothing about whether `ccsds-spp`
+uses or links `ccsds-core`.
 
-**Failure scenario:** Even if `aldis-spp` stopped referencing `aldis-core` entirely, `core_hits`
-stays above 0 because `aldis_core`'s own rlib defines those symbols. So the "aldis_core symbols
+**Failure scenario:** Even if `ccsds-spp` stopped referencing `ccsds-core` entirely, `core_hits`
+stays above 0 because `ccsds_core`'s own rlib defines those symbols. So the "ccsds_core symbols
 present" evidence cited in `analysis-records.md` proves nothing, and the rlib-presence check only
 repeats the `layers` dependency-closure check.
 
 #### 8. `FrameSeqNum::new` returns `Option` but never fails
 
-`crates/aldis-core/src/ids.rs:190` · simplification
+`crates/ccsds-core/src/ids.rs:190` · simplification
 
 `FrameSeqNum::new` returns `Option` but always returns `Some`, and it duplicates the new
 `From<u8>`. Making the field private also breaks the public `FrameSeqNum(n)` constructor.
@@ -132,7 +132,7 @@ form is `SeqCount::new(bb(SeqCount::MAX)).unwrap_or_default()`.
 
 #### 10. usize-to-u64 conversion written three different ways
 
-`crates/aldis-core/src/container.rs:209` · simplification
+`crates/ccsds-core/src/container.rs:209` · simplification
 
 The PR converts `usize` to `u64` three ways: a private `as_u64` in `bits.rs`,
 `u64::try_from(..).unwrap_or(u64::MAX)` in `container.rs`, and separate `as` casts, each with its
@@ -145,7 +145,7 @@ caller, would remove the duplication and the scattered lint exceptions.
 
 ### Minor
 
-- **Inspection doc call chain is wrong.** `docs/verification/inspections/gen-022-023-aldis-core.md`
+- **Inspection doc call chain is wrong.** `docs/verification/inspections/gen-022-023-ccsds-core.md`
   says crc16 → `crc16_table` → `crc16_update_table`. The code goes
   crc16 → `crc16_update` → `crc16_update_table`.
 - **Unused linker symbol.** `_stack_top` in `exerciser/link-generic.x` is never referenced.
@@ -159,14 +159,14 @@ caller, would remove the duplication and the scattered lint exceptions.
 - **Scope:** commit `812deb1` (Resolve findings from m0-post-review), checked against every Round 1
   item, plus a second pass over the full branch diff against `main`
 - **Checks at `812deb1`, all passing:**
-  - `cargo test -p aldis-core -p aldis-testkit --all-features`
+  - `cargo test -p ccsds-core -p ccsds-testkit --all-features`
   - `cargo xtask layers` (0 violations), `cargo xtask symbols`, `cargo xtask ci` (trace m0 60/60)
   - workspace clippy with all features, `cargo fmt --check`
-  - bare-metal clippy for `aldis` and the thumbv7em exerciser build. The exerciser build was cached,
+  - bare-metal clippy for `metal-ccsds` and the thumbv7em exerciser build. The exerciser build was cached,
     so it was not re-linked against `812deb1`.
 
 `812deb1` fully fixes 11 of the 13 Round 1 items and partly fixes 2. It adds no new correctness
-bugs in `aldis-core`. The second pass found issues the first round missed, the most serious being
+bugs in `ccsds-core`. The second pass found issues the first round missed, the most serious being
 in-place edits to released test vectors (finding R2-1).
 
 ### Status of Round 1 items
@@ -174,12 +174,12 @@ in-place edits to released test vectors (finding R2-1).
 | # | Item | Status | Evidence |
 |---|---|---|---|
 | 1 | GEN-001 check on boundary crates | Fixed | `xtask/src/layers.rs:84-97`: boundary and tooling crates are only checked for non-dev tooling dependencies, so a `cbindgen` build-dependency passes. |
-| 2 | Facade default removed without a note | Fixed | CHANGELOG has a **Breaking:** entry, and the `crates/aldis/src/lib.rs` docs say no features are on by default, which matches `rust.md` §2. |
+| 2 | Facade default removed without a note | Fixed | CHANGELOG has a **Breaking:** entry, and the `crates/metal-ccsds/src/lib.rs` docs say no features are on by default, which matches `rust.md` §2. |
 | 3 | FixedVec compared to its own copy | Fixed | `exercise.rs:306-312`: `other` is `[10, 99]` with len 1 and `vec` is `[10, 0]` with len 1, so the check really tests the `0..len` rule. A separate `vec != diff` check catches a len-only comparison. |
-| 4 | `std` not passed through in framework and ffi | Fixed | framework: `std = ["aldis-core/std", "aldis-link/std", "aldis-cop1/std"]`; ffi: `std = ["aldis/std"]`. |
+| 4 | `std` not passed through in framework and ffi | Fixed | framework: `std = ["ccsds-core/std", "ccsds-link/std", "ccsds-cop1/std"]`; ffi: `std = ["metal-ccsds/std"]`. |
 | 5 | Undocumented error-detail matching | Fixed | Removed: `ErrWith` and `compare_err` are gone, and the runner and `tests/vectors.rs` match `main` again. |
 | 6 | `xtask ci` clean rebuild on every run | Fixed | `binaries::symbols` is no longer run by `ci` (CI's `layers` job still runs it, `ci.yml:107`). The `remove_dir_all` is gone, and rlibs now come from the `--message-format=json` artifact list. |
-| 7 | VER-031 `aldis_core` check always passes | Partly fixed | The `core_hits` check was removed and `analysis-records.md` says "Vacuous until M2". The rlib-presence check was removed with it, so VER-031 now checks nothing (R2-2). |
+| 7 | VER-031 `ccsds_core` check always passes | Partly fixed | The `core_hits` check was removed and `analysis-records.md` says "Vacuous until M2". The rlib-presence check was removed with it, so VER-031 now checks nothing (R2-2). |
 | 8 | `FrameSeqNum::new` returns `Option` | Fixed | Now `const fn new(u8) -> FrameSeqNum`, and the field is `pub` again (as on `main`). As a side effect the type has four constructors and three accessors (R2-8). |
 | 9 | Convoluted `SeqCount` fallback | Fixed | Now `SeqCount::new(bb(SeqCount::MAX)).unwrap_or_default()`; if the default is ever used, the check fails visibly. |
 | 10 | usize-to-u64 conversion written three ways | Partly fixed | There is now one `pub(crate) as_u64` in `error.rs`, used by `bits.rs` and `container.rs`, and the `ids.rs` casts are gone. `security.rs:39-71` still has three `as` casts, each with its own `#[expect]`. `classify` lost `const` along the way (R2-6). |
@@ -207,12 +207,12 @@ superseded.
 
 `xtask/src/binaries.rs:180` · correctness
 
-`812deb1` removed the rlib-presence check along with the useless `aldis_core` check. So
+`812deb1` removed the rlib-presence check along with the useless `ccsds_core` check. So
 `xtask symbols` finds nothing until the frame crates contain code, yet VER-031 is still listed in
 `analysis-records.md` as verified by method A.
 
-**Failure scenario:** If aldis-spp gains a dependency on aldis-tm (which has no symbols yet), cargo
-emits `libaldis_tm-*.rlib`, `hits` is 0, and symbols reports 0 problems. The old `rlib_hit` check
+**Failure scenario:** If ccsds-spp gains a dependency on ccsds-tm (which has no symbols yet), cargo
+emits `libccsds_tm-*.rlib`, `hits` is 0, and symbols reports 0 problems. The old `rlib_hit` check
 would have flagged it. `analysis-records.md:5` says to list a requirement only when the artefact
 actually checks it, but the VER-031 row (line 14) says "Vacuous until … M2", and `trace --scope m0`
 still counts VER-031 as traced.
@@ -224,7 +224,7 @@ still counts VER-031 as traced.
 The GEN-004 check only tests `optional`, but GEN-004 requires Layer-3 third-party dependencies to
 be "only behind non-default features".
 
-**Failure scenario:** aldis-framework adds `embedded-nal = { version = "…", optional = true }` with
+**Failure scenario:** ccsds-framework adds `embedded-nal = { version = "…", optional = true }` with
 `default = ["embedded-nal"]`. The dependency is optional, so `cargo xtask layers` reports 0
 violations, but every default build pulls in a third-party crate, which GEN-004 forbids.
 
@@ -235,15 +235,15 @@ violations, but every default build pulls in a third-party crate, which GEN-004 
 With `--message-format=json`, rustc diagnostics go to stdout as JSON, but `run()` only reports
 stderr on failure.
 
-**Failure scenario:** A compile error in aldis-spp or aldis-core makes `cargo xtask symbols` (CI job
-`layers`) print only "aldis-spp release build failed:" plus cargo's "error: could not compile …"
+**Failure scenario:** A compile error in ccsds-spp or ccsds-core makes `cargo xtask symbols` (CI job
+`layers`) print only "ccsds-spp release build failed:" plus cargo's "error: could not compile …"
 summary. The actual error text is in the discarded stdout JSON.
 `--message-format=json-render-diagnostics` would print the diagnostics to stderr and keep the
 artifact JSON on stdout.
 
 #### R2-5. OutOfRange detail reports a "found" value below the limit
 
-`crates/aldis-core/src/bits.rs:114` · correctness
+`crates/ccsds-core/src/bits.rs:114` · correctness
 
 The octet helpers (and `Span::new` at line 37) report OutOfRange with `expected = buf.len()` and
 `found = offset`. Other callers report an inclusive maximum.
@@ -256,7 +256,7 @@ use an inclusive maximum (`MAX`, `N - PREFIX`, `mask`), so the right limit here 
 
 #### R2-6. `classify` is no longer `const fn`
 
-`crates/aldis-core/src/ids.rs:152` · correctness · introduced in `812deb1`
+`crates/ccsds-core/src/ids.rs:152` · correctness · introduced in `812deb1`
 
 To drop the `as` casts, `SeqCount::classify` and `FrameSeqNum::classify` were changed from
 `const fn` to plain `fn`. They lose the const-evaluability the rest of the ID and counter API has.
@@ -270,18 +270,18 @@ and const.
 
 `docs/profiles/rust.md:23` · docs
 
-The §2 feature table does not list the facade's new `alloc` and `std` features. Its aldis-ffi row
-shows no default features, although aldis-ffi has `default = ["std"]`. The fix for item 2 cites this
+The §2 feature table does not list the facade's new `alloc` and `std` features. Its ccsds-ffi row
+shows no default features, although ccsds-ffi has `default = ["std"]`. The fix for item 2 cites this
 table as authoritative.
 
-**Failure scenario:** A reader of §2 sees `aldis` with "one feature per crate, plus full" and
-aldis-ffi with default "—". In fact a default build of aldis-ffi turns on std across the whole
+**Failure scenario:** A reader of §2 sees `metal-ccsds` with "one feature per crate, plus full" and
+ccsds-ffi with default "—". In fact a default build of ccsds-ffi turns on std across the whole
 stack, and aldis exposes `alloc` and `std` features the spec doesn't list. This also breaks the
 AGENTS.md rule to update the requirement table in the same change.
 
 #### R2-8. FrameSeqNum has too many constructors and accessors
 
-`crates/aldis-core/src/ids.rs:181` · simplification
+`crates/ccsds-core/src/ids.rs:181` · simplification
 
 FrameSeqNum now has four ways to construct it (`FrameSeqNum(n)`, `new`, `From<u8>`, `Default`) and
 three ways to read it (`.0`, `get`, `u8::from`). It is the only ID type with a public field.
@@ -298,21 +298,21 @@ private field with `const fn new` and `From`, as SeqCount does.
 The merged tooling/boundary branch runs the dependency filter for tooling crates but does nothing
 with the result, because the inner `if BOUNDARY.contains(&name)` is always false for them.
 
-**Failure scenario:** For aldis-testkit and xtask the loop walks every dependency and discards the
+**Failure scenario:** For ccsds-testkit and xtask the loop walks every dependency and discards the
 result, so a reader has to work out that tooling crates are in fact unchecked. Clearer:
 `if TOOLING.contains(&name) { continue; }`, then a separate boundary branch with the
 tooling-dependency check.
 
-#### R2-10. Facade `alloc` misses the aldis-tc that cop1 pulls in
+#### R2-10. Facade `alloc` misses the ccsds-tc that cop1 pulls in
 
-`crates/aldis/Cargo.toml:36` · correctness
+`crates/metal-ccsds/Cargo.toml:36` · correctness
 
-The facade's `alloc` uses the weak form `aldis-tc?/alloc`, so `aldis --features cop1,alloc` does not
-enable alloc on the aldis-tc that cop1 pulls in.
+The facade's `alloc` uses the weak form `ccsds-tc?/alloc`, so `aldis --features cop1,alloc` does not
+enable alloc on the ccsds-tc that cop1 pulls in.
 
 **Failure scenario:** A user enables `cop1` and `alloc` on the facade expecting alloc-backed TC
-types. aldis-tc is compiled without `alloc`, because `?/` features apply only when the facade's own
-`tc` feature is on, and cop1 has no `alloc` feature to pass through. Once aldis-tc gates APIs behind
+types. ccsds-tc is compiled without `alloc`, because `?/` features apply only when the facade's own
+`tc` feature is on, and cop1 has no `alloc` feature to pass through. Once ccsds-tc gates APIs behind
 `alloc` (M2), they are silently missing.
 
 ## Round 3
@@ -322,18 +322,18 @@ types. aldis-tc is compiled without `alloc`, because `?/` features apply only wh
   (16 files). Each was checked against R2-1 to R2-10 and the two Round 1 items left partly fixed
   (7 and 10), followed by another pass over the full branch against `main`.
 - **Checks on the working tree, all passing:**
-  - `cargo test -p aldis-core -p aldis-testkit --all-features` and `cargo test --workspace --all-features`
+  - `cargo test -p ccsds-core -p ccsds-testkit --all-features` and `cargo test --workspace --all-features`
   - `cargo xtask layers` (0 violations), `cargo xtask symbols` (3 rlibs, 0 frame crates found),
     `cargo xtask ci` (6 vector files, 83 cases, trace m0 60/60)
   - `cargo xtask coverage`: 0 misses for regions, functions, lines and branches (896, 168, 768, 64)
   - `cargo fmt --check` (workspace and exerciser); workspace clippy with all features in a fresh
     target dir; bare-metal clippy for `aldis --features full` on thumbv7em. Fuzz clippy was cached.
   - **Exerciser rebuilt from scratch** (fresh target dir, `--locked`): the thumbv7em release link
-    and clippy pass, the injected-panic canary fails to link with `aldis_panic_is_unreachable` as
+    and clippy pass, the injected-panic canary fails to link with `ccsds_panic_is_unreachable` as
     it should, and the QEMU mps2-an386 run exits 0. Earlier rounds only had a cached build.
 
 Of the 12 items, 10 are fully fixed, R2-3 is fixed with caveats, and R2-5 is only partly fixed. No
-crash or wrong-output bug was found in `aldis-core`. The new findings are smaller than in earlier
+crash or wrong-output bug was found in `ccsds-core`. The new findings are smaller than in earlier
 rounds: one remaining error-detail bug (R3-1), two gaps in the tooling (R3-2 to R3-4), and docs and
 cleanup items.
 
@@ -347,10 +347,10 @@ cleanup items.
 | R2-4 | Compile errors hidden | Fixed | `binaries.rs:149` uses `--message-format=json-render-diagnostics`. |
 | R2-5 | "found" below the limit | Partly fixed | `bits.rs:39`, `:121` and `:138` now report the largest valid offset, but it saturates to 0 when the buffer is shorter than the field (R3-1). |
 | R2-6 | `classify` no longer const | Fixed | `ids.rs:161` and `ids.rs:216` are `const fn` again, and a const test at `ids.rs:332-338` keeps them that way. |
-| R2-7 | `rust.md` feature table | Fixed | `rust.md:21-24` lists the new `alloc` and `std` features and shows aldis-ffi's default as `std`. |
+| R2-7 | `rust.md` feature table | Fixed | `rust.md:21-24` lists the new `alloc` and `std` features and shows ccsds-ffi's default as `std`. |
 | R2-8 | FrameSeqNum has too many forms | Fixed | The field is private (`ids.rs:190`), the CHANGELOG has a **Breaking** entry, and the call sites now use `new`. |
 | R2-9 | Loop in `layers.rs` that does nothing | Fixed | `layers.rs:131-146`: tooling crates are skipped first, and boundary crates have their own branch. |
-| R2-10 | Facade `alloc` misses aldis-tc | Fixed | cop1 and framework gained an `alloc` feature and the facade forwards to both. `cargo tree` confirms `aldis --features cop1,alloc` turns on alloc in aldis-tc. |
+| R2-10 | Facade `alloc` misses ccsds-tc | Fixed | cop1 and framework gained an `alloc` feature and the facade forwards to both. `cargo tree` confirms `aldis --features cop1,alloc` turns on alloc in ccsds-tc. |
 | R1-7 | VER-031 check | Fixed | Resolved by the R2-2 change. |
 | R1-10 | usize-to-u64 conversions | Fixed | The `as` casts in `security.rs` are gone because the fields are now `usize`. Two new widening helpers were added in `ids.rs` (R3-7, R3-8). |
 
@@ -358,7 +358,7 @@ cleanup items.
 
 #### R3-1. Short buffer reports `expected: 0, found: 0` (R2-5 only partly fixed)
 
-`crates/aldis-core/src/bits.rs:121` · correctness
+`crates/ccsds-core/src/bits.rs:121` · correctness
 
 When the buffer (or bit span) is shorter than the field, the saturating "largest valid offset"
 becomes 0, so the error reports found equal to expected and looks valid.
@@ -408,7 +408,7 @@ The new feature-graph code has no tests, and no workspace crate exercises it, be
 crate has a third-party dependency yet.
 
 **Failure scenario:** `default_enabled_deps` handles `dep:`, weak `x?/f`, `x/f`, renames and
-recursive features, but `cargo xtask layers` passes whatever it returns, because aldis-framework has
+recursive features, but `cargo xtask layers` passes whatever it returns, because ccsds-framework has
 no third-party dependencies. A regression, such as treating `x?/f` as enabling x or ignoring
 renames, would go unnoticed until M2 adds embedded-nal and the GEN-004 analysis record (method A)
 is relied on. xtask already has a `#[cfg(test)]` pattern in `md.rs`; add table-driven tests over
@@ -428,21 +428,21 @@ because all 256 values are valid. RS-010 should be reworded in the same change (
 the requirement table in the same change") to exempt identifiers that use the full width of their
 type.
 
-#### R3-6. aldis-ffi row says it mirrors the facade, but it doesn't
+#### R3-6. ccsds-ffi row says it mirrors the facade, but it doesn't
 
 `docs/profiles/rust.md:24` · docs
 
-The aldis-ffi row edited for R2-7 still says it "mirrors the facade", but aldis-ffi has no
-per-crate features and always turns on `aldis/full`.
+The ccsds-ffi row edited for R2-7 still says it "mirrors the facade", but ccsds-ffi has no
+per-crate features and always turns on `metal-ccsds/full`.
 
-**Failure scenario:** A reader of §2 expects to build aldis-ffi with only, say, `spp`, as the facade
-allows. In fact `crates/aldis-ffi/Cargo.toml` enables `aldis` with `features = ["full"]` and offers
+**Failure scenario:** A reader of §2 expects to build ccsds-ffi with only, say, `spp`, as the facade
+allows. In fact `crates/ccsds-ffi/Cargo.toml` enables `metal-ccsds` with `features = ["full"]` and offers
 only `std` and `panic-handler`, so every FFI build compiles every protocol crate. Either drop
 "mirrors the facade" or add the forwarding features.
 
 #### R3-7. SecurityLayout fields widened to `usize` to avoid casts
 
-`crates/aldis-core/src/security.rs:16` · efficiency
+`crates/ccsds-core/src/security.rs:16` · efficiency
 
 Widening SecurityLayout's fields from u8/u16 to usize to avoid `as` casts makes the struct 4x
 larger on 64-bit targets and 2x larger on 32-bit targets. The type is stored per VC or MAP in
@@ -456,7 +456,7 @@ the const fn.
 
 #### R3-8. A third style of integer-widening helper
 
-`crates/aldis-core/src/ids.rs:120` · simplification
+`crates/ccsds-core/src/ids.rs:120` · simplification
 
 The new private `u8_to_u64` and `u16_to_u64` helpers add another way to widen integers, next to
 `error::as_u64` (an `as` cast with `#[expect]`) and the `from_be_bytes` trick in `crc.rs`.
@@ -469,7 +469,7 @@ and reuse them in counter, ids and crc.
 
 #### R3-9. `MAX_TRAILER_LEN` is private while `MAX_HEADER_LEN` is public
 
-`crates/aldis-core/src/security.rs:28` · api
+`crates/ccsds-core/src/security.rs:28` · api
 
 Callers can see one limit of `SecurityLayout::new` but not the other.
 
@@ -508,7 +508,7 @@ R3-2 added. The most serious is that this check never runs in CI (R4-1), so the 
 | R3-3 | Feature and dependency names mixed | Fixed | `layers.rs:72-78` keeps them in separate sets; the collision case is tested at `layers.rs:221-224`. |
 | R3-4 | GEN-004 feature-graph code untested | Fixed | `layers.rs:211-254` covers `dep:`, `x/f`, weak `x?/f`, recursion, the fallback, renames (via `parse_deps`) and the name collision. `x/f` turning on the feature named `x` is not covered (R4-4). |
 | R3-5 | FrameSeqNum contradicts RS-010 | Fixed | `rust.md:69` rewords RS-010 for identifiers that use the full width of their type, and `FrameSeqNum::new` is a `const fn` returning `Self`. |
-| R3-6 | aldis-ffi row says it mirrors the facade | Fixed | `rust.md:24` now says "enables `aldis/full`". |
+| R3-6 | ccsds-ffi row says it mirrors the facade | Fixed | `rust.md:24` now says "enables `metal-ccsds/full`". |
 | R3-7 | SecurityLayout widened to `usize` | Fixed | The fields are u8/u16 again (`security.rs:16-17`), with a size-4 assertion at `security.rs:234`. |
 | R3-8 | Third style of widening helper | Fixed | Shared helpers in `error.rs:138-154` are used by ids, counter and crc. Small leftovers in R4-9 and R4-10. |
 | R3-9 | `MAX_TRAILER_LEN` private | Fixed | `security.rs:28-29` makes it public with a doc comment; the CHANGELOG is updated. |
@@ -571,7 +571,7 @@ Cargo does activate that feature. So GEN-004 misses some dependencies that are o
 
 **Failure scenario:** Verified with a scratch crate: given `default = ["x/std"]` and
 `x = ["dep:x", "dep:y"]`, `cargo tree` shows both x and y on by default, but
-`default_enabled_deps` returns only `{x}`. A third-party optional dependency `y` in aldis-framework
+`default_enabled_deps` returns only `{x}`. A third-party optional dependency `y` in ccsds-framework
 would therefore pass `cargo xtask layers` although it is on by default. Fix: in the `x/f` branch
 (when the dependency name has no `?`), also queue `x` if `table.contains_key(x)`, and add a test
 case for it.
@@ -591,7 +591,7 @@ released in a tag becomes superseded.
 
 #### R4-6. `buf_len` reported in bits in one place, octets in another
 
-`crates/aldis-core/src/bits.rs:44` · correctness
+`crates/ccsds-core/src/bits.rs:44` · correctness
 
 `Span::new` reports the `buf_len` field in bits, while `octet_err` reports the same field in
 octets, so one `FieldId` has two units.
@@ -604,7 +604,7 @@ bytes against `buf_len`), or name the field `buf_bits`.
 
 #### R4-7. `ByteQueue` smaller than 4 octets still reports `expected: 0, found: 0`
 
-`crates/aldis-core/src/container.rs:207` · correctness
+`crates/ccsds-core/src/container.rs:207` · correctness
 
 `ByteQueue::push` still uses the saturating "largest valid" limit that R3-1 flagged, so a queue
 smaller than the 4-octet prefix reports expected 0, found 0.
@@ -630,7 +630,7 @@ also makes the missing-file check in R4-2 cheap.
 
 #### R4-9. Const-only cast helper used where `u64::from` works
 
-`crates/aldis-core/src/bits.rs:33` · simplification
+`crates/ccsds-core/src/bits.rs:33` · simplification
 
 `u8_to_u64`, an `as`-cast helper meant for `const` code, is now used in non-const functions that
 used the lossless `u64::from` before.
@@ -642,7 +642,7 @@ didn't need one. Revert those two calls to `u64::from`.
 
 #### R4-10. SecurityLayout still uses its own `as` casts
 
-`crates/aldis-core/src/security.rs:65` · simplification
+`crates/ccsds-core/src/security.rs:65` · simplification
 
 SecurityLayout's getters and `new` use their own `#[expect]`-annotated `as` casts instead of
 shared helpers in `error.rs`, so some of the separate conversion styles R3-8 asked to remove are

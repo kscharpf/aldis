@@ -2,8 +2,8 @@
 //! (docs/reference-application.md §2.1 steps 1–3, §2.3, §3.3.5, §3.3.6; APP-012, APP-013,
 //! APP-016, APP-017, APP-024, APP-129).
 
-use aldis::core::ErrorKind;
-use aldis::spp::{PacketType, SequenceFlags, SpacePacket};
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::spp::{PacketType, SequenceFlags, SpacePacket};
 use refapp_scenario::generated::apid;
 use refapp_scenario::{Delivered, Instant, Output};
 

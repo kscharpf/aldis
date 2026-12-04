@@ -1,4 +1,4 @@
-{"kind":"header","scenario":"aldis-refapp","scenario_version":1,"case":"sample","trace_version":1,"requirements":["APP-080","APP-082"]}
+{"kind":"header","scenario":"ccsds-refapp","scenario_version":1,"case":"sample","trace_version":1,"requirements":["APP-080","APP-082"]}
 {"t_us":0,"kind":"packet_out","node":"flight","apid":16,"hex":"0810C00000057D2B75000000"}
 {"t_us":0,"kind":"unit_sent","dir":"down","index":0,"hex":"0810C00000057D2B75000000"}
 {"t_us":10000,"kind":"unit_delivered","dir":"down","index":0,"copy":0}

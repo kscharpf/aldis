@@ -6,30 +6,30 @@
 
 // req: VER-022, LNK-074, LNK-075, LNK-044, API-057, API-058, GEN-020
 
-use aldis_core::ErrorKind;
-use aldis_core::ids::{MapId, VcId};
-use aldis_core::time::{Duration, Instant};
-use aldis_link::cltu::{
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::{MapId, VcId};
+use ccsds_core::time::{Duration, Instant};
+use ccsds_link::cltu::{
     CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuPacker, CltuPackerConfig, CltuProtocol, FrameIn,
     Repetitions,
 };
-use aldis_link::common::Qos;
-use aldis_link::reassembler::{
+use ccsds_link::common::Qos;
+use ccsds_link::reassembler::{
     FduIn, MapReassembler, MapReassemblerConfig, ReassemblerChannel, ReassemblerInput,
     ReassemblerMap,
 };
-use aldis_link::segmenter::{
+use ccsds_link::segmenter::{
     MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterInput, SegmenterService,
     UslpSegmenterParams,
 };
-use aldis_uslp::{Upid, VcfCountLen};
+use ccsds_uslp::{Upid, VcfCountLen};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
 /// The segmenter's parameters of a variable-length USLP VC with the VCF Count Lengths `sc` and
 /// `exp`.
 fn uslp_params(sc: VcfCountLen, exp: VcfCountLen) -> UslpSegmenterParams {
-    let mut vc = aldis_uslp::VcParams::new(aldis_uslp::TransferFrameType::Variable);
+    let mut vc = ccsds_uslp::VcParams::new(ccsds_uslp::TransferFrameType::Variable);
     vc.vcf_count_len_sequence = sc;
     vc.vcf_count_len_expedited = exp;
     UslpSegmenterParams::new(vc).unwrap()

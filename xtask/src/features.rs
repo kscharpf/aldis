@@ -2,25 +2,25 @@
 //! requirement), and the facade's codec features reach the engines (GEN-008).
 //!
 //! For every crate in [`crates`] the command runs the crate's tests, among them the shared vector
-//! suite run by the exact-match runner of `aldis-testkit` (TV-012), with `--no-default-features`
+//! suite run by the exact-match runner of `ccsds-testkit` (TV-012), with `--no-default-features`
 //! on each base feature set in [`crates`]: no features, and a deliberate extra set where a
 //! crate has an optional feature the empty set leaves out. Every build runs under `-D warnings`,
 //! so a warning of a subset, or a `cfg_attr(…, expect(…))` of a rustc lint that no longer holds,
 //! fails the check; the `clippy::` expectations of a subset are not checked here, because the
 //! check runs `cargo test`, not clippy.
-//! `aldis-link` has the subsets of its packet codecs (GEN-009): a frame protocol alone (`tm`,
+//! `ccsds-link` has the subsets of its packet codecs (GEN-009): a frame protocol alone (`tm`,
 //! `tc`, `aos`, `uslp`), with either packet codec (`tm,spp`, `tm,epp`), and USLP with either (`uslp,spp`,
 //! `uslp,epp`; USLP's packet generator and extractor need `epp`).
-//! `aldis-ffi` has the subsets of [`FFI_SUBSETS`] (GEN-009): the library is built and tested with the
+//! `ccsds-ffi` has the subsets of [`FFI_SUBSETS`] (GEN-009): the library is built and tested with the
 //! features that the header's functions are grouped by, and each test runs only in the subsets
 //! that have what it calls (`required-features`); the header stays whole, and
 //! `tests/storage_layout.rs` runs in every subset and checks that every storage struct keeps the
 //! size of the full build. Its `[features]` must also offer every feature of the facade, each
-//! forwarding to `aldis/<x>` ([`ffi_feature_gaps`]).
+//! forwarding to `metal-ccsds/<x>` ([`ffi_feature_gaps`]).
 //!
-//! A second check covers the facade (GEN-008): `aldis` built and tested with exactly
+//! A second check covers the facade (GEN-008): `metal-ccsds` built and tested with exactly
 //! `link,cop1,tm,tc,spp` and no default features, under the gate's `-D warnings`, must run the
-//! test of `crates/aldis/tests/engine_features.rs`, so the codec features reach the engines
+//! test of `crates/metal-ccsds/tests/engine_features.rs`, so the codec features reach the engines
 //! without `full`.
 
 use std::fs;
@@ -30,27 +30,27 @@ use toml_edit::DocumentMut;
 
 use crate::repo;
 
-/// The feature sets of `aldis-ffi` that are built and tested (GEN-009), as `--no-default-features
+/// The feature sets of `ccsds-ffi` that are built and tested (GEN-009), as `--no-default-features
 /// --features <set>`: the maintainer's matrix, each with `std`, because a `no_std` build runs
 /// no test (the embedded build of the library is the `no-std-<target>` checks, with `full`).
 /// The first has the frame engines of TM and TC and the packet codec `spp` (no AOS, USLP, or
 /// `epp`); the second is the whole library with the embedded feature.
 const FFI_SUBSETS: &[&str] = &["std,core,spp,tm,tc,link,cop1", "std,full,panic-handler"];
 
-/// A test of `aldis-ffi` that runs in every subset (`tests/storage_layout.rs`).
+/// A test of `ccsds-ffi` that runs in every subset (`tests/storage_layout.rs`).
 const FFI_STORAGE_TEST: &str = "oid_generator";
 
 /// Base feature sets a crate's tests run on besides the empty one (a deliberate choice).
 const EXTRA_BASES: &[(&str, &str)] = &[
-    ("aldis-spp", "time"),
-    ("aldis-link", "tm"),
-    ("aldis-link", "tc"),
-    ("aldis-link", "aos"),
-    ("aldis-link", "uslp"),
-    ("aldis-link", "tm,spp"),
-    ("aldis-link", "tm,epp"),
-    ("aldis-link", "uslp,spp"),
-    ("aldis-link", "uslp,epp"),
+    ("ccsds-spp", "time"),
+    ("ccsds-link", "tm"),
+    ("ccsds-link", "tc"),
+    ("ccsds-link", "aos"),
+    ("ccsds-link", "uslp"),
+    ("ccsds-link", "tm,spp"),
+    ("ccsds-link", "tm,epp"),
+    ("ccsds-link", "uslp,spp"),
+    ("ccsds-link", "uslp,epp"),
 ];
 
 /// The crates checked, each with the base feature sets its tests run on: the crates with code
@@ -131,15 +131,21 @@ pub fn check() -> Result<usize, String> {
 /// The features of the facade build that must reach the engines without `full` (GEN-008).
 const FACADE_ENGINE_FEATURES: &str = "link,cop1,tm,tc,spp";
 
-/// The test of the facade that names the engines (`crates/aldis/tests/engine_features.rs`).
+/// The test of the facade that names the engines (`crates/metal-ccsds/tests/engine_features.rs`).
 const FACADE_ENGINE_TEST: &str = "engines_are_nameable_through_the_facade";
 
-/// Builds and tests `aldis` with [`FACADE_ENGINE_FEATURES`] alone under `-D warnings` (GEN-008);
+/// Builds and tests `metal-ccsds` with [`FACADE_ENGINE_FEATURES`] alone under `-D warnings` (GEN-008);
 /// the number of problems.
 fn check_facade_engines() -> Result<usize, String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let out = Command::new(cargo)
-        .args(["test", "-p", "aldis", "--no-default-features", "--features"])
+        .args([
+            "test",
+            "-p",
+            "metal-ccsds",
+            "--no-default-features",
+            "--features",
+        ])
         .arg(FACADE_ENGINE_FEATURES)
         .env("RUSTFLAGS", "-D warnings")
         .current_dir(repo::root())
@@ -150,19 +156,19 @@ fn check_facade_engines() -> Result<usize, String> {
         .iter()
         .any(|t| t.ends_with(FACADE_ENGINE_TEST));
     if out.status.success() && ran {
-        println!("features aldis: the engines are reachable with {FACADE_ENGINE_FEATURES}");
+        println!("features metal-ccsds: the engines are reachable with {FACADE_ENGINE_FEATURES}");
         return Ok(0);
     }
     print!("{stdout}");
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
     println!(
-        "error: GEN-008 aldis: `{FACADE_ENGINE_TEST}` did not pass with {FACADE_ENGINE_FEATURES} \
+        "error: GEN-008 metal-ccsds: `{FACADE_ENGINE_TEST}` did not pass with {FACADE_ENGINE_FEATURES} \
          (no default features, -D warnings)"
     );
     Ok(1)
 }
 
-/// Builds and tests `aldis-ffi` with exactly `set` under `-D warnings` (GEN-009); the number of
+/// Builds and tests `ccsds-ffi` with exactly `set` under `-D warnings` (GEN-009); the number of
 /// problems. The test of [`FFI_STORAGE_TEST`] must have run, so a subset that runs no test of the
 /// library fails.
 fn check_ffi_subset(set: &str) -> Result<usize, String> {
@@ -171,7 +177,7 @@ fn check_ffi_subset(set: &str) -> Result<usize, String> {
         .args([
             "test",
             "-p",
-            "aldis-ffi",
+            "ccsds-ffi",
             "--no-default-features",
             "--features",
         ])
@@ -185,22 +191,22 @@ fn check_ffi_subset(set: &str) -> Result<usize, String> {
         .iter()
         .any(|t| t.ends_with(FFI_STORAGE_TEST));
     if out.status.success() && ran {
-        println!("features aldis-ffi: the library builds and its tests pass with `{set}`");
+        println!("features ccsds-ffi: the library builds and its tests pass with `{set}`");
         return Ok(0);
     }
     print!("{stdout}");
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
     println!(
-        "error: GEN-009 aldis-ffi: the build or the tests fail with `{set}` (no default features, \
+        "error: GEN-009 ccsds-ffi: the build or the tests fail with `{set}` (no default features, \
          -D warnings), or `{FFI_STORAGE_TEST}` of tests/storage_layout.rs did not run"
     );
     Ok(1)
 }
 
-/// Facade features that `aldis-ffi` need not offer, each with its reason.
+/// Facade features that `ccsds-ffi` need not offer, each with its reason.
 const FFI_EXCLUDED_FEATURES: &[(&str, &str)] = &[(
     "sdls",
-    "aldis-sdls is Rust-only via its pluggable AeadProvider trait; no C ABI exports",
+    "ccsds-sdls is Rust-only via its pluggable AeadProvider trait; no C ABI exports",
 )];
 
 /// The `[features]` table of a manifest as `(name, members)`; an error when the text is not a
@@ -226,14 +232,14 @@ fn feature_table(manifest: &str, who: &str) -> Result<Vec<(String, Vec<String>)>
         .collect())
 }
 
-/// The ways the features of `aldis-ffi` (manifest text `ffi`) fall short of those of the facade
-/// (`facade`), one message each, naming the feature (GEN-009: `aldis-ffi` offers the features of
-/// the facade). Every facade feature, but the ones of [`FFI_EXCLUDED_FEATURES`], is an `aldis-ffi`
-/// feature that forwards to `aldis/<x>`; `full`, the set, instead names every other facade feature
+/// The ways the features of `ccsds-ffi` (manifest text `ffi`) fall short of those of the facade
+/// (`facade`), one message each, naming the feature (GEN-009: `ccsds-ffi` offers the features of
+/// the facade). Every facade feature, but the ones of [`FFI_EXCLUDED_FEATURES`], is an `ccsds-ffi`
+/// feature that forwards to `metal-ccsds/<x>`; `full`, the set, instead names every other facade feature
 /// that is not excluded.
 fn ffi_feature_gaps(facade: &str, ffi: &str) -> Result<Vec<String>, String> {
-    let facade = feature_table(facade, "aldis")?;
-    let ffi = feature_table(ffi, "aldis-ffi")?;
+    let facade = feature_table(facade, "metal-ccsds")?;
+    let ffi = feature_table(ffi, "ccsds-ffi")?;
     let mut gaps = Vec::new();
     for (name, _) in &facade {
         if FFI_EXCLUDED_FEATURES.iter().any(|(x, _)| x == name) {
@@ -241,7 +247,7 @@ fn ffi_feature_gaps(facade: &str, ffi: &str) -> Result<Vec<String>, String> {
         }
         let Some((_, members)) = ffi.iter().find(|(n, _)| n == name) else {
             gaps.push(format!(
-                "aldis-ffi has no feature `{name}`, which the facade has"
+                "ccsds-ffi has no feature `{name}`, which the facade has"
             ));
             continue;
         };
@@ -249,12 +255,12 @@ fn ffi_feature_gaps(facade: &str, ffi: &str) -> Result<Vec<String>, String> {
             for (other, _) in &facade {
                 let excluded = FFI_EXCLUDED_FEATURES.iter().any(|(x, _)| x == other);
                 if other != "full" && !excluded && !members.contains(other) {
-                    gaps.push(format!("aldis-ffi feature `full` does not name `{other}`"));
+                    gaps.push(format!("ccsds-ffi feature `full` does not name `{other}`"));
                 }
             }
-        } else if !members.iter().any(|m| *m == format!("aldis/{name}")) {
+        } else if !members.iter().any(|m| *m == format!("metal-ccsds/{name}")) {
             gaps.push(format!(
-                "aldis-ffi feature `{name}` does not forward to `aldis/{name}`"
+                "ccsds-ffi feature `{name}` does not forward to `metal-ccsds/{name}`"
             ));
         }
     }
@@ -267,14 +273,14 @@ fn check_ffi_feature_names() -> Result<usize, String> {
         fs::read_to_string(repo::root().join(path)).map_err(|e| format!("{path}: {e}"))
     };
     let gaps = ffi_feature_gaps(
-        &read("crates/aldis/Cargo.toml")?,
-        &read("crates/aldis-ffi/Cargo.toml")?,
+        &read("crates/metal-ccsds/Cargo.toml")?,
+        &read("crates/ccsds-ffi/Cargo.toml")?,
     )?;
     for gap in &gaps {
         println!("error: GEN-009 {gap}");
     }
     if gaps.is_empty() {
-        println!("features aldis-ffi: offers every feature of the facade");
+        println!("features ccsds-ffi: offers every feature of the facade");
     }
     Ok(gaps.len())
 }
@@ -299,7 +305,7 @@ mod tests {
     #[test]
     fn matching_features_have_no_gaps() {
         // req: GEN-009
-        let ffi = "[features]\ncore = [\"aldis/core\"]\ntm = [\"core\", \"aldis/tm\"]\n\
+        let ffi = "[features]\ncore = [\"metal-ccsds/core\"]\ntm = [\"core\", \"metal-ccsds/tm\"]\n\
                    full = [\"core\", \"tm\"]\npanic-handler = []\n";
         assert_eq!(ffi_feature_gaps(FACADE, ffi).unwrap(), Vec::<String>::new());
     }
@@ -307,23 +313,23 @@ mod tests {
     #[test]
     fn a_missing_or_unforwarded_feature_is_named() {
         // req: GEN-009
-        let missing = "[features]\ncore = [\"aldis/core\"]\nfull = [\"core\", \"tm\"]\n";
+        let missing = "[features]\ncore = [\"metal-ccsds/core\"]\nfull = [\"core\", \"tm\"]\n";
         let gaps = ffi_feature_gaps(FACADE, missing).unwrap();
         assert_eq!(
             gaps,
-            ["aldis-ffi has no feature `tm`, which the facade has"]
+            ["ccsds-ffi has no feature `tm`, which the facade has"]
         );
-        let unforwarded = "[features]\ncore = [\"aldis/core\"]\ntm = [\"core\"]\n\
+        let unforwarded = "[features]\ncore = [\"metal-ccsds/core\"]\ntm = [\"core\"]\n\
                            full = [\"core\", \"tm\"]\n";
         let gaps = ffi_feature_gaps(FACADE, unforwarded).unwrap();
         assert_eq!(
             gaps,
-            ["aldis-ffi feature `tm` does not forward to `aldis/tm`"]
+            ["ccsds-ffi feature `tm` does not forward to `metal-ccsds/tm`"]
         );
-        let short_full = "[features]\ncore = [\"aldis/core\"]\ntm = [\"aldis/tm\"]\n\
+        let short_full = "[features]\ncore = [\"metal-ccsds/core\"]\ntm = [\"metal-ccsds/tm\"]\n\
                           full = [\"core\"]\n";
         let gaps = ffi_feature_gaps(FACADE, short_full).unwrap();
-        assert_eq!(gaps, ["aldis-ffi feature `full` does not name `tm`"]);
+        assert_eq!(gaps, ["ccsds-ffi feature `full` does not name `tm`"]);
     }
 
     #[test]

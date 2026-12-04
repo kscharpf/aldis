@@ -5,9 +5,9 @@
 
 // req: TC-004, TC-005, TC-007, TC-008, API-020, API-021, API-022, API-023, GEN-042, VER-022
 
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_tc::{
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_tc::{
     ControlCommand, FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig,
     SegmentHeader, SegmentHeaderUse, SequenceFlags, TcFrame, TcMapId, TcPlan, TcSpacecraftId,
     TcVcId, VcConfig, VcTable, encode,

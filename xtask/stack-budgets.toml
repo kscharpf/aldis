@@ -37,10 +37,10 @@ target = "riscv64gc-unknown-none-elf"
 rust = 6144
 c-abi = 9216
 
-# The `Display` implementation of `aldis_core::Error` writes through `core::fmt`, whose
+# The `Display` implementation of `ccsds_core::Error` writes through `core::fmt`, whose
 # `Formatter` calls the caller's `core::fmt::Write` implementation through a `dyn` reference in
 # these four functions. That writer is the caller's code, so its stack is the caller's to bound:
-# the library's own part is in the worst case, the writer is not (0 bytes). The `aldis_core`
+# the library's own part is in the worst case, the writer is not (0 bytes). The `ccsds_core`
 # code under `Error as Display` stays fully checked.
 [[exemption]]
 function = "core::fmt::write"
@@ -67,7 +67,7 @@ function = "<core::fmt::Formatter>::padding"
 indirect = 0
 reason = "its indirect calls go to the caller's own core::fmt::Write implementation, outside the library; its stack is the caller's"
 
-# The `Debug` implementation of `aldis_core::AnomalySet<A>` writes a set with
+# The `Debug` implementation of `ccsds_core::AnomalySet<A>` writes a set with
 # `core::fmt::builders`, whose functions call the caller's writer, and the `Debug` of each entry,
 # through `dyn` references. Each entry is an `A`, the anomaly type the set is instantiated with:
 # the caller's type, or a codec's anomaly enum, whose derived `Debug` writes the variant's name to

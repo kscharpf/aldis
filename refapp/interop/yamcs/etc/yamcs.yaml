@@ -5,6 +5,6 @@ services:
     args:
       port: 8090
 instances:
-  - aldis
+  - ccsds
 dataDir: /data
 secretKey: "aint-local-run-only"

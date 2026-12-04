@@ -5,7 +5,7 @@
 
 // req: SPP-001, SPP-002, SPP-003, SPP-004, API-010, API-011, API-013, GEN-020, VER-022
 
-use aldis_spp::{SpacePacket, SppAnomaly, SppConfig, encode};
+use ccsds_spp::{SpacePacket, SppAnomaly, SppConfig, encode};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

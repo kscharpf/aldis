@@ -6,7 +6,7 @@ The vectors are the **contract between implementations**. The Rust reference imp
 
 ```
 test-vectors/
-  schema/            JSON Schemas generated from the model in crates/aldis-testkit (cargo xtask vectors schema)
+  schema/            JSON Schemas generated from the model in crates/ccsds-testkit (cargo xtask vectors schema)
   models/            independent models (Python) that compute or check hand-derived vectors (TV-023)
   core/              crc16.json, oid.json, errors.json, bits.json, counters.json, layout.json, ocf.json;
                      fields.json, the field catalogue (generated, not a vector file)

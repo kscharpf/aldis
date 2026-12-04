@@ -8,23 +8,23 @@
 
 // req: VER-022, LNK-050, LNK-051, LNK-052, LNK-053, LNK-054, LNK-074, LNK-075, API-057, API-058, GEN-020
 
-use aldis_aos::{AosEdition, AosFrame, AosPhysicalChannelConfig, AosVirtualChannelConfig};
-use aldis_core::ids::{MapId, SpacecraftId, VcId};
-use aldis_core::security::NoSecurity;
-use aldis_core::{ErrorKind, Result, SecuritySlices};
-use aldis_link::receiver::{
+use ccsds_aos::{AosEdition, AosFrame, AosPhysicalChannelConfig, AosVirtualChannelConfig};
+use ccsds_core::ids::{MapId, SpacecraftId, VcId};
+use ccsds_core::security::NoSecurity;
+use ccsds_core::{ErrorKind, Result, SecuritySlices};
+use ccsds_link::receiver::{
     AosChannel, AosContent, AosVc, DeliveryService, FRAME_RECEIVER_MAX_ACTIONS, FrameReceiver,
     FrameReceiverConfig, MapSet, PlainFrame, ReceiverChannel, ReceiverInput, ReceiverOutput,
     TcChannel, TcVc, TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
 };
-use aldis_tc::{
+use ccsds_tc::{
     MapConfig as TcMapConfig, PhysicalChannelConfig as TcPhysicalChannelConfig, TcFrame, TcMapId,
     TcSpacecraftId, TcVcId,
 };
-use aldis_tm::{
+use ccsds_tm::{
     DataFieldContent, FshLen, TmFrame, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
-use aldis_uslp::{
+use ccsds_uslp::{
     MapConfig as UslpMapConfig, PhysicalChannelConfig as UslpPhysicalChannelConfig,
     TransferFrameType, UslpFrame, UslpMapId, UslpSpacecraftId, UslpVcId,
 };
@@ -34,7 +34,7 @@ const LEN: usize = 40;
 
 struct NoAosVcs;
 
-impl aldis_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
+impl ccsds_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
     type Vc = AosVirtualChannelConfig;
 
     fn has_spacecraft(&self, _: SpacecraftId<10>) -> bool {
@@ -48,7 +48,7 @@ impl aldis_core::lookup::ChannelLookup<SpacecraftId<10>, VcId<6>> for NoAosVcs {
 
 struct NoTcChannels(TcPhysicalChannelConfig);
 
-impl aldis_core::lookup::PhysicalLookup for NoTcChannels {
+impl ccsds_core::lookup::PhysicalLookup for NoTcChannels {
     type Physical = TcPhysicalChannelConfig;
 
     fn physical_channel(&self) -> TcPhysicalChannelConfig {
@@ -56,19 +56,19 @@ impl aldis_core::lookup::PhysicalLookup for NoTcChannels {
     }
 }
 
-impl aldis_core::lookup::ChannelLookup<TcSpacecraftId, TcVcId> for NoTcChannels {
-    type Vc = aldis_tc::VcConfig;
+impl ccsds_core::lookup::ChannelLookup<TcSpacecraftId, TcVcId> for NoTcChannels {
+    type Vc = ccsds_tc::VcConfig;
 
     fn has_spacecraft(&self, _: TcSpacecraftId) -> bool {
         false
     }
 
-    fn vc(&self, _: TcSpacecraftId, _: TcVcId) -> Option<aldis_tc::VcConfig> {
+    fn vc(&self, _: TcSpacecraftId, _: TcVcId) -> Option<ccsds_tc::VcConfig> {
         None
     }
 }
 
-impl aldis_core::lookup::MapLookup<TcSpacecraftId, TcVcId, TcMapId> for NoTcChannels {
+impl ccsds_core::lookup::MapLookup<TcSpacecraftId, TcVcId, TcMapId> for NoTcChannels {
     type Map = TcMapConfig;
 
     fn map(&self, _: TcSpacecraftId, _: TcVcId, _: TcMapId) -> Option<TcMapConfig> {
@@ -78,7 +78,7 @@ impl aldis_core::lookup::MapLookup<TcSpacecraftId, TcVcId, TcMapId> for NoTcChan
 
 struct NoUslpChannels(UslpPhysicalChannelConfig);
 
-impl aldis_core::lookup::PhysicalLookup for NoUslpChannels {
+impl ccsds_core::lookup::PhysicalLookup for NoUslpChannels {
     type Physical = UslpPhysicalChannelConfig;
 
     fn physical_channel(&self) -> UslpPhysicalChannelConfig {
@@ -86,19 +86,19 @@ impl aldis_core::lookup::PhysicalLookup for NoUslpChannels {
     }
 }
 
-impl aldis_core::lookup::ChannelLookup<UslpSpacecraftId, UslpVcId> for NoUslpChannels {
-    type Vc = aldis_uslp::VcConfig;
+impl ccsds_core::lookup::ChannelLookup<UslpSpacecraftId, UslpVcId> for NoUslpChannels {
+    type Vc = ccsds_uslp::VcConfig;
 
     fn has_spacecraft(&self, _: UslpSpacecraftId) -> bool {
         false
     }
 
-    fn vc(&self, _: UslpSpacecraftId, _: UslpVcId) -> Option<aldis_uslp::VcConfig> {
+    fn vc(&self, _: UslpSpacecraftId, _: UslpVcId) -> Option<ccsds_uslp::VcConfig> {
         None
     }
 }
 
-impl aldis_core::lookup::MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId> for NoUslpChannels {
+impl ccsds_core::lookup::MapLookup<UslpSpacecraftId, UslpVcId, UslpMapId> for NoUslpChannels {
     type Map = UslpMapConfig;
 
     fn map(&self, _: UslpSpacecraftId, _: UslpVcId, _: UslpMapId) -> Option<UslpMapConfig> {
@@ -229,24 +229,24 @@ fn uslp() -> FrameReceiver<8> {
                     vc(1),
                     UslpVc::new(
                         maps(&[0, 2]),
-                        aldis_link::receiver::CopInEffect::Disabled,
-                        aldis_link::receiver::VcService::Served,
+                        ccsds_link::receiver::CopInEffect::Disabled,
+                        ccsds_link::receiver::VcService::Served,
                     ),
                 ),
                 VcEntry::uslp(
                     vc(2),
                     UslpVc::new(
                         maps(&[0]),
-                        aldis_link::receiver::CopInEffect::Enabled,
-                        aldis_link::receiver::VcService::Served,
+                        ccsds_link::receiver::CopInEffect::Enabled,
+                        ccsds_link::receiver::VcService::Served,
                     ),
                 ),
                 VcEntry::uslp(
                     vc(3),
                     UslpVc::new(
                         maps(&[0]),
-                        aldis_link::receiver::CopInEffect::Disabled,
-                        aldis_link::receiver::VcService::Unserved,
+                        ccsds_link::receiver::CopInEffect::Disabled,
+                        ccsds_link::receiver::VcService::Unserved,
                     ),
                 ),
             ],

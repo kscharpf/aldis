@@ -56,7 +56,7 @@ Verification run and merge gate (docs/06-verification.md §7):
   verify [--only <check>,...] [--all | --all-cpp] [--publish] [--fail-fast | --no-fail-fast]
          [--push-image <repository>] [--stale-ok]
                                run the checks the change needs on HEAD in the verification
-                               image (podman or Docker; ALDIS_VERIFY_ENGINE picks one) and write
+                               image (podman or Docker; CCSDS_VERIFY_ENGINE picks one) and write
                                the evidence record to target/verify/<commit>/record.json
                                (VER-056, VER-057): a check whose inputs are those of an earlier
                                commit whose published record it passed in is not run and takes
@@ -90,7 +90,7 @@ Verification run and merge gate (docs/06-verification.md §7):
                                (VER-067), and judge and publish it as `verify` does
   verify publish [<rev>]       push the passing record of <rev> (default HEAD) as a git note
                                under refs/notes/verify and, when <rev> contains the tip of
-                               origin/main, set the commit status aldis/verify (VER-058); a
+                               origin/main, set the commit status metal-ccsds/verify (VER-058); a
                                record of a commit behind main is published without the status,
                                as a source for later commits, and the command fails
   verify nightly [<rev>]       fail unless every nightly-only check passed in the local record
@@ -104,7 +104,7 @@ Verification run and merge gate (docs/06-verification.md §7):
                                image inputs (VER-060), from git alone: no engine, no network
   verify image [--push <repository>]
                                build the verification image for HEAD, or pull it from the
-                               registry repository named in ALDIS_VERIFY_PULL when its labels
+                               registry repository named in CCSDS_VERIFY_PULL when its labels
                                hold (VER-060); --push then pushes an image built here to
                                <repository>, from GitHub Actions only
   verify list                  list the checks and their inputs, which of them HEAD needs, and
@@ -1092,7 +1092,7 @@ mod tests {
         // Each passing crate prints a summary with `missed`; passing tests may say `below`.
         let mut log: Vec<String> = Vec::new();
         for i in 0..100 {
-            log.push(format!("aldis-{i} lines 0/100 missed regions 0/50 missed"));
+            log.push(format!("ccsds-{i} lines 0/100 missed regions 0/50 missed"));
             log.push(format!(
                 "test offsets_lie_below_the_reserved_values_{i} ... ok"
             ));
@@ -1108,12 +1108,12 @@ mod tests {
         let passing: Vec<&str> = refs.iter().copied().take(200).collect();
         assert!(problem_lines(&passing).iter().all(|hit| !hit));
         // A failing crate keeps its whole list of missed ranges, up to the cap.
-        let mut cov = vec!["error: VER-024 aldis-x lines: 3 missed, 0 waived".to_owned()];
+        let mut cov = vec!["error: VER-024 ccsds-x lines: 3 missed, 0 waived".to_owned()];
         cov.push(
-            "uncovered aldis-x (includes misses that coverage-waivers.toml waives):".to_owned(),
+            "uncovered ccsds-x (includes misses that coverage-waivers.toml waives):".to_owned(),
         );
         cov.extend((0..40).map(|i| format!("  src/lib.rs:{i}-{i}")));
-        cov.push("coverage report: target/spec/coverage-aldis-x.md".to_owned());
+        cov.push("coverage report: target/spec/coverage-ccsds-x.md".to_owned());
         let refs: Vec<&str> = cov.iter().map(String::as_str).collect();
         let shown = failure_excerpt(&refs);
         assert_eq!(shown.len(), cov.len());

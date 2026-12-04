@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use aldis_testkit::VectorFile;
+use ccsds_testkit::VectorFile;
 use serde_json::json;
 
 use crate::md::{scan_ids, tables};

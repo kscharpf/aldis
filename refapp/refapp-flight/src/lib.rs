@@ -1,4 +1,4 @@
-//! Flight node of the Aldis reference application.
+//! Flight node of the metal-ccsds reference application.
 //!
 //! Specification: `docs/reference-application.md` §2.1 (applications and their per-instant
 //! order), §3.3.1–3.3.3 (layouts), §5 (time), §8.1 (step contract). `no_std`, no heap, flight
@@ -30,8 +30,8 @@ mod handler;
 
 use core::fmt;
 
-use aldis::spp::SequenceFlags;
-use aldis::tc::Clcw;
+use metal_ccsds::spp::SequenceFlags;
+use metal_ccsds::tc::Clcw;
 use refapp_scenario::{Instant, Node, Output, StepInput, Variant};
 
 pub use downlink::{Downlink, Stream, onboard_time};
@@ -52,7 +52,7 @@ use table::TableStore;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlightError {
     /// An engine rejected the configuration, which the generated constants rule out.
-    Setup(aldis::core::Error),
+    Setup(metal_ccsds::core::Error),
     /// The node of this variant is not built at this level: `uslp` exists at the `cop1` level
     /// only (APP-187), so [`FlightNode::new_frames`] has no node for it.
     Unsupported(Variant),
@@ -283,9 +283,9 @@ pub(crate) mod tests {
 
     use std::vec::Vec;
 
-    use aldis::core::ids::Apid;
-    use aldis::spp::{SecondaryHeaderLayout, SequenceFlags, SpacePacket, TimeHeaderLayout};
-    use aldis::time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
+    use metal_ccsds::core::ids::Apid;
+    use metal_ccsds::spp::{SecondaryHeaderLayout, SequenceFlags, SpacePacket, TimeHeaderLayout};
+    use metal_ccsds::time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
     use refapp_scenario::generated::apid;
     use refapp_scenario::{Delivered, Instant, Node, Output, StepInput};
 

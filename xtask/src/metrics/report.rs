@@ -920,7 +920,7 @@ pub fn json(r: &Report) -> Value {
             .collect::<Vec<_>>()
     };
     json!({
-        "format": "aldis-metrics/1",
+        "format": "ccsds-metrics/1",
         "repo": r.repo,
         "generated": at(r.generated),
         "since": r.since.map(at),

@@ -5,8 +5,8 @@
 
 // req: GEN-020, API-010, API-013, API-020, API-030, API-032, EPP-005, GEN-042, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_epp::{
+use ccsds_core::ErrorKind;
+use ccsds_epp::{
     EncapsulationFields, EncapsulationPacket, Epi, EpiSet, EppConfig, ExtendedEpiSet, HeaderSize,
     config::MAX_DATA_LEN, encode,
 };

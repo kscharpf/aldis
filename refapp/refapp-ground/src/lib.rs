@@ -1,4 +1,4 @@
-//! Ground node of the Aldis reference application.
+//! Ground node of the metal-ccsds reference application.
 //!
 //! Specification: `docs/reference-application.md` §2.2 (applications) and §8.1 (step
 //! contract). It may use `std`, but follows the flight lint set's restriction lints because it
@@ -43,7 +43,7 @@ pub enum GroundError {
     /// An ops-script entry cannot be encoded as a packet.
     Script(ScriptError),
     /// The telemetry applications cannot be set up.
-    Setup(aldis::core::Error),
+    Setup(metal_ccsds::core::Error),
     /// The node of this variant is not built at this level: `uslp` exists at the `cop1` level
     /// only (APP-187). The error catalogue has no kind for it, and the library gains none for the
     /// application, so the application names its own.
@@ -140,7 +140,7 @@ impl GroundNode {
     /// level also given to FOP-1), initially
     /// the initial CLCW of §4.4.1; `None` at the packet level or if that OCF is not a valid CLCW.
     #[must_use]
-    pub fn last_clcw(&self) -> Option<aldis::tc::Clcw> {
+    pub fn last_clcw(&self) -> Option<metal_ccsds::tc::Clcw> {
         self.downlink.as_ref().and_then(Downlink::clcw)
     }
 

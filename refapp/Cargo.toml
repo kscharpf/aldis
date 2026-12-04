@@ -1,5 +1,5 @@
 # Reference application (track A): docs/reference-application.md, docs/milestones/a0-scenario.md.
-# A separate workspace, like exerciser/ and fuzz/: it uses Aldis only through the `aldis`
+# A separate workspace, like exerciser/ and fuzz/: it uses metal-ccsds only through the `metal-ccsds`
 # facade, as an integrator would (APP-100), and is not part of the library workspace.
 [workspace]
 resolver = "3"
@@ -10,13 +10,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.0"        # RS-001: equals rust-toolchain.toml at the repository root
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/kscharpf/aldis"
+repository = "https://github.com/kscharpf/metal-ccsds"
 publish = false
 
 [workspace.dependencies]
 # The facade only, by path, default features off; each crate enables the features it uses
 # (APP-100, checked by `cargo xtask refapp-deps`).
-aldis = { path = "../crates/aldis", default-features = false }
+metal-ccsds = { path = "../crates/metal-ccsds", default-features = false }
 refapp-scenario = { path = "refapp-scenario" }
 refapp-flight = { path = "refapp-flight" }
 refapp-ground = { path = "refapp-ground" }

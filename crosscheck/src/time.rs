@@ -7,7 +7,7 @@
 //! recorded in §3 are reported as [`Verdict::Known`] only under the exact condition each
 //! entry describes; any other difference is a disagreement.
 
-use aldis_testkit::{CodecCase, Mode, hex};
+use ccsds_testkit::{CodecCase, Mode, hex};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::{Map, Value, json};
 use spacepackets::time::cds::{
@@ -969,7 +969,7 @@ fn split_time(case: &CodecCase) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use aldis_testkit::CodecCase;
+    use ccsds_testkit::CodecCase;
     use serde_json::{Value, json};
 
     use super::{at_millis, check_cds, check_cuc};

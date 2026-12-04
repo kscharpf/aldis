@@ -7,7 +7,7 @@
 # matches a finding fails the check, so this list is exactly the set of bare integers left.
 #
 # [[exemption]]
-# item = "aldis_x::module::Type.field"        # or Type::Variant.0 for an enum payload
+# item = "ccsds_x::module::Type.field"        # or Type::Variant.0 for an enum payload
 # reason = "why the integer has no range of its own that a type could enforce"
 #
 # Reasons used below:
@@ -16,242 +16,242 @@
 #   a frame), which the constructor or writer checks, as RS-020 allows;
 # - output: a length, count, or diagnostic the crate reports and no function takes back.
 
-# aldis-core
+# ccsds-core
 
 [[exemption]]
-item = "aldis_core::counter::Continuity::Gap.missing"
+item = "ccsds_core::counter::Continuity::Gap.missing"
 reason = "output: the number of counts skipped, computed by the classify functions of ModCounter, SeqCount, and FrameSeqNum; no function takes a Continuity back (CMN-031)"
 
 [[exemption]]
-item = "aldis_core::error::ErrorDetail::Expected.expected"
+item = "ccsds_core::error::ErrorDetail::Expected.expected"
 reason = "output: a diagnostic value of an error, the value or limit expected; any u64 is meaningful (GEN-041)"
 
 [[exemption]]
-item = "aldis_core::error::ErrorDetail::Expected.found"
+item = "ccsds_core::error::ErrorDetail::Expected.found"
 reason = "output: a diagnostic value of an error, the value found; any u64 is meaningful (GEN-041)"
 
 [[exemption]]
-item = "aldis_core::error::ErrorDetail::Needed.0"
+item = "ccsds_core::error::ErrorDetail::Needed.0"
 reason = "output: a diagnostic count of the octets or bits needed; any usize is meaningful (GEN-041)"
 
 [[exemption]]
-item = "aldis_core::layout::LayoutSpec.frame_len"
+item = "ccsds_core::layout::LayoutSpec.frame_len"
 reason = "relation: a length in octets with no range beyond usize; FrameLayout::compute checks that the lengths leave a data field (CMN-041)"
 
 [[exemption]]
-item = "aldis_core::layout::LayoutSpec.primary_header_len"
+item = "ccsds_core::layout::LayoutSpec.primary_header_len"
 reason = "relation: a length in octets with no range beyond usize; FrameLayout::compute checks that the lengths leave a data field (CMN-041)"
 
 [[exemption]]
-item = "aldis_core::layout::LayoutSpec.secondary_len"
+item = "ccsds_core::layout::LayoutSpec.secondary_len"
 reason = "relation: a length in octets with no range beyond usize; FrameLayout::compute checks that the lengths leave a data field (CMN-041)"
 
-# aldis-time
+# ccsds-time
 
 [[exemption]]
-item = "aldis_time::calendar::Day::MonthDay.1"
+item = "ccsds_time::calendar::Day::MonthDay.1"
 reason = "output: the day of month of a date, reported by CalendarDate::day, which CalendarDate::from_month_day checked against the month and year (TIME-030); no function takes a Day back (#668)"
 
 [[exemption]]
-item = "aldis_time::calendar::Day::Ordinal.0"
+item = "ccsds_time::calendar::Day::Ordinal.0"
 reason = "output: the day of year of a date, reported by CalendarDate::day, which CalendarDate::from_day_of_year checked against the year (TIME-030); no function takes a Day back (#668)"
 
 [[exemption]]
-item = "aldis_time::ccs::CcsValue.subsecond"
+item = "ccsds_time::ccs::CcsValue.subsecond"
 reason = "relation: the sub-second digits, whose range is set by the format's number of sub-second octets; Ccs::new checks the fit (TIME-030); kept by the RS-020 audit of issue #22"
 
 [[exemption]]
-item = "aldis_time::cds::CdsValue.day"
+item = "ccsds_time::cds::CdsValue.day"
 reason = "relation: days since the epoch, whose range is set by the format's 16- or 24-bit day segment; Cds::new checks the fit (TIME-020); kept by the RS-020 audit of issue #22"
 
-# aldis-spp
+# ccsds-spp
 
 [[exemption]]
-item = "aldis_spp::segment::Status::Complete.0"
+item = "ccsds_spp::segment::Status::Complete.0"
 reason = "output: the length in octets of the SDU the Reassembler has completed (SPP-013)"
 
 [[exemption]]
-item = "aldis_spp::segment::Discarded.octets"
+item = "ccsds_spp::segment::Discarded.octets"
 reason = "output: the octets of the partial SDU the Reassembler discarded; any usize up to the buffer is meaningful (SPP-013)"
 
-# aldis-tc
+# ccsds-tc
 
 [[exemption]]
-item = "aldis_tc::delimit::Delimited::TruncatedFrame.declared_len"
+item = "ccsds_tc::delimit::Delimited::TruncatedFrame.declared_len"
 reason = "output: the frame length in octets a header declares, which the delimiter reports for discarded octets (TC-020)"
 
 [[exemption]]
-item = "aldis_tc::stream::DiscardReason::TruncatedFrame.declared_len"
+item = "ccsds_tc::stream::DiscardReason::TruncatedFrame.declared_len"
 reason = "output: the frame length in octets a header declares, which the stream reports for discarded octets (TC-020)"
 
-# aldis-uslp
+# ccsds-uslp
 
 [[exemption]]
-item = "aldis_uslp::delimit::Delimited::IncompleteFrame.declared_len"
+item = "ccsds_uslp::delimit::Delimited::IncompleteFrame.declared_len"
 reason = "output: the frame length in octets a header declares, which the delimiter reports for discarded octets (USLP-015)"
 
 [[exemption]]
-item = "aldis_uslp::stream::DiscardReason::IncompleteFrame.declared_len"
+item = "ccsds_uslp::stream::DiscardReason::IncompleteFrame.declared_len"
 reason = "output: the frame length in octets a header declares, which the stream reports for discarded octets (USLP-015)"
 
 [[exemption]]
-item = "aldis_uslp::writer::FrameFields.vcf_count"
+item = "ccsds_uslp::writer::FrameFields.vcf_count"
 reason = "relation: the VCF Count, whose range is set by the VC's VCF Count Length; the writer checks the fit when it builds the VcfCount (USLP-004)"
 
-# aldis-link
+# ccsds-link
 
 [[exemption]]
-item = "aldis_link::access::AccessOutput::Discarded.octets"
+item = "ccsds_link::access::AccessOutput::Discarded.octets"
 reason = "output: the octets of SDUs not yet released that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::bitstream::BitstreamInput::SubmitBits.bit_len"
+item = "ccsds_link::bitstream::BitstreamInput::SubmitBits.bit_len"
 reason = "relation: how many bits of `bits` to take; its only bound is the slice (at most 8 times its length, and not 0), which the generator checks on submit (LNK-021)"
 
 [[exemption]]
-item = "aldis_link::bitstream::BitstreamOutput::Discarded.octets"
+item = "ccsds_link::bitstream::BitstreamOutput::Discarded.octets"
 reason = "output: the octets that held the queued bits that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::cltu::CltuOutput::Discarded.octets"
+item = "ccsds_link::cltu::CltuOutput::Discarded.octets"
 reason = "output: the octets of the frames held in the unit in progress that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::access::AccessField.pointer"
+item = "ccsds_link::access::AccessField.pointer"
 reason = "output: the raw USLP Last Valid Octet Pointer (16-bit) when the generator serves USLP, or None for TM/AOS; built from a validated codec pointer and not taken back as input (LNK-001, LNK-020)"
 
 [[exemption]]
-item = "aldis_link::access::AccessField.vc"
+item = "ccsds_link::access::AccessField.vc"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/USLP) copied from the generator's validated AccessChannel; width depends on the active protocol variant (LNK-001, LNK-020)"
 
 [[exemption]]
-item = "aldis_link::cltu::DataUnit.frames"
+item = "ccsds_link::cltu::DataUnit.frames"
 reason = "output: the number of frames of a unit the packer built; no function takes a DataUnit back (LNK-044)"
 
 [[exemption]]
-item = "aldis_link::extractor::ExtractorOutput::Discarded.octets"
+item = "ccsds_link::extractor::ExtractorOutput::Discarded.octets"
 reason = "output: the octets of the partial packet that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::extractor::ExtractorOutput::Packets.count"
+item = "ccsds_link::extractor::ExtractorOutput::Packets.count"
 reason = "output: the number of packets of a run the extractor delimited, which PacketRun splits; no function takes it as input (LNK-060)"
 
 [[exemption]]
-item = "aldis_link::extractor::FieldIn.header_pointer"
-reason = "relation: raw 11-bit TM First Header Pointer (Some for TM, ignored for AOS/USLP); parsed via aldis_tm::FirstHeaderPointer::new when the extractor serves TM, returning InvalidField on out-of-range or absent (LNK-001, LNK-060)"
+item = "ccsds_link::extractor::FieldIn.header_pointer"
+reason = "relation: raw 11-bit TM First Header Pointer (Some for TM, ignored for AOS/USLP); parsed via ccsds_tm::FirstHeaderPointer::new when the extractor serves TM, returning InvalidField on out-of-range or absent (LNK-001, LNK-060)"
 
 [[exemption]]
-item = "aldis_link::generator::DataField.pointer"
+item = "ccsds_link::generator::DataField.pointer"
 reason = "output: raw First Header Pointer (11-bit for TM/AOS4, 16-bit for AOS5/USLP) emitted by PacketProtocolConfig::encode_pointer; width depends on the active protocol variant (LNK-001, LNK-011)"
 
 [[exemption]]
-item = "aldis_link::generator::DataField.vc"
+item = "ccsds_link::generator::DataField.vc"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/USLP) copied from the generator's validated PacketChannel; width depends on the active protocol variant (LNK-001, LNK-010)"
 
 [[exemption]]
-item = "aldis_link::generator::GeneratorOutput::Discarded.octets"
+item = "ccsds_link::generator::GeneratorOutput::Discarded.octets"
 reason = "output: the octets of the started field and the queue that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::mux::Cop::TypeAd.vcf_count"
+item = "ccsds_link::mux::Cop::TypeAd.vcf_count"
 reason = "relation: the VCF Count (the Frame Sequence Number) of a Type-AD frame; its bound is the VC's VCF Count Length, a configuration value, which the USLP admission checks (OutOfRange) before the mux takes it (LNK-076)"
 
 [[exemption]]
-item = "aldis_link::mux::MuxOutput::Discarded.octets"
+item = "ccsds_link::mux::MuxOutput::Discarded.octets"
 reason = "output: the octets of the offered fields that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::mux::Offer.vc"
+item = "ccsds_link::mux::Offer.vc"
 reason = "relation: raw VCID (3-bit for TM, 6-bit for AOS/USLP) looked up against the mux's validated VC table; any unconfigured or out-of-range value returns InvalidField (LNK-001, LNK-076)"
 
 [[exemption]]
-item = "aldis_link::mux::Scope::Vc.0"
+item = "ccsds_link::mux::Scope::Vc.0"
 reason = "relation: raw VCID (3-bit for TM, 6-bit for AOS/USLP) looked up against the mux's validated VC table; any unconfigured or out-of-range value returns InvalidField (LNK-001, LNK-033)"
 
 [[exemption]]
-item = "aldis_link::mux::Transmit.vc"
+item = "ccsds_link::mux::Transmit.vc"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/USLP) of the transmitted frame, copied from the mux's validated VC table; width depends on the active protocol variant (LNK-001, LNK-030)"
 
 [[exemption]]
-item = "aldis_link::protocol::Pointer::StartsAt.0"
+item = "ccsds_link::protocol::Pointer::StartsAt.0"
 reason = "relation: an octet offset inside the packet zone, which the extractor checks against the zone length; the zone length belongs to the codec of the protocol, so a type would be per codec (LNK-060, LNK-064)"
 
 [[exemption]]
-item = "aldis_link::reassembler::FduIn.map"
+item = "ccsds_link::reassembler::FduIn.map"
 reason = "relation: raw MAP ID (6-bit for TC, 4-bit for USLP) checked against the active protocol's maximum (OutOfRange) and the reassembler's validated MAP table (LNK-001, LNK-070)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::Discarded.octets"
+item = "ccsds_link::reassembler::ReassemblerOutput::Discarded.octets"
 reason = "output: the octets of the partial SDUs that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::Event.map"
+item = "ccsds_link::reassembler::ReassemblerOutput::Event.map"
 reason = "output: raw MAP ID (6-bit for TC, 4-bit for USLP) copied from the reassembler's validated MAP entry; width depends on the active protocol variant (LNK-001, LNK-070)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::Packets.count"
+item = "ccsds_link::reassembler::ReassemblerOutput::Packets.count"
 reason = "output: the number of packets of a run the reassembler delivered; no function takes it as input (LNK-071)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::Packets.map"
+item = "ccsds_link::reassembler::ReassemblerOutput::Packets.map"
 reason = "output: raw MAP ID (6-bit for TC, 4-bit for USLP) copied from the reassembler's validated MAP entry; width depends on the active protocol variant (LNK-001, LNK-071)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::Sdu.map"
+item = "ccsds_link::reassembler::ReassemblerOutput::Sdu.map"
 reason = "output: raw MAP ID (6-bit for TC, 4-bit for USLP) copied from the reassembler's validated MAP entry; width depends on the active protocol variant (LNK-001, LNK-070)"
 
 [[exemption]]
-item = "aldis_link::reassembler::ReassemblerOutput::StreamData.map"
+item = "ccsds_link::reassembler::ReassemblerOutput::StreamData.map"
 reason = "output: raw MAP ID (6-bit for TC, 4-bit for USLP) copied from the reassembler's validated MAP entry; width depends on the active protocol variant (LNK-001, LNK-072)"
 
 [[exemption]]
-item = "aldis_link::receiver::ChannelScope::VirtualChannel.0"
+item = "ccsds_link::receiver::ChannelScope::VirtualChannel.0"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/TC/USLP) decoded from a validated PlainFrame; width depends on the active protocol variant (LNK-001, LNK-050)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::DataField.bit_count"
+item = "ccsds_link::receiver::ReceiverOutput::DataField.bit_count"
 reason = "output: the bits of a B_PDU data field that are valid, at most 8 times the length of `data`; no function takes it back (LNK-077)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::DataField.pointer"
+item = "ccsds_link::receiver::ReceiverOutput::DataField.pointer"
 reason = "output: raw 11-bit TM First Header Pointer decoded from a validated TM PlainFrame (Some for TM, None for AOS/USLP); no function takes it back (LNK-001, LNK-077)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::DataField.vc"
+item = "ccsds_link::receiver::ReceiverOutput::DataField.vc"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/USLP) decoded from a validated PlainFrame; width depends on the active protocol variant (LNK-001, LNK-050)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::FrameDiscarded.vc"
+item = "ccsds_link::receiver::ReceiverOutput::FrameDiscarded.vc"
 reason = "output: raw VCID (3-bit for TM, 6-bit for AOS/TC/USLP) of a discarded frame, when decoded; width depends on the active protocol variant (LNK-001, LNK-050)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::FrameGap.missing"
+item = "ccsds_link::receiver::ReceiverOutput::FrameGap.missing"
 reason = "output: the number of frames missing before a frame; any u64 is meaningful (LNK-051)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::ProtocolControl.vc"
+item = "ccsds_link::receiver::ReceiverOutput::ProtocolControl.vc"
 reason = "output: raw 6-bit TC VCID decoded from a validated TC PlainFrame; width depends on the active protocol variant (LNK-001, LNK-081)"
 
 [[exemption]]
-item = "aldis_link::receiver::ReceiverOutput::TcFrame.vc"
+item = "ccsds_link::receiver::ReceiverOutput::TcFrame.vc"
 reason = "output: raw 6-bit TC VCID decoded from a validated TC PlainFrame; width depends on the active protocol variant (LNK-001, LNK-081)"
 
 [[exemption]]
-item = "aldis_link::segmenter::SegmentedFdu.map"
+item = "ccsds_link::segmenter::SegmentedFdu.map"
 reason = "output: raw MAP ID (6-bit for TC, 4-bit for USLP) copied from the segmenter's validated MAP entry, or None for TC without a Segment Header; width depends on the active protocol variant (LNK-001, LNK-040)"
 
 [[exemption]]
-item = "aldis_link::segmenter::SegmenterInput::SubmitOctets.map"
+item = "ccsds_link::segmenter::SegmenterInput::SubmitOctets.map"
 reason = "relation: raw MAP ID (6-bit for TC, 4-bit for USLP) checked against the active protocol's maximum (OutOfRange) and the segmenter's validated MAP table (LNK-001, LNK-042)"
 
 [[exemption]]
-item = "aldis_link::segmenter::SegmenterInput::SubmitPacket.map"
+item = "ccsds_link::segmenter::SegmenterInput::SubmitPacket.map"
 reason = "relation: raw MAP ID (6-bit for TC, 4-bit for USLP) checked against the active protocol's maximum (OutOfRange) and the segmenter's validated MAP table (LNK-001, LNK-040)"
 
 [[exemption]]
-item = "aldis_link::segmenter::SegmenterInput::SubmitSdu.map"
+item = "ccsds_link::segmenter::SegmenterInput::SubmitSdu.map"
 reason = "relation: raw MAP ID (6-bit for TC, 4-bit for USLP) checked against the active protocol's maximum (OutOfRange) and the segmenter's validated MAP table (LNK-001, LNK-040)"
 
 [[exemption]]
-item = "aldis_link::segmenter::SegmenterOutput::Discarded.octets"
+item = "ccsds_link::segmenter::SegmenterOutput::Discarded.octets"
 reason = "output: the octets of the SDU in progress that Reconfigure discarded; any usize up to the buffer is meaningful, and no function takes it back (LNK-003)"

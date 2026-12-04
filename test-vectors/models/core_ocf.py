@@ -9,7 +9,7 @@ project-specific report and 1 for an SDLS FSR. Error cases name the field codes 
 docs/03-api-model.md §9.1: 65 `ocf_type_flag`, 66 `ocf_report_use`.
 
 The model was written from the Blue Book clauses, not from the Rust code
-(crates/aldis-core/src/ocf.rs), and must stay independent of it: never port code from it, and
+(crates/ccsds-core/src/ocf.rs), and must stay independent of it: never port code from it, and
 never fix the model to agree with it.
 
 Usage, from the repository root:

@@ -8,8 +8,8 @@
 
 // req: VER-022, SYNC-003, SYNC-004, SYNC-007, SYNC-009, SYNC-010, SYNC-011, SYNC-014, SYNC-017, SYNC-018, API-058, GEN-020
 
-use aldis_core::ErrorKind;
-use aldis_sync::{
+use ccsds_core::ErrorKind;
+use ccsds_sync::{
     ASM, AsmErrors, AsmSearch, RandomizerSequence, SearchInput, SyncConfig, SyncProtocol,
     attach_asm, max_actions, randomize,
 };

@@ -1,4 +1,4 @@
-//! Calls every public `aldis-core` API and checks every embedded vector case (VER-010).
+//! Calls every public `ccsds-core` API and checks every embedded vector case (VER-010).
 //!
 //! Inputs pass through `black_box`, so the optimizer cannot fold a case to a constant and
 //! drop panic paths that other inputs could reach. Failures are counted, never panicked on.
@@ -6,25 +6,25 @@
 use core::fmt::Write as _;
 use core::hint::black_box as bb;
 
-use aldis_core::anomaly::{Anomaly, AnomalySet, CAPACITY};
-use aldis_core::bits;
-use aldis_core::container::FixedVec;
-use aldis_core::counter::{Continuity, ModCounter};
-use aldis_core::crc::{
+use ccsds_core::anomaly::{Anomaly, AnomalySet, CAPACITY};
+use ccsds_core::bits;
+use ccsds_core::container::FixedVec;
+use ccsds_core::counter::{Continuity, ModCounter};
+use ccsds_core::crc::{
     PRESET, crc16, crc16_bitwise, crc16_table, crc16_update, crc16_update_bitwise,
     crc16_update_table, syndrome, verify_fecf, write_fecf,
 };
-use aldis_core::error::{Error, ErrorDetail, ErrorKind, FieldId};
-use aldis_core::field;
-use aldis_core::ids::{Apid, FrameSeqNum, MapId, PacketVersion, SeqCount, SpacecraftId, VcId};
-use aldis_core::layout::{FrameLayout, LayoutSpec};
-use aldis_core::mode::DecodeMode;
-use aldis_core::oid::{OidGenerator, OidGeneratorGalois};
-use aldis_core::security::{
+use ccsds_core::error::{Error, ErrorDetail, ErrorKind, FieldId};
+use ccsds_core::field;
+use ccsds_core::ids::{Apid, FrameSeqNum, MapId, PacketVersion, SeqCount, SpacecraftId, VcId};
+use ccsds_core::layout::{FrameLayout, LayoutSpec};
+use ccsds_core::mode::DecodeMode;
+use ccsds_core::oid::{OidGenerator, OidGeneratorGalois};
+use ccsds_core::security::{
     FixedPatternSecurity, FrameCtx, NoSecurity, Protocol, SecuredFields, SecurityHook,
     SecurityLayout,
 };
-use aldis_core::time::{Duration, Instant};
+use ccsds_core::time::{Duration, Instant};
 
 use crate::cases::{BITS_GET, BITS_SET, COUNTERS, CRC, CounterExpect, ERRORS, LAYOUTS, OID_START};
 
@@ -387,7 +387,7 @@ fn apis_containers_security(tally: &mut Tally) {
 struct Flag(u8);
 
 // A deliberately unconstrained test double: implements the sealing trait directly.
-impl aldis_core::anomaly::__private::Sealed for Flag {}
+impl ccsds_core::anomaly::__private::Sealed for Flag {}
 
 impl Anomaly for Flag {
     fn bit(self) -> u8 {

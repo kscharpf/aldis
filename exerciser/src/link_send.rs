@@ -1,34 +1,34 @@
-//! Calls every public `aldis-link` API of the sending engines of M4 WP-4 (VER-010): the
+//! Calls every public `ccsds-link` API of the sending engines of M4 WP-4 (VER-010): the
 //! `ChannelMux` for TM, AOS, and USLP with its policies, slots, OID frames, and refusals, the
 //! `AccessGenerator` for TM, AOS, and USLP, and the `BitstreamGenerator`. Inputs pass through
 //! `black_box`. The `link/` vector files are engine scenarios the host suites run.
 
 use core::hint::black_box as bb;
 
-use aldis_aos::{
+use ccsds_aos::{
     AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent as AosContent,
 };
-use aldis_core::ids::{MapId, SpacecraftId, VcId};
-use aldis_core::security::SecurityLayout;
-use aldis_core::{BypassFlag, ControlCommandFlag, ErrorKind};
-use aldis_link::access::{
+use ccsds_core::ids::{MapId, SpacecraftId, VcId};
+use ccsds_core::security::SecurityLayout;
+use ccsds_core::{BypassFlag, ControlCommandFlag, ErrorKind};
+use ccsds_link::access::{
     ACCESS_GENERATOR_MAX_ACTIONS, AccessChannel, AccessGenerator, AccessGeneratorConfig,
     AccessInput, AccessOutput,
 };
-use aldis_link::bitstream::{
+use ccsds_link::bitstream::{
     BITSTREAM_GENERATOR_MAX_ACTIONS, BitstreamGenerator, BitstreamGeneratorConfig, BitstreamInput,
     BitstreamOutput,
 };
-use aldis_link::common::Qos;
-use aldis_link::mux::{
+use ccsds_link::common::Qos;
+use ccsds_link::mux::{
     AosChannel, AosVc, CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxConfig, Cop, FrameClass, Fsh,
     MAX_FSH_DATA, MuxChannel, MuxInput, MuxOfferMeta, MuxOutput, MuxVcParams, Offer, Scope,
     TmChannel, TmOffer, TmVc, UslpChannel, UslpOffer, UslpVc, VcConfig,
 };
-use aldis_link::policy::{MuxPolicy, Selector, Weight};
-use aldis_link::protocol::{Route, UslpParams};
-use aldis_tm::{DataFieldContent, FirstHeaderPointer, TmVirtualChannelConfig};
-use aldis_uslp::{
+use ccsds_link::policy::{MuxPolicy, Selector, Weight};
+use ccsds_link::protocol::{Route, UslpParams};
+use ccsds_tm::{DataFieldContent, FirstHeaderPointer, TmVirtualChannelConfig};
+use ccsds_uslp::{
     LastValidOctet, OcfUse, PhysicalChannelConfig as UslpPhysicalChannelConfig,
     SourceOrDestination, TransferFrameType, Upid, VcConfig as UslpVcConfig, VcParams, VcfCountLen,
 };
@@ -73,7 +73,7 @@ fn tm(t: &mut Tally, policy: MuxPolicy) {
         t.check(false);
         return;
     };
-    let Ok(physical) = aldis_tm::TmPhysicalChannelConfig::new(bb(F), true) else {
+    let Ok(physical) = ccsds_tm::TmPhysicalChannelConfig::new(bb(F), true) else {
         t.check(false);
         return;
     };

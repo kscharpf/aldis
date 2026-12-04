@@ -1,13 +1,13 @@
 //! Downlink packet construction: on-board time, per-APID sequence counts, secondary header
 //! forms (docs/reference-application.md §3.1, §3.2, §5; APP-021, APP-022, APP-060).
 
-use aldis::core::ids::Apid;
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::spp::{
+use metal_ccsds::core::ids::Apid;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::spp::{
     PacketFields, PacketType, Segmenter, SegmenterState, SequenceCounter, SequenceFlags,
     SpacePacketWriter, SppConfig,
 };
-use aldis::time::{Cuc, CucEpoch, CucFormat, TimeCode, TimeFormat};
+use metal_ccsds::time::{Cuc, CucEpoch, CucFormat, TimeCode, TimeFormat};
 use refapp_scenario::generated::{apid, time};
 use refapp_scenario::{Instant, Output};
 

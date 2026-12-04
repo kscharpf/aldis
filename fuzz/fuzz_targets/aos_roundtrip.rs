@@ -6,16 +6,16 @@
 
 // req: API-020, API-021, API-022, API-023, AOS-013, AOS-014, AOS-015, AOS-016, AOS-019, CMN-021, GEN-042, VER-022
 
-use aldis_aos::{
+use ccsds_aos::{
     AosEdition, AosFrame, AosFrameContent, AosFrameFields, AosPhysicalChannelConfig, AosPlan,
     AosVirtualChannelConfig, BitstreamPointer, DataFieldContent, DataUnit, FrameCountCycle,
     PacketPointer, PduHeader, VcFrameCount, VcTable, encode,
 };
-use aldis_aos::{PacketOffset, ValidBitCount};
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::ocf::Ocf;
-use aldis_core::oid::OidGenerator;
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_aos::{PacketOffset, ValidBitCount};
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::ocf::Ocf;
+use ccsds_core::oid::OidGenerator;
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

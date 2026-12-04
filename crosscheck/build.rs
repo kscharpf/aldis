@@ -2,7 +2,7 @@
 //!
 //! The sources are the unmodified files of NASA cFE v7.0.1 (commit
 //! c5fb2b4d540bd55eb6c3707da7dd13eee679d4dd) vendored under `vendor/cfe/`, listed with their
-//! SHA-256 in `vendor/cfe/SHA256SUMS`. `ALDIS_CFE_SRC` may name a cFE checkout to compile from
+//! SHA-256 in `vendor/cfe/SHA256SUMS`. `CCSDS_CFE_SRC` may name a cFE checkout to compile from
 //! instead. The build fails when a file is missing: the check is never skipped for want of its
 //! source. The headers cFE takes from OSAL, from the other cFE modules, and from its generated
 //! configuration are the stubs of `cfe-stubs/`.
@@ -42,9 +42,9 @@ const INCLUDE_DIRS: &[&str] = &[
 ];
 
 fn main() {
-    println!("cargo::rerun-if-env-changed=ALDIS_CFE_SRC");
+    println!("cargo::rerun-if-env-changed=CCSDS_CFE_SRC");
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let cfe = std::env::var_os("ALDIS_CFE_SRC")
+    let cfe = std::env::var_os("CCSDS_CFE_SRC")
         .filter(|dir| !dir.is_empty())
         .map_or_else(|| manifest.join("vendor/cfe"), PathBuf::from);
     let missing: Vec<&str> = SOURCES
@@ -55,7 +55,7 @@ fn main() {
         .collect();
     assert!(
         missing.is_empty(),
-        "the cFE cross-check needs the cFE v7.0.1 sources in {} (vendor/cfe/, or ALDIS_CFE_SRC); \
+        "the cFE cross-check needs the cFE v7.0.1 sources in {} (vendor/cfe/, or CCSDS_CFE_SRC); \
          missing: {}",
         cfe.display(),
         missing.join(", ")
@@ -75,7 +75,7 @@ fn main() {
         build.file(cfe.join(file));
     }
     build.file(stubs.join("abi_check.c"));
-    build.compile("aldis_cfe_msg");
+    build.compile("ccsds_cfe_msg");
     for file in SOURCES.iter().chain(HEADERS) {
         rerun_if_changed(&cfe.join(file));
     }

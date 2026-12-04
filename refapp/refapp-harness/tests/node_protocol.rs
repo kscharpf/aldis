@@ -356,7 +356,7 @@ fn the_manifest_names_transport_and_components() {
     assert!(!m.contains("components"));
     let comps = vec![
         ("cfe".to_owned(), "v7.0.1".to_owned()),
-        ("aldis-ffi".to_owned(), "0.6.0".to_owned()),
+        ("ccsds-ffi".to_owned(), "0.6.0".to_owned()),
     ];
     let m = manifest_for("a0-empty", "cfs", Transport::Tcp, &comps);
     let v: serde_json::Value = serde_json::from_str(&m).unwrap();
@@ -364,7 +364,7 @@ fn the_manifest_names_transport_and_components() {
     assert_eq!(v["nodes"], "out-of-process");
     assert_eq!(v["transport"], "tcp");
     assert_eq!(v["components"]["cfe"], "v7.0.1");
-    assert_eq!(v["components"]["aldis-ffi"], "0.6.0");
+    assert_eq!(v["components"]["ccsds-ffi"], "0.6.0");
     let m = manifest_for("a0-empty", "external", Transport::Stdio, &[]);
     assert!(m.contains(r#""transport":"stdio""#));
 }

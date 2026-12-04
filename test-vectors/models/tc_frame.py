@@ -14,7 +14,7 @@ order in which the decoder applies its checks and the reason code of each failur
 document), what a "valid header" is for the delimiter (TFVN 00 and a Frame Length of at least
 six octets), and the managed parameters the codec keeps.
 
-The model was written from those clauses, not from the Rust code (crates/aldis-tc), and must
+The model was written from those clauses, not from the Rust code (crates/ccsds-tc), and must
 stay independent of it: never port code from it, and never fix the model to agree with it.
 Arithmetic is on Python integers: the header is assembled and read as one 40-bit number, the
 CRC is computed bit by bit from the generator polynomial, and the CLCW as one 32-bit number.

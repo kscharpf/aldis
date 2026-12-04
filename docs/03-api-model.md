@@ -164,7 +164,7 @@ v1 does not implement SDLS, but every frame codec and engine reserves its fields
 ```
 SecurityLayout { header_len: 0..=64, trailer_len: 0..=N }      // per VC (TM/AOS) or per VC/MAP (TC/USLP)
 
-// A codec-level helper in aldis-core, applied by the caller; engines do not take it.
+// A codec-level helper in ccsds-core, applied by the caller; engines do not take it.
 trait SecurityHook {
     fn layout(&self) -> HookLayout;   // mandatory: Exact(SecurityLayout) or Any (API-073)
     fn protect(&mut self, ctx: FrameCtx, frame: &mut [u8], header: Range, data: Range, trailer: Range) -> Result<(), Error>;
@@ -172,7 +172,7 @@ trait SecurityHook {
 }
 ```
 
-`SecurityHook` stays, in `aldis-core`, as the shape of the call that applies SDLS to the ranges of a frame. It is a helper for the code that surrounds an engine: the framework's stages, an application, and the tests. It is no longer a type parameter of an engine and no engine holds one. It stays, rather than being withdrawn, because the contract between a real SDLS implementation and the frame (which ranges it gets, in which order it runs, which error it returns) must be written once, and the two reference hooks below need a trait to implement.
+`SecurityHook` stays, in `ccsds-core`, as the shape of the call that applies SDLS to the ranges of a frame. It is a helper for the code that surrounds an engine: the framework's stages, an application, and the tests. It is no longer a type parameter of an engine and no engine holds one. It stays, rather than being withdrawn, because the contract between a real SDLS implementation and the frame (which ranges it gets, in which order it runs, which error it returns) must be written once, and the two reference hooks below need a trait to implement.
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
@@ -195,7 +195,7 @@ Engines report notable occurrences as typed events, returned among the actions o
 
 ## 9. Error catalogue
 
-Numeric codes are stable across profiles. In the C ABI, `0` is success and an error is its code, as an unsigned status (see [C ABI profile](profiles/c-abi.md)). `cargo xtask status --write` generates from this table the `ALDIS_ERR_*` constants of the C ABI (`crates/aldis-ffi/src/status.rs`, which the header publishes), each asserted at compile time to equal `ErrorKind::<Kind>.code()`; `cargo xtask status` checks that the table runs from code 1 without a gap and that the file matches it. The file is not edited by hand.
+Numeric codes are stable across profiles. In the C ABI, `0` is success and an error is its code, as an unsigned status (see [C ABI profile](profiles/c-abi.md)). `cargo xtask status --write` generates from this table the `CCSDS_ERR_*` constants of the C ABI (`crates/ccsds-ffi/src/status.rs`, which the header publishes), each asserted at compile time to equal `ErrorKind::<Kind>.code()`; `cargo xtask status` checks that the table runs from code 1 without a gap and that the file matches it. The file is not edited by hand.
 
 | Code | Kind | Meaning |
 |---|---|---|
@@ -220,7 +220,7 @@ Numeric codes are stable across profiles. In the C ABI, `0` is success and an er
 
 ### 9.1 Field codes
 
-An error that names a field (GEN-041), such as `InvalidField`, carries a **field code**: a stable number shared by all profiles, so that the C ABI can carry it (CABI-010, CABI-021) and the differential tests can compare it (VER-053). Profiles may also expose the field's name for display. The catalogue below was created in M2 WP-0 ([M2 plan](milestones/m2-frame-codecs.md) D2, OI-27), with every field identifier that `aldis-core`, `aldis-time`, `aldis-spp`, and `aldis-epp` name, and grows with each crate. Since 2026-10-24 its codes are divided into blocks (D2 as amended that day).
+An error that names a field (GEN-041), such as `InvalidField`, carries a **field code**: a stable number shared by all profiles, so that the C ABI can carry it (CABI-010, CABI-021) and the differential tests can compare it (VER-053). Profiles may also expose the field's name for display. The catalogue below was created in M2 WP-0 ([M2 plan](milestones/m2-frame-codecs.md) D2, OI-27), with every field identifier that `ccsds-core`, `ccsds-time`, `ccsds-spp`, and `ccsds-epp` name, and grows with each crate. Since 2026-10-24 its codes are divided into blocks (D2 as amended that day).
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
@@ -232,7 +232,7 @@ An error that names a field (GEN-041), such as `InvalidField`, carries a **field
 - One code per field. A Blue Book field that several codecs carry has one row, listing every codec that names it; for example the Spacecraft Identifier of TM, TC, AOS, and USLP, or the Packet Version Number of Space and Encapsulation Packets.
 - **Kind** says what the code names. `field` is a field of a data unit defined by a Blue Book: a header field, a P-field or T-field subfield, or a data field. `parameter` is anything else an error can name: a managed parameter, a configuration value, an argument of a call, or a length the caller passes, such as a buffer length. A parameter row cites the clause that gives its limits where there is one, and otherwise the requirement it implements. `retired` is a code that names nothing any more: its row stays, the code is never reused (API-082), no error names it, and `cargo xtask fields` skips the check that a crate uses the code. Its "Used by" and "Defined by" cells say what it named.
 - **Name** is the display name: lower case, words joined by `_`, unique in the table. It is what an error's `Display` prints, and it is never compared (API-082).
-- **Used by** lists the crates that name the field, by the part of the crate name after `aldis-`: the codec crates `core`, `time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`, and the crates that have a block (below). `cargo xtask fields` rejects any other entry.
+- **Used by** lists the crates that name the field, by the part of the crate name after `ccsds-`: the codec crates `core`, `time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`, and the crates that have a block (below). `cargo xtask fields` rejects any other entry.
 - **Blocks.** Codes 1–106, assigned before the blocks, keep their numbers: they are the legacy range. Each new crate gets a **block of 50 codes**, reserved when its milestone plan is accepted, with a row in the table of blocks below; a field that only that crate names takes the next free code of its block. A field that several crates name, or that a crate without a block names (the crates of M1 and M2), takes the next free code of the **common block**, 107–149. Within a block the codes run from its first code with no gap. A code never moves (API-082): when a second crate starts to name a field of a crate's block, the code stays in that block, and "Used by" gains the second crate.
 - Since each new crate draws on its own block, pull requests for different crates never take the same code, and nothing is renumbered at merge. Two open pull requests that take the same code of one block, the common block or one crate's, are settled as roadmap §6 rule 7 settles requirement IDs: the one that merges second renumbers its rows.
 
@@ -240,14 +240,14 @@ An error that names a field (GEN-041), such as `InvalidField`, carries a **field
 |---|---|---|
 | 1–106 | legacy | M1 and M2: the codes assigned before the blocks ([M2 plan](milestones/m2-frame-codecs.md) D2) |
 | 107–149 | common | M2 plan D2 as amended 2026-10-24: fields that several crates name, or that a crate without a block names |
-| 150–199 | `cop1` | Pre-assigned 2026-10-24 to `aldis-cop1`, for M3 ([roadmap](08-roadmap.md) §1) |
-| 200–249 | `link` | Pre-assigned 2026-10-24 to `aldis-link`, for M4 ([roadmap](08-roadmap.md) §1) |
-| 250–299 | `sync` | Reserved 2026-11-05 for `aldis-sync`, for M5 ([M5 plan](milestones/m5-c-abi-completion.md) D2) |
-| 300–349 | `sdls` | Reserved 2026-11-29 for `aldis-sdls` (PR #761, OI-84/OI-85) |
+| 150–199 | `cop1` | Pre-assigned 2026-10-24 to `ccsds-cop1`, for M3 ([roadmap](08-roadmap.md) §1) |
+| 200–249 | `link` | Pre-assigned 2026-10-24 to `ccsds-link`, for M4 ([roadmap](08-roadmap.md) §1) |
+| 250–299 | `sync` | Reserved 2026-11-05 for `ccsds-sync`, for M5 ([M5 plan](milestones/m5-c-abi-completion.md) D2) |
+| 300–349 | `sdls` | Reserved 2026-11-29 for `ccsds-sdls` (PR #761, OI-84/OI-85) |
 
 The next crate's block is 350–399. `cargo xtask fields` checks that the table of blocks has this shape (the legacy range, the common block, then one block of 50 per crate, each following the one before) and that every code lies in its owner's block: a code of 1–106 is grandfathered; above them, a code that one crate with a block names alone lies in that crate's block, a code of a crate's block is named by that crate, and every other code lies in the common block.
 
-The table is the registry. `cargo xtask fields --write` generates from it the Rust module `aldis_core::field`, one `pub const` per row, [`test-vectors/core/fields.json`](../test-vectors/core/fields.json) for the C++ and binding runners, and the `ALDIS_FIELD_*` constants of the C ABI (`crates/aldis-ffi/src/field.rs`, which the header publishes); none of them is edited by hand. `cargo xtask fields`, part of `cargo xtask ci` and of the verification run, fails when a file differs from the table, when a code or name is used twice, the rows are not in code order, a code is not the next free code of its block or lies outside its owner's block, or when "Used by" names something other than a codec crate or the owner of a block. A vector case that expects an error may give the code it names (`expect.field`, [07](07-test-vectors.md) §2).
+The table is the registry. `cargo xtask fields --write` generates from it the Rust module `ccsds_core::field`, one `pub const` per row, [`test-vectors/core/fields.json`](../test-vectors/core/fields.json) for the C++ and binding runners, and the `CCSDS_FIELD_*` constants of the C ABI (`crates/ccsds-ffi/src/field.rs`, which the header publishes); none of them is edited by hand. `cargo xtask fields`, part of `cargo xtask ci` and of the verification run, fails when a file differs from the table, when a code or name is used twice, the rows are not in code order, a code is not the next free code of its block or lies outside its owner's block, or when "Used by" names something other than a codec crate or the owner of a block. A vector case that expects an error may give the code it names (`expect.field`, [07](07-test-vectors.md) §2).
 
 | Code | Name | Kind | Meaning | Used by | Defined by |
 |---|---|---|---|---|---|
@@ -268,7 +268,7 @@ The table is the registry. `cargo xtask fields --write` generates from it the Ru
 | 15 | `buf_len` | parameter | Length of the buffer that holds a big-endian integer, in octets | core | GEN-050 |
 | 16 | `value` | parameter | Value written to a bit field, or held by a modular counter | core | GEN-050; CMN-030 |
 | 17 | `bits` | parameter | Width of a modular counter, 1 to 64 bits | core | CMN-030 |
-| 18 | `record_len` | retired | Length of a record pushed to a fixed-capacity byte queue, which left `aldis-core`; no error names this code | core | API-061 |
+| 18 | `record_len` | retired | Length of a record pushed to a fixed-capacity byte queue, which left `ccsds-core`; no error names this code | core | API-061 |
 | 19 | `capacity` | parameter | Capacity of a fixed-capacity byte queue, in octets | core | GEN-011 |
 | 20 | `pfield` | field | Preamble Field (P-field) of a time code | time | 301.0 §3.1.1 |
 | 21 | `pfield_tail` | field | P-field extension octets that the time code does not define | time | 301.0 §3.1.1; TIME-005 |

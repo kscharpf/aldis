@@ -4,7 +4,7 @@
 //! Test modules carry `#[cfg_attr(coverage_nightly, coverage(off))]`, so only library code is
 //! measured. Uncovered code is justified in `coverage-waivers.toml`; the gate accepts a crate
 //! only if every miss is waived there. The crates in [`REPORTED`] are measured and reported the
-//! same way but not gated: VER-024 covers Layers 0–2, and `aldis-ffi` is above them (M2 plan
+//! same way but not gated: VER-024 covers Layers 0–2, and `ccsds-ffi` is above them (M2 plan
 //! D16).
 
 use std::fmt::Write as _;
@@ -18,7 +18,7 @@ use crate::repo;
 use crate::layers::gated;
 
 /// Crates measured and reported, not gated (M2 plan D16).
-pub const REPORTED: &[&str] = &["aldis-ffi"];
+pub const REPORTED: &[&str] = &["ccsds-ffi"];
 
 /// The four metrics reported by `llvm-cov`, in report order.
 const METRICS: &[&str] = &["regions", "functions", "lines", "branches"];
@@ -152,11 +152,11 @@ fn measured<'a>(
 }
 
 /// `xtask coverage [-p <crate>]...`: the gate for every crate, or for the crates named. With
-/// `ALDIS_COVERAGE_SHRINK=1` (`xtask check --full` sets it; set it by hand to run `coverage -p
+/// `CCSDS_COVERAGE_SHRINK=1` (`xtask check --full` sets it; set it by hand to run `coverage -p
 /// <crate>` alone) it lowers a waiver count to the
 /// measured misses when those are fewer ([`shrink_waiver`]); it never raises one.
 pub fn main(args: &[&str]) -> Result<usize, String> {
-    let shrink = std::env::var("ALDIS_COVERAGE_SHRINK").is_ok_and(|v| v == "1");
+    let shrink = std::env::var("CCSDS_COVERAGE_SHRINK").is_ok_and(|v| v == "1");
     let named = packages(args)?;
     if named.is_empty() {
         return run_selected(&gated()?, REPORTED, shrink);
@@ -257,7 +257,7 @@ fn shrink_text(
     (text, waived, notes)
 }
 
-/// With `ALDIS_COVERAGE_SHRINK=1`, applies [`shrink_text`] to `coverage-waivers.toml`, prints
+/// With `CCSDS_COVERAGE_SHRINK=1`, applies [`shrink_text`] to `coverage-waivers.toml`, prints
 /// the notes, and returns the waivers as they now stand.
 fn shrink_file(krate: &str, missed: [u64; 4], waived: [u64; 4]) -> Result<[u64; 4], String> {
     let path = repo::root().join("coverage-waivers.toml");
@@ -273,13 +273,13 @@ fn shrink_file(krate: &str, missed: [u64; 4], waived: [u64; 4]) -> Result<[u64; 
 }
 
 /// The crates that `xtask check --full` measures for a change to the crates `names` (directories
-/// of `crates/`): those, or `None` for every crate. Every crate when `aldis-core` is among them,
-/// since every crate builds on it, and when a name is no measured crate (`aldis-testkit`, a
+/// of `crates/`): those, or `None` for every crate. Every crate when `ccsds-core` is among them,
+/// since every crate builds on it, and when a name is no measured crate (`ccsds-testkit`, a
 /// facade): its tests reach code that the gate measures in other crates, so a scoped run could
 /// pass where the whole run fails. `names` empty is every crate as well.
 pub fn select(names: &[String], gated: &[&str], reported: &[&str]) -> Option<Vec<String>> {
     let measured = |n: &String| gated.contains(&n.as_str()) || reported.contains(&n.as_str());
-    if names.is_empty() || names.iter().any(|n| n == "aldis-core" || !measured(n)) {
+    if names.is_empty() || names.iter().any(|n| n == "ccsds-core" || !measured(n)) {
         return None;
     }
     Some(
@@ -534,7 +534,7 @@ fn judge(
             println!(
                 "error: VER-024 {krate} {metric}: {allowed} waived but only {missed} missed; \
                  shrink the waiver: run \
-                 `ALDIS_COVERAGE_SHRINK=1 cargo xtask coverage -p {krate}` and commit the result"
+                 `CCSDS_COVERAGE_SHRINK=1 cargo xtask coverage -p {krate}` and commit the result"
             );
             problems += 1;
         }
@@ -550,28 +550,28 @@ mod tests {
         n.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    const GATED: [&str; 3] = ["aldis-core", "aldis-spp", "aldis-tm"];
+    const GATED: [&str; 3] = ["ccsds-core", "ccsds-spp", "ccsds-tm"];
 
     #[test]
     fn a_change_selects_its_own_crates() {
         // req: VER-068
-        let sel = |n: &[&str]| select(&names(n), &GATED, &["aldis-ffi"]);
-        assert_eq!(sel(&["aldis-spp"]), Some(names(&["aldis-spp"])));
+        let sel = |n: &[&str]| select(&names(n), &GATED, &["ccsds-ffi"]);
+        assert_eq!(sel(&["ccsds-spp"]), Some(names(&["ccsds-spp"])));
         assert_eq!(
-            sel(&["aldis-tm", "aldis-spp", "aldis-ffi"]),
-            Some(names(&["aldis-spp", "aldis-tm", "aldis-ffi"]))
+            sel(&["ccsds-tm", "ccsds-spp", "ccsds-ffi"]),
+            Some(names(&["ccsds-spp", "ccsds-tm", "ccsds-ffi"]))
         );
     }
 
     #[test]
     fn a_change_that_may_reach_other_crates_selects_them_all() {
         // req: VER-068
-        let sel = |n: &[&str]| select(&names(n), &GATED, &["aldis-ffi"]);
-        // `aldis-core` is under every crate; `aldis-testkit` is no measured crate, so a scoped
+        let sel = |n: &[&str]| select(&names(n), &GATED, &["ccsds-ffi"]);
+        // `ccsds-core` is under every crate; `ccsds-testkit` is no measured crate, so a scoped
         // run could pass where the whole run fails; nothing named is every crate too.
-        assert_eq!(sel(&["aldis-core"]), None);
-        assert_eq!(sel(&["aldis-spp", "aldis-testkit"]), None);
-        assert_eq!(sel(&["aldis-testkit"]), None);
+        assert_eq!(sel(&["ccsds-core"]), None);
+        assert_eq!(sel(&["ccsds-spp", "ccsds-testkit"]), None);
+        assert_eq!(sel(&["ccsds-testkit"]), None);
         assert_eq!(sel(&[]), None);
     }
 
@@ -580,23 +580,23 @@ mod tests {
         // req: VER-070
         assert_eq!(packages(&[]), Ok(vec![]));
         assert_eq!(
-            packages(&["-p", "aldis-spp", "-p", "aldis-tm", "-p", "aldis-spp"]),
-            Ok(vec!["aldis-spp", "aldis-tm"])
+            packages(&["-p", "ccsds-spp", "-p", "ccsds-tm", "-p", "ccsds-spp"]),
+            Ok(vec!["ccsds-spp", "ccsds-tm"])
         );
         assert!(packages(&["-p"]).is_err());
-        assert!(packages(&["aldis-spp"]).is_err());
-        assert!(packages(&["-p", "aldis-spp", "--all"]).is_err());
+        assert!(packages(&["ccsds-spp"]).is_err());
+        assert!(packages(&["-p", "ccsds-spp", "--all"]).is_err());
     }
 
     #[test]
     fn an_unmeasured_crate_is_refused_with_the_measured_ones_listed() {
         // req: VER-070
-        let ok = measured(&["aldis-tm", "aldis-ffi"], &GATED, &["aldis-ffi"]);
-        assert_eq!(ok, Ok((vec!["aldis-tm"], vec!["aldis-ffi"])));
-        let err = measured(&["aldis-testkit"], &GATED, &["aldis-ffi"]).unwrap_err();
+        let ok = measured(&["ccsds-tm", "ccsds-ffi"], &GATED, &["ccsds-ffi"]);
+        assert_eq!(ok, Ok((vec!["ccsds-tm"], vec!["ccsds-ffi"])));
+        let err = measured(&["ccsds-testkit"], &GATED, &["ccsds-ffi"]).unwrap_err();
         assert!(
-            err.contains("`aldis-testkit`")
-                && err.contains("aldis-core, aldis-spp, aldis-tm, aldis-ffi"),
+            err.contains("`ccsds-testkit`")
+                && err.contains("ccsds-core, ccsds-spp, ccsds-tm, ccsds-ffi"),
             "{err}"
         );
     }
@@ -605,7 +605,7 @@ mod tests {
     fn missed_lines_and_branches_print_as_ranges() {
         // req: VER-070
         let lcov = "\
-SF:crates/aldis-spp/src/view.rs
+SF:crates/ccsds-spp/src/view.rs
 DA:10,3
 DA:11,0
 DA:12,0
@@ -616,35 +616,35 @@ BRDA:30,0,0,2
 BRDA:30,0,1,-
 BRDA:31,0,0,0
 end_of_record
-SF:crates/aldis-tm/src/view.rs
+SF:crates/ccsds-tm/src/view.rs
 DA:1,0
 end_of_record
-SF:crates/aldis-spp/src/secondary.rs
+SF:crates/ccsds-spp/src/secondary.rs
 DA:5,1
 end_of_record
 ";
         assert_eq!(
-            missed(lcov, "crates/aldis-spp/"),
+            missed(lcov, "crates/ccsds-spp/"),
             [
-                "crates/aldis-spp/src/view.rs:11-13 (lines)",
-                "crates/aldis-spp/src/view.rs:20 (lines)",
-                "crates/aldis-spp/src/view.rs:30-31 (branch)",
+                "crates/ccsds-spp/src/view.rs:11-13 (lines)",
+                "crates/ccsds-spp/src/view.rs:20 (lines)",
+                "crates/ccsds-spp/src/view.rs:30-31 (branch)",
             ]
         );
-        assert_eq!(missed(lcov, "crates/aldis-core/"), <[String; 0]>::default());
+        assert_eq!(missed(lcov, "crates/ccsds-core/"), <[String; 0]>::default());
     }
 
-    const WAIVERS: &str = "# header\n\n[[waiver]]\ncrate = \"aldis-a\"\nmetric = \"regions\"\n\
-        count = 5\njustification = \"count = 9 stays\"\n\n[[waiver]]\ncrate = \"aldis-a\"\n\
+    const WAIVERS: &str = "# header\n\n[[waiver]]\ncrate = \"ccsds-a\"\nmetric = \"regions\"\n\
+        count = 5\njustification = \"count = 9 stays\"\n\n[[waiver]]\ncrate = \"ccsds-a\"\n\
         metric = \"lines\"\ncount = 2 # why\njustification = \"x\"\n";
 
     #[test]
     fn a_waiver_above_the_misses_shrinks_and_only_its_count_line_changes() {
         // req: VER-024
-        let (new, old) = shrink_waiver(WAIVERS, "aldis-a", "regions", 3).unwrap();
+        let (new, old) = shrink_waiver(WAIVERS, "ccsds-a", "regions", 3).unwrap();
         assert_eq!(old, 5);
         assert_eq!(new, WAIVERS.replacen("count = 5\n", "count = 3\n", 1));
-        let (new, old) = shrink_waiver(WAIVERS, "aldis-a", "lines", 0).unwrap();
+        let (new, old) = shrink_waiver(WAIVERS, "ccsds-a", "lines", 0).unwrap();
         assert_eq!(
             (old, new),
             (2, WAIVERS.replacen("count = 2 # why", "count = 0 # why", 1))
@@ -654,31 +654,31 @@ end_of_record
     #[test]
     fn a_waiver_equal_to_the_misses_is_left_alone() {
         // req: VER-024
-        assert_eq!(shrink_waiver(WAIVERS, "aldis-a", "regions", 5), None);
+        assert_eq!(shrink_waiver(WAIVERS, "ccsds-a", "regions", 5), None);
     }
 
     #[test]
     fn a_waiver_below_the_misses_is_never_raised() {
         // req: VER-024
-        assert_eq!(shrink_waiver(WAIVERS, "aldis-a", "regions", 6), None);
-        assert_eq!(shrink_waiver(WAIVERS, "aldis-a", "branches", 0), None);
-        assert_eq!(shrink_waiver(WAIVERS, "aldis-b", "regions", 0), None);
+        assert_eq!(shrink_waiver(WAIVERS, "ccsds-a", "regions", 6), None);
+        assert_eq!(shrink_waiver(WAIVERS, "ccsds-a", "branches", 0), None);
+        assert_eq!(shrink_waiver(WAIVERS, "ccsds-b", "regions", 0), None);
     }
 
     #[test]
     fn nothing_is_written_while_any_metric_of_the_crate_is_over_its_waiver() {
         // req: VER-024
         // regions 3 < 5 would shrink, but lines 3 > 2 does not: the text stays as it is.
-        let (text, waived, notes) = shrink_text(WAIVERS, "aldis-a", [3, 0, 3, 0], [5, 0, 2, 0]);
+        let (text, waived, notes) = shrink_text(WAIVERS, "ccsds-a", [3, 0, 3, 0], [5, 0, 2, 0]);
         assert_eq!(
             (text.as_str(), waived, notes.len()),
             (WAIVERS, [5, 0, 2, 0], 0)
         );
-        let (text, waived, notes) = shrink_text(WAIVERS, "aldis-a", [3, 0, 2, 0], [5, 0, 2, 0]);
+        let (text, waived, notes) = shrink_text(WAIVERS, "ccsds-a", [3, 0, 2, 0], [5, 0, 2, 0]);
         assert_eq!(waived, [3, 0, 2, 0]);
         assert_ne!(text, WAIVERS);
         assert!(notes[0].contains("update its justification"), "{notes:?}");
-        let (_, _, notes) = shrink_text(WAIVERS, "aldis-a", [5, 0, 0, 0], [5, 0, 2, 0]);
+        let (_, _, notes) = shrink_text(WAIVERS, "ccsds-a", [5, 0, 0, 0], [5, 0, 2, 0]);
         assert!(notes[0].contains("remove the entry"), "{notes:?}");
     }
 
@@ -686,9 +686,9 @@ end_of_record
     fn several_entries_for_a_metric_are_reported_and_left_alone() {
         // req: VER-024
         let two = format!(
-            "{WAIVERS}\n[[waiver]]\ncrate = \"aldis-a\"\nmetric = \"regions\"\ncount = 1\njustification = \"y\"\n"
+            "{WAIVERS}\n[[waiver]]\ncrate = \"ccsds-a\"\nmetric = \"regions\"\ncount = 1\njustification = \"y\"\n"
         );
-        let (text, _, notes) = shrink_text(&two, "aldis-a", [0, 0, 2, 0], [6, 0, 2, 0]);
+        let (text, _, notes) = shrink_text(&two, "ccsds-a", [0, 0, 2, 0], [6, 0, 2, 0]);
         assert_eq!(text, two);
         assert!(notes[0].contains("by hand"), "{notes:?}");
     }

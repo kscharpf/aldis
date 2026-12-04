@@ -6,8 +6,8 @@
 
 // req: SPP-013, GEN-020, VER-022
 
-use aldis_core::ids::{Apid, SeqCount};
-use aldis_spp::{
+use ccsds_core::ids::{Apid, SeqCount};
+use ccsds_spp::{
     Discard, PacketType, Reassembler, Segmenter, SequenceCounter, SpacePacket, SppConfig, Status,
 };
 use libfuzzer_sys::arbitrary::{Result, Unstructured};

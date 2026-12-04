@@ -14,14 +14,14 @@
 //! master copy was acknowledged by a CLCW or purged by an Alert, Initialize, or Terminate since),
 //! the request still gets its `TransmitDone` and no frame leaves (APP-144, §4.5.1 step 4(b)).
 
-use aldis::cop1::{
+use metal_ccsds::cop1::{
     Alert, AlertReason, DirectiveNotification, DirectiveNotify, Fop1Event, Fop1Input, Fop1Output,
     Fop1State, FrameKind, HeldKind, TransferNotification, TransferNotify,
 };
-use aldis::core::time::Instant;
-use aldis::core::{Error, ErrorKind};
-use aldis::link::common::Qos;
-use aldis::tc::Clcw;
+use metal_ccsds::core::time::Instant;
+use metal_ccsds::core::{Error, ErrorKind};
+use metal_ccsds::link::common::Qos;
+use metal_ccsds::tc::Clcw;
 use refapp_scenario::Output;
 
 use super::{FrameUplink, STAGE_FOP1, STAGE_NEXT_FDU, UplinkProtocol};
@@ -259,7 +259,7 @@ impl<P: UplinkProtocol, const M: usize, const F: usize> FrameUplink<P, M, F> {
         area: &mut [u8],
         out: &mut dyn Output,
     ) -> Option<Vec<u8>> {
-        use aldis::link::segmenter::{SegmenterInput, SegmenterOutput};
+        use metal_ccsds::link::segmenter::{SegmenterInput, SegmenterOutput};
         let request = SegmenterInput::NextFdu { handle, qos };
         let actions = match self.segmenter.step(request, now, area) {
             Ok(actions) => actions,

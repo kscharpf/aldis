@@ -6,8 +6,8 @@
 
 // req: TC-030, TC-031, API-031, API-032, GEN-020, VER-022
 
-use aldis_core::{DecodeMode, ErrorKind};
-use aldis_tc::{Clcw, TcAnomaly};
+use ccsds_core::{DecodeMode, ErrorKind};
+use ccsds_tc::{Clcw, TcAnomaly};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

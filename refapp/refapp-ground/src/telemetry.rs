@@ -3,15 +3,15 @@
 //! Specification: `docs/reference-application.md` §2.2, §3.1, §3.2, §3.3.4, §6.6, §7.4; APP-011,
 //! APP-018, APP-022, APP-130.
 
-use aldis::core::counter::Continuity;
-use aldis::core::crc::crc16;
-use aldis::core::ids::Apid;
-use aldis::core::{Error, ErrorKind};
-use aldis::spp::{
+use metal_ccsds::core::counter::Continuity;
+use metal_ccsds::core::crc::crc16;
+use metal_ccsds::core::ids::Apid;
+use metal_ccsds::core::{Error, ErrorKind};
+use metal_ccsds::spp::{
     PacketType, ReassemblerState, SecondaryHeaderLayout, SequenceFlags, SequenceTracker,
     SpacePacket, SpacePacketHeader, Status, TimeHeaderLayout, Tracked,
 };
-use aldis::time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
+use metal_ccsds::time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
 use refapp_scenario::generated::{apid, time};
 use refapp_scenario::{Crc16, Output};
 
@@ -262,7 +262,7 @@ fn parse_sdu(sdu: &[u8]) -> Result<(u32, u16, Crc16), Error> {
 #[cfg(test)]
 mod tests {
     use super::{decode, parse_sdu};
-    use aldis::core::ErrorKind;
+    use metal_ccsds::core::ErrorKind;
     use refapp_scenario::Crc16;
 
     #[test]

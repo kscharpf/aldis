@@ -10,7 +10,7 @@ symbols 12-15 the FHEC (bits 48-63), each symbol sent from its left bit; bit 0 i
 significant bit of octet 0 (§1.6.3). Octets 2-4, the Virtual Channel Frame Count, are not
 protected.
 
-The model shares no method with the Rust codec (crates/aldis-aos/src/fhec.rs), and must stay
+The model shares no method with the Rust codec (crates/ccsds-aos/src/fhec.rs), and must stay
 independent of it: never port code from it, and never fix the model to agree with it.
 GF(2^4) arithmetic is carry-less multiplication reduced by F(x), with no tables; a 15-symbol
 word is a codeword when its polynomial vanishes at a^6 ... a^9; the FHEC is found by solving

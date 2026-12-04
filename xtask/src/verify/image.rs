@@ -5,7 +5,7 @@
 //! and an unchanged commit reuses the one already built.
 //!
 //! On a GitHub-hosted runner the image may instead be pulled from the project's registry
-//! (VER-060): `ALDIS_VERIFY_PULL` names the repository, and an image is used only when its labels
+//! (VER-060): `CCSDS_VERIFY_PULL` names the repository, and an image is used only when its labels
 //! name the same input hash and a commit whose image inputs hash to it. The workflows push the
 //! images they build (`verify image --push`, or `verify --push-image` in a run that needs one),
 //! tagged `<hash>-<arch>`. A run in which no gating check needs the container uses no image
@@ -21,14 +21,14 @@ use super::{Options, git};
 use crate::repo;
 
 /// Label with the full SHA-256 of the image inputs.
-const LABEL_INPUTS: &str = "dev.aldis.verify.inputs";
+const LABEL_INPUTS: &str = "dev.metal-ccsds.verify.inputs";
 /// Label with the commit the image was built from (OCI annotation).
 const LABEL_REVISION: &str = "org.opencontainers.image.revision";
 /// Label with the repository the image was built from (OCI annotation); GitHub links the
 /// package to that repository when it is first pushed.
 const LABEL_SOURCE: &str = "org.opencontainers.image.source";
 /// Environment variable naming the registry repository to pull the image from, if set.
-const PULL_VAR: &str = "ALDIS_VERIFY_PULL";
+const PULL_VAR: &str = "CCSDS_VERIFY_PULL";
 
 /// The files the image is built from, at their repository paths.
 pub const INPUTS: &[&str] = &[
@@ -41,7 +41,7 @@ pub const INPUTS: &[&str] = &[
 ];
 
 /// Named volume holding the Cargo registry and the Rust build output between runs.
-const CACHE_VOLUME: &str = "aldis-verify-cache";
+const CACHE_VOLUME: &str = "metal-ccsds-verify-cache";
 
 /// A container engine command line.
 pub struct Engine {
@@ -49,9 +49,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `ALDIS_VERIFY_ENGINE`, else the first of podman and docker that answers.
+    /// `CCSDS_VERIFY_ENGINE`, else the first of podman and docker that answers.
     pub fn detect() -> Result<Self, String> {
-        let candidates: Vec<String> = match std::env::var("ALDIS_VERIFY_ENGINE") {
+        let candidates: Vec<String> = match std::env::var("CCSDS_VERIFY_ENGINE") {
             Ok(e) => vec![e],
             Err(_) => vec!["podman".to_owned(), "docker".to_owned()],
         };
@@ -68,7 +68,7 @@ impl Engine {
             })
             .ok_or_else(|| {
                 "no container engine answers: start podman (`podman machine start`) or Docker \
-                 Engine, or name one in ALDIS_VERIFY_ENGINE (VER-056)"
+                 Engine, or name one in CCSDS_VERIFY_ENGINE (VER-056)"
                     .to_owned()
             })
     }
@@ -116,13 +116,13 @@ impl Engine {
         self.output(&["image", "inspect", "--format", format, image])
     }
 
-    /// The image for `commit`: the local build if there is one; else, when `ALDIS_VERIFY_PULL`
+    /// The image for `commit`: the local build if there is one; else, when `CCSDS_VERIFY_PULL`
     /// names a registry repository, the image pulled from it if its labels hold (VER-060); else
     /// a new local build.
     pub fn ensure_image(&self, commit: &str) -> Result<Image, String> {
         let (inputs, files) = input_hash(commit)?;
         let arch = arch()?;
-        let local = format!("localhost/aldis-verify:{}", short(&inputs));
+        let local = format!("localhost/metal-ccsds-verify:{}", short(&inputs));
         let built = |tag: &str, id: String| Image {
             tag: tag.to_owned(),
             id,
@@ -431,8 +431,8 @@ mod tests {
     fn registry_tags_and_input_hashes() {
         let inputs = "0123456789abcdef".repeat(4);
         assert_eq!(
-            remote_tag("ghcr.io/o/aldis-verify", &inputs, "amd64"),
-            "ghcr.io/o/aldis-verify:0123456789abcdef-amd64"
+            remote_tag("ghcr.io/o/metal-ccsds-verify", &inputs, "amd64"),
+            "ghcr.io/o/metal-ccsds-verify:0123456789abcdef-amd64"
         );
         // The hash of a commit's image inputs is recomputed from git, and is that of HEAD for
         // the commit that HEAD is.
@@ -445,9 +445,12 @@ mod tests {
         assert!(revision_hash(&"0".repeat(40)).is_err());
         // The reference is that tag in the repository, for this host's architecture; a host of
         // another architecture (the big-endian run is on s390x) has none.
-        let made = reference(&head, "ghcr.io/o/aldis-verify");
+        let made = reference(&head, "ghcr.io/o/metal-ccsds-verify");
         match arch() {
-            Ok(arch) => assert_eq!(made, Ok(remote_tag("ghcr.io/o/aldis-verify", &hash, arch))),
+            Ok(arch) => assert_eq!(
+                made,
+                Ok(remote_tag("ghcr.io/o/metal-ccsds-verify", &hash, arch))
+            ),
             Err(why) => assert_eq!(made, Err(why)),
         }
     }

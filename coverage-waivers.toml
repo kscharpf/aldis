@@ -6,87 +6,87 @@
 # Waivers are reviewed per release.
 #
 # [[waiver]]
-# crate = "aldis-core"
+# crate = "ccsds-core"
 # metric = "branches"          # regions | functions | lines | branches
 # count = 1
 # justification = "src/x.rs:12 — why this cannot be reached by a test"
 #
-# aldis-core is fully covered.
+# ccsds-core is fully covered.
 
 [[waiver]]
-crate = "aldis-uslp"
+crate = "ccsds-uslp"
 metric = "regions"
 count = 4
 justification = "src/view.rs (1), src/truncated.rs (1), src/writer.rs (2) — the error return of `?` on `framed()` in `truncated::split` (the layout is computed for the length of the frame it is applied to, CMN-040), the `?` of the two `oid_tfdf` calls in the writer (the frame length limit keeps a TFDZ within the 16-bit pointer; `oid_tfdf` is unit-tested directly with a longer one), and in view.rs on `read_vcf_count()`, whose frame holds the Primary Header including the VCF Count (the layout of `frame_layout` fits it, so the field lies inside the frame). The error is a broken invariant that no input reaches (GEN-020). `framed()` is unit-tested directly with an argument of the wrong length. The checked slice sites of the writer moved to the core `FrameWriter` (M6 WP-2d), which has none."
 
 [[waiver]]
-crate = "aldis-cop1"
+crate = "ccsds-cop1"
 metric = "regions"
 count = 10
 justification = "src/fop1.rs, src/fop1/act.rs, src/fop1/commit.rs, src/farm1.rs — arms and error returns that no input reaches, each an explicit error or a skipped step and not a default (GEN-020): in `Fop1Target::tc`, `VcConfig::new` and `VcTable::new` (after `PhysicalChannelConfig::new` accepted the same length and FECF), the `?` of the `encode` calls (the FDU was checked against `max_fdu_len` by `check_fdu`, and a Control Command always fits); in `encode_at` the `?` error return of `self.encode(sequence_number, payload, dst)?` (which `encode` does not return for a checked input); in `Fop1Decision::commit` (src/fop1/commit.rs) the `split_first_mut` of a position that is below `Q` by the loop bound, and the arm for a new Type-AD entry whose FDU is missing (its decision encoded the same frame); `push_sent` in `transmit_bc` (src/fop1/act.rs; the cells that transmit a Type-BC frame run Initialize first, which empties the Sent_Queue); and in `Farm1Frame::from_uslp` (src/farm1.rs) the `?` on `full.octets().get(full.layout().data()).ok_or(InternalError)` (the codec guarantees `full.layout().data()` lies within `full.octets()`). The sweep test `every_failure_of_a_cell_leaves_the_state_unchanged` reaches every other failure of a cell."
 
 [[waiver]]
-crate = "aldis-cop1"
+crate = "ccsds-cop1"
 metric = "lines"
 count = 4
 justification = "`Fop1Target::tc` (the two `Err(e) => return Err(e)` arms of the `const fn`, which cannot use `?`: `PhysicalChannelConfig::new` accepted the length and FECF, so `VcConfig::new` and `VcTable::new` do not fail for them) and `Fop1Decision::commit` in src/fop1/commit.rs (the `else` of `split_first_mut` for a position below `Q`, and the arm for a new Type-AD entry without its FDU): each is a branch that the checked Physical Channel, the loop bound, or the decision's own earlier encode of the same frame excludes, and that is an explicit error return or a skip and not a default (GEN-020)."
 
 [[waiver]]
-crate = "aldis-cop1"
+crate = "ccsds-cop1"
 metric = "branches"
 count = 1
 justification = "`Fop1Decision::commit` in src/fop1/commit.rs: the `split_first_mut` of the slice from position `p`, which is below `Q` by the loop bound, has no `None` case."
 
 [[waiver]]
-crate = "aldis-link"
+crate = "ccsds-link"
 metric = "regions"
 count = 192
 justification = "Unreachable `?` error returns and defensive internal-invariant arms across the concrete protocol-channel enums and const-capacity instantiations, each returning an explicit error or no-op (not a default, GEN-020): in src/receiver.rs, src/receiver/kernel.rs, and src/receiver/*.rs, `Actions::push` and `FrameContext::put` / `deliver_*` (the bound of 5 is driven to its worst case by `tests/frame_receiver.rs`, and the output area is checked up front), `header`/`vc_of`/`map_of`/`FirstHeaderPointer::try_from` on masked/bounded frame fields, `FramedBytes::new` on computed layouts, VC slot lookups, cross-protocol `match` fallback arms already excluded by `FrameReceiverConfig::new`, and TM/TC arms of `raw_insert_zone_offset` excluded by `with_raw_frames`; in src/generator.rs and src/extractor.rs, `Actions::push`, `Cx::write`, `encode_pointer`, idle packet builders, `write_idle_field`, `pull_from_queue`, and `ok_or(InternalError)` on checked internal buffers; in src/mux.rs, src/mux/kernel.rs, src/access.rs, and src/bitstream.rs, `primary_header`/`write_primary_header` on checked configurations, cross-protocol VC match fallbacks excluded by `ChannelMuxConfig::new`, `uslp_pointer` on bounded zones, and `ok_or(InternalError)` on checked internal buffers; in src/segmenter.rs, src/segmenter/kernel.rs, src/reassembler.rs, src/reassembler/kernel.rs, and src/cltu.rs, `Actions::push` (reassembler), `out.init_range` after up-front capacity checks, cross-protocol `write_header` fallback excluded by `MapSegmenterConfig::new`, `MapId::<6>::new` on already-validated TC map IDs, `ok_or(InternalError)` on checked queue entries and MAP slots, and `check_same` `?` error returns across unused `const`-generic instantiations. Shared queue shifts (`common::remove_range`, `common::insert_at`), slot setters (`set_stream_timer`, `set_assembly`), `PacketRun::next`, `head_packet_len`, `set_bit`, and internal invariant checks are covered directly at 100%."
 
 [[waiver]]
-crate = "aldis-link"
+crate = "ccsds-link"
 metric = "lines"
 count = 39
 justification = "Lines belonging to the unreachable `?` error returns and cross-protocol match fallback arms of the regions waiver above (including standalone `)?;` lines in src/mux.rs, src/receiver/aos.rs, src/receiver/tm.rs, and cross-protocol fallbacks in src/mux.rs, src/receiver.rs, and src/segmenter.rs). None is reachable (GEN-020)."
 
 [[waiver]]
-crate = "aldis-link"
+crate = "ccsds-link"
 metric = "branches"
 count = 23
 justification = "Branches belonging to the unreachable `?` error returns and cross-protocol match fallback arms of the regions waiver above. None is reachable (GEN-020)."
 
 [[waiver]]
-crate = "aldis-sync"
+crate = "ccsds-sync"
 metric = "regions"
 count = 4
 justification = "src/search.rs, `AsmSearch::chunk` and `AsmSearch::store` — error returns and arms that no input reaches, each an explicit error or a skipped store and not a default (GEN-020): the `let ... else` for the unit range of the output area and the partial-unit storage (the area was checked against the units the chunk completes before the first unit is written, and a unit is at most `FRAME` octets by `check_capacity`), the `?` of `Actions::push` (the bound `ACTIONS` is `max_actions(CHUNK)`, driven to its worst case by `tests/engine.rs`), and the `None` arm of the `get_mut` of `store` (the index is below the unit length, which is at most `FRAME` octets)."
 
 [[waiver]]
-crate = "aldis-sync"
+crate = "ccsds-sync"
 metric = "lines"
 count = 3
 justification = "src/search.rs, `AsmSearch::chunk` and `AsmSearch::store` — error returns and arms that no input reaches, each an explicit error or a skipped store and not a default (GEN-020): the `let ... else` for the unit range of the output area and the partial-unit storage (the area was checked against the units the chunk completes before the first unit is written, and a unit is at most `FRAME` octets by `check_capacity`), the `?` of `Actions::push` (the bound `ACTIONS` is `max_actions(CHUNK)`, driven to its worst case by `tests/engine.rs`), and the `None` arm of the `get_mut` of `store` (the index is below the unit length, which is at most `FRAME` octets)."
 
 [[waiver]]
-crate = "aldis-sync"
+crate = "ccsds-sync"
 metric = "branches"
 count = 3
 justification = "src/search.rs, `AsmSearch::chunk` and `AsmSearch::store` — error returns and arms that no input reaches, each an explicit error or a skipped store and not a default (GEN-020): the `let ... else` for the unit range of the output area and the partial-unit storage (the area was checked against the units the chunk completes before the first unit is written, and a unit is at most `FRAME` octets by `check_capacity`), the `?` of `Actions::push` (the bound `ACTIONS` is `max_actions(CHUNK)`, driven to its worst case by `tests/engine.rs`), and the `None` arm of the `get_mut` of `store` (the index is below the unit length, which is at most `FRAME` octets)."
 
 [[waiver]]
-crate = "aldis-epp"
+crate = "ccsds-epp"
 metric = "regions"
 count = 1
 justification = "src/writer.rs — the error return of `?` on `EncapsulationHeader::packet_len_of` in `EncapsulationWriter::finish`: `begin` checked the header against `max_data_len` and `finish` checks `data_len <= max_data_len`, so the total fits the 32-bit field and no input reaches the error, which replaces a clamp to `u32::MAX` (GEN-020). `packet_len_of` is unit-tested directly with a length above `u32::MAX`."
 
 [[waiver]]
-crate = "aldis-sdls"
+crate = "ccsds-sdls"
 metric = "regions"
 count = 9
 justification = "src/aad.rs (1) and src/engine.rs (8) — arms and `?` error returns that no input reaches, each an explicit error return and not a default (GEN-020): in `aad.rs`, the `_` arm of `match ctx.protocol` on `#[non_exhaustive] Protocol`; in `engine.rs`, the 8 `?` error returns in `prepare_protect` and `prepare_verify` on `FreshNonce::from_counter` (1), `SequenceNumber::encode_be` (2), `encode_header` (2), `SecurityHeaderView::decode` (1), and `SequenceNumber::decode_be` (2) after `SaConfig::new` and earlier length/SPI checks already proved the exact header, trailer, SPI, and counter bounds (each helper is unit-tested directly on its error paths)."
 
 [[waiver]]
-crate = "aldis-sdls"
+crate = "ccsds-sdls"
 metric = "lines"
 count = 1
 justification = "src/aad.rs:120 (`_` arm of `match ctx.protocol` on `#[non_exhaustive] Protocol`)."

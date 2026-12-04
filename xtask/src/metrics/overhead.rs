@@ -379,9 +379,9 @@ mod tests {
     #[test]
     fn paths_are_product_or_process() {
         for path in [
-            "crates/aldis-core/src/lib.rs",
-            "cpp/include/aldis/core/error.hpp",
-            "include/aldis/aldis.h",
+            "crates/ccsds-core/src/lib.rs",
+            "cpp/include/ccsds/core/error.hpp",
+            "include/ccsds/ccsds.h",
             "test-vectors/core/fields.json",
             "specs/manifest.tsv",
             "exerciser/src/main.rs",
@@ -491,7 +491,7 @@ mod tests {
     fn two() -> (Pr, Pr) {
         let mut raw = super::super::pr::tests::fixture();
         raw.commit_files = BTreeMap::from([
-            ("a".to_owned(), changed(&["crates/aldis-core/src/lib.rs"])),
+            ("a".to_owned(), changed(&["crates/ccsds-core/src/lib.rs"])),
             (
                 "c".to_owned(),
                 changed(&["xtask/src/main.rs", "docs/04-engines.md"]),

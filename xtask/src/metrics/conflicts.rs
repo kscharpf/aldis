@@ -57,7 +57,7 @@ pub mod tests {
     impl TempRepo {
         pub fn new(name: &str) -> Self {
             let dir = std::env::temp_dir()
-                .join(format!("aldis-xtask-metrics-{name}-{}", std::process::id()));
+                .join(format!("ccsds-xtask-metrics-{name}-{}", std::process::id()));
             drop(std::fs::remove_dir_all(&dir));
             std::fs::create_dir_all(&dir).unwrap();
             let repo = Self(dir);

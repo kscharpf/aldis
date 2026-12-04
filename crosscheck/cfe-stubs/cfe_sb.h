@@ -6,8 +6,8 @@
  * modules/sb/fsw/inc/cfe_sb_internal_cfg.h). The harness passes only CFE_SB_INVALID_MSG_ID to
  * CFE_MSG_Init, so CFE_MSG_SetMsgId is never reached; it is linked because CFE_MSG_Init calls it.
  */
-#ifndef ALDIS_CFE_STUB_CFE_SB_H
-#define ALDIS_CFE_STUB_CFE_SB_H
+#ifndef CCSDS_CFE_STUB_CFE_SB_H
+#define CCSDS_CFE_STUB_CFE_SB_H
 
 #include "cfe_sb_api_typedefs.h"
 

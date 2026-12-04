@@ -6,7 +6,7 @@
 
 use std::process::ExitCode;
 
-use aldis_crosscheck::{Check, FileReport, cfe, cfe_properties, check_file, spp, time};
+use ccsds_crosscheck::{Check, FileReport, cfe, cfe_properties, check_file, spp, time};
 
 /// The vector files `spacepackets` checks.
 const CHECKED: &[(&str, Check)] = &[
@@ -27,7 +27,7 @@ const CHECKED: &[(&str, Check)] = &[
     ("time/ascii.json", time::check_ascii),
 ];
 
-/// The Space Packet vector files whose packets cFE's `MSG` module reads and builds, against Aldis.
+/// The Space Packet vector files whose packets cFE's `MSG` module reads and builds, against metal-ccsds.
 const PACKETS_CFE: &[(&str, Check)] = &[
     ("spp/decode_valid.json", cfe::check_packets),
     ("spp/decode_invalid.json", cfe::check_packets),
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
     println!();
     disagreements += run(
         "Cross-check against NASA cFE MSG v7.0.1: the primary header of every well-formed \
-         packet, read and built by cFE and by Aldis (docs/verification/cross-checks.md)",
+         packet, read and built by cFE and by metal-ccsds (docs/verification/cross-checks.md)",
         PACKETS_CFE,
     );
     disagreements += run(
@@ -109,7 +109,7 @@ fn main() -> ExitCode {
          (docs/verification/cross-checks.md)",
         CHECKED_CFE,
     );
-    println!("Properties, cFE MSG v7.0.1 against Aldis (fixed seed):");
+    println!("Properties, cFE MSG v7.0.1 against metal-ccsds (fixed seed):");
     for p in &cfe_properties::run() {
         println!(
             "  {:48} {:5} agree  {:3} disagree",

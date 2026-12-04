@@ -1,4 +1,4 @@
-{"kind":"header","scenario":"aldis-refapp","scenario_version":1,"case":"a1-rejects","trace_version":1,"requirements":["APP-010","APP-012","APP-013","APP-016","APP-017","APP-024","APP-126","APP-127","APP-128","APP-129"]}
+{"kind":"header","scenario":"ccsds-refapp","scenario_version":1,"case":"a1-rejects","trace_version":1,"requirements":["APP-010","APP-012","APP-013","APP-016","APP-017","APP-024","APP-126","APP-127","APP-128","APP-129"]}
 {"t_us":0,"kind":"packet_out","node":"flight","apid":16,"hex":"0810C00000257D2B750000000000000000000000000100000000000003E807D00BB80FA0138817701B581F40"}
 {"t_us":0,"kind":"unit_sent","dir":"down","index":0,"hex":"0810C00000257D2B750000000000000000000000000100000000000003E807D00BB80FA0138817701B581F40"}
 {"t_us":10000,"kind":"unit_delivered","dir":"down","index":0,"copy":0}

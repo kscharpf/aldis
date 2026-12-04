@@ -5,8 +5,8 @@
 //! (`-serial stdio`), and terminating cleanly via Arm semihosting `SYS_EXIT`.
 //!
 //! Linking this binary in release mode with LTO proves panic-freedom of `refapp-flight` and all
-//! reachable Aldis code (APP-102, VER-010): the panic handler calls the undefined symbol
-//! `aldis_panic_is_unreachable`, so any reachable panic path fails the link.
+//! reachable metal-ccsds code (APP-102, VER-010): the panic handler calls the undefined symbol
+//! `ccsds_panic_is_unreachable`, so any reachable panic path fails the link.
 #![no_std]
 #![no_main]
 
@@ -56,7 +56,7 @@ static BUFFERS: SingleCore<Buffers> = SingleCore(UnsafeCell::new(Buffers {
 }));
 
 /// Panic-freedom link check (APP-102, VER-010): if any panic path survives release LTO, the
-/// linker reports an undefined reference to `aldis_panic_is_unreachable`.
+/// linker reports an undefined reference to `ccsds_panic_is_unreachable`.
 #[panic_handler]
 fn panic(_info: &PanicInfo<'_>) -> ! {
     #[expect(
@@ -64,12 +64,12 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
         reason = "undefined extern symbol for the VER-010 / APP-102 panic-freedom link check"
     )]
     unsafe extern "C" {
-        fn aldis_panic_is_unreachable() -> !;
+        fn ccsds_panic_is_unreachable() -> !;
     }
     #[expect(unsafe_code, reason = "diverging call to the link-check sentinel")]
     // SAFETY: never reached in a panic-free image; fails to link if reachable.
     unsafe {
-        aldis_panic_is_unreachable()
+        ccsds_panic_is_unreachable()
     }
 }
 

@@ -1,6 +1,6 @@
-# 04 — Engines (`aldis-link`)
+# 04 — Engines (`ccsds-link`)
 
-`aldis-link` implements the **protocol procedures** of the data link standards (the "Protocol Procedures at the Sending/Receiving End" sections of 132.0, 232.0, 732.0, and 732.1) as sans-I/O engines following the contract in [03 §5](03-api-model.md#5-engines-the-sans-io-contract). COP-1 is specified separately in [standards/cop1.md](standards/cop1.md).
+`ccsds-link` implements the **protocol procedures** of the data link standards (the "Protocol Procedures at the Sending/Receiving End" sections of 132.0, 232.0, 732.0, and 732.1) as sans-I/O engines following the contract in [03 §5](03-api-model.md#5-engines-the-sans-io-contract). COP-1 is specified separately in [standards/cop1.md](standards/cop1.md).
 
 Engines are composable building blocks. A typical deployment instantiates one engine per VC (or MAP) plus one multiplexer per physical channel.
 
@@ -18,7 +18,7 @@ MAP SDUs/packets ─▶ MapSegmenter (TC/USLP) ─▶ FOP-1 / direct BD ─▶ f
 
 **Readings.** The clause-by-clause reading of M4 WP-1 checked each row against 132.0-B-3, 232.0-B-4, 232.1-B-2, 732.0-B-5, 732.1-B-3, 133.0-B-2, 133.1-B-3, and 355.0-B-2. A "Source" cites the clause the row rests on; where the Blue Book is silent the row says so and names the open issue or the project decision that settles the point. The clause numbers of the procedures are those of the "Protocol Procedures" sections (132.0 §4.2–§4.3, 232.0 §4.3–§4.4, 732.0 §4.2–§4.3, 732.1 §4.2–§4.3).
 
-**Protocols per engine (LNK-001).** Every engine is a single concrete type (generic only over its compile-time buffer capacities, not over a protocol trait) configured with a closed protocol-channel enum covering exactly the protocols the table below lists for it (or directly for AOS in `BitstreamGenerator`). An engine instance serves the single protocol fixed at construction, and `Reconfigure` rejects any attempt to change protocol (LNK-003). Frame header and data-field header lengths come from the codec's `FrameFormat` (`aldis_core::format`) constants; no engine restates them:
+**Protocols per engine (LNK-001).** Every engine is a single concrete type (generic only over its compile-time buffer capacities, not over a protocol trait) configured with a closed protocol-channel enum covering exactly the protocols the table below lists for it (or directly for AOS in `BitstreamGenerator`). An engine instance serves the single protocol fixed at construction, and `Reconfigure` rejects any attempt to change protocol (LNK-003). Frame header and data-field header lengths come from the codec's `FrameFormat` (`ccsds_core::format`) constants; no engine restates them:
 
 | Engine | TM | TC | AOS | USLP |
 |---|---|---|---|---|

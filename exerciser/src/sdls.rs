@@ -1,11 +1,11 @@
-//! Calls every public `aldis-sdls` API (VER-010) and runs every `test-vectors/sdls/` case.
+//! Calls every public `ccsds-sdls` API (VER-010) and runs every `test-vectors/sdls/` case.
 
 use core::hint::black_box as bb;
 
-use aldis_core::ids::{MapId, SpacecraftId, VcId};
-use aldis_core::security::{FrameCtx, HookLayout, SecuredFields, SecurityHook};
-use aldis_sdls::header::decode_spi;
-use aldis_sdls::{
+use ccsds_core::ids::{MapId, SpacecraftId, VcId};
+use ccsds_core::security::{FrameCtx, HookLayout, SecuredFields, SecurityHook};
+use ccsds_sdls::header::decode_spi;
+use ccsds_sdls::{
     AeadProvider, AntiReplayWindow, FreshNonce, HeaderFormat, IvLen, KeyId, MAX_AAD_LEN, MacLen,
     NoOpProvider, PlLen, SaConfig, SdlsEngine, SecurityHeaderView, SequenceNumber, ServiceType,
     SnLen, Spi, VerificationStatus, build_aad, encode_header,
@@ -25,9 +25,9 @@ impl AeadProvider for NonceInspectProvider {
         aad: &[u8],
         data: &mut [u8],
         tag_out: &mut [u8],
-    ) -> aldis_core::error::Result<()> {
+    ) -> ccsds_core::error::Result<()> {
         if nonce.as_bytes().len() > 32 {
-            return Err(aldis_core::Error::new(aldis_core::ErrorKind::InvalidField));
+            return Err(ccsds_core::Error::new(ccsds_core::ErrorKind::InvalidField));
         }
         NoOpProvider.seal_in_place(key, nonce, aad, data, tag_out)
     }
@@ -39,7 +39,7 @@ impl AeadProvider for NonceInspectProvider {
         aad: &[u8],
         data: &mut [u8],
         tag: &[u8],
-    ) -> aldis_core::error::Result<()> {
+    ) -> ccsds_core::error::Result<()> {
         NoOpProvider.open_in_place(key, nonce, aad, data, tag)
     }
 }
@@ -217,7 +217,7 @@ fn exercise_aad_all_protocols(t: &mut Tally, fmt: HeaderFormat) {
     );
 }
 
-/// Runs the `aldis-sdls` API exercise on bare metal (VER-010).
+/// Runs the `ccsds-sdls` API exercise on bare metal (VER-010).
 pub fn run(t: &mut Tally) {
     let Some((spi, fmt, mac_len, win)) = exercise_types_and_header(t) else {
         return;

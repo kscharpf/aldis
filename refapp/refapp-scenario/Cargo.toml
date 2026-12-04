@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-aldis = { workspace = true, features = ["core"] }
+metal-ccsds = { workspace = true, features = ["core"] }
 
 # Tooling lint profile (RS-017, APP-104). The crate is `no_std` because the flight node uses it.
 [lints.rust]

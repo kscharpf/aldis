@@ -1,8 +1,8 @@
-//! Cross-checks the Aldis test vectors against independent implementations (VER-040, M1 D5).
+//! Cross-checks the metal-ccsds test vectors against independent implementations (VER-040, M1 D5).
 //!
 //! Each module turns one vector case into a [`Verdict`]. The `spacepackets` checks ([`spp`],
 //! [`time`]) use only the independent implementation and the case's own parameters. The NASA
-//! cFE checks ([`cfe`], [`cfe_properties`]) also compare cFE with `aldis-spp` on the same
+//! cFE checks ([`cfe`], [`cfe_properties`]) also compare cFE with `ccsds-spp` on the same
 //! packets. The checks per implementation, and every case they skip, are listed in
 //! `docs/verification/cross-checks.md`.
 
@@ -17,7 +17,7 @@ pub mod cfe_properties;
 pub mod spp;
 pub mod time;
 
-use aldis_testkit::{CodecCase, VectorFile, hex};
+use ccsds_testkit::{CodecCase, VectorFile, hex};
 use serde_json::{Map, Value};
 
 /// The verdict of an independent implementation on one vector case.
@@ -61,7 +61,7 @@ pub struct FileReport {
 /// If the file cannot be read or is not a codec vector file.
 #[must_use]
 pub fn check_file(file: &'static str, check: Check) -> FileReport {
-    let path = aldis_testkit::vectors_dir().join(file);
+    let path = ccsds_testkit::vectors_dir().join(file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
     let cases = match VectorFile::from_json(&text) {
         Ok(VectorFile::Codec(codec)) => codec.cases,

@@ -9,15 +9,15 @@
 
 // req: COP-041, COP-001, COP-002, COP-005, COP-006, COP-017, API-058, GEN-020, VER-022
 
-use aldis_cop1::{
+use ccsds_cop1::{
     AlertReason, Directive, FARM1_MAX_ACTIONS, FARM1_TABLE, FOP1_TABLE, Farm1, Farm1Config,
     Farm1Input, Farm1State, Farm1Window, Fop1, Fop1Config, Fop1Input, Fop1Output, Fop1State,
     Fop1Target, FrameKind, TimeoutType, fop1_max_actions,
 };
-use aldis_core::ErrorKind;
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::time::{Duration, Instant};
-use aldis_tc::{
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::time::{Duration, Instant};
+use ccsds_tc::{
     Clcw, ClcwStatus, ControlCommand, CopInEffect, FarmBCounter, TcSpacecraftId, TcVcId,
 };
 use core::num::NonZeroU8;
@@ -100,7 +100,7 @@ fn fop1(u: &mut Unstructured<'_>) -> Result<()> {
     let target = Fop1Target::tc(
         TcSpacecraftId::new(7).unwrap(),
         TcVcId::new(VCID).unwrap(),
-        aldis_tc::PhysicalChannelConfig::new(F, u.arbitrary()?).unwrap(),
+        ccsds_tc::PhysicalChannelConfig::new(F, u.arbitrary()?).unwrap(),
     )
     .unwrap();
     let mut f = Fop1::<Q, F, N>::new(Fop1Config {
@@ -211,28 +211,28 @@ fn check_tc_frame<'a>(
     flags: u8,
     seq: u8,
     payload: &[u8],
-) -> aldis_core::Plain<aldis_core::Checked<aldis_tc::TcFrame<'a>>> {
-    use aldis_core::SecuritySlices;
+) -> ccsds_core::Plain<ccsds_core::Checked<ccsds_tc::TcFrame<'a>>> {
+    use ccsds_core::SecuritySlices;
     let total = 5 + payload.len();
     let len_minus_1 = u16::try_from(total - 1).unwrap();
     let vc_len = (u16::from(vc.get()) << 10) | len_minus_1;
     let [hi, lo] = vc_len.to_be_bytes();
     wire[..5].copy_from_slice(&[flags, 0, hi, lo, seq]);
     wire[5..total].copy_from_slice(payload);
-    let scid = aldis_tc::TcSpacecraftId::new(0).unwrap();
-    let pc = aldis_tc::PhysicalChannelConfig::new(1024, false).unwrap();
-    let vcc = aldis_tc::VcConfig::new(
+    let scid = ccsds_tc::TcSpacecraftId::new(0).unwrap();
+    let pc = ccsds_tc::PhysicalChannelConfig::new(1024, false).unwrap();
+    let vcc = ccsds_tc::VcConfig::new(
         scid,
         vc,
         1024,
-        aldis_tc::SegmentHeaderUse::Absent(aldis_core::security::SecurityLayout::NONE),
+        ccsds_tc::SegmentHeaderUse::Absent(ccsds_core::security::SecurityLayout::NONE),
     )
     .unwrap();
-    let table = aldis_tc::VcTable::<1, 0>::new(pc, &[vcc], &[]).unwrap();
-    aldis_tc::check_frame(&wire[..total], &table, aldis_core::DecodeMode::Lenient)
+    let table = ccsds_tc::VcTable::<1, 0>::new(pc, &[vcc], &[]).unwrap();
+    ccsds_tc::check_frame(&wire[..total], &table, ccsds_core::DecodeMode::Lenient)
         .unwrap()
         .into_view()
-        .into_plain(aldis_core::security::NoSecurity)
+        .into_plain(ccsds_core::security::NoSecurity)
         .unwrap()
 }
 

@@ -1,4 +1,4 @@
-"""Reads a TM run back from YAMCS (HTTP API, the tables of etc/aldis-streams.sql) and compares it
+"""Reads a TM run back from YAMCS (HTTP API, the tables of etc/ccsds-streams.sql) and compares it
 with the driver's run log (AINT WP-3, docs/reference-application.md section 11.8).
 
 Usage: python3 -I readback.py <run-log.jsonl> [http://127.0.0.1:8090]
@@ -6,7 +6,7 @@ Run it against a fresh YAMCS data directory: the tables hold every run since it 
 """
 import base64, json, sys, urllib.parse, urllib.request, collections
 
-API = (sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8090") + "/api/archive/aldis:executeSql"
+API = (sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8090") + "/api/archive/ccsds:executeSql"
 
 def sql(stmt):
     if urllib.parse.urlparse(API).scheme not in ("http", "https"):

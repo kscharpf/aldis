@@ -7,31 +7,31 @@
 
 // req: VER-022, VER-023, LNK-040, LNK-041, LNK-042, LNK-070, LNK-071, LNK-072, LNK-074, API-057
 
-use aldis_core::ids::{MapId, VcId};
-use aldis_core::time::{Duration, Instant};
-use aldis_link::common::Qos;
-use aldis_link::extractor::PacketRun;
-use aldis_link::reassembler::{
+use ccsds_core::ids::{MapId, VcId};
+use ccsds_core::time::{Duration, Instant};
+use ccsds_link::common::Qos;
+use ccsds_link::extractor::PacketRun;
+use ccsds_link::reassembler::{
     FduIn, MapReassembler, MapReassemblerConfig, ReassemblerActions, ReassemblerChannel,
     ReassemblerInput, ReassemblerMap, ReassemblerOutput, TcReassemblerParams,
 };
-use aldis_link::segmenter::{
+use ccsds_link::segmenter::{
     Framing, MapEntry, MapSegmenter, MapSegmenterConfig, SegmenterChannel, SegmenterInput,
     SegmenterOutput, SegmenterService, TcSegmenterParams, UslpSegmenterParams,
 };
-use aldis_uslp::{Upid, VcfCountLen};
+use ccsds_uslp::{Upid, VcfCountLen};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
 /// The physical channel of a TC VC: the longest frame the standard allows.
-fn tc_physical(fecf: bool) -> aldis_tc::PhysicalChannelConfig {
-    aldis_tc::PhysicalChannelConfig::new(1024, fecf).unwrap()
+fn tc_physical(fecf: bool) -> ccsds_tc::PhysicalChannelConfig {
+    ccsds_tc::PhysicalChannelConfig::new(1024, fecf).unwrap()
 }
 
 /// The segmenter's parameters of a variable-length USLP VC with the VCF Count Lengths `sc` and
 /// `exp`.
 fn uslp_params(sc: VcfCountLen, exp: VcfCountLen) -> UslpSegmenterParams {
-    let mut vc = aldis_uslp::VcParams::new(aldis_uslp::TransferFrameType::Variable);
+    let mut vc = ccsds_uslp::VcParams::new(ccsds_uslp::TransferFrameType::Variable);
     vc.vcf_count_len_sequence = sc;
     vc.vcf_count_len_expedited = exp;
     UslpSegmenterParams::new(vc).unwrap()

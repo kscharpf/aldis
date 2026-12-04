@@ -1,26 +1,26 @@
 //! Space Packet and telemetry time vectors (133.0-B-2, 301.0-B-4) against NASA cFE's `MSG`
-//! module (v7.0.1), and against Aldis.
+//! module (v7.0.1), and against metal-ccsds.
 //!
 //! cFE reads a header with the `CFE_MSG_Get*` functions and builds one with `CFE_MSG_Init` and
 //! the `CFE_MSG_Set*` functions ([`cfe_msg`]). Each case is checked in two ways, reported
 //! separately:
 //!
 //! - [`check_packets`]: every well-formed packet in the case (its input, its expected output, or
-//!   its packet lists, each walked packet by packet as far as Aldis decodes it in lenient mode)
-//!   is read by cFE and by `aldis-spp`, which must agree on every primary header field, and cFE
-//!   must build the same octets from Aldis's fields and data field;
+//!   its packet lists, each walked packet by packet as far as metal-ccsds decodes it in lenient mode)
+//!   is read by cFE and by `ccsds-spp`, which must agree on every primary header field, and cFE
+//!   must build the same octets from metal-ccsds's fields and data field;
 //! - [`check_spp`], [`check_secondary_header`], [`check_cuc`]: the expected values of the case
 //!   that cFE can produce are compared with the vector, as the `spacepackets` check does.
 //!
 //! What each operation compares, and what cFE does not check, is listed in cross-checks.md §2.
 
-use aldis_core::ids::{Apid, SeqCount};
-use aldis_spp::{
+use ccsds_core::ids::{Apid, SeqCount};
+use ccsds_spp::{
     PacketFields, PacketType, SecondaryHeaderLayout, SequenceFlags, SpacePacket, SppConfig,
     TimeHeaderLayout, encode,
 };
-use aldis_testkit::{CodecCase, hex};
-use aldis_time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
+use ccsds_testkit::{CodecCase, hex};
+use ccsds_time::{CucEpoch, CucFormat, TimeCode, TimeFormat};
 use serde_json::{Map, Value, json};
 
 use crate::cfe_msg::{self, CfeError, Fields, Header};
@@ -41,7 +41,7 @@ const NOT_CFE_TIME: &str = "cFE's telemetry time is a CUC T-field of 4 coarse an
                             octets without a P-field";
 
 /// Checks the primary header of every well-formed packet in one case of a `spp/` file: cFE
-/// reads what Aldis reads, and builds the same octets from Aldis's fields.
+/// reads what metal-ccsds reads, and builds the same octets from metal-ccsds's fields.
 #[must_use]
 pub fn check_packets(case: &CodecCase) -> Verdict {
     let packets = packets(case);
@@ -114,8 +114,8 @@ pub fn check_cuc(case: &CodecCase) -> Verdict {
     }
 }
 
-/// Aldis's reading of a packet, in the terms of [`cfe_msg::read_header`].
-fn aldis_header(packet: &SpacePacket<'_>) -> Header {
+/// metal-ccsds's reading of a packet, in the terms of [`cfe_msg::read_header`].
+fn ccsds_header(packet: &SpacePacket<'_>) -> Header {
     Header {
         // SpacePacket::decode accepts only version 000 (SPP-001).
         version: 0,
@@ -143,7 +143,7 @@ const fn fields_of(header: &Header) -> Fields {
     }
 }
 
-/// Every packet that Aldis decodes in lenient mode from the start of `octets`, one after the
+/// Every packet that metal-ccsds decodes in lenient mode from the start of `octets`, one after the
 /// other, up to the first error.
 fn walk(octets: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -174,7 +174,7 @@ fn hex_strings(case: &CodecCase, value: Option<&Value>) -> Vec<Vec<u8>> {
 }
 
 /// The well-formed packets of a case: its input, expected output, and expected or given packet
-/// lists, each walked as far as Aldis decodes it.
+/// lists, each walked as far as metal-ccsds decodes it.
 fn packets(case: &CodecCase) -> Vec<Vec<u8>> {
     let mut sources = vec![input(case)];
     sources.extend(hex_strings(case, case.expect.values.get("output_hex")));
@@ -186,21 +186,21 @@ fn packets(case: &CodecCase) -> Vec<Vec<u8>> {
     sources.iter().flat_map(|octets| walk(octets)).collect()
 }
 
-/// cFE and Aldis read the same primary header from `packet`, and cFE builds `packet` again
-/// from Aldis's fields and data field.
+/// cFE and metal-ccsds read the same primary header from `packet`, and cFE builds `packet` again
+/// from metal-ccsds's fields and data field.
 fn packet_agrees(packet: &[u8]) -> Result<(), String> {
     let aldis =
-        SpacePacket::decode_lenient(packet).map_err(|e| format!("Aldis rejects it: {e}"))?;
-    let want = aldis_header(&aldis);
+        SpacePacket::decode_lenient(packet).map_err(|e| format!("metal-ccsds rejects it: {e}"))?;
+    let want = ccsds_header(&aldis);
     let got = cfe_msg::read_header(packet).map_err(|e| format!("cFE returns {e}"))?;
     if got != want {
-        return Err(format!("cFE reads {got:?}, Aldis {want:?}"));
+        return Err(format!("cFE reads {got:?}, metal-ccsds {want:?}"));
     }
     let built = cfe_msg::build(fields_of(&want), aldis.data_field())
         .map_err(|e| format!("cFE cannot build it: {e}"))?;
     if built != packet {
         return Err(format!(
-            "cFE builds {} from Aldis's fields, the packet is {}",
+            "cFE builds {} from metal-ccsds's fields, the packet is {}",
             hex::encode(&built),
             hex::encode(packet)
         ));
@@ -295,7 +295,7 @@ fn decode_stream(case: &CodecCase) -> Verdict {
         }));
         offset += header.size;
     }
-    // `anomalies` comes from Aldis's idle rules, which cFE does not have.
+    // `anomalies` comes from metal-ccsds's idle rules, which cFE does not have.
     let want: Vec<Value> = expected(case, "packets")
         .as_array()
         .unwrap_or_else(|| panic!("{}: packets is not an array", case.id))
@@ -352,8 +352,8 @@ fn param_fields(case: &CodecCase, secondary_header: bool, sequence_flags: u8) ->
     }
 }
 
-/// The same fields in Aldis's terms.
-fn aldis_fields(case: &CodecCase, fields: Fields) -> PacketFields {
+/// The same fields in metal-ccsds's terms.
+fn ccsds_fields(case: &CodecCase, fields: Fields) -> PacketFields {
     PacketFields {
         packet_type: if fields.packet_type == 0 {
             PacketType::Telemetry
@@ -419,7 +419,7 @@ fn encode_case(case: &CodecCase) -> Verdict {
     if verdict != Verdict::Agree {
         return verdict;
     }
-    // Aldis's encoder on the same parts must write what cFE wrote.
+    // metal-ccsds's encoder on the same parts must write what cFE wrote.
     let config = case
         .config
         .as_ref()
@@ -430,14 +430,14 @@ fn encode_case(case: &CodecCase) -> Verdict {
             SppConfig::new(len).unwrap_or_else(|e| panic!("{}: {e}", case.id))
         });
     let aldis = config
-        .packet(aldis_fields(case, fields), &secondary, &user)
+        .packet(ccsds_fields(case, fields), &secondary, &user)
         .and_then(|packet| {
             let mut out = vec![0; packet.packet_len()];
             encode(&packet, out.as_mut_slice()).map(|_| out)
         });
     match (aldis, cfe_msg::build(fields, &data)) {
         (Ok(aldis), Ok(cfe)) if aldis == cfe => Verdict::Agree,
-        (aldis, cfe) => Verdict::Disagree(format!("Aldis encodes {aldis:?}, cFE {cfe:?}")),
+        (aldis, cfe) => Verdict::Disagree(format!("metal-ccsds encodes {aldis:?}, cFE {cfe:?}")),
     }
 }
 
@@ -565,7 +565,7 @@ const fn cfe_time_of(tfield: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// The `split_time` check: `CFE_MSG_GetMsgTime` reads the Time Code Field, `CFE_MSG_SetMsgTime`
-/// writes it again, and Aldis's split reads the same value.
+/// writes it again, and metal-ccsds's split reads the same value.
 fn split_time(case: &CodecCase) -> Verdict {
     let layout = param(case, "layout");
     let format = member(case, layout, "format");
@@ -627,11 +627,11 @@ fn split_time(case: &CodecCase) -> Verdict {
         Some(Err(e)) => diffs.push(format!("cFE returns {e}")),
         None => diffs.push("time_code_hex is not 6 octets".to_owned()),
     }
-    // Aldis reads the same value with the case's layout.
-    let aldis = aldis_cuc_value(case, layout, &packet);
+    // metal-ccsds reads the same value with the case's layout.
+    let aldis = ccsds_cuc_value(case, layout, &packet);
     if aldis != Some((u64::from(seconds), subseconds >> 16)) {
         diffs.push(format!(
-            "Aldis reads {aldis:?}, cFE ({seconds}, {:#06x})",
+            "metal-ccsds reads {aldis:?}, cFE ({seconds}, {:#06x})",
             subseconds >> 16
         ));
     }
@@ -642,9 +642,9 @@ fn split_time(case: &CodecCase) -> Verdict {
     }
 }
 
-/// Aldis's CUC value of the packet under the case's 4+2 implicit layout: the coarse time, and
+/// metal-ccsds's CUC value of the packet under the case's 4+2 implicit layout: the coarse time, and
 /// the 2 fine octets as an integer.
-fn aldis_cuc_value(case: &CodecCase, layout: &Value, packet: &[u8]) -> Option<(u64, u32)> {
+fn ccsds_cuc_value(case: &CodecCase, layout: &Value, packet: &[u8]) -> Option<(u64, u32)> {
     let format = member(case, layout, "format");
     let epoch = if member(case, format, "level2").as_bool() == Some(true) {
         CucEpoch::Agency

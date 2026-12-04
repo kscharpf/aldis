@@ -6,7 +6,7 @@
 
 // req: TIME-031, TIME-032, TIME-033, GEN-020, VER-022
 
-use aldis_time::{
+use ccsds_time::{
     AsciiFormat, AsciiOptions, AsciiSubset, AsciiTime, CcsFormat, CdsDayLen, CdsEpoch, CdsFormat,
     CdsSubMs, MAX_ASCII_LEN, UtcInstant,
 };

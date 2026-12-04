@@ -6,10 +6,10 @@
 
 // req: GEN-020, API-010, API-012, API-013, API-020, API-030, API-032, TM-001, TM-005, TM-008, TM-011, VER-022
 
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::security::SecurityLayout;
-use aldis_core::{Check, ErrorKind};
-use aldis_tm::{
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::security::SecurityLayout;
+use ccsds_core::{Check, ErrorKind};
+use ccsds_tm::{
     DataFieldContent, DataFieldStatus, FshLen, PacketPointer, TmFrame, TmFrameContent,
     TmFrameFields, TmMasterChannelConfig, TmPhysicalChannelConfig, TmVirtualChannelConfig,
     UncheckedTmFrame, encode,
@@ -85,7 +85,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
     if let Ok(f) = &lenient {
         assert_eq!(peek, Ok(f.len()));
         assert_eq!(
-            TmFrame::decode_unchecked_lenient(bytes, pc, &mc).map(aldis_core::Lenient::into_view),
+            TmFrame::decode_unchecked_lenient(bytes, pc, &mc).map(ccsds_core::Lenient::into_view),
             Ok(UncheckedTmFrame::from(f.clone().into_view()))
         );
         let mut at = 0;

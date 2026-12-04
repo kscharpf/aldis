@@ -3,102 +3,102 @@
 version = 4
 
 [[package]]
-name = "aldis"
+name = "metal-ccsds"
 version = "0.9.0"
 dependencies = [
- "aldis-aos",
- "aldis-cop1",
- "aldis-core",
- "aldis-epp",
- "aldis-link",
- "aldis-spp",
- "aldis-tc",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-aos",
+ "ccsds-cop1",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-link",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-aos"
+name = "ccsds-aos"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-cop1"
+name = "ccsds-cop1"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-tc",
- "aldis-uslp",
+ "ccsds-core",
+ "ccsds-tc",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-core"
+name = "ccsds-core"
 version = "0.9.0"
 
 [[package]]
-name = "aldis-epp"
+name = "ccsds-epp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-link"
+name = "ccsds-link"
 version = "0.9.0"
 dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-tm",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-spp"
+name = "ccsds-spp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-time",
+ "ccsds-core",
+ "ccsds-time",
 ]
 
 [[package]]
-name = "aldis-tc"
+name = "ccsds-tc"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-time"
+name = "ccsds-time"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-tm"
+name = "ccsds-tm"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-uslp"
+name = "ccsds-uslp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
 name = "refapp-flight"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-scenario",
 ]
 
@@ -114,5 +114,5 @@ dependencies = [
 name = "refapp-scenario"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
 ]

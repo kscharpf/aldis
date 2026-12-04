@@ -60,7 +60,7 @@ def filter_for_yamcs_link(cases: list[dict], frame_len: int, scid: int) -> list[
 
 
 def yamcs_counts(api_base: str) -> tuple[int, int]:
-    url = f"{api_base}/api/links/aldis/aldis-tm"
+    url = f"{api_base}/api/links/ccsds/ccsds-tm"
     if urllib.parse.urlparse(url).scheme not in ("http", "https"):
         raise ValueError(f"unsupported URL scheme: {url}")
     with urllib.request.urlopen(url, timeout=10) as resp:

@@ -1,7 +1,7 @@
 //! `xtask unsafe-forbid`: where `unsafe` code may exist in the root workspace (GEN-070, GEN-071,
 //! VER-002).
 //!
-//! The workspace lint table sets `unsafe_code = "deny"` and `aldis-ffi` inherits it; every other
+//! The workspace lint table sets `unsafe_code = "deny"` and `ccsds-ffi` inherits it; every other
 //! member keeps the guarantee of a crate-level `forbid`, which no attribute inside the crate can
 //! lower. This check fails when
 //!
@@ -9,11 +9,11 @@
 //!    `unsafe_code` to `forbid` or `deny` (the table that every `[lints] workspace = true` member
 //!    inherits, so (3) holds only while it does),
 //!
-//! 1. a member other than `aldis-ffi` lacks `#![forbid(unsafe_code)]` at the root of a library or
+//! 1. a member other than `ccsds-ffi` lacks `#![forbid(unsafe_code)]` at the root of a library or
 //!    binary target (its integration tests, examples, and benches get only the workspace `deny`),
 //!    or
 //! 2. any `allow`, `expect`, or `warn` of `unsafe_code`, also inside `cfg_attr`, appears in the
-//!    Rust source of a member other than `aldis-ffi`, which covers the targets of (1) and the
+//!    Rust source of a member other than `ccsds-ffi`, which covers the targets of (1) and the
 //!    files that no `forbid` reaches, or
 //! 3. the manifest of such a member has neither `[lints] workspace = true` (which (0) backs) nor
 //!    an `unsafe_code` of its own set to `forbid` or `deny` in `[lints.rust]`, or cannot be
@@ -36,7 +36,7 @@ use toml_edit::DocumentMut;
 use crate::repo;
 
 /// The one member that may use `unsafe` (GEN-071).
-const FFI: &str = "aldis-ffi";
+const FFI: &str = "ccsds-ffi";
 
 /// The lint of the check.
 const LINT: &str = "unsafe_code";

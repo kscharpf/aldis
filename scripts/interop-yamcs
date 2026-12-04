@@ -6,16 +6,17 @@
 #        scripts/interop-yamcs down
 #   build  fetch the pinned release archive from its public release page into <download-dir>
 #          (a new or empty directory outside the repository), verify its SHA-256, and build the
-#          image `aldis-yamcs:5.14.0` from refapp/interop/yamcs/Containerfile. Prints the image ID.
-#   up     run the container `aldis-yamcs` with refapp/interop/yamcs/etc mounted read-only and
+#          image `metal-ccsds-yamcs:5.14.0` from refapp/interop/yamcs/Containerfile. Prints the
+#          image ID.
+#   up     run the container `metal-ccsds-yamcs` with refapp/interop/yamcs/etc mounted read-only and
 #          <data-dir> as its archive; HTTP API on 127.0.0.1:8090, TM frames on UDP 127.0.0.1:10015.
 #   down   stop and remove the container.
 # CONTAINER_TOOL names the engine (default: podman, else docker). Nothing is pushed.
 set -euo pipefail
 
 version=5.14.0
-image="aldis-yamcs:$version"
-name=aldis-yamcs
+image="metal-ccsds-yamcs:$version"
+name=metal-ccsds-yamcs
 release="https://github.com/yamcs/yamcs/releases/download/yamcs-$version"
 # SHA-256 of the release archives (D2 a), as downloaded on 2026-11-11 (the release page lists none).
 sha_aarch64=45164e10ba4d67b63af261f842a5f67a83807b88ab2bcf03d81d91de22c9c4a8

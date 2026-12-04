@@ -31,11 +31,11 @@ The C++ implementation lives in `cpp/` at the repository root, outside the Cargo
 
 | Crate | C++ module | Namespace | CMake target | Headers |
 |---|---|---|---|---|
-| `aldis-core` | `aldis_core` | `aldis::core` | `aldis::core` | `include/aldis/core/` |
-| `aldis-time` | `aldis_time` | `aldis::time` | `aldis::time` | `include/aldis/time/` |
-| `aldis-spp`, `aldis-epp`, `aldis-tm`, `aldis-tc`, `aldis-aos`, `aldis-uslp` | `aldis_<std>` | `aldis::<std>` | `aldis::<std>` | `include/aldis/<std>/` |
-| `aldis-link`, `aldis-cop1` | `aldis_link`, `aldis_cop1` | `aldis::link`, `aldis::cop1` | `aldis::link`, `aldis::cop1` | `include/aldis/{link,cop1}/` |
-| `aldis-ffi` | `aldis_capi` (CPP-035) | — (`extern "C"`) | `aldis::capi` | `include/aldis/aldis.h` |
+| `ccsds-core` | `ccsds_core` | `metal_ccsds::core` | `metal_ccsds::core` | `include/ccsds/core/` |
+| `ccsds-time` | `ccsds_time` | `metal_ccsds::time` | `metal_ccsds::time` | `include/ccsds/time/` |
+| `ccsds-spp`, `ccsds-epp`, `ccsds-tm`, `ccsds-tc`, `ccsds-aos`, `ccsds-uslp` | `ccsds_<std>` | `metal_ccsds::<std>` | `metal_ccsds::<std>` | `include/ccsds/<std>/` |
+| `ccsds-link`, `ccsds-cop1` | `ccsds_link`, `ccsds_cop1` | `metal_ccsds::link`, `metal_ccsds::cop1` | `metal_ccsds::link`, `metal_ccsds::cop1` | `include/ccsds/{link,cop1}/` |
+| `ccsds-ffi` | `ccsds_capi` (CPP-035) | — (`extern "C"`) | `metal_ccsds::capi` | `include/ccsds/ccsds.h` |
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
@@ -46,7 +46,7 @@ The C++ implementation lives in `cpp/` at the repository root, outside the Cargo
 ## 3. API shapes
 
 ```cpp
-namespace aldis::core {
+namespace ccsds::core {
 
 // Results: no exceptions and no unchecked access (CPP-021).
 template <typename T>
@@ -67,15 +67,15 @@ private:
     std::uint16_t raw_;
 };
 
-}  // namespace aldis::core
+}  // namespace ccsds::core
 
-namespace aldis::spp {
+namespace ccsds::spp {
 
 // Views borrow input (CPP-022).
 class SpacePacket {
 public:
     static constexpr core::Result<SpacePacket> decode(
-        std::span<const std::byte> bytes ALDIS_LIFETIMEBOUND, core::DecodeMode mode) noexcept;
+        std::span<const std::byte> bytes CCSDS_LIFETIMEBOUND, core::DecodeMode mode) noexcept;
     static constexpr core::Result<std::size_t> peek_length(std::span<const std::byte> prefix) noexcept;
     constexpr core::Apid apid() const noexcept;
     constexpr std::span<const std::byte> data_field() const noexcept;
@@ -84,9 +84,9 @@ public:
     constexpr SpacePacketHeader header() const noexcept;   // owned (API-014)
 };
 
-}  // namespace aldis::spp
+}  // namespace ccsds::spp
 
-namespace aldis::cop1 {
+namespace ccsds::cop1 {
 
 // Engines: capacities as template parameters (OI-20). Deferred sketch (Track C is withdrawn): it
 // predates the step contract of 03 §5 (API-057, OI-56); a Phase 3 C++ engine follows that contract,
@@ -105,10 +105,10 @@ public:
     Fop1Status status() const noexcept;
 };
 
-}  // namespace aldis::cop1
+}  // namespace ccsds::cop1
 ```
 
-`ALDIS_LIFETIMEBOUND` expands to `[[clang::lifetimebound]]` on Clang and to nothing elsewhere, because GCC warns on unknown scoped attributes.
+`CCSDS_LIFETIMEBOUND` expands to `[[clang::lifetimebound]]` on Clang and to nothing elsewhere, because GCC warns on unknown scoped attributes.
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
@@ -142,7 +142,7 @@ Compiler flags for every module (CPP-040):
 -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Wcast-align
 -Wnull-dereference -Wdouble-promotion -Wimplicit-fallthrough -Wswitch-enum -Wundef
 # Clang only
--Wunsafe-buffer-usage        # opt-out only in the aldis_core byte-access module (CPP-031)
+-Wunsafe-buffer-usage        # opt-out only in the ccsds_core byte-access module (CPP-031)
 # GCC only
 -fstack-usage                # bare-metal builds (CPP-056)
 ```
@@ -159,8 +159,8 @@ WarningsAsErrors: '*'
 | Disabled check | Reason |
 |---|---|
 | `modernize-use-trailing-return-type` | Style only: it would rewrite every declaration into `auto f() -> T`, which the API shapes of §3 do not use. No safety rule depends on it |
-| `readability-identifier-length` | Style only: it rejects one- and two-letter names such as `a`, `b`, `i`, `n`, and `s` in short scopes, which the code shares with `aldis-core` (and with the arithmetic it implements). Neither CERT C++ nor AUTOSAR C++14 sets a minimum length |
-| `bugprone-easily-swappable-parameters` | Arithmetic and range helpers take operands of one type by nature (`checked_add(a, b)`, `wrapping_sub(a, b, bits)`), and the codec signatures mirror `aldis-core`. Where a mix-up matters, the parameters already have distinct types (identifiers, `OctetRange`, `SecurityLayout`), and the tests and vectors cover the order |
+| `readability-identifier-length` | Style only: it rejects one- and two-letter names such as `a`, `b`, `i`, `n`, and `s` in short scopes, which the code shares with `ccsds-core` (and with the arithmetic it implements). Neither CERT C++ nor AUTOSAR C++14 sets a minimum length |
+| `bugprone-easily-swappable-parameters` | Arithmetic and range helpers take operands of one type by nature (`checked_add(a, b)`, `wrapping_sub(a, b, bits)`), and the codec signatures mirror `ccsds-core`. Where a mix-up matters, the parameters already have distinct types (identifiers, `OctetRange`, `SecurityLayout`), and the tests and vectors cover the order |
 
 Tests and tools (`cpp/tests/.clang-tidy`, and its copy `cpp/vectors/.clang-tidy` for the vector loader, runner, and generator; both inherit the configuration above) also disable the checks below, mostly because GoogleTest's `TEST` macros expand to code they flag. Library code never has these exemptions.
 
@@ -201,8 +201,8 @@ Tests and tools (`cpp/tests/.clang-tidy`, and its copy `cpp/vectors/.clang-tidy`
 
 VER-053 requires every native implementation to match the Rust crates on generated inputs. For C++ this is done in a separate Cargo workspace, `difftest/` (dev-only, like `fuzz/`):
 
-- `build.rs` builds the C++ library with CMake, and the C ABI bindings are generated from `aldis.h`. The bridge crate is the one tooling crate allowed `unsafe` (GEN-071).
-- The Rust side links the Rust crates directly, not `aldis-ffi`, because `aldis-ffi` exports the same `aldis_*` symbols as the C++ library.
+- `build.rs` builds the C++ library with CMake, and the C ABI bindings are generated from `ccsds.h`. The bridge crate is the one tooling crate allowed `unsafe` (GEN-071).
+- The Rust side links the Rust crates directly, not `ccsds-ffi`, because `ccsds-ffi` exports the same `ccsds_*` symbols as the C++ library.
 - **Codecs:** property tests draw inputs from the shared strategies (VER-054), call both implementations, and compare results field by field. Shrinking reports a minimal diverging input, which becomes a regression vector.
 - **Engines:** state-machine property tests (`proptest-state-machine`) generate sequences of `handle_*`, `transmit_done`, and `handle_timeout` calls with their `Instant`s, drive the Rust and C++ engines in lockstep, and compare every `poll_*` output. Determinism (GEN-030) makes the comparison exact.
 - **Fuzzing:** cargo-fuzz targets do the same on raw bytes. The C++ library is built with `-fsanitize=fuzzer-no-link` so that libFuzzer also gets coverage feedback from the C++ code.

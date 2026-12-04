@@ -118,11 +118,11 @@ jobs:
         with:
           cache-key: no-std-${{ matrix.target }}
       - name: Library, no features
-        run: cargo build -p aldis --no-default-features --features full --target ${{ matrix.target }}
+        run: cargo build -p metal-ccsds --no-default-features --features full --target ${{ matrix.target }}
       - name: Clippy, no features
-        run: cargo clippy -p aldis --no-default-features --features full --target ${{ matrix.target }}
+        run: cargo clippy -p metal-ccsds --no-default-features --features full --target ${{ matrix.target }}
       - name: C ABI static library
-        run: cargo build -p aldis-ffi --no-default-features --features panic-handler,full --target ${{ matrix.target }} --release
+        run: cargo build -p ccsds-ffi --no-default-features --features panic-handler,full --target ${{ matrix.target }} --release
       - name: No heap, threads, or C runtime needed (CABI-004)
         run: cargo xtask ffi-imports ${{ matrix.target }}
 
@@ -156,9 +156,9 @@ jobs:
           cache-key: layers
       - run: cargo xtask layers
       - run: cargo xtask symbols
-      # refapp/ uses Aldis only through the facade and forbids unsafe (APP-100, APP-105).
+      # refapp/ uses metal-ccsds only through the facade and forbids unsafe (APP-100, APP-105).
       - run: cargo xtask refapp-deps
-      # Only aldis-ffi may use unsafe code (GEN-070, GEN-071, VER-002).
+      # Only ccsds-ffi may use unsafe code (GEN-070, GEN-071, VER-002).
       - run: cargo xtask unsafe-forbid
 
   refapp:
@@ -218,7 +218,7 @@ jobs:
             echo "::error::exerciser linked with a reachable panic; the VER-010 check is broken"
             exit 1
           fi
-          grep -q aldis_panic_is_unreachable canary.log
+          grep -q ccsds_panic_is_unreachable canary.log
           echo "canary failed to link, as it should"
       - name: Install QEMU
         # Ubuntu 24.04 packages: qemu-system-arm (Cortex-M, Cortex-R), qemu-system-misc (RISC-V).

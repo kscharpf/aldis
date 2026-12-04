@@ -39,7 +39,7 @@ The target is taken as written: no trimming inside the code span, no wildcard.
 | `test` | `<path>::<name>`: a `.rs` path as for `file`, then `::`, then a Rust identifier | the file defines a test `<name>` (§2.4) that is **not** ignored | `rs020::tokens`, `rs020::group_end`, `rs020::test_only` (its attribute reading) |
 | `nightly-test` | as `test` | the file defines a test `<name>` that **is** ignored (`#[ignore …]`), so only a nightly job runs it | as `test` |
 | `proof` | as `test` | the file defines a function `<name>` whose attributes include `kani::proof` (§2.4 (a)) | as `test` |
-| `vector` | a vector case ID, such as `tc-val-011` | a codec case or engine scenario of a vector file has that ID and is not superseded | `vectors::is_vector_file`, `aldis_testkit::VectorFile::from_json`, as in `trace::artefacts` |
+| `vector` | a vector case ID, such as `tc-val-011` | a codec case or engine scenario of a vector file has that ID and is not superseded | `vectors::is_vector_file`, `ccsds_testkit::VectorFile::from_json`, as in `trace::artefacts` |
 | `superseded-vector` | as `vector` | the case exists and is superseded | as `vector` |
 | `record` | a requirement ID, such as `VER-011` | `records::load` returns a record whose file is `docs/verification/records/<ID>.md` | `records::load`, `records::DIR` |
 | `check` | a check name of `cargo xtask verify list`, such as `stack` | `verify::checks::all()` has a check of that name with `gating` true and `nightly` false | `verify::checks::all` |
@@ -54,7 +54,7 @@ The target is taken as written: no trimming inside the code span, no wildcard.
 | `asm` | `ASM-n` or `CTX-n` | the case's assumptions table has the row (§4.3) | — |
 | `df` | `DF-n` | the case's defeaters table has the row (§4.4) | — |
 | `proposal` | a proposal ID, such as `P-TC-01` | a proposals table of an analysed file has the row (§3.4) | — |
-| `sym` | an `aldis_` name of the C ABI, such as `aldis_tc_stream_next` | `include/aldis/aldis.h` holds it as an identifier (token lookup: the maximal runs of letters, digits, and `_`) | — |
+| `sym` | an `ccsds_` name of the C ABI, such as `ccsds_tc_stream_next` | `include/ccsds/ccsds.h` holds it as an identifier (token lookup: the maximal runs of letters, digits, and `_`) | — |
 
 ### 2.4 When a file defines a test
 
@@ -62,7 +62,7 @@ Tokenize the file with `rs020::tokens`, which removes comments and literals. A f
 
 - **(a) A test function.** The tokens `fn <name>` are preceded, after skipping the keywords `pub`, `const`, `async`, `unsafe`, and `extern` and any visibility group `pub(…)`, by a run of outer attributes `#[…]`, one of which is `#[test]`. The test is **ignored** when an attribute of the run starts with `ignore`. For `proof:`, the run must contain `#[kani::proof]` instead of `#[test]`.
 - **(b) A property test.** The tokens `fn <name>` lie inside the delimited group of an invocation `proptest ! { … }` (or with `(` or `[`). It is ignored when its attribute run contains `ignore`.
-- **(c) A test made by a macro.** The file defines `macro_rules! M` whose body holds the tokens `# [ test ]`, and the file invokes `M ! (` (or `[`, `{`) with `<name>` as the first token inside the group, as `vector_test!(tc_validation_failures, …)` does in `crates/aldis-ffi/tests/vectors.rs`. It is ignored when the macro body holds the token `ignore`.
+- **(c) A test made by a macro.** The file defines `macro_rules! M` whose body holds the tokens `# [ test ]`, and the file invokes `M ! (` (or `[`, `{`) with `<name>` as the first token inside the group, as `vector_test!(tc_validation_failures, …)` does in `crates/ccsds-ffi/tests/vectors.rs`. It is ignored when the macro body holds the token `ignore`.
 
 A name that the file defines more than once (in different modules) resolves when every definition agrees on whether it is ignored; otherwise the reference is a problem ("`<name>` is both ignored and not ignored in `<path>`").
 
@@ -70,7 +70,7 @@ A name that the file defines more than once (in different modules) resolves when
 
 Prose goes stale when it names code. In every analysed file, outside fenced code, a code span that is not a reference of a kind of §2.3 is a problem when it holds any of:
 
-- a word that starts with `aldis_` (a C ABI symbol: cite it as `sym:`, or describe the function);
+- a word that starts with `ccsds_` (a C ABI symbol: cite it as `sym:`, or describe the function);
 - a path ending in `.rs`, `.h`, or `.toml`, with or without a `:N` line or range (cite `file:`; a line or range is never stated);
 - a `::` path (cite `test:` for a test; otherwise state the property).
 
@@ -210,5 +210,5 @@ Unit tests in `xtask/src/assurance.rs`, each on small fixture texts and a fixtur
 12. Defeaters: an `open` defeater naming a resolved OI is a problem, a `closed` one is not; an assumption that nothing names is a problem.
 13. Strict mode counts each `todo` status, `TODO` coverage state, and `TODO` evidence row as a problem, and non-strict mode counts none.
 14. On the repository: `run(false)` reports no problem.
-14a. Code names (§2.5, and §2.5a in the requirement rows): an `aldis_` symbol, a `.rs`, `.h`, or `.toml` path with or without a line, and a `::` path are problems in any analysed file, also in a prose file; a reference of a kind of §2.3 is not; `sym:` resolves only a name the header holds.
+14a. Code names (§2.5, and §2.5a in the requirement rows): an `ccsds_` symbol, a `.rs`, `.h`, or `.toml` path with or without a line, and a `::` path are problems in any analysed file, also in a prose file; a reference of a kind of §2.3 is not; `sym:` resolves only a name the header holds.
 15. `CI` contains `assurance` and `SPEC` contains `cargo xtask assurance`.

@@ -445,7 +445,7 @@ fn plan(t: &Touched, tools: Tools, mode: Mode) -> Plan {
                 "clippy",
                 "--locked",
                 "-p",
-                "aldis",
+                "metal-ccsds",
                 "--no-default-features",
                 "--features",
                 "full",
@@ -601,7 +601,7 @@ fn full_steps(t: &Touched, tools: Tools, run: &mut Vec<Item>, skipped: &mut Vec<
             // The gate runs the plain command and fails on any mismatch; here a waiver that
             // exceeds the misses is lowered, to be committed.
             item.env
-                .push(("ALDIS_COVERAGE_SHRINK".to_owned(), "1".to_owned()));
+                .push(("CCSDS_COVERAGE_SHRINK".to_owned(), "1".to_owned()));
             if let (Some(crates), Action::Xtask(args)) = (&t.coverage, &mut item.action) {
                 for c in crates {
                     args.extend(["-p".to_owned(), c.clone()]);
@@ -793,7 +793,7 @@ const GATE_ONLY: &[(&str, &str)] = &[
     ),
     (
         "ffi-miri",
-        "not mirrored: runs the aldis-ffi tests under Miri on the tooling nightly; `MIRIFLAGS=-Zmiri-disable-isolation cargo +<tooling-nightly> miri test -p aldis-ffi --test <name>` runs it by hand, for the integration tests but `vectors`, which runs weekly; the tests it skips (`cfg_attr(miri, ignore)`: run them with `-- --ignored`) and the unit tests are the nightly-only `ffi-miri-lib`",
+        "not mirrored: runs the ccsds-ffi tests under Miri on the tooling nightly; `MIRIFLAGS=-Zmiri-disable-isolation cargo +<tooling-nightly> miri test -p ccsds-ffi --test <name>` runs it by hand, for the integration tests but `vectors`, which runs weekly; the tests it skips (`cfg_attr(miri, ignore)`: run them with `-- --ignored`) and the unit tests are the nightly-only `ffi-miri-lib`",
     ),
     (
         "spec",
@@ -1290,7 +1290,7 @@ mod tests {
         // No known change (or none that the gate reads): the base steps, nothing else.
         assert_eq!(names(&Touched::default(), NONE, Mode::Default), base);
         // Documentation and a source file: `spec` is not the only reader, so the base steps run.
-        let mixed = touched(&paths(&["docs/x.md", "crates/aldis-core/src/lib.rs"]));
+        let mixed = touched(&paths(&["docs/x.md", "crates/ccsds-core/src/lib.rs"]));
         assert!(!mixed.spec_only());
         let n = names(&mixed, NONE, Mode::Default);
         assert!(base.iter().all(|b| n.contains(b)), "{n:?}");
@@ -1460,7 +1460,7 @@ mod tests {
         // req: VER-068
         let step_for = |file: &str| steps_for(&[file], ALL, Mode::Full).contains(&"exerciser run");
         assert!(step_for("exerciser/src/main.rs"));
-        assert!(step_for("crates/aldis-core/src/crc.rs"));
+        assert!(step_for("crates/ccsds-core/src/crc.rs"));
         assert!(!step_for("docs/06-verification.md"));
         // Without QEMU the step is skipped with the way to install it, never passed.
         let p = plan(&everything(), NONE, Mode::Full);
@@ -1514,10 +1514,10 @@ mod tests {
             "Cargo.lock",
             "rust-toolchain.toml",
             "xtask/src/x.rs",
-            "crates/aldis-spp/src/lib.rs",
+            "crates/ccsds-spp/src/lib.rs",
             "refapp/src/x.rs",
             "fuzz/fuzz_targets/x.rs",
-            "include/aldis/aldis.h",
+            "include/ccsds/ccsds.h",
         ] {
             let n = steps_for(&[file], ALL, Mode::Full);
             for (check, steps, _) in COVERED {
@@ -1536,29 +1536,29 @@ mod tests {
     #[test]
     fn a_change_of_a_crate_outside_the_measured_ones_measures_every_crate() {
         // req: VER-068
-        let own = touched(&paths(&["crates/aldis-spp/src/lib.rs"]));
-        assert_eq!(own.coverage, Some(vec!["aldis-spp".to_owned()]));
-        let testkit = touched(&paths(&["crates/aldis-testkit/src/lib.rs"]));
+        let own = touched(&paths(&["crates/ccsds-spp/src/lib.rs"]));
+        assert_eq!(own.coverage, Some(vec!["ccsds-spp".to_owned()]));
+        let testkit = touched(&paths(&["crates/ccsds-testkit/src/lib.rs"]));
         assert_eq!(testkit.coverage, None);
-        let core = touched(&paths(&["crates/aldis-core/src/lib.rs"]));
+        let core = touched(&paths(&["crates/ccsds-core/src/lib.rs"]));
         assert_eq!(core.coverage, None);
         // A file that coverage reads outside `crates/` too.
         let both = touched(&paths(&[
-            "crates/aldis-spp/src/lib.rs",
+            "crates/ccsds-spp/src/lib.rs",
             "coverage-waivers.toml",
         ]));
         assert_eq!(both.coverage, None);
         // The scoped step says so, and the last line lists the scope.
         let p = plan(&own, ALL, Mode::Full);
         let cov = p.items.iter().find(|i| i.name == "xtask coverage").unwrap();
-        assert_eq!(cov.note.as_deref(), Some("scoped to aldis-spp"));
+        assert_eq!(cov.note.as_deref(), Some("scoped to ccsds-spp"));
         let Action::Xtask(args) = &cov.action else {
             panic!("coverage is an xtask step");
         };
-        assert_eq!(args, &["coverage", "-p", "aldis-spp"]);
+        assert_eq!(args, &["coverage", "-p", "ccsds-spp"]);
         let also = gate_also_runs(Mode::Full, &own, &p);
         assert!(
-            also.contains(&"coverage (scoped to aldis-spp)".to_owned()),
+            also.contains(&"coverage (scoped to ccsds-spp)".to_owned()),
             "{also:?}"
         );
         // An unscoped step runs the plain command.
@@ -1668,7 +1668,7 @@ mod tests {
         // The gate's `fmt` check formats all four workspaces for any change it runs for.
         for file in [
             "exerciser/src/ffi.rs",
-            "crates/aldis-ffi/src/lib.rs",
+            "crates/ccsds-ffi/src/lib.rs",
             "xtask/src/x.rs",
         ] {
             let n = steps_for(&[file], NONE, Mode::Default);
@@ -1907,7 +1907,7 @@ mod tests {
     #[test]
     fn extras_follow_the_gates_inputs() {
         // req: VER-068
-        let n = steps_for(&["crates/aldis-ffi/src/lib.rs"], ALL, Mode::Default);
+        let n = steps_for(&["crates/ccsds-ffi/src/lib.rs"], ALL, Mode::Default);
         for step in [
             "exerciser clippy",
             "exerciser build",

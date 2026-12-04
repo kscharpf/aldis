@@ -5,8 +5,8 @@
 
 // req: GEN-020, API-010, API-020, API-030, TIME-001, TIME-003, TIME-005, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_time::{decode_with_pfield, decode_with_pfield_lenient};
+use ccsds_core::ErrorKind;
+use ccsds_time::{decode_with_pfield, decode_with_pfield_lenient};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

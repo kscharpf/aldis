@@ -3,17 +3,17 @@
 version = 4
 
 [[package]]
-name = "aldis-core"
+name = "ccsds-core"
 version = "0.9.0"
 
 [[package]]
-name = "aldis-crosscheck"
+name = "ccsds-crosscheck"
 version = "0.0.0"
 dependencies = [
- "aldis-core",
- "aldis-spp",
- "aldis-testkit",
- "aldis-time",
+ "ccsds-core",
+ "ccsds-spp",
+ "ccsds-testkit",
+ "ccsds-time",
  "arbitrary-int",
  "cc",
  "chrono",
@@ -22,29 +22,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "aldis-spp"
+name = "ccsds-spp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-time",
+ "ccsds-core",
+ "ccsds-time",
 ]
 
 [[package]]
-name = "aldis-testkit"
+name = "ccsds-testkit"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-spp",
+ "ccsds-core",
+ "ccsds-spp",
  "proptest",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "aldis-time"
+name = "ccsds-time"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]

@@ -7,22 +7,22 @@
 
 // req: VER-022, LNK-030, LNK-032, LNK-074, LNK-075, LNK-076, API-057, API-058, GEN-020
 
-use aldis_aos::{
+use ccsds_aos::{
     AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent as AosContent,
 };
-use aldis_core::ErrorKind;
-use aldis_core::ids::{MapId, SpacecraftId, VcId};
-use aldis_link::common::Qos;
-use aldis_link::mux::{
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::{MapId, SpacecraftId, VcId};
+use ccsds_link::common::Qos;
+use ccsds_link::mux::{
     AosChannel, AosVc, CHANNEL_MUX_MAX_ACTIONS, ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput,
     MuxOfferMeta, MuxOutput, MuxVcParams, Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel,
     UslpOffer, UslpVc, VcConfig,
 };
-use aldis_link::policy::MuxPolicy;
-use aldis_tm::{
+use ccsds_link::policy::MuxPolicy;
+use ccsds_tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
-use aldis_uslp::{
+use ccsds_uslp::{
     PhysicalChannelConfig as UslpPhysicalChannelConfig, SourceOrDestination, TransferFrameType,
     VcConfig as UslpVcConfig, VcParams, VcfCountLen,
 };

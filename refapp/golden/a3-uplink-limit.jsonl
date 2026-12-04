@@ -1,4 +1,4 @@
-{"kind":"header","scenario":"aldis-refapp","scenario_version":1,"case":"a3-uplink-limit","trace_version":1,"requirements":["APP-044","APP-071","APP-075","APP-082","APP-083","APP-090","APP-145","APP-148","APP-151"]}
+{"kind":"header","scenario":"ccsds-refapp","scenario_version":1,"case":"a3-uplink-limit","trace_version":1,"requirements":["APP-044","APP-071","APP-075","APP-082","APP-083","APP-090","APP-145","APP-148","APP-151"]}
 {"t_us":0,"kind":"app_event","node":"ground","code":202,"name":"fop1_directive","args":[1,1,0]}
 {"t_us":0,"kind":"app_event","node":"ground","code":202,"name":"fop1_directive","args":[3,1,0]}
 {"t_us":0,"kind":"app_event","node":"ground","code":203,"name":"fop1_state","args":[1]}

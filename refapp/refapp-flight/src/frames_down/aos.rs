@@ -18,18 +18,18 @@
 //! **The frame.** The mux leaves the FHEC and the FECF zero (LNK-035): the FHEC is written first,
 //! over the header, and the FECF last, over the whole frame.
 
-use aldis::aos::{
+use metal_ccsds::aos::{
     AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent, fhec,
 };
-use aldis::core::crc::write_fecf;
-use aldis::core::ids::{SpacecraftId, VcId};
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::mux::{
+use metal_ccsds::core::crc::write_fecf;
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::mux::{
     AosChannel, AosVc, ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta,
     MuxVcParams, Scope, VcConfig,
 };
-use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{AosParams, PacketChannel};
+use metal_ccsds::link::policy::MuxPolicy;
+use metal_ccsds::link::protocol::{AosParams, PacketChannel};
 use refapp_scenario::generated::{SPACECRAFT_ID, aos, tm};
 
 use super::{DownProtocol, Mux, mux_priority, none};

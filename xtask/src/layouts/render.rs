@@ -112,7 +112,7 @@ quotes none of their text or figures.\n\n",
         "Not covered: the AOS edition of Issue 4 and earlier (bits 42–43 are a reserved spare), \
 the M_PDU and B_PDU headers, the FHEC and OCF fields beyond what the headers above show, the \
 extension octets of a P-field and the P-field of an agency-defined code (their bits are \
-defined by the agency or by the code), and the ASCII time codes, to which `aldis-time` gives no P-field.\n\n",
+defined by the agency or by the code), and the ASCII time codes, to which `ccsds-time` gives no P-field.\n\n",
     );
     out.push_str("## Contents\n\n");
     for l in layouts {

@@ -1,6 +1,6 @@
 [package]
-name = "aldis-crosscheck"
-description = "Runs the Aldis test vectors through independent implementations (VER-040)"
+name = "ccsds-crosscheck"
+description = "Runs the metal-ccsds test vectors through independent implementations (VER-040)"
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -13,12 +13,12 @@ publish = false
 
 [dependencies]
 # The vector model and loader, and the Space Packet strategies of the cFE property check.
-aldis-testkit = { path = "../crates/aldis-testkit", features = ["strategies-spp"] }
-# The Aldis side of the cFE check, which compares cFE with Aldis as well as with the vectors.
+ccsds-testkit = { path = "../crates/ccsds-testkit", features = ["strategies-spp"] }
+# The metal-ccsds side of the cFE check, which compares cFE with metal-ccsds as well as with the vectors.
 # The spacepackets checks use neither.
-aldis-core = { path = "../crates/aldis-core" }
-aldis-spp = { path = "../crates/aldis-spp", features = ["time"] }
-aldis-time = { path = "../crates/aldis-time" }
+ccsds-core = { path = "../crates/ccsds-core" }
+ccsds-spp = { path = "../crates/ccsds-spp", features = ["time"] }
+ccsds-time = { path = "../crates/ccsds-time" }
 # The date types that spacepackets' ASCII formatting takes, which it does not re-export. Already
 # in its dependency tree (its `std` feature enables `chrono`), so this adds no crate.
 chrono = { version = "0.4.45", default-features = false }

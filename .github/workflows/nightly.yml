@@ -35,7 +35,7 @@ jobs:
       - run: rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
       - run: >
           cargo +"$NIGHTLY" build -Z build-std=core
-          -p aldis --no-default-features --features full
+          -p metal-ccsds --no-default-features --features full
           --target armebv7r-none-eabihf
 
   verify:
@@ -68,7 +68,7 @@ jobs:
           df -h /
       - name: Every check, whatever the change against main (VER-059)
         env:
-          ALDIS_VERIFY_ENGINE: docker
+          CCSDS_VERIFY_ENGINE: docker
         run: cargo xtask verify --all
       # The nightly-only check ffi-miri-lib runs only here; it gates no merge, but a failure
       # fails this job, so that the issue job reports it (VER-059). The other non-gating
@@ -77,14 +77,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo xtask verify nightly
       - name: Push the image built for main (VER-060)
-        if: github.ref == 'refs/heads/main' && github.repository == 'kscharpf/aldis'
+        if: github.ref == 'refs/heads/main' && github.repository == 'kscharpf/metal-ccsds'
         env:
-          ALDIS_VERIFY_ENGINE: docker
+          CCSDS_VERIFY_ENGINE: docker
           ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          cargo xtask verify image --push ghcr.io/kscharpf/aldis-verify
+          cargo xtask verify image --push ghcr.io/kscharpf/metal-ccsds-verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -236,7 +236,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [aldis-tm, aldis-tc, aldis-aos, aldis-uslp]
+        crate: [ccsds-tm, ccsds-tc, ccsds-aos, ccsds-uslp]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -253,27 +253,27 @@ jobs:
     strategy:
       fail-fast: false
       # A crate whose run nears the timeout is split into shards (cargo-mutants --shard k/n), each
-      # its own job and report: aldis-link was cancelled at 60 minutes with about 400 of its 1 517
-      # mutants untested (nightly 41937505446); aldis-time and aldis-aos took 31 to 35 minutes.
+      # its own job and report: ccsds-link was cancelled at 60 minutes with about 400 of its 1 517
+      # mutants untested (nightly 41937505446); ccsds-time and ccsds-aos took 31 to 35 minutes.
       matrix:
         include:
-          - { crate: aldis-core, shard: 0, shards: 1 }
-          - { crate: aldis-time, shard: 0, shards: 2 }
-          - { crate: aldis-time, shard: 1, shards: 2 }
-          - { crate: aldis-epp, shard: 0, shards: 1 }
-          - { crate: aldis-spp, shard: 0, shards: 1 }
-          - { crate: aldis-aos, shard: 0, shards: 2 }
-          - { crate: aldis-aos, shard: 1, shards: 2 }
-          - { crate: aldis-tm, shard: 0, shards: 1 }
-          - { crate: aldis-tc, shard: 0, shards: 1 }
-          - { crate: aldis-uslp, shard: 0, shards: 1 }
-          - { crate: aldis-sync, shard: 0, shards: 1 }
-          - { crate: aldis-sdls, shard: 0, shards: 1 }
-          - { crate: aldis-cop1, shard: 0, shards: 1 }
-          - { crate: aldis-link, shard: 0, shards: 4 }
-          - { crate: aldis-link, shard: 1, shards: 4 }
-          - { crate: aldis-link, shard: 2, shards: 4 }
-          - { crate: aldis-link, shard: 3, shards: 4 }
+          - { crate: ccsds-core, shard: 0, shards: 1 }
+          - { crate: ccsds-time, shard: 0, shards: 2 }
+          - { crate: ccsds-time, shard: 1, shards: 2 }
+          - { crate: ccsds-epp, shard: 0, shards: 1 }
+          - { crate: ccsds-spp, shard: 0, shards: 1 }
+          - { crate: ccsds-aos, shard: 0, shards: 2 }
+          - { crate: ccsds-aos, shard: 1, shards: 2 }
+          - { crate: ccsds-tm, shard: 0, shards: 1 }
+          - { crate: ccsds-tc, shard: 0, shards: 1 }
+          - { crate: ccsds-uslp, shard: 0, shards: 1 }
+          - { crate: ccsds-sync, shard: 0, shards: 1 }
+          - { crate: ccsds-sdls, shard: 0, shards: 1 }
+          - { crate: ccsds-cop1, shard: 0, shards: 1 }
+          - { crate: ccsds-link, shard: 0, shards: 4 }
+          - { crate: ccsds-link, shard: 1, shards: 4 }
+          - { crate: ccsds-link, shard: 2, shards: 4 }
+          - { crate: ccsds-link, shard: 3, shards: 4 }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -385,7 +385,7 @@ jobs:
       contents: read # the checkout and refs/notes/verify
       issues: write # create, label, pin, and edit the tracking issue
       pull-requests: read # merged pull requests, their commits, files, and reviews
-      statuses: read # the aldis/verify commit statuses
+      statuses: read # the metal-ccsds/verify commit statuses
       actions: read # the verify.yml runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

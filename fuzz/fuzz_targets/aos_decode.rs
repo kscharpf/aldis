@@ -7,15 +7,15 @@
 
 // req: GEN-020, API-010, API-012, API-013, API-020, API-030, API-032, AOS-010, AOS-011, AOS-014, AOS-017, VER-022
 
-use aldis_aos::{
+use ccsds_aos::{
     AosEdition, AosFrame, AosFrameContent, AosFrameFields, AosPhysicalChannelConfig,
     AosPrimaryHeader, AosVirtualChannelConfig, BitstreamPointer, Bpdu, CorrectedSymbols,
     DataFieldContent, DataUnit, Mpdu, PacketPointer, PduHeader, VcTable, encode,
 };
-use aldis_core::ErrorKind;
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::lookup::ChannelLookup as _;
-use aldis_core::security::SecurityLayout;
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::lookup::ChannelLookup as _;
+use ccsds_core::security::SecurityLayout;
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

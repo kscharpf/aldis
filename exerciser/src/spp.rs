@@ -1,19 +1,19 @@
-//! Calls every public `aldis-spp` API (VER-010, M1 D7) and runs every `test-vectors/spp/` case
+//! Calls every public `ccsds-spp` API (VER-010, M1 D7) and runs every `test-vectors/spp/` case
 //! (`vector`). Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 use core::num::NonZeroUsize;
 
-use aldis_core::counter::Continuity;
-use aldis_core::ids::{Apid, SeqCount};
-use aldis_core::{AnomalySet, DecodeMode, ErrorKind};
-use aldis_spp::{
+use ccsds_core::counter::Continuity;
+use ccsds_core::ids::{Apid, SeqCount};
+use ccsds_core::{AnomalySet, DecodeMode, ErrorKind};
+use ccsds_spp::{
     Discard, IdlePacket, MAX_PACKET_LEN, MIN_PACKET_LEN, OctetStringEncoder, Outcome,
     PRIMARY_HEADER_LEN, PacketFields, PacketType, Reassembler, ReassemblerState,
     SecondaryHeaderLayout, Segmenter, SequenceCounter, SequenceFlags, SequenceTracker, SpacePacket,
     SpacePacketWriter, SppAnomaly, SppConfig, Status, TimeHeaderLayout, Tracked, encode,
 };
-use aldis_time::{
+use ccsds_time::{
     CcsFormat, CcsVariation, CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CucEpoch, CucFormat,
     TimeFormat,
 };
@@ -315,7 +315,7 @@ fn time_header(t: &mut Tally) {
     }));
 }
 
-/// Runs the `aldis-spp` group.
+/// Runs the `ccsds-spp` group.
 pub fn run(t: &mut Tally) {
     decode(t);
     encoders(t);
@@ -627,7 +627,7 @@ fn split_time_case(case: &Case, out: &mut Out) -> Run {
 fn packet(
     bytes: &[u8],
     mode: DecodeMode,
-) -> Result<(SpacePacket<'_>, AnomalySet<SppAnomaly>), aldis_core::Error> {
+) -> Result<(SpacePacket<'_>, AnomalySet<SppAnomaly>), ccsds_core::Error> {
     mode.dispatch(
         || SpacePacket::decode(bytes),
         || SpacePacket::decode_lenient(bytes),
@@ -642,7 +642,7 @@ const fn mode(case: &Case) -> DecodeMode {
     }
 }
 
-/// One `test-vectors/spp/` case, as `crates/aldis-spp/tests/vectors.rs` runs it.
+/// One `test-vectors/spp/` case, as `crates/ccsds-spp/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, o: &mut Out, s: &mut Scratch) -> Run {
     let p = case.params;
     match case.op {

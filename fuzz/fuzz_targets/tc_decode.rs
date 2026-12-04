@@ -7,12 +7,12 @@
 
 // req: TC-001, TC-002, TC-003, TC-004, TC-005, TC-006, TC-021, TC-023, API-020, GEN-020, GEN-042, VER-022
 
-use aldis_core::DecodeMode;
-use aldis_core::ErrorKind;
-use aldis_core::crc::crc16;
-use aldis_core::lookup::MapLookup;
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_tc::{
+use ccsds_core::DecodeMode;
+use ccsds_core::ErrorKind;
+use ccsds_core::crc::crc16;
+use ccsds_core::lookup::MapLookup;
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_tc::{
     FrameData, MapConfig, PhysicalChannelConfig, Reason, SegmentHeaderUse, TcFrame, TcMapId,
     TcPlan, TcSpacecraftId, TcVcId, VcConfig, VcTable, check_frame, encode,
 };

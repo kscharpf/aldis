@@ -12,9 +12,9 @@ cop1-tables.md was read as specification input and cross-checked against the tra
 below.
 
 This program was written blind (TV-023): by an agent that had not read any implementation
-under test (aldis-cop1, the codecs, aldis-ffi, exerciser/, fuzz/, include/, refapp/), from the
+under test (ccsds-cop1, the codecs, ccsds-ffi, exerciser/, fuzz/, include/, refapp/), from the
 Blue Books and docs/. For the file layout and schema change only, the author also read the test
-infrastructure crates/aldis-testkit and the schema generator, which hold no COP-1 logic. It must
+infrastructure crates/ccsds-testkit and the schema generator, which hold no COP-1 logic. It must
 stay independent of the Rust code: never port code from it, and never change the model to
 agree with it. When a model and an implementation disagree, the Blue Book decides.
 

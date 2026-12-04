@@ -1,22 +1,22 @@
-//! Calls every public `aldis-aos` API (VER-010, M2 D16) and runs every `test-vectors/aos/` case
+//! Calls every public `ccsds-aos` API (VER-010, M2 D16) and runs every `test-vectors/aos/` case
 //! (`vector`). Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_aos::fhec::{self, CorrectedSymbols};
-use aldis_aos::{
+use ccsds_aos::fhec::{self, CorrectedSymbols};
+use ccsds_aos::{
     AosAnomaly, AosEdition, AosFrame, AosFrameContent, AosFrameFields, AosFrameWriter,
     AosPhysicalChannelConfig, AosPlan, AosPrimaryHeader, AosVirtualChannelConfig, BitstreamPointer,
     Bpdu, DataFieldContent, DataUnit, FrameCountCycle, Mpdu, OID_VCID, PacketPointer, PduHeader,
     VcFrameCount, VcTable, encode, encode_oid as encode_oid_frame, encode_oid_galois,
 };
-use aldis_aos::{PacketOffset, ValidBitCount};
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::lookup::ChannelLookup as _;
-use aldis_core::ocf::Ocf;
-use aldis_core::oid::{OidGenerator, OidGeneratorGalois};
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_core::{Anomaly as _, AnomalySet, DecodeMode, ErrorKind};
+use ccsds_aos::{PacketOffset, ValidBitCount};
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::lookup::ChannelLookup as _;
+use ccsds_core::ocf::Ocf;
+use ccsds_core::oid::{OidGenerator, OidGeneratorGalois};
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_core::{Anomaly as _, AnomalySet, DecodeMode, ErrorKind};
 
 use crate::exercise::Tally;
 use crate::vectors::{Case, Fail, Map, Out, Params as _, Run, Scratch, Val, copy, fresh, need};
@@ -302,7 +302,7 @@ fn frames(
     t.check(one == frame);
 }
 
-/// Runs the `aldis-aos` group.
+/// Runs the `ccsds-aos` group.
 pub fn run(t: &mut Tally) {
     fhec_group(t);
     pointer_group(t);
@@ -311,7 +311,7 @@ pub fn run(t: &mut Tally) {
 
 // ----- vectors -----
 
-/// The table the vector handlers build, as `crates/aldis-aos/tests/vectors.rs` does.
+/// The table the vector handlers build, as `crates/ccsds-aos/tests/vectors.rs` does.
 type Table = VcTable<8>;
 
 fn opt_flag(map: Map, key: &str) -> bool {
@@ -328,7 +328,7 @@ fn opt_size(map: Map, key: &str) -> Result<usize, Fail> {
 }
 
 /// The physical channel and its table, built in the order of
-/// `crates/aldis-aos/tests/vectors.rs`.
+/// `crates/ccsds-aos/tests/vectors.rs`.
 fn config(cfg: Map) -> Result<(AosPhysicalChannelConfig, Table), Fail> {
     let edition = match crate::vectors::get(cfg, "edition").and_then(Val::str) {
         None | Some("issue5") => AosEdition::Issue5,
@@ -602,7 +602,7 @@ fn array<const N: usize>(input: &[u8]) -> Result<[u8; N], Fail> {
     )
 }
 
-/// One `test-vectors/aos/` case, as `crates/aldis-aos/tests/vectors.rs` runs it.
+/// One `test-vectors/aos/` case, as `crates/ccsds-aos/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, out: &mut Out, scratch: &mut Scratch) -> Run {
     let input = bb(case.input);
     match case.op {

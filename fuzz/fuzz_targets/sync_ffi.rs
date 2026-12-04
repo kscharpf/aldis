@@ -1,8 +1,8 @@
-//! The C ABI of `aldis-sync` against the Rust crate (VER-022, SYNC-003, SYNC-004, SYNC-007,
+//! The C ABI of `ccsds-sync` against the Rust crate (VER-022, SYNC-003, SYNC-004, SYNC-007,
 //! SYNC-009…SYNC-011, SYNC-014, SYNC-015, SYNC-018, CABI-031, CABI-040, API-058, GEN-020): for
 //! an arbitrary configuration, stream, division into chunks, and output area, the search handle
 //! returns the status, the actions, and the status snapshot of the Rust engine at every step, a
-//! refused step changes neither, and `aldis_sync_attach` and `aldis_sync_randomize` write what
+//! refused step changes neither, and `ccsds_sync_attach` and `ccsds_sync_randomize` write what
 //! `attach_asm` and `randomize` write.
 #![no_main]
 #![expect(unsafe_code, reason = "the target calls the C ABI")]
@@ -11,32 +11,32 @@
 
 use core::ptr::null_mut;
 
-use aldis_core::ErrorKind;
-use aldis_ffi::capacities::{ALDIS_SYNC_MAX_CHUNK_OCTETS, ALDIS_SYNC_MAX_FRAME_OCTETS};
-use aldis_ffi::error::{ALDIS_ERR_BUFFER_TOO_SMALL, ALDIS_ERR_OUT_OF_RANGE};
-use aldis_ffi::link::{ALDIS_LINK_PROTOCOL_AOS, ALDIS_LINK_PROTOCOL_TM, ALDIS_LINK_PROTOCOL_USLP};
-use aldis_ffi::sync::{
-    ALDIS_SYNC_RANDOMIZER_255, ALDIS_SYNC_RANDOMIZER_131071, ALDIS_SYNC_SEARCH_INPUT_CHUNK,
-    ALDIS_SYNC_SEARCH_INPUT_RECONFIGURE, ALDIS_SYNC_SEARCH_INPUT_RESET,
-    ALDIS_SYNC_SEARCH_MAX_ACTIONS, ALDIS_SYNC_SEARCH_STATE_COLLECTING, ALDIS_SYNC_SEARCH_WORDS,
-    aldis_sync_attach, aldis_sync_randomize, aldis_sync_search_action_t,
-    aldis_sync_search_actions_t, aldis_sync_search_config_t, aldis_sync_search_deinit,
-    aldis_sync_search_init, aldis_sync_search_input_t, aldis_sync_search_status,
-    aldis_sync_search_status_t, aldis_sync_search_step, aldis_sync_search_t,
+use ccsds_core::ErrorKind;
+use ccsds_ffi::capacities::{CCSDS_SYNC_MAX_CHUNK_OCTETS, CCSDS_SYNC_MAX_FRAME_OCTETS};
+use ccsds_ffi::error::{CCSDS_ERR_BUFFER_TOO_SMALL, CCSDS_ERR_OUT_OF_RANGE};
+use ccsds_ffi::link::{CCSDS_LINK_PROTOCOL_AOS, CCSDS_LINK_PROTOCOL_TM, CCSDS_LINK_PROTOCOL_USLP};
+use ccsds_ffi::sync::{
+    CCSDS_SYNC_RANDOMIZER_255, CCSDS_SYNC_RANDOMIZER_131071, CCSDS_SYNC_SEARCH_INPUT_CHUNK,
+    CCSDS_SYNC_SEARCH_INPUT_RECONFIGURE, CCSDS_SYNC_SEARCH_INPUT_RESET,
+    CCSDS_SYNC_SEARCH_MAX_ACTIONS, CCSDS_SYNC_SEARCH_STATE_COLLECTING, CCSDS_SYNC_SEARCH_WORDS,
+    ccsds_sync_attach, ccsds_sync_randomize, ccsds_sync_search_action_t,
+    ccsds_sync_search_actions_t, ccsds_sync_search_config_t, ccsds_sync_search_deinit,
+    ccsds_sync_search_init, ccsds_sync_search_input_t, ccsds_sync_search_status,
+    ccsds_sync_search_status_t, ccsds_sync_search_step, ccsds_sync_search_t,
 };
-use aldis_ffi::{ALDIS_OK, aldis_error_detail_t};
-use aldis_sync::{
+use ccsds_ffi::{CCSDS_OK, ccsds_error_detail_t};
+use ccsds_sync::{
     AsmErrors, AsmSearch, RandomizerSequence, SearchInput, SearchState, SyncConfig, SyncProtocol,
     attach_asm, max_actions, randomize,
 };
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
-const FRAME: usize = ALDIS_SYNC_MAX_FRAME_OCTETS;
-const CHUNK: usize = ALDIS_SYNC_MAX_CHUNK_OCTETS;
-type Engine = AsmSearch<FRAME, CHUNK, ALDIS_SYNC_SEARCH_MAX_ACTIONS>;
+const FRAME: usize = CCSDS_SYNC_MAX_FRAME_OCTETS;
+const CHUNK: usize = CCSDS_SYNC_MAX_CHUNK_OCTETS;
+type Engine = AsmSearch<FRAME, CHUNK, CCSDS_SYNC_SEARCH_MAX_ACTIONS>;
 
-const _: () = assert!(ALDIS_SYNC_SEARCH_MAX_ACTIONS == max_actions(CHUNK));
+const _: () = assert!(CCSDS_SYNC_SEARCH_MAX_ACTIONS == max_actions(CHUNK));
 
 /// The usual cap on the frame length this target draws, for the initial configuration and every
 /// reconfiguration. A Reset or reconfiguration is drawn on about one step in eight, and a frame
@@ -48,14 +48,14 @@ const _: () = assert!(ALDIS_SYNC_SEARCH_MAX_ACTIONS == max_actions(CHUNK));
 /// length up to the protocol's real maximum (TM 2048, AOS and USLP 65536), kept so that the
 /// target still reaches the capacity of the C handle. The `sync_search` target uses a small
 /// instance (`FRAME` of 64) and does not cover those lengths; the SYNC-014 largest-frame test of
-/// `crates/aldis-ffi/tests/sync.rs` covers one fixed case.
+/// `crates/ccsds-ffi/tests/sync.rs` covers one fixed case.
 const LONG_FRAME_CAP: usize = 512;
 
-fn draw_config(u: &mut Unstructured<'_>) -> Result<(u32, aldis_sync_search_config_t, SyncConfig)> {
+fn draw_config(u: &mut Unstructured<'_>) -> Result<(u32, ccsds_sync_search_config_t, SyncConfig)> {
     let (raw, protocol, max) = match u.int_in_range(0..=2)? {
-        0 => (ALDIS_LINK_PROTOCOL_TM, SyncProtocol::Tm, 2048),
-        1 => (ALDIS_LINK_PROTOCOL_AOS, SyncProtocol::Aos, 65536),
-        _ => (ALDIS_LINK_PROTOCOL_USLP, SyncProtocol::Uslp, 65536),
+        0 => (CCSDS_LINK_PROTOCOL_TM, SyncProtocol::Tm, 2048),
+        1 => (CCSDS_LINK_PROTOCOL_AOS, SyncProtocol::Aos, 65536),
+        _ => (CCSDS_LINK_PROTOCOL_USLP, SyncProtocol::Uslp, 65536),
     };
     // Mostly short frames, so that units complete inside a chunk; sometimes one up to
     // `LONG_FRAME_CAP`; rarely one up to the protocol's maximum.
@@ -67,7 +67,7 @@ fn draw_config(u: &mut Unstructured<'_>) -> Result<(u32, aldis_sync_search_confi
         u.int_in_range(1..=40)?
     };
     let tolerance = u.int_in_range(0..=15)?;
-    let c = aldis_sync_search_config_t {
+    let c = ccsds_sync_search_config_t {
         protocol: raw,
         frame_len: len,
         asm_errors: tolerance,
@@ -76,29 +76,29 @@ fn draw_config(u: &mut Unstructured<'_>) -> Result<(u32, aldis_sync_search_confi
     Ok((raw, c, rust))
 }
 
-fn empty_actions() -> aldis_sync_search_actions_t {
-    aldis_sync_search_actions_t {
+fn empty_actions() -> ccsds_sync_search_actions_t {
+    ccsds_sync_search_actions_t {
         count: 0,
-        items: [aldis_sync_search_action_t::default(); ALDIS_SYNC_SEARCH_MAX_ACTIONS],
+        items: [ccsds_sync_search_action_t::default(); CCSDS_SYNC_SEARCH_MAX_ACTIONS],
     }
 }
 
-fn snapshot(h: &mut aldis_sync_search_t) -> aldis_sync_search_status_t {
-    let mut s = aldis_sync_search_status_t::default();
+fn snapshot(h: &mut ccsds_sync_search_t) -> ccsds_sync_search_status_t {
+    let mut s = ccsds_sync_search_status_t::default();
     // SAFETY: `h` holds a live engine and `s` is a live local; no pointer overlaps another.
-    let code = unsafe { aldis_sync_search_status(h, &raw mut s, null_mut()) };
-    assert_eq!(code, ALDIS_OK);
+    let code = unsafe { ccsds_sync_search_status(h, &raw mut s, null_mut()) };
+    assert_eq!(code, CCSDS_OK);
     s
 }
 
-fn same_status(h: &mut aldis_sync_search_t, rust: &Engine) {
+fn same_status(h: &mut ccsds_sync_search_t, rust: &Engine) {
     let c = snapshot(h);
     let r = rust.status();
     assert_eq!(c.units_returned, r.units_returned());
     assert_eq!(c.skipped_bits_total, r.skipped_bits_total());
     assert_eq!(c.partial_octets, r.partial_octets());
     assert_eq!(
-        c.state == ALDIS_SYNC_SEARCH_STATE_COLLECTING,
+        c.state == CCSDS_SYNC_SEARCH_STATE_COLLECTING,
         r.state() == SearchState::Collecting
     );
 }
@@ -123,7 +123,7 @@ fuzz_target!(|data: &[u8]| {
     let mut got_len = 0_usize;
     // SAFETY: every pointer is to a live local or vector of the stated length.
     let code = unsafe {
-        aldis_sync_attach(
+        ccsds_sync_attach(
             &raw const c_config,
             frame.as_ptr(),
             frame.len(),
@@ -133,33 +133,33 @@ fuzz_target!(|data: &[u8]| {
             null_mut(),
         )
     };
-    assert_eq!(code, ALDIS_OK);
+    assert_eq!(code, CCSDS_OK);
     assert_eq!((got_len, &got), (4 + frame_len, &want));
     for (raw, sequence) in [
         (
-            ALDIS_SYNC_RANDOMIZER_131071,
+            CCSDS_SYNC_RANDOMIZER_131071,
             RandomizerSequence::Period131071,
         ),
-        (ALDIS_SYNC_RANDOMIZER_255, RandomizerSequence::Period255),
+        (CCSDS_SYNC_RANDOMIZER_255, RandomizerSequence::Period255),
     ] {
         let mut a = frame.clone();
         let mut b = frame.clone();
         randomize(sequence, &mut a);
         // SAFETY: `b` is a live vector of the stated length.
-        let code = unsafe { aldis_sync_randomize(raw, b.as_mut_ptr(), b.len(), null_mut()) };
-        assert_eq!(code, ALDIS_OK);
+        let code = unsafe { ccsds_sync_randomize(raw, b.as_mut_ptr(), b.len(), null_mut()) };
+        assert_eq!(code, CCSDS_OK);
         assert_eq!(a, b);
     }
 
     // The handle against the engine.
     let mut rust = Box::new(Engine::new(config).unwrap());
-    let mut storage = Box::new(aldis_sync_search_t {
-        words: [0; ALDIS_SYNC_SEARCH_WORDS],
+    let mut storage = Box::new(ccsds_sync_search_t {
+        words: [0; CCSDS_SYNC_SEARCH_WORDS],
     });
-    // SAFETY: `storage` is a live, aligned `aldis_sync_search_t` and `c_config` a live local.
+    // SAFETY: `storage` is a live, aligned `ccsds_sync_search_t` and `c_config` a live local.
     let code =
-        unsafe { aldis_sync_search_init(&raw mut *storage, &raw const c_config, null_mut()) };
-    assert_eq!(code, ALDIS_OK);
+        unsafe { ccsds_sync_search_init(&raw mut *storage, &raw const c_config, null_mut()) };
+    assert_eq!(code, CCSDS_OK);
     same_status(&mut storage, &rust);
 
     let Ok(stream_len) = u.int_in_range(0..=1200) else {
@@ -189,10 +189,10 @@ fuzz_target!(|data: &[u8]| {
         // Now and then a Reset or a reconfiguration, on both sides (SYNC-015).
         if u.ratio(1, 8).unwrap_or(false) {
             let reconfigure = u.ratio(1, 2).unwrap_or(false);
-            let mut kind = ALDIS_SYNC_SEARCH_INPUT_RESET;
+            let mut kind = CCSDS_SYNC_SEARCH_INPUT_RESET;
             let mut new = None;
             if reconfigure && let Ok((_, c, r)) = draw_config(&mut u) {
-                kind = ALDIS_SYNC_SEARCH_INPUT_RECONFIGURE;
+                kind = CCSDS_SYNC_SEARCH_INPUT_RECONFIGURE;
                 new = Some((c, r));
             }
             let rust_reset = rust.step(
@@ -201,7 +201,7 @@ fuzz_target!(|data: &[u8]| {
                 },
                 &mut [],
             );
-            let input = aldis_sync_search_input_t {
+            let input = ccsds_sync_search_input_t {
                 kind,
                 data: core::ptr::null(),
                 data_len: 0,
@@ -211,7 +211,7 @@ fuzz_target!(|data: &[u8]| {
             // SAFETY: the storage holds a live engine; `input` and `actions` are live locals;
             // a null area has length 0.
             let code = unsafe {
-                aldis_sync_search_step(
+                ccsds_sync_search_step(
                     &raw mut *storage,
                     &raw const input,
                     null_mut(),
@@ -220,7 +220,7 @@ fuzz_target!(|data: &[u8]| {
                     null_mut(),
                 )
             };
-            assert_eq!(code, ALDIS_OK);
+            assert_eq!(code, CCSDS_OK);
             assert_eq!(rust_reset.unwrap().len(), 0);
             assert_eq!(actions.count, 0);
             if let Some((c, r)) = new {
@@ -247,18 +247,18 @@ fuzz_target!(|data: &[u8]| {
         let mut c_area = vec![0xEE_u8; area_len];
         let rust_step = rust.step(SearchInput::Chunk(chunk), rust_area.as_mut_slice());
 
-        let input = aldis_sync_search_input_t {
-            kind: ALDIS_SYNC_SEARCH_INPUT_CHUNK,
+        let input = ccsds_sync_search_input_t {
+            kind: CCSDS_SYNC_SEARCH_INPUT_CHUNK,
             data: chunk.as_ptr(),
             data_len: chunk.len(),
             config: c_config,
         };
         let mut actions = empty_actions();
-        let mut detail = aldis_error_detail_t::default();
+        let mut detail = ccsds_error_detail_t::default();
         // SAFETY: the storage holds a live engine; `input`, the area, and `actions` are live
         // locals or vectors that do not overlap each other or the storage.
         let code = unsafe {
-            aldis_sync_search_step(
+            ccsds_sync_search_step(
                 &raw mut *storage,
                 &raw const input,
                 c_area.as_mut_ptr(),
@@ -269,7 +269,7 @@ fuzz_target!(|data: &[u8]| {
         };
         match rust_step {
             Ok(list) => {
-                assert_eq!(code, ALDIS_OK);
+                assert_eq!(code, CCSDS_OK);
                 assert_eq!(actions.count, list.len());
                 assert_eq!(rust_area, c_area);
                 for (c, r) in actions.items.iter().zip(list.iter()) {
@@ -282,14 +282,14 @@ fuzz_target!(|data: &[u8]| {
                 assert!(
                     actions.items[list.len()..]
                         .iter()
-                        .all(|a| *a == aldis_sync_search_action_t::default())
+                        .all(|a| *a == ccsds_sync_search_action_t::default())
                 );
             }
             Err(e) => {
                 // A refused step changes nothing, on both sides (API-058).
                 match e.kind() {
-                    ErrorKind::BufferTooSmall => assert_eq!(code, ALDIS_ERR_BUFFER_TOO_SMALL),
-                    ErrorKind::OutOfRange => assert_eq!(code, ALDIS_ERR_OUT_OF_RANGE),
+                    ErrorKind::BufferTooSmall => assert_eq!(code, CCSDS_ERR_BUFFER_TOO_SMALL),
+                    ErrorKind::OutOfRange => assert_eq!(code, CCSDS_ERR_OUT_OF_RANGE),
                     other => panic!("unexpected error {other:?}"),
                 }
                 assert_eq!(rust.status(), before_rust);
@@ -300,5 +300,5 @@ fuzz_target!(|data: &[u8]| {
         at = end;
     }
     // SAFETY: the storage holds a live engine, deinitialised once.
-    unsafe { aldis_sync_search_deinit(&raw mut *storage) };
+    unsafe { ccsds_sync_search_deinit(&raw mut *storage) };
 });

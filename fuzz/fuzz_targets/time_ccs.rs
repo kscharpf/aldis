@@ -5,7 +5,7 @@
 
 // req: TIME-030, TIME-034, GEN-020, API-020, VER-022
 
-use aldis_time::{
+use ccsds_time::{
     CalendarDate, CcsFormat, CcsVariation, Hour, Minute, Second, TimeAnomaly, TimeCode, TimeFormat,
     decode_implicit, decode_implicit_lenient,
 };

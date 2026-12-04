@@ -1,12 +1,12 @@
-//! Calls every public `aldis_core::ocf` API (VER-010; M2 WP-1) and runs every
-//! `test-vectors/core/ocf.json` case (`vector`), as `crates/aldis-core/tests/vectors.rs` does.
+//! Calls every public `ccsds_core::ocf` API (VER-010; M2 WP-1) and runs every
+//! `test-vectors/core/ocf.json` case (`vector`), as `crates/ccsds-core/tests/vectors.rs` does.
 //! Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_core::ErrorKind;
-use aldis_core::field;
-use aldis_core::ocf::{FsrReport, OCF_LEN, Ocf, ProjectSpecificReport, Type1Report};
+use ccsds_core::ErrorKind;
+use ccsds_core::field;
+use ccsds_core::ocf::{FsrReport, OCF_LEN, Ocf, ProjectSpecificReport, Type1Report};
 
 use crate::exercise::Tally;
 use crate::vectors::{Case, Fail, Out, Params as _, Run, need};

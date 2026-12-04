@@ -6,10 +6,10 @@
 )]
 
 use crate::{Call, Execution, GroundNode, OpsEntry};
-use aldis::core::DecodeMode;
-use aldis::core::crc::Crc16;
-use aldis::core::ids::{Apid, SpacecraftId, VcId};
-use aldis::tc::{
+use metal_ccsds::core::DecodeMode;
+use metal_ccsds::core::crc::Crc16;
+use metal_ccsds::core::ids::{Apid, SpacecraftId, VcId};
+use metal_ccsds::tc::{
     FrameType, PhysicalChannelConfig, SegmentHeaderUse, TcFrame, VcConfig, VcTable, check_frame,
 };
 use refapp_scenario::generated::{SPACECRAFT_ID, tc};
@@ -123,11 +123,11 @@ fn channels() -> VcTable<1, 2> {
     let scid = SpacecraftId::<10>::new(SPACECRAFT_ID).unwrap();
     let vc = VcId::<6>::new(tc::VCID).unwrap();
     let maps = [tc::MAP_COMMANDS, tc::MAP_TABLE_UPLOAD].map(|m| {
-        aldis::tc::MapConfig::new(
+        metal_ccsds::tc::MapConfig::new(
             scid,
             vc,
-            aldis::core::ids::MapId::<6>::new(m).unwrap(),
-            aldis::core::security::SecurityLayout::NONE,
+            metal_ccsds::core::ids::MapId::<6>::new(m).unwrap(),
+            metal_ccsds::core::security::SecurityLayout::NONE,
         )
     });
     VcTable::new(
@@ -362,7 +362,7 @@ fn a_packet_of_an_apid_without_a_map_raises_uplink_refused_with_map_zero() {
     let mut uplink = crate::frames_up::Uplink::new().unwrap();
     let mut out = Recorder::default();
     // `UnknownChannel` is read from the type, so the test needs no catalogue number.
-    let code = u64::from(aldis::core::ErrorKind::UnknownChannel.code());
+    let code = u64::from(metal_ccsds::core::ErrorKind::UnknownChannel.code());
     uplink.submit(
         Apid::new(0x7F0).unwrap(),
         &[0; 8],

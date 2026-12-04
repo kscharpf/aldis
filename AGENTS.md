@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for coding agents working on **Aldis**. This file holds what an agent must or must not do; mechanics and rationale are in [docs/](docs/README.md). The rules apply to the Rust crates and the reference application. Terms: [glossary](docs/glossary.md).
+Rules for coding agents working on **metal-ccsds**. This file holds what an agent must or must not do; mechanics and rationale are in [docs/](docs/README.md). The rules apply to the Rust crates and the reference application. Terms: [glossary](docs/glossary.md).
 
 ## Sources of truth
 
@@ -29,7 +29,7 @@ Reviewers follow [docs/process/review.md](docs/process/review.md), the one copy 
 ## Rules no check enforces (Layers 0–2)
 
 - `no_std`; no I/O, clocks, randomness, logging, or global state; engines are sans-I/O and deterministic (GEN-030–032).
-- **Panic-free** (GEN-020): the lints catch `unwrap`, indexing and arithmetic; they do not catch every panic path. An exerciser link error naming `aldis_panic_is_unreachable` means a panic path is reachable in `aldis-core`: remove it.
+- **Panic-free** (GEN-020): the lints catch `unwrap`, indexing and arithmetic; they do not catch every panic path. An exerciser link error naming `ccsds_panic_is_unreachable` means a panic path is reachable in `ccsds-core`: remove it.
 - **Parse, don't validate** (RS-020): make invalid values unrepresentable. Give every field with a restricted range its own type with a checked constructor, keep fields private when a constraint spans them, and check untrusted input once, where it becomes the type. A constructor checks only a relation between already-valid values, such as a value fitting a format; add no `validate`/`check` function that re-examines what the type could guarantee.
 - **No clamped slice fallbacks or wire input defaults:** an untrusted wire input that is too short or out of range returns an explicit error (`Incomplete`, `LengthMismatch`, `InvalidField`, `Malformed`), never a clamped range, `unwrap_or_default`, or `unwrap_or(0)`; an absent optional or variable-length field may yield an empty slice or 0, and a clamp on a range the code built itself is not a fallback. The reviewer enforces it.
 - **State machines** (RS-021): make invalid states and transitions unrepresentable. Where the caller's method call chooses the next state (lifecycles, two-phase writers, builders), use typestate. Where input data or an external event chooses it (COP-1, step-function engines such as segmentation, reassembly, CLTU packing), use a closed `enum` with an exhaustive `match`, no wildcard arm; generate COP-1's transition function from the state table or check it against it.
@@ -40,7 +40,7 @@ Run `cargo xtask check --quick` after each edit, with zero warnings. For a chang
 
 **Implementation agents commit and stop**, unless the brief grants the gate ([agent brief](docs/process/agent-brief.md)). The coordinator runs the merge gate and the merge trains ([coordinator.md](docs/process/coordinator.md)).
 
-- Never edit a generated file (`include/aldis/aldis.h`, `crates/aldis-ffi/src/status.rs`, field codes, SANA tables, vector schema, refapp scenario files); change its source and run `cargo xtask fix`.
+- Never edit a generated file (`include/ccsds/ccsds.h`, `crates/ccsds-ffi/src/status.rs`, field codes, SANA tables, vector schema, refapp scenario files); change its source and run `cargo xtask fix`.
 - A new test module in a crate the coverage gate measures gets `#[cfg_attr(coverage_nightly, coverage(off))]` (`xtask/` needs none).
 - Every `wrapping_*` call in library code gets a `// wrap: cannot overflow, <bound and why>` or `// wrap: modular, <modulus and clause>` comment directly above its statement/expression (`cargo xtask wrapping`, #317).
 - A check in `xtask/src/verify/checks.rs` declares its inputs; when it starts reading a new path, add the path in the same change.
@@ -53,7 +53,7 @@ Run `cargo xtask check --quick` after each edit, with zero warnings. For a chang
 - **Verification records:** only a requirement whose evidence is a person's judgement has a record, in [docs/verification/records/](docs/verification/records/) ([format](docs/verification/analysis-records.md)); change only the one you touch. A new check-to-requirement pair goes in `CHECK_REQUIREMENTS` in `xtask/src/trace.rs`.
 - **Test vectors** in [`test-vectors/`](test-vectors/README.md) are shared across the Rust and C ABI implementations; follow [docs/07-test-vectors.md](docs/07-test-vectors.md). Record provenance, and never edit a released vector: add a new case and mark the old one `superseded`. An independent model (TV-023) is written blind, from the Blue Book and `docs/` only: give a model-writing agent no implementation paths.
 - **Pull request body:** Summary, Evidence, Merge Danger; link decisions, never restate them ([pr-body.md](docs/process/pr-body.md)).
-- **Errors, status codes, field codes** come from the catalogue of [docs/03-api-model.md](docs/03-api-model.md) §9 and §9.1. Do not renumber error codes. C ABI names use the `aldis_` / `ALDIS_` prefix ([docs/profiles/c-abi.md](docs/profiles/c-abi.md)).
+- **Errors, status codes, field codes** come from the catalogue of [docs/03-api-model.md](docs/03-api-model.md) §9 and §9.1. Do not renumber error codes. C ABI names use the `ccsds_` / `CCSDS_` prefix ([docs/profiles/c-abi.md](docs/profiles/c-abi.md)).
 - **Agent comments:** end every comment, PR body, or review an agent posts on GitHub with a line starting with `🤖 Generated with ` naming the actual agent (for example, `🤖 Generated with Gemini` or `🤖 Generated with [Claude Code](https://claude.com/claude-code)`). It tells agent comments from the maintainer's (`scripts/pr-status`, `cargo xtask metrics`).
 - **Search boundaries:** search only the active workspace; prefer `git grep` and `git ls-files` over recursive walks. Never inspect external application or cache directories (e.g. `~/.gemini/`, `~/.cache`), `.git/`, or `.claude/worktrees/`.
 - **GitHub CLI queries:** use structured output flags (`--json` or `-q`), never raw interactive commands.
@@ -63,10 +63,10 @@ Run `cargo xtask check --quick` after each edit, with zero warnings. For a chang
 
 | Change | Location |
 |---|---|
-| Shared algorithm or type (CRC, counters, IDs, security hooks) | `crates/aldis-core` |
-| Codec for one standard | `crates/aldis-<std>` (`time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`) |
-| Stateful protocol behavior | `crates/aldis-link`, or `crates/aldis-cop1` for COP-1 |
+| Shared algorithm or type (CRC, counters, IDs, security hooks) | `crates/ccsds-core` |
+| Codec for one standard | `crates/ccsds-<std>` (`time`, `spp`, `epp`, `tm`, `tc`, `aos`, `uslp`) |
+| Stateful protocol behavior | `crates/ccsds-link`, or `crates/ccsds-cop1` for COP-1 |
 | Transports, run loop, adapters | none yet: deferred ([docs/05-framework.md](docs/05-framework.md)) |
-| C interface | `crates/aldis-ffi` (capacities in `capacities.toml`) |
+| C interface | `crates/ccsds-ffi` (capacities in `capacities.toml`) |
 | Reference application (track A) | `refapp/` |
 | Requirements and design; conformance data | `docs/`; `test-vectors/` |

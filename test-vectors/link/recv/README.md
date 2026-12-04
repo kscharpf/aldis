@@ -73,7 +73,7 @@ Each is a reading the Blue Book or 04 settles, or a choice for something they le
 
 ## Cases the model refuses
 
-The model raises `Unspecified` for these, so none is in a vector. The cases decided by [OI-73](../../../docs/09-open-issues.md), [OI-77](../../../docs/09-open-issues.md), and [OI-78](../../../docs/09-open-issues.md) are covered; the OI-78 cases were added by the blind-model round of [#231](https://github.com/kscharpf/aldis/issues/231) (below). Still refused:
+The model raises `Unspecified` for these, so none is in a vector. The cases decided by [OI-73](../../../docs/09-open-issues.md), [OI-77](../../../docs/09-open-issues.md), and [OI-78](../../../docs/09-open-issues.md) are covered; the OI-78 cases were added by the blind-model round of [#231](https://github.com/kscharpf/metal-ccsds/issues/231) (below). Still refused:
 
 * the reserved USLP flag combination (Bypass 0, Protocol Control Command 1): the USLP codec refuses it, so no `Plain` frame reaches the receiver and there is no engine output to state (OI-78);
 * a valid-PVN set other than {0, 7} (`InvalidConfig`, `valid_pvns`): a construction error, for which a scenario file has no input; a TC or variable-length USLP frame other than the shorter TC frame (the model's USLP channel has a fixed length);
@@ -82,7 +82,7 @@ The model raises `Unspecified` for these, so none is in a vector. The cases deci
 * rule `000` on the reassembler, and the state after a refused last segment (the scenarios end there);
 * a gap on TC: the TC `Fdu` input has no gap flag (OI-78).
 
-OI-79 read each of these cases against the Blue Books (M5 WP-8b) and pinned the engine's behaviour by unit tests in `crates/aldis-link/tests` (`frame_receiver.rs`, `engine_housekeeping.rs`, `map_reassembler_engine.rs`); the model still refuses them, and a vector for one needs a new blind-model round (TV-023).
+OI-79 read each of these cases against the Blue Books (M5 WP-8b) and pinned the engine's behaviour by unit tests in `crates/ccsds-link/tests` (`frame_receiver.rs`, `engine_housekeeping.rs`, `map_reassembler_engine.rs`); the model still refuses them, and a vector for one needs a new blind-model round (TV-023).
 
 ## Added by the blind-model round of #231
 

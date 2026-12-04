@@ -7,11 +7,13 @@
 //! is made, so a script that cannot be encoded is an error there and a step cannot fail
 //! (RS-020).
 
-use aldis::cop1::Directive;
-use aldis::core::Error;
-use aldis::core::ids::{Apid, FrameSeqNum, SeqCount};
-use aldis::spp::{PacketFields, PacketType, SequenceCounter, SequenceFlags, SppConfig, encode};
-use aldis::time::{Cuc, CucEpoch, CucFormat, TimeCode};
+use metal_ccsds::cop1::Directive;
+use metal_ccsds::core::Error;
+use metal_ccsds::core::ids::{Apid, FrameSeqNum, SeqCount};
+use metal_ccsds::spp::{
+    PacketFields, PacketType, SequenceCounter, SequenceFlags, SppConfig, encode,
+};
+use metal_ccsds::time::{Cuc, CucEpoch, CucFormat, TimeCode};
 use refapp_scenario::generated::{apid, tc, time};
 use refapp_scenario::{Crc16, Duration, Instant, TableId, TableLength};
 use schemars::JsonSchema;

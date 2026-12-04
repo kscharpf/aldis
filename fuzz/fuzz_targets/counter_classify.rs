@@ -4,8 +4,8 @@
 
 // req: CMN-030, CMN-031, GEN-024, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::counter::{Continuity, ModCounter};
+use ccsds_core::ErrorKind;
+use ccsds_core::counter::{Continuity, ModCounter};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

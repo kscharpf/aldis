@@ -3,95 +3,79 @@
 version = 4
 
 [[package]]
-name = "aldis"
+name = "ccsds-aos"
 version = "0.9.0"
 dependencies = [
- "aldis-aos",
- "aldis-cop1",
- "aldis-core",
- "aldis-epp",
- "aldis-link",
- "aldis-spp",
- "aldis-tc",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-aos"
+name = "ccsds-cop1"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
+ "ccsds-tc",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-cop1"
+name = "ccsds-core"
+version = "0.9.0"
+
+[[package]]
+name = "ccsds-epp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-tc",
- "aldis-uslp",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-core"
-version = "0.9.0"
-
-[[package]]
-name = "aldis-epp"
+name = "ccsds-link"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-tm",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-link"
+name = "ccsds-spp"
 version = "0.9.0"
 dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-core",
+ "ccsds-time",
 ]
 
 [[package]]
-name = "aldis-spp"
+name = "ccsds-tc"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
- "aldis-time",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-tc"
+name = "ccsds-time"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-time"
+name = "ccsds-tm"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-tm"
+name = "ccsds-uslp"
 version = "0.9.0"
 dependencies = [
- "aldis-core",
-]
-
-[[package]]
-name = "aldis-uslp"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
@@ -141,6 +125,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "metal-ccsds"
+version = "0.9.0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-cop1",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-link",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -182,7 +182,7 @@ dependencies = [
 name = "refapp-flight"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-scenario",
 ]
 
@@ -190,7 +190,7 @@ dependencies = [
 name = "refapp-ground"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-scenario",
  "schemars",
  "serde",
@@ -200,7 +200,7 @@ dependencies = [
 name = "refapp-harness"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-flight",
  "refapp-ground",
  "refapp-scenario",
@@ -223,7 +223,7 @@ dependencies = [
 name = "refapp-scenario"
 version = "0.1.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
 ]
 
 [[package]]

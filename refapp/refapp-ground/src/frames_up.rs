@@ -16,16 +16,16 @@
 use core::fmt::Debug;
 use core::num::NonZeroU8;
 
-use aldis::cop1::{
+use metal_ccsds::cop1::{
     Fop1, Fop1Config, Fop1Input, Fop1Output, FrameKind, TimeoutType, fop1_max_actions,
 };
-use aldis::core::Error;
-use aldis::core::ErrorKind;
-use aldis::core::time::{Duration, Instant};
-use aldis::link::common::Qos;
-use aldis::link::segmenter::{MapSegmenter, SegmenterInput};
-use aldis::tc::TcFormat;
-use aldis::uslp::UslpFormat;
+use metal_ccsds::core::Error;
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::time::{Duration, Instant};
+use metal_ccsds::link::common::Qos;
+use metal_ccsds::link::segmenter::{MapSegmenter, SegmenterInput};
+use metal_ccsds::tc::TcFormat;
+use metal_ccsds::uslp::UslpFormat;
 use refapp_scenario::generated::{cop1, tc, uslp_up};
 use refapp_scenario::{Apid, Output, Variant};
 

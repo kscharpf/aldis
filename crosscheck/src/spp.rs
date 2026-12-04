@@ -4,8 +4,8 @@
 //! through `SpHeader::from_be_bytes`, and encoding through `CcsdsPacketCreator`. Which
 //! expected values each operation compares is listed in cross-checks.md §2.
 
-use aldis_testkit::{CodecCase, hex};
 use arbitrary_int::{u11, u14};
+use ccsds_testkit::{CodecCase, hex};
 use serde_json::{Map, Value, json};
 use spacepackets::{
     ByteConversionError, CcsdsPacket, CcsdsPacketCreator, CcsdsPacketReadError, CcsdsPacketReader,
@@ -136,7 +136,7 @@ fn decode_stream(case: &CodecCase) -> Verdict {
             Err(e) => return Verdict::Disagree(format!("spacepackets stops at {offset}: {e}")),
         }
     }
-    // `anomalies` comes from Aldis's idle rules, which spacepackets does not have.
+    // `anomalies` comes from metal-ccsds's idle rules, which spacepackets does not have.
     let want: Vec<Value> = expected(case, "packets")
         .as_array()
         .unwrap_or_else(|| panic!("{}: packets is not an array", case.id))

@@ -3,8 +3,8 @@
  * Replaces OSAL's common_types.h with the fixed-width types that the vendored cFE MSG sources
  * use, mapped to <stdint.h> as OSAL maps them.
  */
-#ifndef ALDIS_CFE_STUB_COMMON_TYPES_H
-#define ALDIS_CFE_STUB_COMMON_TYPES_H
+#ifndef CCSDS_CFE_STUB_COMMON_TYPES_H
+#define CCSDS_CFE_STUB_COMMON_TYPES_H
 
 #include <stdbool.h>
 #include <stddef.h>

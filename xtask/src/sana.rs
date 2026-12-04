@@ -44,7 +44,7 @@ const REGISTRIES: [Registry; 1] = [Registry {
     id: "uslp_protocol_id",
     url: "https://sanaregistry.org/r/uslp_protocol_id/?per_page=100&sort=upid",
     snapshot: "specs/sana/uslp_protocol_id.tsv",
-    table: "crates/aldis-uslp/src/upid/table.rs",
+    table: "crates/ccsds-uslp/src/upid/table.rs",
     generate: upid_table,
 }];
 
@@ -297,7 +297,7 @@ fn assigned_upids(snap: &Snapshot) -> Result<Vec<Assigned<'_>>, String> {
     Ok(assigned)
 }
 
-/// The generated UPID table of `aldis-uslp` (USLP-007).
+/// The generated UPID table of `ccsds-uslp` (USLP-007).
 fn upid_table(snap: &Snapshot) -> Result<String, String> {
     let assigned = assigned_upids(snap)?;
     let mut s = String::new();

@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use aldis::tc::{Clcw, ControlCommand, FrameType};
+use metal_ccsds::tc::{Clcw, ControlCommand, FrameType};
 use serde_json::Value;
 
 use crate::frame::{DecodedFrame, decode_frame};

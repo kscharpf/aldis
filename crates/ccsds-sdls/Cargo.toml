@@ -1,0 +1,29 @@
+[package]
+name = "ccsds-sdls"
+description = "CCSDS 355.0-B-2 Space Data Link Security Protocol (no_std, pluggable crypto)"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ccsds-core = { path = "../ccsds-core", default-features = false }
+
+[features]
+# Test-only no-op AEAD provider; never enable in flight builds.
+test-hooks = []
+
+[dev-dependencies]
+ccsds-aos = { path = "../ccsds-aos", default-features = false }
+ccsds-sdls = { path = ".", features = ["test-hooks"] }
+ccsds-tc = { path = "../ccsds-tc", default-features = false }
+ccsds-testkit = { path = "../ccsds-testkit", features = ["strategies"] }
+ccsds-tm = { path = "../ccsds-tm", default-features = false }
+ccsds-uslp = { path = "../ccsds-uslp", default-features = false }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

@@ -3,8 +3,8 @@ docs/reference-application.md section 2.4 and 11.9).
 
 It waits for the first TM frame to arrive (the driver sends its first frame at its instant 0), takes that
 moment as its instant 0, starts COP-1 (Initiate AD Service without CLCW check) and issues each command of the timeline at
-its release instant through the HTTP API (`POST /api/processors/aldis/realtime/commands/<name>`), the
-command names and arguments being those of etc/mdb/aldis.xml. The frames and COP-1 are YAMCS's; YAMCS
+its release instant through the HTTP API (`POST /api/processors/ccsds/realtime/commands/<name>`), the
+command names and arguments being those of etc/mdb/ccsds.xml. The frames and COP-1 are YAMCS's; YAMCS
 does not segment (section 11.9). It writes one JSON line per event to the file given, with the instant in seconds since the
 script started, polls the COP-1 status every 0.25 s, and at the end reads the command history back.
 
@@ -22,8 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-INSTANCE = "aldis"
-LINK = "aldis-tc.vc0"
+INSTANCE = "ccsds"
+LINK = "ccsds-tc.vc0"
 T0 = 2_100_000_000  # on-board T0 in seconds (section 5)
 
 def table(length):
@@ -81,7 +81,7 @@ def main():
     with open(opts.log, "w", encoding="utf-8") as out:
         wait_deadline = time.monotonic() + 60.0
         while True:
-            status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}/aldis-tm")
+            status, body = call("GET", f"{opts.api}/api/links/{INSTANCE}/ccsds-tm")
             if status == 200 and int(body.get("dataInCount", "0")) > 0:
                 break
             if time.monotonic() >= wait_deadline:
@@ -133,7 +133,7 @@ def main():
                 break
             if pending and now >= pending[0][0]:
                 _, name, args = pending.pop(0)
-                status, body = call("POST", f"{commands}/Aldis/{name}", {"args": args})
+                status, body = call("POST", f"{commands}/CCSDS/{name}", {"args": args})
                 emit("command", name=name, http=status, response=body)
                 continue
             if now >= next_poll:

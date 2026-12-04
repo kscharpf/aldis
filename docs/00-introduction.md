@@ -7,7 +7,7 @@ These libraries add **CCSDS space data system protocols** to two kinds of applic
 - **Flight software:** bare-metal and RTOS spacecraft processors with static memory and no heap.
 - **Ground systems:** mission control systems, ground-station front ends, simulators, test equipment, and analysis tools.
 
-A single **Rust reference implementation** is the source of truth for behavior, and it is the recommended choice: it carries the strongest correctness evidence. It is exposed to C and C++ through a stable **C ABI** and the header-only `aldis.hpp` wrapper of the engine handles (CABI-072), and later to Java, C#, Python, and Go through bindings over that ABI. Native C/C++ implementations are planned for Phase 3 of the roadmap (see [08](08-roadmap.md)).
+A single **Rust reference implementation** is the source of truth for behavior, and it is the recommended choice: it carries the strongest correctness evidence. It is exposed to C and C++ through a stable **C ABI** and the header-only `ccsds.hpp` wrapper of the engine handles (CABI-072), and later to Java, C#, Python, and Go through bindings over that ABI. Native C/C++ implementations are planned for Phase 3 of the roadmap (see [08](08-roadmap.md)).
 
 ## 2. v1 scope
 
@@ -33,7 +33,7 @@ The following are **out of scope for v1** and are planned in the [roadmap](08-ro
 - CFDP, DTN (BP/LTP), IP over CCSDS, SLE/CSTS, navigation messages, Proximity-1, COP-P.
 - UTC↔TAI conversion and leap-second tables (see [time codes](standards/time-codes.md) §6).
 - Concrete OS transports inside the core.
-- The framework `aldis-framework` (a crate to be created, none exists yet; transport and clock traits, stacks, run loop, reference adapters, trace and replay; [05](05-framework.md), area FW): later, after SDLS (v1.1) and TM coding (v1.2) ([roadmap](08-roadmap.md) §7). Its requirements do not count toward v1 (§5.3).
+- The framework `ccsds-framework` (a crate to be created, none exists yet; transport and clock traits, stacks, run loop, reference adapters, trace and replay; [05](05-framework.md), area FW): later, after SDLS (v1.1) and TM coding (v1.2) ([roadmap](08-roadmap.md) §7). Its requirements do not count toward v1 (§5.3).
 
 ## 3. Users and use cases
 

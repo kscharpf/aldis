@@ -1,6 +1,6 @@
 [package]
-name = "aldis-fuzz"
-description = "cargo-fuzz targets for Aldis (VER-022)"
+name = "ccsds-fuzz"
+description = "cargo-fuzz targets for metal-ccsds (VER-022)"
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -14,20 +14,20 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-aldis-aos = { path = "../crates/aldis-aos" }
-aldis-cop1 = { path = "../crates/aldis-cop1" }
-aldis-core = { path = "../crates/aldis-core", features = ["crc-table", "test-hooks"] }
-aldis-epp = { path = "../crates/aldis-epp" }
-aldis-link = { path = "../crates/aldis-link", features = ["spp", "epp", "tm", "tc", "aos", "uslp"] }
-aldis-ffi = { path = "../crates/aldis-ffi" }
-aldis-sdls = { path = "../crates/aldis-sdls", features = ["test-hooks"] }
-aldis-spp = { path = "../crates/aldis-spp", features = ["time"] }
-aldis-sync = { path = "../crates/aldis-sync" }
-aldis-tc = { path = "../crates/aldis-tc" }
-aldis-time = { path = "../crates/aldis-time" }
-aldis-tm = { path = "../crates/aldis-tm" }
-aldis-uslp = { path = "../crates/aldis-uslp" }
-aldis-testkit = { path = "../crates/aldis-testkit" }
+ccsds-aos = { path = "../crates/ccsds-aos" }
+ccsds-cop1 = { path = "../crates/ccsds-cop1" }
+ccsds-core = { path = "../crates/ccsds-core", features = ["crc-table", "test-hooks"] }
+ccsds-epp = { path = "../crates/ccsds-epp" }
+ccsds-link = { path = "../crates/ccsds-link", features = ["spp", "epp", "tm", "tc", "aos", "uslp"] }
+ccsds-ffi = { path = "../crates/ccsds-ffi" }
+ccsds-sdls = { path = "../crates/ccsds-sdls", features = ["test-hooks"] }
+ccsds-spp = { path = "../crates/ccsds-spp", features = ["time"] }
+ccsds-sync = { path = "../crates/ccsds-sync" }
+ccsds-tc = { path = "../crates/ccsds-tc" }
+ccsds-time = { path = "../crates/ccsds-time" }
+ccsds-tm = { path = "../crates/ccsds-tm" }
+ccsds-uslp = { path = "../crates/ccsds-uslp" }
+ccsds-testkit = { path = "../crates/ccsds-testkit" }
 libfuzzer-sys = "0.4.13"
 
 # Tooling lint profile (RS-017): assertions are how a fuzz target reports a failure.

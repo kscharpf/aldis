@@ -1,0 +1,3719 @@
+//! Runs every live case of `test-vectors/{time,spp,epp,tm,tc,aos,uslp}/`, and of the files of `test-vectors/core/`
+//! whose functions have a C ABI (`crc16`, `ocf`, `oid`; M2 plan D14), through the `extern "C"`
+//! functions of `ccsds-ffi`, with the testkit's runner and exact comparison (M2 plan D4; TV-012, VER-021,
+//! CABI-012, CABI-020, CABI-021). The handlers build the C structs from the vector's raw values,
+//! call the C ABI, and write the outputs from the C structs, so every value the vectors check
+//! crosses the ABI, including the field codes of errors (M2 plan D3).
+//!
+//! Every error must come back consistently: the returned status equals the kind code of the
+//! detail (CABI-020, CABI-021).
+//!
+//! AOS (M2 WP-4 module 8): every live case of `test-vectors/aos/` runs through `ccsds_aos_*`,
+//! one master channel per SCID, picked by the SCID of the frame's header (c-abi.md §11).
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::panic_in_result_fn,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test-only harness: malformed vectors must fail loudly (RS-018)"
+)]
+#![expect(unsafe_code, reason = "the harness calls the C ABI it tests")]
+
+use core::num::NonZeroU16;
+
+use ccsds_ffi::aos::*;
+use ccsds_ffi::crc::ccsds_crc16;
+use ccsds_ffi::epp::*;
+use ccsds_ffi::ocf::*;
+use ccsds_ffi::oid::*;
+use ccsds_ffi::spp::*;
+use ccsds_ffi::spp_state::*;
+use ccsds_ffi::time::*;
+use ccsds_ffi::tm::*;
+use ccsds_ffi::{CCSDS_MODE_LENIENT, CCSDS_MODE_STRICT, CCSDS_OK, ccsds_error_detail_t};
+use ccsds_testkit::{CodecCase, Mode, Outcome, hex, run_codec_file};
+use metal_ccsds::aos::AosAnomaly;
+use metal_ccsds::core::{Anomaly, ErrorKind, FieldId};
+use metal_ccsds::epp::EppAnomaly;
+use metal_ccsds::spp::SppAnomaly;
+use metal_ccsds::time::TimeAnomaly;
+use metal_ccsds::tm::TmAnomaly;
+// ---- USLP (M2 WP-5 module 9)
+use ccsds_ffi::uslp::*;
+use metal_ccsds::uslp::{Reason, UslpAnomaly};
+// ---- end USLP
+use serde_json::{Map, Value, json};
+
+/// A failed call: what `Outcome::Err` carries.
+struct Fail {
+    kind: String,
+    field: Option<NonZeroU16>,
+}
+
+type R<T> = Result<T, Fail>;
+
+/// Calls `f` with a detail and turns a failure into its kind and field code.
+fn call(f: impl FnOnce(*mut ccsds_error_detail_t) -> u32) -> R<()> {
+    let mut d = ccsds_error_detail_t::default();
+    let status = f(&raw mut d);
+    if status == CCSDS_OK {
+        return Ok(());
+    }
+    assert_eq!(status, d.kind, "status and detail disagree");
+    let kind = ErrorKind::from_code(u16::try_from(d.kind).unwrap()).unwrap();
+    // A field code crosses the ABI only if the catalogue has it (API-082).
+    let field = NonZeroU16::new(d.field).map(|code| {
+        FieldId::from_code(code.get())
+            .unwrap_or_else(|| panic!("field code {code} is not catalogued"))
+            .code()
+    });
+    Err(Fail {
+        kind: kind.name().to_owned(),
+        field,
+    })
+}
+
+fn handle(run: impl FnOnce() -> R<Value>) -> Outcome {
+    match run() {
+        Ok(v) => Outcome::Ok(v.as_object().cloned().unwrap_or_else(Map::new)),
+        Err(f) => Outcome::Err {
+            kind: f.kind,
+            field: f.field,
+        },
+    }
+}
+
+fn param<'a>(case: &'a CodecCase, name: &str) -> &'a Value {
+    case.params
+        .as_ref()
+        .and_then(|p| p.get(name))
+        .unwrap_or_else(|| panic!("{}: missing param {name}", case.id))
+}
+
+fn get<'a>(obj: &'a Value, name: &str) -> &'a Value {
+    obj.get(name)
+        .unwrap_or_else(|| panic!("missing {name} in {obj}"))
+}
+
+fn u64_of(obj: &Value, name: &str) -> u64 {
+    get(obj, name).as_u64().unwrap()
+}
+
+fn u8_of(obj: &Value, name: &str) -> u8 {
+    u8::try_from(u64_of(obj, name)).unwrap()
+}
+
+fn u16_of(obj: &Value, name: &str) -> u16 {
+    u16::try_from(u64_of(obj, name)).unwrap()
+}
+
+fn u32_of(obj: &Value, name: &str) -> u32 {
+    u32::try_from(u64_of(obj, name)).unwrap()
+}
+
+fn usize_of(obj: &Value, name: &str) -> usize {
+    usize::try_from(u64_of(obj, name)).unwrap()
+}
+
+fn str_of<'a>(obj: &'a Value, name: &str) -> &'a str {
+    get(obj, name).as_str().unwrap()
+}
+
+fn params(case: &CodecCase) -> Value {
+    Value::Object(case.params.clone().unwrap_or_default())
+}
+
+fn hex_of(obj: &Value, name: &str) -> Vec<u8> {
+    hex::decode(str_of(obj, name)).unwrap()
+}
+
+fn input(case: &CodecCase) -> Vec<u8> {
+    hex::decode(case.input_hex.as_deref().unwrap_or("")).unwrap()
+}
+
+fn mode(case: &CodecCase) -> u32 {
+    match case.mode.unwrap_or_default() {
+        Mode::Strict => CCSDS_MODE_STRICT,
+        Mode::Lenient => CCSDS_MODE_LENIENT,
+    }
+}
+
+/// The names of the anomaly bits of `mask`, in ascending bit order, as the Rust runners print
+/// them.
+fn anomalies<A: Anomaly>(mask: u32) -> Vec<String> {
+    (0..32_u8)
+        .filter(|b| mask & (1 << b) != 0)
+        .map(|b| format!("{:?}", A::from_bit(b).unwrap()))
+        .collect()
+}
+
+// ---------------------------------------------------------------- time
+
+fn with_tail(mut f: ccsds_time_format_t, obj: &Value) -> ccsds_time_format_t {
+    let tail = hex::decode(
+        obj.get("pfield_tail_hex")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    )
+    .unwrap();
+    f.tail_len = u8::try_from(tail.len()).unwrap();
+    f.tail[..tail.len()].copy_from_slice(&tail);
+    f
+}
+
+/// The C format of a vector's format object (time vectors' names).
+fn format_of(obj: &Value) -> ccsds_time_format_t {
+    let base = ccsds_time_format_t::default();
+    let f = match str_of(obj, "code") {
+        "cuc" => ccsds_time_format_t {
+            code: CCSDS_TIME_CUC,
+            agency_epoch: u8::from(str_of(obj, "epoch") != "level1"),
+            coarse_octets: u8_of(obj, "coarse_octets"),
+            fine_octets: u8_of(obj, "fine_octets"),
+            mission_bits: u8_of(obj, "mission_bits"),
+            octet2: u8::from(get(obj, "octet2").as_bool().unwrap()),
+            ..base
+        },
+        "cds" => ccsds_time_format_t {
+            code: CCSDS_TIME_CDS,
+            agency_epoch: u8::from(str_of(obj, "epoch") != "ccsds"),
+            day_len: if u64_of(obj, "day_bits") == 16 {
+                CCSDS_TIME_CDS_DAY_16
+            } else {
+                CCSDS_TIME_CDS_DAY_24
+            },
+            subms: match str_of(obj, "subms") {
+                "none" => CCSDS_TIME_CDS_SUBMS_NONE,
+                "us" => CCSDS_TIME_CDS_SUBMS_MICROS,
+                _ => CCSDS_TIME_CDS_SUBMS_PICOS,
+            },
+            ..base
+        },
+        "ccs" => ccsds_time_format_t {
+            code: CCSDS_TIME_CCS,
+            variation: if str_of(obj, "variation") == "month_day" {
+                CCSDS_TIME_MONTH_DAY
+            } else {
+                CCSDS_TIME_DAY_OF_YEAR
+            },
+            subsecond_octets: u8_of(obj, "subsecond_octets"),
+            ..base
+        },
+        "agency" => ccsds_time_format_t {
+            code: CCSDS_TIME_AGENCY,
+            t_len: u8_of(obj, "t_len"),
+            ..base
+        },
+        other => panic!("unknown code {other}"),
+    };
+    with_tail(f, obj)
+}
+
+/// The C value of a vector's value object for a format.
+fn value_of(code: u32, v: &Value) -> ccsds_time_value_t {
+    let mut out = ccsds_time_value_t::default();
+    match code {
+        CCSDS_TIME_CUC => {
+            out.coarse = u64_of(v, "coarse");
+            let fine = hex_of(v, "fine_hex");
+            out.fine[..fine.len()].copy_from_slice(&fine);
+            out.fine_len = u8::try_from(fine.len()).unwrap();
+        }
+        CCSDS_TIME_CDS => {
+            out.day = u32_of(v, "day");
+            out.ms_of_day = u32_of(v, "ms_of_day");
+            out.subms = u32_of(v, "subms");
+        }
+        CCSDS_TIME_CCS => {
+            out.year = u16_of(v, "year");
+            if let Some(doy) = get(v, "day_of_year").as_u64() {
+                out.variation = CCSDS_TIME_DAY_OF_YEAR;
+                out.day_of_year = u16::try_from(doy).unwrap();
+            } else {
+                out.variation = CCSDS_TIME_MONTH_DAY;
+                out.month = u8_of(v, "month");
+                out.day_of_month = u8_of(v, "day");
+            }
+            out.hour = u8_of(v, "hour");
+            out.minute = u8_of(v, "minute");
+            out.second = u8_of(v, "second");
+            out.subsecond = u64_of(v, "subsecond");
+        }
+        _ => {
+            let t = hex_of(v, "tfield_hex");
+            out.tfield[..t.len()].copy_from_slice(&t);
+            out.tfield_len = u8::try_from(t.len()).unwrap();
+        }
+    }
+    out
+}
+
+fn tail_hex(f: &ccsds_time_format_t) -> String {
+    hex::encode(&f.tail[..usize::from(f.tail_len)])
+}
+
+/// The JSON value object of a C value, as the Rust runner describes it.
+fn describe_value(f: &ccsds_time_format_t, v: &ccsds_time_value_t) -> Value {
+    match f.code {
+        CCSDS_TIME_CUC => {
+            assert_eq!(v.fine_len, f.fine_octets);
+            json!({ "coarse": v.coarse, "fine_hex": hex::encode(&v.fine[..usize::from(f.fine_octets)]) })
+        }
+        CCSDS_TIME_CDS => json!({ "day": v.day, "ms_of_day": v.ms_of_day, "subms": v.subms }),
+        CCSDS_TIME_CCS => {
+            let md = v.variation == CCSDS_TIME_MONTH_DAY;
+            json!({
+                "year": v.year,
+                "month": if md { json!(v.month) } else { Value::Null },
+                "day": if md { json!(v.day_of_month) } else { Value::Null },
+                "day_of_year": if md { Value::Null } else { json!(v.day_of_year) },
+                "hour": v.hour, "minute": v.minute, "second": v.second, "subsecond": v.subsecond,
+            })
+        }
+        CCSDS_TIME_AGENCY => {
+            json!({ "tfield_hex": hex::encode(&v.tfield[..usize::from(v.tfield_len)]) })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The code name and JSON format object of a C format.
+fn describe_format(f: &ccsds_time_format_t) -> (&'static str, Value) {
+    match f.code {
+        CCSDS_TIME_CUC => (
+            "cuc",
+            json!({
+                "epoch": if f.agency_epoch == 0 { "level1" } else { "agency" },
+                "coarse_octets": f.coarse_octets,
+                "fine_octets": f.fine_octets,
+                "mission_bits": f.mission_bits,
+                "octet2": f.octet2 == 1,
+                "pfield_tail_hex": tail_hex(f),
+            }),
+        ),
+        CCSDS_TIME_CDS => (
+            "cds",
+            json!({
+                "epoch": if f.agency_epoch == 0 { "ccsds" } else { "agency" },
+                "day_bits": if f.day_len == CCSDS_TIME_CDS_DAY_16 { 16 } else { 24 },
+                "subms": match f.subms {
+                    CCSDS_TIME_CDS_SUBMS_NONE => "none",
+                    CCSDS_TIME_CDS_SUBMS_MICROS => "us",
+                    _ => "ps",
+                },
+                "pfield_tail_hex": tail_hex(f),
+            }),
+        ),
+        CCSDS_TIME_CCS => (
+            "ccs",
+            json!({
+                "variation": if f.variation == CCSDS_TIME_MONTH_DAY { "month_day" } else { "day_of_year" },
+                "subsecond_octets": f.subsecond_octets,
+                "pfield_tail_hex": tail_hex(f),
+            }),
+        ),
+        CCSDS_TIME_AGENCY => (
+            "agency",
+            json!({ "t_len": f.t_len, "pfield_tail_hex": tail_hex(f) }),
+        ),
+        _ => ("unknown", Value::Null),
+    }
+}
+
+fn describe_decoded(d: &ccsds_time_decoded_t) -> Value {
+    let (code, format) = describe_format(&d.format);
+    json!({
+        "code": code,
+        "pfield_hex": hex::encode(&d.pfield[..usize::from(d.pfield_len)]),
+        "format": format,
+        "value": describe_value(&d.format, &d.value),
+        "consumed": d.len,
+        "anomalies": anomalies::<TimeAnomaly>(d.anomalies),
+    })
+}
+
+fn time_decode(bytes: &[u8], mode: u32) -> R<ccsds_time_decoded_t> {
+    let mut d = ccsds_time_decoded_t::default();
+    // SAFETY: every pointer is to a live local or slice.
+    call(|e| unsafe { ccsds_time_decode(bytes.as_ptr(), bytes.len(), mode, &raw mut d, e) })?;
+    Ok(d)
+}
+
+fn time_encode(f: &ccsds_time_format_t, v: &ccsds_time_value_t, pfield: bool) -> R<Vec<u8>> {
+    let mut out = [0_u8; 32];
+    let mut n = 0;
+    // SAFETY: every pointer is to a live local.
+    call(|e| unsafe {
+        ccsds_time_encode(
+            f,
+            v,
+            u8::from(pfield),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
+    })?;
+    Ok(out[..n].to_vec())
+}
+
+fn ascii_options(case: &CodecCase) -> ccsds_time_ascii_options_t {
+    ccsds_time_ascii_options_t {
+        max_fraction_digits: case
+            .params
+            .as_ref()
+            .and_then(|p| p.get("max_fraction_digits"))
+            .map_or(12, |n| u8::try_from(n.as_u64().unwrap()).unwrap()),
+    }
+}
+
+fn ascii_parse(text: &[u8], o: &ccsds_time_ascii_options_t) -> R<ccsds_time_ascii_t> {
+    let mut t = ccsds_time_ascii_t::default();
+    // SAFETY: every pointer is to a live local or slice.
+    call(|e| unsafe { ccsds_time_ascii_parse(text.as_ptr(), text.len(), o, &raw mut t, e) })?;
+    Ok(t)
+}
+
+fn ascii_format(t: &ccsds_time_ascii_t) -> R<String> {
+    let mut out = [0_u8; 33];
+    let mut n = 0;
+    // SAFETY: every pointer is to a live local.
+    call(|e| unsafe { ccsds_time_ascii_format(t, out.as_mut_ptr(), out.len(), &raw mut n, e) })?;
+    let mut len = 0;
+    // SAFETY: as above.
+    call(|e| unsafe { ccsds_time_ascii_encoded_len(t, &raw mut len, e) })?;
+    assert_eq!(len, n);
+    Ok(String::from_utf8(out[..n].to_vec()).unwrap())
+}
+
+fn ascii_json(t: &ccsds_time_ascii_t) -> Value {
+    let a = t.variation == CCSDS_TIME_MONTH_DAY;
+    json!({
+        "variation": if a { "A" } else { "B" },
+        "year": t.year,
+        "month": if a { json!(t.month) } else { Value::Null },
+        "day": if a { json!(t.day) } else { Value::Null },
+        "day_of_year": if a { Value::Null } else { json!(t.day_of_year) },
+        "hour": t.hour, "minute": t.minute, "second": t.second,
+        "fraction_digits": t.fraction_digits, "fraction": t.fraction, "z": t.utc == 1,
+    })
+}
+
+fn ascii_from_json(v: &Value) -> ccsds_time_ascii_t {
+    let a = str_of(v, "variation") == "A";
+    ccsds_time_ascii_t {
+        fraction: u64_of(v, "fraction"),
+        year: u16_of(v, "year"),
+        day_of_year: if a { 0 } else { u16_of(v, "day_of_year") },
+        variation: if a {
+            CCSDS_TIME_MONTH_DAY
+        } else {
+            CCSDS_TIME_DAY_OF_YEAR
+        },
+        month: if a { u8_of(v, "month") } else { 0 },
+        day: if a { u8_of(v, "day") } else { 0 },
+        hour: u8_of(v, "hour"),
+        minute: u8_of(v, "minute"),
+        second: u8_of(v, "second"),
+        fraction_digits: u8_of(v, "fraction_digits"),
+        utc: u8::from(get(v, "z").as_bool().unwrap()),
+    }
+}
+
+fn subset_json(s: &ccsds_time_ascii_subset_t) -> Value {
+    let has = |bit: u32| s.present & bit != 0;
+    let opt = |bit: u32, v: Value| if has(bit) { v } else { Value::Null };
+    json!({
+        "variation": opt(CCSDS_TIME_SUBSET_VARIATION, json!(if s.variation == CCSDS_TIME_MONTH_DAY { "A" } else { "B" })),
+        "year": opt(CCSDS_TIME_SUBSET_YEAR, json!(s.year)),
+        "month": opt(CCSDS_TIME_SUBSET_MONTH, json!(s.month)),
+        "day": opt(CCSDS_TIME_SUBSET_DAY, json!(s.day)),
+        "day_of_year": opt(CCSDS_TIME_SUBSET_DAY_OF_YEAR, json!(s.day_of_year)),
+        "hour": opt(CCSDS_TIME_SUBSET_HOUR, json!(s.hour)),
+        "minute": opt(CCSDS_TIME_SUBSET_MINUTE, json!(s.minute)),
+        "second": opt(CCSDS_TIME_SUBSET_SECOND, json!(s.second)),
+        "fraction_digits": opt(CCSDS_TIME_SUBSET_FRACTION, json!(s.fraction_digits)),
+        "fraction": opt(CCSDS_TIME_SUBSET_FRACTION, json!(s.fraction)),
+        "z": s.utc,
+    })
+}
+
+/// A format object of a convert case, with its `code` added.
+fn with_code(format: &Value, code: &str) -> Value {
+    let mut f = format.clone();
+    f.as_object_mut()
+        .unwrap()
+        .insert("code".to_owned(), json!(code));
+    f
+}
+
+fn convert(case: &CodecCase) -> R<Value> {
+    let mut cfg = ccsds_time_convert_config_t::default();
+    if let Some(e) = case.params.as_ref().and_then(|p| p.get("epoch")) {
+        cfg.has_agency_epoch = 1;
+        cfg.agency_epoch = ccsds_time_date_t {
+            year: u16_of(e, "year"),
+            month: u8_of(e, "month"),
+            day: u8_of(e, "day"),
+        };
+    }
+    let from = param(case, "from");
+    let mut instant = ccsds_time_instant_t::default();
+    match str_of(from, "code") {
+        "ascii" => {
+            let options = ccsds_time_ascii_options_t {
+                max_fraction_digits: 12,
+            };
+            instant.format = ccsds_time_format_t {
+                code: CCSDS_TIME_ASCII,
+                ..ccsds_time_format_t::default()
+            };
+            instant.ascii = ascii_parse(str_of(from, "text").as_bytes(), &options)?;
+        }
+        code => {
+            instant.format = format_of(&with_code(get(from, "format"), code));
+            instant.value = value_of(instant.format.code, get(from, "value"));
+        }
+    }
+    let to = param(case, "to");
+    if str_of(to, "code") == "ascii" {
+        cfg.to = ccsds_time_format_t {
+            code: CCSDS_TIME_ASCII,
+            ..ccsds_time_format_t::default()
+        };
+        cfg.ascii = ccsds_time_ascii_format_t {
+            variation: if str_of(to, "variation") == "A" {
+                CCSDS_TIME_MONTH_DAY
+            } else {
+                CCSDS_TIME_DAY_OF_YEAR
+            },
+            fraction_digits: u8_of(to, "fraction_digits"),
+            utc: u8::from(get(to, "z").as_bool().unwrap()),
+        };
+    } else {
+        cfg.to = format_of(to);
+    }
+    let mut out = ccsds_time_instant_t::default();
+    // SAFETY: every pointer is to a live local.
+    call(|e| unsafe { ccsds_time_convert(&raw const instant, &raw const cfg, &raw mut out, e) })?;
+    Ok(if out.format.code == CCSDS_TIME_ASCII {
+        json!({ "text": ascii_format(&out.ascii)? })
+    } else {
+        json!({ "value": describe_value(&out.format, &out.value) })
+    })
+}
+
+fn time_run(case: &CodecCase) -> R<Value> {
+    match case.operation.as_str() {
+        "decode" => time_decode(&input(case), mode(case)).map(|d| describe_decoded(&d)),
+        "decode_implicit" => {
+            let f = format_of(param(case, "format"));
+            let bytes = input(case);
+            let mut d = ccsds_time_decoded_t::default();
+            // SAFETY: every pointer is to a live local or slice.
+            call(|e| unsafe {
+                ccsds_time_decode_implicit(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &raw const f,
+                    mode(case),
+                    &raw mut d,
+                    e,
+                )
+            })?;
+            Ok(describe_decoded(&d))
+        }
+        "encode" => {
+            let f = format_of(param(case, "format"));
+            let v = value_of(f.code, param(case, "value"));
+            let include = param(case, "include_pfield").as_bool().unwrap();
+            let out = time_encode(&f, &v, include)?;
+            if include {
+                // The P-field the format writes is the one the encoder wrote.
+                let mut p = [0_u8; 8];
+                let mut n = 0;
+                // SAFETY: every pointer is to a live local.
+                call(|e| unsafe {
+                    ccsds_time_format_pfield(&raw const f, p.as_mut_ptr(), p.len(), &raw mut n, e)
+                })
+                .unwrap_or_else(|_| panic!("{}: pfield", case.id));
+                assert_eq!(&out[..n], &p[..n], "{}", case.id);
+            }
+            Ok(json!({ "output_hex": hex::encode(&out) }))
+        }
+        "cuc_to_ns" => {
+            let p = params(case);
+            let v = value_of(CCSDS_TIME_CUC, &p);
+            let (mut s, mut ns) = (0_u64, 0_u32);
+            // SAFETY: every pointer is to a live local.
+            call(|e| unsafe { ccsds_time_cuc_to_ns(&raw const v, &raw mut s, &raw mut ns, e) })?;
+            Ok(json!({ "seconds": s, "nanoseconds": ns }))
+        }
+        "cuc_from_ns" => {
+            let p = params(case);
+            let f = ccsds_time_format_t {
+                code: CCSDS_TIME_CUC,
+                coarse_octets: u8_of(&p, "coarse_octets"),
+                fine_octets: u8_of(&p, "fine_octets"),
+                ..ccsds_time_format_t::default()
+            };
+            let mut v = ccsds_time_value_t::default();
+            // SAFETY: every pointer is to a live local.
+            call(|e| unsafe {
+                ccsds_time_cuc_from_ns(
+                    &raw const f,
+                    u64_of(&p, "seconds"),
+                    u32_of(&p, "nanoseconds"),
+                    &raw mut v,
+                    e,
+                )
+            })?;
+            Ok(
+                json!({ "coarse": v.coarse, "fine_hex": hex::encode(&v.fine[..usize::from(v.fine_len)]) }),
+            )
+        }
+        "ascii_parse" => {
+            let text = param(case, "text").as_str().unwrap().as_bytes();
+            let t = ascii_parse(text, &ascii_options(case))?;
+            // The formatted code is the input again (TIME-031 round trip).
+            assert_eq!(
+                ascii_format(&t).ok().as_deref(),
+                core::str::from_utf8(text).ok(),
+                "{}",
+                case.id
+            );
+            Ok(ascii_json(&t))
+        }
+        "ascii_format" => {
+            let t = ascii_from_json(param(case, "value"));
+            Ok(json!({ "text": ascii_format(&t)? }))
+        }
+        "ascii_subset" => {
+            let text = param(case, "text").as_str().unwrap().as_bytes();
+            let o = ascii_options(case);
+            let mut s = ccsds_time_ascii_subset_t::default();
+            // SAFETY: every pointer is to a live local or slice.
+            call(|e| unsafe {
+                ccsds_time_ascii_subset_parse(
+                    text.as_ptr(),
+                    text.len(),
+                    &raw const o,
+                    &raw mut s,
+                    e,
+                )
+            })?;
+            Ok(subset_json(&s))
+        }
+        "convert" => convert(case),
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- SPP
+
+fn spp_config(case: &CodecCase) -> ccsds_spp_config_t {
+    ccsds_spp_config_t {
+        max_packet_len: case.config.as_ref().map_or(CCSDS_SPP_MAX_PACKET_LEN, |c| {
+            u32::try_from(c["max_packet_len"].as_u64().unwrap()).unwrap()
+        }),
+    }
+}
+
+fn spp_fields(p: &Value) -> ccsds_spp_fields_t {
+    ccsds_spp_fields_t {
+        packet_type: u8_of(p, "packet_type"),
+        sequence_flags: u8_of(p, "sequence_flags"),
+        apid: u16_of(p, "apid"),
+        sequence_count: u16_of(p, "sequence_count"),
+    }
+}
+
+fn spp_decode(bytes: &[u8], mode: u32) -> R<ccsds_spp_packet_t> {
+    let mut p = ccsds_spp_packet_t::default();
+    // SAFETY: every pointer is to a live local or slice.
+    call(|e| unsafe { ccsds_spp_decode(bytes.as_ptr(), bytes.len(), mode, &raw mut p, e) })?;
+    Ok(p)
+}
+
+fn spp_json(p: &ccsds_spp_packet_t, bytes: &[u8]) -> Value {
+    let tc = p.fields.packet_type == CCSDS_SPP_TELECOMMAND;
+    json!({
+        "packet_type": p.fields.packet_type,
+        "secondary_header_flag": u8::from(p.secondary_header_flag),
+        "apid": p.fields.apid,
+        "idle": p.idle,
+        "sequence_flags": p.fields.sequence_flags,
+        "sequence_count": p.fields.sequence_count,
+        "packet_name": if tc { json!(p.fields.sequence_count) } else { Value::Null },
+        "data_len": p.data.len,
+        "packet_len": p.packet_len,
+        "data_hex": hex::encode(&bytes[p.data.offset..p.data.offset + p.data.len]),
+        "consumed": p.packet_len,
+        "anomalies": anomalies::<SppAnomaly>(p.anomalies),
+    })
+}
+
+fn spp_encode(case: &CodecCase) -> R<Value> {
+    let cfg = spp_config(case);
+    let p = params(case);
+    let fields = spp_fields(&p);
+    let sec = hex_of(&p, "secondary_header_hex");
+    let user = hex_of(&p, "user_data_hex");
+    let mut out = vec![0_u8; 6 + sec.len() + user.len()];
+    let mut n = 0;
+    // SAFETY: every pointer is to a live local or vector.
+    call(|e| unsafe {
+        ccsds_spp_encode(
+            &raw const cfg,
+            &raw const fields,
+            sec.as_ptr(),
+            sec.len(),
+            user.as_ptr(),
+            user.len(),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
+    })?;
+    Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
+}
+
+fn spp_layout(kind: u32) -> ccsds_spp_secondary_layout_t {
+    ccsds_spp_secondary_layout_t {
+        kind,
+        time_format: ccsds_time_format_t::default(),
+        ..ccsds_spp_secondary_layout_t::default()
+    }
+}
+
+fn spp_split(
+    bytes: &[u8],
+    mode: u32,
+    layout: &ccsds_spp_secondary_layout_t,
+) -> R<ccsds_spp_split_t> {
+    let mut s = ccsds_spp_split_t::default();
+    // SAFETY: every pointer is to a live local or slice.
+    call(|e| unsafe { ccsds_spp_split(bytes.as_ptr(), bytes.len(), mode, layout, &raw mut s, e) })?;
+    Ok(s)
+}
+
+fn split_time(case: &CodecCase) -> R<Value> {
+    let l = param(case, "layout");
+    let f = get(l, "format");
+    let mut layout = spp_layout(CCSDS_SPP_SECONDARY_TIME);
+    layout.time_pfield = u8::from(get(l, "pfield").as_bool().unwrap());
+    layout.ancillary_len = usize_of(l, "ancillary_len");
+    match str_of(f, "code") {
+        "cuc" => {
+            layout.time_format.code = CCSDS_TIME_CUC;
+            layout.time_format.agency_epoch = u8::from(get(f, "level2").as_bool().unwrap());
+            layout.time_format.coarse_octets = u8_of(f, "coarse");
+            layout.time_format.fine_octets = u8_of(f, "fine");
+        }
+        "cds" => {
+            layout.time_format.code = CCSDS_TIME_CDS;
+            layout.time_format.agency_epoch = u8::from(get(f, "agency_epoch").as_bool().unwrap());
+            layout.time_format.day_len = if get(f, "day24").as_bool().unwrap() {
+                CCSDS_TIME_CDS_DAY_24
+            } else {
+                CCSDS_TIME_CDS_DAY_16
+            };
+            layout.time_format.subms = u8_of(f, "subms");
+        }
+        "ccs" => {
+            layout.time_format.code = CCSDS_TIME_CCS;
+            layout.time_format.subsecond_octets = u8_of(f, "subsecond_octets");
+        }
+        code => panic!("time code {code}"),
+    }
+    let bytes = input(case);
+    let s = spp_split(&bytes, mode(case), &layout)?;
+    assert!(s.has_time, "{}", case.id);
+    let sec = &bytes[s.secondary_header.offset..][..s.secondary_header.len];
+    let time_code = &sec[..s.time.len];
+    // The decoded code re-encodes to the received octets through the C ABI (API-020).
+    let reencoded = time_encode(&s.time.format, &s.time.value, s.time.pfield_len > 0)
+        .unwrap_or_else(|_| panic!("{}: re-encode", case.id));
+    assert_eq!(
+        reencoded, time_code,
+        "{}: time code re-encodes differently",
+        case.id
+    );
+    Ok(json!({
+        "secondary_header_hex": hex::encode(sec),
+        "user_data_hex": hex::encode(&bytes[s.user_data.offset..][..s.user_data.len]),
+        "time_code_hex": hex::encode(time_code),
+        "ancillary_hex": hex::encode(&bytes[s.ancillary.offset..][..s.ancillary.len]),
+    }))
+}
+
+fn decode_stream(case: &CodecCase) -> Value {
+    let bytes = input(case);
+    let (mut at, mut packets, mut stop) = (0, Vec::new(), Value::Null);
+    while at < bytes.len() {
+        match spp_decode(&bytes[at..], mode(case)) {
+            Ok(p) => {
+                packets.push(json!({
+                    "apid": p.fields.apid,
+                    "sequence_count": p.fields.sequence_count,
+                    "consumed": p.packet_len,
+                    "anomalies": anomalies::<SppAnomaly>(p.anomalies),
+                }));
+                at += p.packet_len;
+            }
+            Err(e) => {
+                stop = json!(e.kind);
+                break;
+            }
+        }
+    }
+    json!({ "packets": packets, "stop_error": stop, "offset": at })
+}
+
+fn track(case: &CodecCase) -> Value {
+    let mut storage = ccsds_spp_tracker_t {
+        words: [0; CCSDS_SPP_TRACKER_WORDS],
+    };
+    let h = &raw mut storage;
+    let cfg = ccsds_spp_tracker_config_t {
+        capacity: u32::try_from(usize_of(&params(case), "capacity")).unwrap(),
+    };
+    // SAFETY: `h` points to live storage; `cfg` is a live local.
+    call(|e| unsafe { ccsds_spp_tracker_init(h, &raw const cfg, e) })
+        .unwrap_or_else(|_| panic!("{}: tracker_init", case.id));
+    let mut results = Vec::new();
+    for ev in param(case, "events").as_array().unwrap() {
+        let apid = u16_of(ev, "apid");
+        results.push(match str_of(ev, "op") {
+            "track" => {
+                let mut t = ccsds_spp_tracked_t::default();
+                // SAFETY: `h` is the live handle; `t` a live local.
+                match call(|e| unsafe {
+                    ccsds_spp_tracker_track(h, apid, u16_of(ev, "count"), &raw mut t, e)
+                }) {
+                    Err(f) => json!({ "error": f.kind }),
+                    Ok(()) => match t.continuity {
+                        CCSDS_SPP_TRACK_FIRST => json!({ "continuity": "First" }),
+                        CCSDS_SPP_TRACK_IN_SEQUENCE => json!({ "continuity": "InSequence" }),
+                        CCSDS_SPP_TRACK_REPEAT => json!({ "continuity": "Repeat" }),
+                        CCSDS_SPP_TRACK_BACKWARDS => json!({ "continuity": "Backwards" }),
+                        _ => json!({ "continuity": "Gap", "missing": t.missing }),
+                    },
+                }
+            }
+            "forget" => {
+                let mut forgot = false;
+                // SAFETY: as above.
+                call(|e| unsafe { ccsds_spp_tracker_forget(h, apid, &raw mut forgot, e) })
+                    .unwrap_or_else(|_| panic!("{}: forget", case.id));
+                json!({ "forgot": forgot })
+            }
+            op => panic!("unknown tracker op {op}"),
+        });
+    }
+    // SAFETY: `h` is the live handle.
+    unsafe { ccsds_spp_tracker_deinit(h) };
+    json!({ "results": results })
+}
+
+fn segment(case: &CodecCase) -> R<Value> {
+    let cfg = spp_config(case);
+    let p = params(case);
+    let sdu = hex_of(&p, "sdu_hex");
+    let sec = hex_of(&p, "secondary_header_hex");
+    let seg_cfg = ccsds_spp_segmenter_config_t {
+        packet_type: u8_of(&p, "packet_type"),
+        apid: u16_of(&p, "apid"),
+        max_user_len: usize_of(&p, "max_user_len"),
+    };
+    let mut storage = ccsds_spp_segmenter_t {
+        words: [0; CCSDS_SPP_SEGMENTER_WORDS],
+    };
+    let h = &raw mut storage;
+    // SAFETY: `h` points to live storage; the rest are locals.
+    call(|e| unsafe {
+        ccsds_spp_segmenter_init(
+            h,
+            &raw const cfg,
+            &raw const seg_cfg,
+            sdu.as_ptr(),
+            sdu.len(),
+            e,
+        )
+    })?;
+    let mut count = u16_of(&p, "sequence_count");
+    let mut packets = Vec::new();
+    let mut out = vec![0_u8; 70_000];
+    loop {
+        let (mut n, mut next) = (0, 0_u16);
+        // SAFETY: `h` is the live handle; the buffers are live and disjoint.
+        call(|e| unsafe {
+            ccsds_spp_segmenter_next(
+                h,
+                sdu.as_ptr(),
+                sdu.len(),
+                count,
+                sec.as_ptr(),
+                sec.len(),
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut n,
+                &raw mut next,
+                e,
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        packets.push(json!(hex::encode(&out[..n])));
+        count = next;
+    }
+    let mut remaining = 1;
+    // SAFETY: as above.
+    call(|e| unsafe { ccsds_spp_segmenter_remaining(h, &raw mut remaining, e) })
+        .unwrap_or_else(|_| panic!("{}: remaining", case.id));
+    assert_eq!(remaining, 0, "{}", case.id);
+    // SAFETY: as above.
+    unsafe { ccsds_spp_segmenter_deinit(h) };
+    Ok(json!({ "packets_hex": packets, "next_count": count }))
+}
+
+fn discard_name(d: u32) -> &'static str {
+    match d {
+        CCSDS_SPP_DISCARD_GAP => "Gap",
+        CCSDS_SPP_DISCARD_RESTARTED => "Restarted",
+        CCSDS_SPP_DISCARD_INTERRUPTED => "Interrupted",
+        CCSDS_SPP_DISCARD_ORPHAN => "Orphan",
+        CCSDS_SPP_DISCARD_OVERFLOW => "Overflow",
+        other => panic!("discard {other}"),
+    }
+}
+
+fn reassemble(case: &CodecCase) -> Value {
+    let p = params(case);
+    let mut buf = vec![0_u8; usize_of(&p, "buffer_len")];
+    let mut storage = ccsds_spp_reassembler_t {
+        words: [0; CCSDS_SPP_REASSEMBLER_WORDS],
+    };
+    let h = &raw mut storage;
+    // SAFETY: `h` points to live storage.
+    call(|e| unsafe { ccsds_spp_reassembler_init(h, u16_of(&p, "apid"), e) })
+        .unwrap_or_else(|_| panic!("{}: reassembler_init", case.id));
+    let layout = spp_layout(CCSDS_SPP_SECONDARY_ABSENT);
+    let mut results = Vec::new();
+    for packet in get(&p, "packets_hex").as_array().unwrap() {
+        let bytes = hex::decode(packet.as_str().unwrap()).unwrap();
+        let mut r = ccsds_spp_reassembly_t::default();
+        // SAFETY: `h` is the live handle; the buffers are live and disjoint.
+        let pushed = call(|e| unsafe {
+            ccsds_spp_reassembler_push(
+                h,
+                bytes.as_ptr(),
+                bytes.len(),
+                CCSDS_MODE_STRICT,
+                &raw const layout,
+                buf.as_mut_ptr(),
+                buf.len(),
+                &raw mut r,
+                e,
+            )
+        });
+        results.push(if let Err(f) = pushed {
+            json!({ "error": f.kind })
+        } else {
+            let discarded = match r.discarded {
+                CCSDS_SPP_DISCARD_NONE => Value::Null,
+                d => json!(discard_name(d)),
+            };
+            match r.status {
+                CCSDS_SPP_REASSEMBLY_IN_PROGRESS => {
+                    json!({ "discarded": discarded, "status": "InProgress" })
+                }
+                CCSDS_SPP_REASSEMBLY_COMPLETE => json!({
+                    "discarded": discarded,
+                    "status": "Complete",
+                    "sdu_hex": hex::encode(&buf[..r.sdu_len]),
+                }),
+                _ => json!({
+                    "discarded": discarded,
+                    "status": "Dropped",
+                    "reason": discard_name(r.reason),
+                }),
+            }
+        });
+    }
+    // SAFETY: `h` is the live handle.
+    unsafe { ccsds_spp_reassembler_deinit(h) };
+    json!({ "results": results })
+}
+
+fn spp_run(case: &CodecCase) -> R<Value> {
+    match case.operation.as_str() {
+        "decode" => {
+            let bytes = input(case);
+            spp_decode(&bytes, mode(case)).map(|p| spp_json(&p, &bytes))
+        }
+        "peek_length" => {
+            let bytes = input(case);
+            let mut n = 0;
+            // SAFETY: every pointer is to a live local or slice.
+            call(|e| unsafe { ccsds_spp_peek_length(bytes.as_ptr(), bytes.len(), &raw mut n, e) })?;
+            Ok(json!({ "len": n }))
+        }
+        "encode" => spp_encode(case),
+        "idle" => {
+            let cfg = spp_config(case);
+            let p = params(case);
+            let pattern = hex_of(&p, "pattern_hex");
+            let total = usize_of(&p, "total_len");
+            let mut out = vec![0_u8; total];
+            let mut n = 0;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_spp_idle(
+                    &raw const cfg,
+                    total,
+                    u16_of(&p, "sequence_count"),
+                    pattern.as_ptr(),
+                    pattern.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut n,
+                    e,
+                )
+            })?;
+            Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
+        }
+        "octet_string" => {
+            let cfg = spp_config(case);
+            let p = params(case);
+            let octets = hex_of(&p, "octets_hex");
+            let mut out = vec![0_u8; octets.len() + 6];
+            let (mut n, mut next) = (0, 0_u16);
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_spp_octet_string_encode(
+                    &raw const cfg,
+                    u8_of(&p, "packet_type"),
+                    u16_of(&p, "apid"),
+                    u16_of(&p, "sequence_count"),
+                    u8::from(get(&p, "secondary_header_indicator").as_bool().unwrap()),
+                    octets.as_ptr(),
+                    octets.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut n,
+                    &raw mut next,
+                    e,
+                )
+            })?;
+            Ok(json!({ "output_hex": hex::encode(&out[..n]), "next_count": next }))
+        }
+        "decode_stream" => Ok(decode_stream(case)),
+        "split" => {
+            let bytes = input(case);
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "a JSON value is matched on the one variant that selects, the rest are parameters"
+            )]
+            let layout = match param(case, "secondary_header_len") {
+                Value::Null => spp_layout(CCSDS_SPP_SECONDARY_ABSENT),
+                v => ccsds_spp_secondary_layout_t {
+                    opaque_len: usize::try_from(v.as_u64().unwrap()).unwrap(),
+                    ..spp_layout(CCSDS_SPP_SECONDARY_OPAQUE)
+                },
+            };
+            let s = spp_split(&bytes, mode(case), &layout)?;
+            assert!(!s.has_time);
+            Ok(json!({
+                "secondary_header_hex": hex::encode(&bytes[s.secondary_header.offset..][..s.secondary_header.len]),
+                "user_data_hex": hex::encode(&bytes[s.user_data.offset..][..s.user_data.len]),
+            }))
+        }
+        "split_time" => split_time(case),
+        "track" => Ok(track(case)),
+        "segment" => segment(case),
+        "reassemble" => Ok(reassemble(case)),
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- EPP
+
+const fn epp_any_config() -> ccsds_epp_config_t {
+    ccsds_epp_config_t {
+        min_data_len: 0,
+        max_data_len: CCSDS_EPP_MAX_DATA_LEN,
+        valid_epis: 0xFF,
+        valid_extended_epis: 0xFFFF,
+    }
+}
+
+fn epp_config(case: &CodecCase) -> ccsds_epp_config_t {
+    let c = Value::Object(case.config.clone().unwrap());
+    let mask = |name: &str| -> u16 {
+        get(&c, name)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| 1_u16 << v.as_u64().unwrap())
+            .fold(0, |a, b| a | b)
+    };
+    ccsds_epp_config_t {
+        min_data_len: u32_of(&c, "min_data_len"),
+        max_data_len: u32_of(&c, "max_data_len"),
+        valid_epis: u8::try_from(mask("valid_epis")).unwrap(),
+        valid_extended_epis: mask("valid_extended_epis"),
+    }
+}
+
+fn epp_fields(p: &Value) -> ccsds_epp_fields_t {
+    ccsds_epp_fields_t {
+        epi: u8_of(p, "epi"),
+        epi_extension: u8_of(p, "epi_extension"),
+        user_defined: u8_of(p, "user_defined"),
+    }
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a JSON value is matched on the one variant that selects, the rest are parameters"
+)]
+fn header_size(p: &Value) -> u32 {
+    match get(p, "header_size") {
+        Value::String(s) if s == "auto" => CCSDS_EPP_HEADER_AUTO,
+        v => u32::try_from(v.as_u64().unwrap()).unwrap(),
+    }
+}
+
+fn epp_decode(bytes: &[u8], mode: u32) -> R<ccsds_epp_packet_t> {
+    let mut p = ccsds_epp_packet_t::default();
+    // SAFETY: every pointer is to a live local or slice.
+    call(|e| unsafe { ccsds_epp_decode(bytes.as_ptr(), bytes.len(), mode, &raw mut p, e) })?;
+    Ok(p)
+}
+
+fn epp_header(
+    cfg: &ccsds_epp_config_t,
+    fields: &ccsds_epp_fields_t,
+    size: u32,
+    data_len: usize,
+) -> R<(String, u32)> {
+    let mut out = [0_u8; 8];
+    let (mut n, mut total) = (0, 0_u32);
+    // SAFETY: every pointer is to a live local.
+    call(|e| unsafe {
+        ccsds_epp_header_encode(
+            cfg,
+            fields,
+            size,
+            data_len,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            &raw mut total,
+            e,
+        )
+    })?;
+    Ok((hex::encode(&out[..n]), total))
+}
+
+fn epp_encode(case: &CodecCase) -> R<Value> {
+    let p = params(case);
+    let data = hex_of(&p, "data_hex");
+    let cfg = epp_any_config();
+    let fields = epp_fields(&p);
+    let size = header_size(&p);
+    let mut out = vec![0_u8; data.len() + 8];
+    let mut n = 0;
+    // SAFETY: every pointer is to a live local or vector.
+    call(|e| unsafe {
+        ccsds_epp_encode(
+            &raw const cfg,
+            &raw const fields,
+            size,
+            data.as_ptr(),
+            data.len(),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
+    })?;
+    Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
+}
+
+#[expect(clippy::too_many_lines, reason = "one arm per vector operation")]
+fn epp_run(case: &CodecCase) -> R<Value> {
+    match case.operation.as_str() {
+        "decode" => {
+            let bytes = input(case);
+            let p = epp_decode(&bytes, mode(case))?;
+            Ok(json!({
+                "epi": p.epi,
+                "user_defined": if p.has_extension { json!(p.user_defined) } else { Value::Null },
+                "epi_extension": if p.has_extension { json!(p.epi_extension) } else { Value::Null },
+                "ccsds_defined": if p.has_ccsds_defined { json!(p.ccsds_defined) } else { Value::Null },
+                "header_len": p.header_len,
+                "packet_len": p.packet_len,
+                "data_hex": hex::encode(&bytes[p.data.offset..][..p.data.len]),
+                "consumed": p.packet_len,
+                "anomalies": anomalies::<EppAnomaly>(p.anomalies),
+            }))
+        }
+        "reencode_header" => {
+            // The owned header of the view, written again with the header encoder: the
+            // extension only with EPI 110, the CCSDS Defined Field as 0 (EPP-006, EPP-007).
+            let p = epp_decode(&input(case), mode(case))?;
+            let fields = ccsds_epp_fields_t {
+                epi: p.epi,
+                epi_extension: if p.epi == CCSDS_EPP_EPI_EXTENDED {
+                    p.epi_extension
+                } else {
+                    0
+                },
+                user_defined: p.user_defined,
+            };
+            let (header_hex, _) = epp_header(
+                &epp_any_config(),
+                &fields,
+                u32::from(p.header_len),
+                p.data.len,
+            )
+            .unwrap_or_else(|_| panic!("{}: re-encode", case.id));
+            Ok(json!({ "header_hex": header_hex }))
+        }
+        "peek_length" => {
+            let bytes = input(case);
+            let mut n = 0;
+            // SAFETY: every pointer is to a live local or slice.
+            call(|e| unsafe { ccsds_epp_peek_length(bytes.as_ptr(), bytes.len(), &raw mut n, e) })?;
+            Ok(json!({ "len": n }))
+        }
+        "encode" => epp_encode(case),
+        "encode_header" => {
+            let p = params(case);
+            let (header_hex, total) = epp_header(
+                &epp_any_config(),
+                &epp_fields(&p),
+                header_size(&p),
+                usize_of(&p, "data_len"),
+            )?;
+            Ok(json!({ "header_hex": header_hex, "total_len": total }))
+        }
+        "idle" => {
+            let p = params(case);
+            let total = usize_of(&p, "total_len");
+            let mut out = vec![0_u8; total];
+            let mut n = 0;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_epp_idle(
+                    total,
+                    u8_of(&p, "fill"),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut n,
+                    e,
+                )
+            })?;
+            Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
+        }
+        "idle_header" => {
+            let p = params(case);
+            let mut out = [0_u8; 8];
+            let (mut n, mut total) = (0, 0_u32);
+            // SAFETY: every pointer is to a live local.
+            call(|e| unsafe {
+                ccsds_epp_idle_header(
+                    usize_of(&p, "total_len"),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut n,
+                    &raw mut total,
+                    e,
+                )
+            })?;
+            Ok(json!({ "header_hex": hex::encode(&out[..n]), "total_len": total }))
+        }
+        "validate" => {
+            let cfg = epp_config(case);
+            let bytes = input(case);
+            // SAFETY: every pointer is to a live local or slice.
+            call(|e| unsafe {
+                ccsds_epp_validate(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    CCSDS_MODE_STRICT,
+                    &raw const cfg,
+                    e,
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "config" => {
+            let cfg = epp_config(case);
+            // SAFETY: `cfg` is a live local.
+            call(|e| unsafe { ccsds_epp_config_check(&raw const cfg, e) })?;
+            Ok(json!({}))
+        }
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- ccsds-core: CRC, OCF, OID
+
+/// An OID generator of one form in storage of its own (CABI-031): the handle into storage on the
+/// heap, so that moving the `Oid` does not move it (CABI-032). Only the raw pointer is kept, as
+/// a `Box` field would be retagged by every move of the `Oid` and make the writes through `h`
+/// undefined behaviour under Miri (VER-026).
+struct Oid {
+    h: *mut ccsds_oid_generator_t,
+}
+
+impl Oid {
+    fn new(form: u32) -> Self {
+        let h = Box::into_raw(Box::new(ccsds_oid_generator_t {
+            words: [0; CCSDS_OID_GENERATOR_WORDS],
+        }));
+        // SAFETY: `h` points to live storage.
+        call(|e| unsafe { ccsds_oid_generator_init(h, form, e) })
+            .unwrap_or_else(|f| panic!("ccsds_oid_generator_init: {}", f.kind));
+        Self { h }
+    }
+
+    /// The next `len` octets, from `ccsds_oid_generator_fill`.
+    fn fill(&self, len: usize) -> Vec<u8> {
+        let mut out = vec![0_u8; len];
+        // SAFETY: `h` is the handle of the live storage; `out` is a live vector.
+        call(|e| unsafe { ccsds_oid_generator_fill(self.h, out.as_mut_ptr(), len, e) })
+            .unwrap_or_else(|f| panic!("ccsds_oid_generator_fill: {}", f.kind));
+        out
+    }
+}
+
+impl Drop for Oid {
+    fn drop(&mut self) {
+        // SAFETY: `h` is the handle of the live storage this struct owns.
+        unsafe { ccsds_oid_generator_deinit(self.h) };
+        // SAFETY: `h` came from `Box::into_raw` in `Oid::new`.
+        drop(unsafe { Box::from_raw(self.h) });
+    }
+}
+
+/// Fills of `lens` octets from one generator of each form, which must agree (CMN-022).
+fn oid_fills(lens: &[usize]) -> Vec<String> {
+    let (fib, gal) = (Oid::new(CCSDS_OID_FIBONACCI), Oid::new(CCSDS_OID_GALOIS));
+    lens.iter()
+        .map(|&len| {
+            let out = fib.fill(len);
+            assert_eq!(out, gal.fill(len), "the Galois form differs (CMN-022)");
+            hex::encode(&out)
+        })
+        .collect()
+}
+
+fn ocf_report_name(report: u32) -> &'static str {
+    match report {
+        CCSDS_OCF_CLCW => "clcw",
+        CCSDS_OCF_PROJECT_SPECIFIC => "project_specific",
+        CCSDS_OCF_SDLS_FSR => "sdls_fsr",
+        other => panic!("unknown report {other}"),
+    }
+}
+
+fn core_run(case: &CodecCase) -> R<Value> {
+    match case.operation.as_str() {
+        "crc16" => {
+            let data = input(case);
+            let mut crc = 0_u16;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe { ccsds_crc16(data.as_ptr(), data.len(), &raw mut crc, e) })?;
+            Ok(json!({ "value_hex": format!("{crc:04X}") }))
+        }
+        "oid_fill" => {
+            let outputs = oid_fills(&[usize_of(&params(case), "octets")]);
+            Ok(json!({ "output_hex": outputs[0] }))
+        }
+        "oid_fill_sequence" => {
+            let lens: Vec<usize> = param(case, "fills")
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| usize::try_from(n.as_u64().unwrap()).unwrap())
+                .collect();
+            Ok(json!({ "outputs_hex": oid_fills(&lens) }))
+        }
+        "ocf_classify" => {
+            let octets = input(case);
+            let mut report = u32::MAX;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_ocf_classify(octets.as_ptr(), octets.len(), &raw mut report, e)
+            })?;
+            // The OCF crosses the ABI as the caller's octets: classifying never changes them.
+            Ok(json!({ "report": ocf_report_name(report), "octets_hex": hex::encode(&octets) }))
+        }
+        "ocf_report" => {
+            let octets = input(case);
+            let report = match str_of(&params(case), "report") {
+                "clcw" => CCSDS_OCF_CLCW,
+                "project_specific" => CCSDS_OCF_PROJECT_SPECIFIC,
+                "sdls_fsr" => CCSDS_OCF_SDLS_FSR,
+                other => panic!("{}: unknown report {other}", case.id),
+            };
+            // SAFETY: every pointer is to a live vector.
+            call(|e| unsafe { ccsds_ocf_check(octets.as_ptr(), octets.len(), report, e) })?;
+            Ok(json!({ "octets_hex": hex::encode(&octets) }))
+        }
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- AOS (WP-4 module 8)
+
+/// An AOS physical channel and its virtual channels as C structs, one master channel per SCID
+/// in the order the SCIDs first appear (c-abi.md §11: a call takes one master channel).
+struct AosChannels {
+    pc: ccsds_aos_config_t,
+    mcs: Vec<(ccsds_aos_mc_config_t, Vec<ccsds_aos_vc_config_t>)>,
+}
+
+impl AosChannels {
+    /// The master channel of `scid`: a caller with several master channels picks the one of a
+    /// frame's SCID. If the configuration has none of that SCID, the first master channel
+    /// stands in, which rejects the frame as `UnknownChannel` (`spacecraft_id`), since a master
+    /// channel without a virtual channel is not a configuration (AOS-020, OI-55).
+    fn mc(&self, scid: u16) -> (ccsds_aos_mc_config_t, Vec<ccsds_aos_vc_config_t>) {
+        self.mcs
+            .iter()
+            .find(|(m, _)| m.scid == scid)
+            .or_else(|| self.mcs.first())
+            .cloned()
+            .unwrap_or_else(|| (aos_mc(scid, self.pc), Vec::new()))
+    }
+}
+
+impl AosChannels {
+    /// The master channel of `scid` for a call that builds a frame of that SCID: a caller with
+    /// no master channel of it has nothing to pass, and reports an unknown Spacecraft ID.
+    fn mc_for_frame(&self, scid: u16) -> R<(ccsds_aos_mc_config_t, Vec<ccsds_aos_vc_config_t>)> {
+        self.mcs
+            .iter()
+            .find(|(m, _)| m.scid == scid)
+            .cloned()
+            .ok_or_else(|| Fail {
+                kind: ErrorKind::UnknownChannel.name().to_owned(),
+                field: NonZeroU16::new(ccsds_ffi::field::CCSDS_FIELD_SPACECRAFT_ID),
+            })
+    }
+}
+
+const fn aos_mc(scid: u16, pc: ccsds_aos_config_t) -> ccsds_aos_mc_config_t {
+    ccsds_aos_mc_config_t { scid, pc }
+}
+
+fn aos_flag(obj: &Value, name: &str) -> u8 {
+    u8::from(obj.get(name).and_then(Value::as_bool).unwrap_or(false))
+}
+
+fn aos_size(obj: &Value, name: &str) -> u64 {
+    obj.get(name).map_or(0, |v| v.as_u64().unwrap())
+}
+
+fn aos_channels(case: &CodecCase) -> AosChannels {
+    let cfg = Value::Object(case.config.clone().unwrap());
+    let pc = ccsds_aos_config_t {
+        fhec: aos_flag(&cfg, "fhec"),
+        fecf: aos_flag(&cfg, "fecf"),
+        edition: match cfg.get("edition").and_then(Value::as_str) {
+            None | Some("issue5") => CCSDS_AOS_EDITION_ISSUE5,
+            Some("issue4") => CCSDS_AOS_EDITION_ISSUE4,
+            Some(other) => panic!("{}: edition {other}", case.id),
+        },
+        frame_len: usize_of(&cfg, "frame_len"),
+        insert_zone_len: usize::try_from(aos_size(&cfg, "insert_zone_len")).unwrap(),
+    };
+    let mut mcs: Vec<(ccsds_aos_mc_config_t, Vec<ccsds_aos_vc_config_t>)> = Vec::new();
+    for v in cfg
+        .get("vcs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let scid = u16_of(v, "scid");
+        let vc = ccsds_aos_vc_config_t {
+            vcid: u8_of(v, "vcid"),
+            content: match str_of(v, "content") {
+                "mpdu" => CCSDS_AOS_CONTENT_MPDU,
+                "bpdu" => CCSDS_AOS_CONTENT_BPDU,
+                "vca_sdu" => CCSDS_AOS_CONTENT_VCA_SDU,
+                "idle_data" => CCSDS_AOS_CONTENT_IDLE_DATA,
+                other => panic!("{}: content {other}", case.id),
+            },
+            ocf: aos_flag(v, "ocf"),
+            security_header_len: u8::try_from(aos_size(v, "security_header_len")).unwrap(),
+            security_trailer_len: u16::try_from(aos_size(v, "security_trailer_len")).unwrap(),
+        };
+        match mcs.iter_mut().find(|(m, _)| m.scid == scid) {
+            Some((_, vcs)) => vcs.push(vc),
+            None => mcs.push((aos_mc(scid, pc), vec![vc])),
+        }
+    }
+    AosChannels { pc, mcs }
+}
+
+/// The octets of `len` at `offset` in `bytes`, which the view guarantees lie inside it.
+fn aos_slice(bytes: &[u8], offset: usize, len: usize) -> &[u8] {
+    &bytes[offset..offset + len]
+}
+
+/// Every field of the Primary Header (TV-002), from the C struct.
+fn aos_header_json(h: &ccsds_aos_header_t) -> Map<String, Value> {
+    let len = if h.has_fhec { 8 } else { 6 };
+    assert!(h.has_fhec || h.octets[6..] == [0, 0]);
+    json!({
+        "scid": h.scid,
+        "vcid": h.vcid,
+        "vc_frame_count": h.vc_frame_count,
+        "replay_flag": h.replay_flag,
+        "cycle_use_flag": h.cycle_use_flag,
+        "cycle_field": h.cycle_field,
+        "vc_frame_count_cycle": h.cycle_use_flag.then_some(h.cycle_field),
+        "issue4_spare": h.issue4_spare,
+        "fhec": h.has_fhec.then_some(h.fhec),
+        "corrected_symbols": h.corrected_symbols,
+        "header_hex": hex::encode(&h.octets[..len]),
+        "is_oid": h.vcid == CCSDS_AOS_OID_VCID,
+    })
+    .as_object()
+    .cloned()
+    .unwrap()
+}
+
+/// The vector names of a decoded data unit: its kind, and the pointer's name and value.
+fn aos_pdu_names(p: &ccsds_aos_pdu_t) -> (&'static str, Option<&'static str>, Option<u16>) {
+    let kind = match p.content {
+        CCSDS_AOS_CONTENT_MPDU => "mpdu",
+        CCSDS_AOS_CONTENT_BPDU => "bpdu",
+        CCSDS_AOS_CONTENT_VCA_SDU => "vca_sdu",
+        CCSDS_AOS_CONTENT_IDLE_DATA => "idle_data",
+        other => panic!("content {other}"),
+    };
+    let (pointer, value) = match p.pointer {
+        CCSDS_AOS_POINTER_NONE => (None, None),
+        CCSDS_AOS_POINTER_STARTS_AT => (Some("starts_at"), Some(p.pointer_value)),
+        CCSDS_AOS_POINTER_NO_PACKET_START => (Some("no_packet_start"), None),
+        CCSDS_AOS_POINTER_ONLY_IDLE_DATA => (Some("only_idle_data"), None),
+        CCSDS_AOS_POINTER_VALID_BITS => (Some("valid_bits"), Some(p.pointer_value)),
+        CCSDS_AOS_POINTER_ALL_VALID => (Some("all_valid"), None),
+        CCSDS_AOS_POINTER_ONLY_IDLE => (Some("only_idle"), None),
+        other => panic!("pointer {other}"),
+    };
+    (kind, pointer, value)
+}
+
+/// Every field the view exposes (TV-002), read from the C view and the caller's input.
+fn aos_json(v: &ccsds_aos_frame_t, bytes: &[u8], pc: &ccsds_aos_config_t, mode: u32) -> R<Value> {
+    let (l, p) = (&v.layout, &v.pdu);
+    let ocf = (l.ocf.len != 0).then(|| aos_slice(bytes, l.ocf.offset, l.ocf.len));
+    let report = match ocf {
+        Some(o) => {
+            let mut report = u32::MAX;
+            // SAFETY: `o` and `report` are live.
+            call(|e| unsafe { ccsds_ocf_classify(o.as_ptr(), o.len(), &raw mut report, e) })?;
+            Some(ocf_report_name(report))
+        }
+        None => None,
+    };
+    // The header alone decodes to the view's header (API-014).
+    let mut header = ccsds_aos_header_t::default();
+    // SAFETY: `bytes`, `pc`, and `header` are live.
+    call(|e| unsafe {
+        ccsds_aos_header_decode(bytes.as_ptr(), bytes.len(), pc, &raw mut header, e)
+    })?;
+    assert_eq!(header, v.header);
+    let data = aos_slice(bytes, l.data.offset, l.data.len);
+    // The data unit alone decodes to the view's (AOS-017).
+    let mut alone = *p;
+    if p.content == CCSDS_AOS_CONTENT_MPDU {
+        // SAFETY: `data` and `alone` are live.
+        call(|e| unsafe {
+            ccsds_aos_mpdu_decode(
+                data.as_ptr(),
+                data.len(),
+                pc.edition,
+                mode,
+                &raw mut alone,
+                e,
+            )
+        })?;
+    } else if p.content == CCSDS_AOS_CONTENT_BPDU {
+        // SAFETY: as above.
+        call(|e| unsafe {
+            ccsds_aos_bpdu_decode(data.as_ptr(), data.len(), mode, &raw mut alone, e)
+        })?;
+    } else {
+        // The other contents have no standalone decoder.
+    }
+    assert_eq!(alone, *p);
+    assert_eq!(v.anomalies & p.anomalies, p.anomalies);
+    let (kind, pointer, value) = aos_pdu_names(p);
+    let unit = p.content == CCSDS_AOS_CONTENT_MPDU || p.content == CCSDS_AOS_CONTENT_BPDU;
+    let mut out = aos_header_json(&v.header);
+    let rest = json!({
+        "insert_zone_hex": hex::encode(aos_slice(bytes, l.insert_zone.offset, l.insert_zone.len)),
+        "security_header_hex": hex::encode(aos_slice(
+            bytes,
+            l.security_header.offset,
+            l.security_header.len
+        )),
+        "data_field_hex": hex::encode(data),
+        "security_trailer_hex": hex::encode(aos_slice(
+            bytes,
+            l.security_trailer.offset,
+            l.security_trailer.len
+        )),
+        "ocf_hex": ocf.map(hex::encode),
+        "ocf_report": report,
+        "fecf": v.has_fecf.then_some(v.fecf),
+        "data_unit": kind,
+        "pdu_pointer_raw": unit.then_some(p.pointer_raw),
+        "pointer": pointer,
+        "pointer_value": value,
+        "pdu_spare": unit.then_some(p.spare),
+        "zone_hex": hex::encode(aos_slice(bytes, l.zone.offset, l.zone.len)),
+        "consumed": l.frame_len,
+        "anomalies": anomalies::<AosAnomaly>(v.anomalies),
+    });
+    out.extend(rest.as_object().cloned().unwrap());
+    Ok(Value::Object(out))
+}
+
+/// The sender's fields of an `encode` case, or of one OID frame (VCID 63, no data unit header).
+fn aos_fields(p: &Value) -> ccsds_aos_fields_t {
+    let cycle = p.get("cycle").filter(|v| !v.is_null());
+    let mut f = ccsds_aos_fields_t {
+        vcid: p
+            .get("vcid")
+            .map_or(CCSDS_AOS_OID_VCID, |_| u8_of(p, "vcid")),
+        vc_frame_count: u32_of(p, "vc_frame_count"),
+        replay_flag: aos_flag(p, "replay_flag"),
+        cycle_use_flag: u8::from(cycle.is_some()),
+        cycle: cycle.map_or(0, |c| u8::try_from(c.as_u64().unwrap()).unwrap()),
+        ..ccsds_aos_fields_t::default()
+    };
+    let Some(pdu) = p.get("pdu") else {
+        return f;
+    };
+    let value = || u16::try_from(get(pdu, "value").as_u64().unwrap()).unwrap();
+    let kind = (
+        str_of(pdu, "kind"),
+        pdu.get("pointer").and_then(Value::as_str),
+    );
+    (f.pointer, f.pointer_value) = match kind {
+        ("mpdu", Some("starts_at")) => (CCSDS_AOS_POINTER_STARTS_AT, value()),
+        ("mpdu", Some("no_packet_start")) => (CCSDS_AOS_POINTER_NO_PACKET_START, 0),
+        ("mpdu", Some("only_idle_data")) => (CCSDS_AOS_POINTER_ONLY_IDLE_DATA, 0),
+        ("bpdu", Some("valid_bits")) => (CCSDS_AOS_POINTER_VALID_BITS, value()),
+        ("bpdu", Some("all_valid")) => (CCSDS_AOS_POINTER_ALL_VALID, 0),
+        ("bpdu", Some("only_idle")) => (CCSDS_AOS_POINTER_ONLY_IDLE, 0),
+        ("none", _) => (CCSDS_AOS_POINTER_NONE, 0),
+        other => panic!("pdu {other:?}"),
+    };
+    f
+}
+
+/// The octets of an optional hex member, empty for none.
+fn aos_octets(p: &Value, name: &str) -> Vec<u8> {
+    p.get(name)
+        .filter(|v| !v.is_null())
+        .map_or_default(|v| hex::decode(v.as_str().unwrap()).unwrap())
+}
+
+/// An initialized `ccsds_aos_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct AosTable {
+    storage: Box<ccsds_aos_table_t>,
+}
+
+impl AosTable {
+    fn new(mc: &ccsds_aos_mc_config_t, vcs: &[ccsds_aos_vc_config_t]) -> R<Self> {
+        let mut storage = Box::new(ccsds_aos_table_t {
+            words: [0; CCSDS_AOS_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `mc` and `vcs` are live.
+        call(|e| unsafe { ccsds_aos_table_init(&raw mut *storage, mc, vcs_ptr, vcs.len(), e) })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const ccsds_aos_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for AosTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `ccsds_aos_table_init`.
+        unsafe { ccsds_aos_table_deinit(&raw mut *self.storage) };
+    }
+}
+
+/// Encodes one frame with `ccsds_aos_encode` (API-020).
+fn aos_encode(case: &CodecCase, ch: &AosChannels) -> R<Value> {
+    let par = params(case);
+    let (mc, vcs) = ch.mc_for_frame(u16_of(&par, "scid"))?;
+    let table = AosTable::new(&mc, &vcs)?;
+    let fields = aos_fields(&par);
+    let (iz, sh, zone, st, ocf) = (
+        aos_octets(&par, "insert_zone_hex"),
+        aos_octets(&par, "security_header_hex"),
+        aos_octets(&par, "zone_hex"),
+        aos_octets(&par, "security_trailer_hex"),
+        aos_octets(&par, "ocf_hex"),
+    );
+    let cap = par
+        .get("out_len")
+        .map_or(ch.pc.frame_len, |_| usize_of(&par, "out_len"));
+    let mut out = vec![0xEE_u8; cap];
+    let mut written = 0_usize;
+    let content = ccsds_aos_content_t {
+        insert_zone: iz.as_ptr(),
+        insert_zone_len: iz.len(),
+        security_header: sh.as_ptr(),
+        security_header_len: sh.len(),
+        zone: zone.as_ptr(),
+        zone_len: zone.len(),
+        security_trailer: st.as_ptr(),
+        security_trailer_len: st.len(),
+        ocf: ocf.as_ptr(),
+        ocf_len: ocf.len(),
+    };
+    // SAFETY: every pointer is to a live local or vector, with its length.
+    let result = call(|e| unsafe {
+        ccsds_aos_encode(
+            table.as_ptr(),
+            &raw const fields,
+            &raw const content,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut written,
+            e,
+        )
+    });
+    if result.is_err() {
+        assert!(out.iter().all(|&b| b == 0xEE), "{}: out changed", case.id);
+    }
+    result?;
+    Ok(json!({ "output_hex": hex::encode(&out[..written]) }))
+}
+
+/// Consecutive OID frames of one SCID from one generator of `form` (AOS-021, AOS-016, CMN-021).
+fn aos_oid_frames(case: &CodecCase, ch: &AosChannels, form: u32) -> R<Vec<String>> {
+    let p = params(case);
+    let (mc, vcs) = ch.mc_for_frame(u16_of(&p, "scid"))?;
+    let table = AosTable::new(&mc, &vcs)?;
+    let oid = Oid::new(form);
+    let mut frames = Vec::new();
+    for f in get(&p, "frames").as_array().unwrap() {
+        let fields = aos_fields(f);
+        let iz = f.get("insert_zone_hex").map_or_else(
+            || vec![0; ch.pc.insert_zone_len],
+            |_| hex_of(f, "insert_zone_hex"),
+        );
+        let content = ccsds_aos_content_t {
+            insert_zone: iz.as_ptr(),
+            insert_zone_len: iz.len(),
+            ..ccsds_aos_content_t::default()
+        };
+        let mut out = vec![0xEE_u8; ch.pc.frame_len];
+        let mut n = 0_usize;
+        // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
+        call(|e| unsafe {
+            ccsds_aos_encode_oid(
+                table.as_ptr(),
+                &raw const fields,
+                &raw const content,
+                oid.h,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut n,
+                e,
+            )
+        })?;
+        frames.push(hex::encode(&out[..n]));
+    }
+    Ok(frames)
+}
+
+/// The FHEC cases of `aos/fhec_*.json` (AOS-013, AOS-014).
+fn aos_fhec(case: &CodecCase) -> R<Value> {
+    let bytes = input(case);
+    match case.operation.as_str() {
+        "fhec_encode" => {
+            let mut fhec = 0_u16;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_aos_fhec_encode(bytes.as_ptr(), bytes.len(), &raw mut fhec, e)
+            })?;
+            let mut header = bytes;
+            header.extend(fhec.to_be_bytes());
+            Ok(json!({
+                "fhec_hex": hex::encode(&fhec.to_be_bytes()),
+                "output_hex": hex::encode(&header),
+            }))
+        }
+        "fhec_decode" => {
+            let mut c = ccsds_aos_corrected_header_t::default();
+            // SAFETY: as above.
+            call(|e| unsafe { ccsds_aos_fhec_decode(bytes.as_ptr(), bytes.len(), &raw mut c, e) })?;
+            Ok(json!({
+                "header_hex": hex::encode(&c.octets),
+                "corrected_symbols": c.corrected_symbols,
+            }))
+        }
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+fn aos_run(case: &CodecCase) -> R<Value> {
+    if case.operation.starts_with("fhec_") {
+        return aos_fhec(case);
+    }
+    let ch = aos_channels(case);
+    // The configuration is checked first, as the Rust runner builds it (API-040): the
+    // physical channel, then each master channel.
+    // SAFETY: every pointer is to a live local or vector.
+    call(|e| unsafe { ccsds_aos_config_check(&raw const ch.pc, e) })?;
+    for (mc, vcs) in &ch.mcs {
+        let _table = AosTable::new(mc, vcs)?;
+    }
+    if ch.mcs.is_empty() {
+        // A configuration without a virtual channel names no master channel; its SCID is the
+        // caller's to give, and the check rejects it whatever it is (AOS-020, OI-55).
+        let mc = aos_mc(1, ch.pc);
+        let _table = AosTable::new(&mc, &[])?;
+    }
+    let bytes = input(case);
+    match case.operation.as_str() {
+        "config" => Ok(json!({})),
+        "peek_length" => {
+            let mut n = 0_usize;
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_aos_peek_length(bytes.as_ptr(), bytes.len(), &raw const ch.pc, &raw mut n, e)
+            })?;
+            Ok(json!({ "len": n }))
+        }
+        "decode_header" => {
+            let mut h = ccsds_aos_header_t::default();
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_aos_header_decode(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &raw const ch.pc,
+                    &raw mut h,
+                    e,
+                )
+            })?;
+            Ok(Value::Object(aos_header_json(&h)))
+        }
+        "decode" => {
+            // The SCID from the header picks the master channel; a frame whose header does not
+            // decode fails before the lookup, on any master channel (c-abi.md §11).
+            let mut h = ccsds_aos_header_t::default();
+            // SAFETY: as above.
+            let scid = call(|e| unsafe {
+                ccsds_aos_header_decode(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &raw const ch.pc,
+                    &raw mut h,
+                    e,
+                )
+            })
+            .map_or(0, |()| h.scid);
+            let (mc, vcs) = ch.mc(scid);
+            let table = AosTable::new(&mc, &vcs)?;
+            let mut view = ccsds_aos_frame_t::default();
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_aos_decode(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    table.as_ptr(),
+                    mode(case),
+                    &raw mut view,
+                    e,
+                )
+            })?;
+            aos_json(&view, &bytes, &ch.pc, mode(case))
+        }
+        "encode" => aos_encode(case, &ch),
+        "encode_oid" => {
+            let frames = aos_oid_frames(case, &ch, CCSDS_OID_FIBONACCI)?;
+            // The Galois form writes the same frames (CMN-022).
+            let galois = aos_oid_frames(case, &ch, CCSDS_OID_GALOIS)?;
+            assert_eq!(frames, galois, "{}: the Galois form differs", case.id);
+            Ok(json!({ "frames_hex": frames }))
+        }
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- TM
+
+/// A TM physical channel and, when the configuration has an SCID, its master channel with its
+/// virtual channels, as C structs.
+struct TmChannels {
+    pc: ccsds_tm_config_t,
+    mc: Option<(ccsds_tm_mc_config_t, Vec<ccsds_tm_vc_config_t>)>,
+}
+
+impl TmChannels {
+    fn mc(&self, case: &CodecCase) -> (&ccsds_tm_mc_config_t, &[ccsds_tm_vc_config_t]) {
+        let (mc, vcs) = self
+            .mc
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no master channel", case.id));
+        (mc, vcs)
+    }
+}
+
+/// A Secondary Header length of the vectors, `null` for none: 0 in the C structs.
+fn tm_fsh(v: Option<&Value>) -> u8 {
+    v.filter(|v| !v.is_null())
+        .map_or(0, |n| u8::try_from(n.as_u64().unwrap()).unwrap())
+}
+
+fn tm_channels(case: &CodecCase) -> TmChannels {
+    let cfg = Value::Object(case.config.clone().unwrap());
+    let pc = ccsds_tm_config_t {
+        fecf: u8::from(get(&cfg, "fecf").as_bool().unwrap()),
+        frame_len: usize_of(&cfg, "frame_len"),
+    };
+    let Some(scid) = cfg.get("scid") else {
+        return TmChannels { pc, mc: None };
+    };
+    let mc = ccsds_tm_mc_config_t {
+        scid: u16::try_from(scid.as_u64().unwrap()).unwrap(),
+        fsh_len: tm_fsh(cfg.get("mc_fsh")),
+        ocf: u8::from(cfg.get("mc_ocf").and_then(Value::as_bool).unwrap_or(false)),
+        pc,
+    };
+    let vcs = cfg
+        .get("vcs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|v| ccsds_tm_vc_config_t {
+            vcid: u8_of(v, "vcid"),
+            content: match str_of(v, "content") {
+                "packets" => CCSDS_TM_CONTENT_PACKETS,
+                "vca_sdu" => CCSDS_TM_CONTENT_VCA_SDU,
+                other => panic!("{}: content {other}", case.id),
+            },
+            fsh_len: tm_fsh(v.get("fsh")),
+            ocf: u8::from(v.get("ocf").and_then(Value::as_bool).unwrap_or(false)),
+            security_header_len: v.get("security_header_len").map_or(0, |_| {
+                u8::try_from(u64_of(v, "security_header_len")).unwrap()
+            }),
+            security_trailer_len: v
+                .get("security_trailer_len")
+                .map_or(0, |_| u16_of(v, "security_trailer_len")),
+        })
+        .collect();
+    TmChannels {
+        pc,
+        mc: Some((mc, vcs)),
+    }
+}
+
+/// The sender's fields of an `encode` case.
+fn tm_fields(p: &Value) -> ccsds_tm_fields_t {
+    let s = get(p, "status");
+    let mut f = ccsds_tm_fields_t {
+        vcid: u8_of(p, "vcid"),
+        mc_frame_count: u8_of(p, "mc_frame_count"),
+        vc_frame_count: u8_of(p, "vc_frame_count"),
+        ..ccsds_tm_fields_t::default()
+    };
+    if get(s, "sync").as_bool().unwrap() {
+        f.sync_flag = 1;
+        f.packet_order_flag = u8::from(get(s, "packet_order_flag").as_bool().unwrap());
+        f.segment_length_id = u8_of(s, "segment_length_id");
+        f.first_header_pointer = u16_of(s, "first_header_pointer");
+    } else {
+        f.pointer = match str_of(s, "pointer") {
+            "starts_at" => {
+                f.packet_offset = u16_of(s, "packet_offset");
+                CCSDS_TM_POINTER_STARTS_AT
+            }
+            "no_packet_start" => CCSDS_TM_POINTER_NO_PACKET_START,
+            "only_idle_data" => CCSDS_TM_POINTER_ONLY_IDLE_DATA,
+            other => panic!("pointer {other}"),
+        };
+    }
+    f
+}
+
+/// The octets of `len` at `offset` in `bytes`, which the view guarantees lie inside it.
+fn tm_slice(bytes: &[u8], offset: usize, len: usize) -> &[u8] {
+    &bytes[offset..offset + len]
+}
+
+/// Every field the view exposes (TV-002), read from the C view and the caller's input.
+fn tm_json(v: &ccsds_tm_frame_t, bytes: &[u8]) -> R<Value> {
+    let (h, l) = (&v.header, &v.layout);
+    let pointer = match v.pointer {
+        CCSDS_TM_POINTER_STARTS_AT => Some("starts_at"),
+        CCSDS_TM_POINTER_NO_PACKET_START => Some("no_packet_start"),
+        CCSDS_TM_POINTER_ONLY_IDLE_DATA => Some("only_idle_data"),
+        CCSDS_TM_POINTER_NONE => None,
+        other => panic!("pointer {other}"),
+    };
+    assert_eq!(v.pointer == CCSDS_TM_POINTER_NONE, h.sync_flag);
+    let ocf = (l.ocf.len != 0).then(|| tm_slice(bytes, l.ocf.offset, l.ocf.len));
+    let report = match ocf {
+        Some(o) => {
+            let mut report = u32::MAX;
+            // SAFETY: `o` and `report` are live.
+            call(|e| unsafe { ccsds_ocf_classify(o.as_ptr(), o.len(), &raw mut report, e) })?;
+            Some(ocf_report_name(report))
+        }
+        None => None,
+    };
+    // The header alone decodes to the view's header (API-014).
+    let mut header = ccsds_tm_header_t::default();
+    // SAFETY: `bytes` and `header` are live.
+    call(|e| unsafe { ccsds_tm_header_decode(bytes.as_ptr(), bytes.len(), &raw mut header, e) })?;
+    assert_eq!(header, *h);
+    Ok(json!({
+        "scid": h.scid,
+        "vcid": h.vcid,
+        "ocf_flag": h.ocf_flag,
+        "mc_frame_count": h.mc_frame_count,
+        "vc_frame_count": h.vc_frame_count,
+        "fsh_flag": h.fsh_flag,
+        "sync_flag": h.sync_flag,
+        "packet_order_flag": h.packet_order_flag,
+        "segment_length_id": h.segment_length_id,
+        "first_header_pointer": h.first_header_pointer,
+        "pointer": pointer,
+        "packet_offset": (v.pointer == CCSDS_TM_POINTER_STARTS_AT).then_some(v.packet_offset),
+        "fsh_len": (v.fsh_len != 0).then_some(v.fsh_len),
+        "fsh_data_hex": (v.fsh_len != 0)
+            .then(|| hex::encode(tm_slice(bytes, l.fsh_data.offset, l.fsh_data.len))),
+        "security_header_hex": hex::encode(tm_slice(
+            bytes,
+            l.security_header.offset,
+            l.security_header.len
+        )),
+        "data_hex": hex::encode(tm_slice(bytes, l.data.offset, l.data.len)),
+        "security_trailer_hex": hex::encode(tm_slice(
+            bytes,
+            l.security_trailer.offset,
+            l.security_trailer.len
+        )),
+        "ocf_hex": ocf.map(hex::encode),
+        "ocf_report": report,
+        "fecf": v.has_fecf.then_some(v.fecf),
+        "consumed": l.frame_len,
+        "anomalies": anomalies::<TmAnomaly>(v.anomalies),
+    }))
+}
+
+/// The OCF of a parameter object, empty for none.
+fn tm_ocf(p: &Value) -> Vec<u8> {
+    p.get("ocf_hex")
+        .filter(|v| !v.is_null())
+        .map_or_default(|v| hex::decode(v.as_str().unwrap()).unwrap())
+}
+
+/// An initialized `ccsds_tm_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct TmTable {
+    storage: Box<ccsds_tm_table_t>,
+}
+
+impl TmTable {
+    fn new(mc: &ccsds_tm_mc_config_t, vcs: &[ccsds_tm_vc_config_t]) -> R<Self> {
+        let mut storage = Box::new(ccsds_tm_table_t {
+            words: [0; CCSDS_TM_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `mc` and `vcs` are live.
+        call(|e| unsafe { ccsds_tm_table_init(&raw mut *storage, mc, vcs_ptr, vcs.len(), e) })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const ccsds_tm_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for TmTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `ccsds_tm_table_init`.
+        unsafe { ccsds_tm_table_deinit(&raw mut *self.storage) };
+    }
+}
+
+/// Encodes one frame with `ccsds_tm_encode` (API-020).
+fn tm_encode(case: &CodecCase, ch: &TmChannels) -> R<Value> {
+    let (mc, vcs) = ch.mc(case);
+    let table = TmTable::new(mc, vcs)?;
+    let par = params(case);
+    let fields = tm_fields(&par);
+    let (fsh, sh, data, st, ocf) = (
+        hex_of(&par, "fsh_data_hex"),
+        hex_of(&par, "security_header_hex"),
+        hex_of(&par, "data_hex"),
+        hex_of(&par, "security_trailer_hex"),
+        tm_ocf(&par),
+    );
+    let cap = par
+        .get("out_len")
+        .map_or(ch.pc.frame_len, |_| usize_of(&par, "out_len"));
+    let mut out = vec![0xEE_u8; cap];
+    let mut written = 0_usize;
+    let content = ccsds_tm_content_t {
+        fsh_data: fsh.as_ptr(),
+        fsh_data_len: fsh.len(),
+        security_header: sh.as_ptr(),
+        security_header_len: sh.len(),
+        data: data.as_ptr(),
+        data_len: data.len(),
+        security_trailer: st.as_ptr(),
+        security_trailer_len: st.len(),
+        ocf: ocf.as_ptr(),
+        ocf_len: ocf.len(),
+    };
+    // SAFETY: every pointer is to a live local or vector, with its length.
+    let result = call(|e| unsafe {
+        ccsds_tm_encode(
+            table.as_ptr(),
+            &raw const fields,
+            &raw const content,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut written,
+            e,
+        )
+    });
+    if result.is_err() {
+        assert!(out.iter().all(|&b| b == 0xEE), "{}: out changed", case.id);
+    }
+    result?;
+    Ok(json!({ "output_hex": hex::encode(&out[..written]) }))
+}
+
+/// Consecutive OID frames from one generator of `form` (TM-012, TM-010, CMN-021).
+fn tm_oid_frames(case: &CodecCase, ch: &TmChannels, form: u32) -> R<Vec<String>> {
+    let (mc, vcs) = ch.mc(case);
+    let table = TmTable::new(mc, vcs)?;
+    let p = params(case);
+    let vcid = u8_of(&p, "vcid");
+    let oid = Oid::new(form);
+    let mut frames = Vec::new();
+    for f in get(&p, "frames").as_array().unwrap() {
+        let (mcc, vcc) = (u8_of(f, "mc_frame_count"), u8_of(f, "vc_frame_count"));
+        let fsh = f
+            .get("fsh_data_hex")
+            .map_or_else(Vec::new, |_| hex_of(f, "fsh_data_hex"));
+        let ocf = tm_ocf(f);
+        let content = ccsds_tm_content_t {
+            fsh_data: fsh.as_ptr(),
+            fsh_data_len: fsh.len(),
+            ocf: ocf.as_ptr(),
+            ocf_len: ocf.len(),
+            ..ccsds_tm_content_t::default()
+        };
+        let mut out = vec![0xEE_u8; ch.pc.frame_len];
+        let mut n = 0_usize;
+        // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
+        call(|e| unsafe {
+            ccsds_tm_encode_oid(
+                table.as_ptr(),
+                vcid,
+                mcc,
+                vcc,
+                &raw const content,
+                oid.h,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut n,
+                e,
+            )
+        })?;
+        frames.push(hex::encode(&out[..n]));
+    }
+    Ok(frames)
+}
+
+fn tm_run(case: &CodecCase) -> R<Value> {
+    let ch = tm_channels(case);
+    // The configuration is checked first, as the Rust runner builds it (API-040).
+    // SAFETY: every pointer is to a live local or vector.
+    call(|e| unsafe { ccsds_tm_config_check(&raw const ch.pc, e) })?;
+    let table = match &ch.mc {
+        Some((mc, vcs)) => Some(TmTable::new(mc, vcs)?),
+        None => None,
+    };
+    let bytes = input(case);
+    let mut view = ccsds_tm_frame_t::default();
+    match case.operation.as_str() {
+        "config" => Ok(json!({})),
+        "peek_length" => {
+            let mut n = 0_usize;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_tm_peek_length(bytes.as_ptr(), bytes.len(), &raw const ch.pc, &raw mut n, e)
+            })?;
+            Ok(json!({ "len": n }))
+        }
+        "decode" => {
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_tm_decode(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &raw const ch.pc,
+                    mode(case),
+                    &raw mut view,
+                    e,
+                )
+            })?;
+            tm_json(&view, &bytes)
+        }
+        "decode_unchecked" => {
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_tm_decode_unchecked(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    &raw const ch.pc,
+                    mode(case),
+                    &raw mut view,
+                    e,
+                )
+            })?;
+            tm_json(&view, &bytes)
+        }
+        "decode_with" => {
+            let table = table
+                .as_ref()
+                .unwrap_or_else(|| panic!("{}: no master channel", case.id));
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_tm_decode_with(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    table.as_ptr(),
+                    mode(case),
+                    &raw mut view,
+                    e,
+                )
+            })?;
+            tm_json(&view, &bytes)
+        }
+        "validate" => {
+            let table = table
+                .as_ref()
+                .unwrap_or_else(|| panic!("{}: no master channel", case.id));
+            let mut found = 0_u32;
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_tm_validate(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    table.as_ptr(),
+                    mode(case),
+                    &raw mut found,
+                    e,
+                )
+            })?;
+            Ok(json!({}))
+        }
+        "encode" => tm_encode(case, &ch),
+        "encode_oid" => {
+            let frames = tm_oid_frames(case, &ch, CCSDS_OID_FIBONACCI)?;
+            // The Galois form writes the same frames (CMN-022).
+            let galois = tm_oid_frames(case, &ch, CCSDS_OID_GALOIS)?;
+            assert_eq!(frames, galois, "{}: the Galois form differs", case.id);
+            Ok(json!({ "frames_hex": frames }))
+        }
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- USLP (M2 WP-5 module 9)
+
+/// A USLP channel table as C structs: the physical channel, the virtual channels, the MAPs.
+struct UslpChannels {
+    pc: ccsds_uslp_config_t,
+    vcs: Vec<ccsds_uslp_vc_config_t>,
+    maps: Vec<ccsds_uslp_map_config_t>,
+}
+
+fn uslp_frame_type(v: &Value) -> u8 {
+    match v.as_str().unwrap() {
+        "fixed" => CCSDS_USLP_FRAME_FIXED,
+        "variable" => CCSDS_USLP_FRAME_VARIABLE,
+        other => panic!("frame type {other}"),
+    }
+}
+
+fn uslp_channels(case: &CodecCase) -> UslpChannels {
+    let cfg = Value::Object(case.config.clone().unwrap());
+    let pc = ccsds_uslp_config_t {
+        frame_type: uslp_frame_type(get(&cfg, "frame_type")),
+        fecf: u8::from(get(&cfg, "fecf").as_bool().unwrap()),
+        frame_len: usize_of(&cfg, "frame_len"),
+        insert_zone_len: usize_of(&cfg, "insert_zone_len"),
+    };
+    let vcs = get(&cfg, "vcs")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let security = get(v, "security");
+            let per_map = security.as_str() == Some("per_map");
+            ccsds_uslp_vc_config_t {
+                scid: u16_of(v, "scid"),
+                vcid: u8_of(v, "vcid"),
+                frame_type: uslp_frame_type(get(v, "frame_type")),
+                vcf_count_len_sequence: u8_of(v, "vcf_count_len_sequence"),
+                vcf_count_len_expedited: u8_of(v, "vcf_count_len_expedited"),
+                ocf: match str_of(v, "ocf") {
+                    "absent" => CCSDS_USLP_OCF_ABSENT,
+                    "allowed" => CCSDS_USLP_OCF_ALLOWED,
+                    "required" => CCSDS_USLP_OCF_REQUIRED,
+                    other => panic!("{}: ocf {other}", case.id),
+                },
+                // `null` is no truncated frame length: 0 in the C struct.
+                truncated_frame_len: get(v, "truncated_frame_len")
+                    .as_u64()
+                    .map_or(0, |n| u8::try_from(n).unwrap()),
+                security: if per_map {
+                    CCSDS_USLP_SECURITY_PER_MAP
+                } else {
+                    CCSDS_USLP_SECURITY_VC
+                },
+                security_header_len: if per_map {
+                    0
+                } else {
+                    u8_of(security, "header_len")
+                },
+                security_trailer_len: if per_map {
+                    0
+                } else {
+                    u32_of(security, "trailer_len")
+                },
+            }
+        })
+        .collect();
+    let maps = get(&cfg, "maps")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| ccsds_uslp_map_config_t {
+            scid: u16_of(m, "scid"),
+            vcid: u8_of(m, "vcid"),
+            map_id: u8_of(m, "map_id"),
+            security_header_len: u8_of(m, "security_header_len"),
+            security_trailer_len: u32_of(m, "security_trailer_len"),
+        })
+        .collect();
+    UslpChannels { pc, vcs, maps }
+}
+
+fn uslp_channel(p: &Value) -> ccsds_uslp_channel_t {
+    ccsds_uslp_channel_t {
+        scid: u16_of(p, "spacecraft_id"),
+        source_or_destination: match str_of(p, "source_or_destination") {
+            "source" => CCSDS_USLP_SOURCE,
+            "destination" => CCSDS_USLP_DESTINATION,
+            other => panic!("source_or_destination {other}"),
+        },
+        vcid: u8_of(p, "vc_id"),
+        map_id: u8_of(p, "map_id"),
+    }
+}
+
+fn uslp_fields(p: &Value) -> ccsds_uslp_fields_t {
+    ccsds_uslp_fields_t {
+        channel: uslp_channel(p),
+        kind: match str_of(p, "kind") {
+            "sequence_controlled" => CCSDS_USLP_KIND_SEQUENCE_CONTROLLED,
+            "expedited" => CCSDS_USLP_KIND_EXPEDITED,
+            "protocol_control" => CCSDS_USLP_KIND_PROTOCOL_CONTROL,
+            other => panic!("kind {other}"),
+        },
+        vcf_count: u64_of(p, "vcf_count"),
+    }
+}
+
+/// The TFDF Header of a parameter object: the pointer exactly for rules `000`–`010`.
+fn uslp_tfdf(p: &Value) -> ccsds_uslp_tfdf_t {
+    let rule = u8_of(p, "tfdz_construction_rule");
+    let pointer = p.get("pointer").filter(|v| !v.is_null());
+    assert_eq!(
+        rule <= CCSDS_USLP_RULE_SDU_CONTINUATION,
+        pointer.is_some(),
+        "pointer exactly for 000-010"
+    );
+    ccsds_uslp_tfdf_t {
+        rule,
+        upid: u8_of(p, "upid"),
+        pointer: pointer.map_or(0, |v| u16::try_from(v.as_u64().unwrap()).unwrap()),
+    }
+}
+
+/// The OCF of a parameter object, empty for none.
+fn uslp_ocf(p: &Value) -> Vec<u8> {
+    p.get("ocf_hex")
+        .and_then(Value::as_str)
+        .map_or_default(|h| hex::decode(h).unwrap())
+}
+
+/// The octets of `len` at `offset` in `bytes`, which the view guarantees lie inside it.
+fn uslp_slice(bytes: &[u8], offset: usize, len: usize) -> &[u8] {
+    &bytes[offset..offset + len]
+}
+
+/// Every field the view exposes (TV-002), read from the C view and the caller's input, with
+/// the keys of the Rust runner.
+fn uslp_json(v: &ccsds_uslp_frame_t, bytes: &[u8]) -> Value {
+    let (c, t, l) = (&v.channel, &v.tfdf, &v.layout);
+    let part = |offset, len| hex::encode(uslp_slice(bytes, offset, len));
+    let mut out = json!({
+        "truncated": v.truncated,
+        "spacecraft_id": c.scid,
+        "source_or_destination": match c.source_or_destination {
+            CCSDS_USLP_SOURCE => "source",
+            CCSDS_USLP_DESTINATION => "destination",
+            other => panic!("source_or_destination {other}"),
+        },
+        "vc_id": c.vcid,
+        "map_id": c.map_id,
+        "frame_len": l.frame_len,
+        "security_header_hex": part(l.security_header.offset, l.security_header.len),
+        "tfdz_construction_rule": t.rule,
+        "upid": t.upid,
+        "upid_assigned": v.upid_assigned,
+        "tfdz_hex": part(l.tfdz.offset, l.tfdz.len),
+        "security_trailer_hex": part(l.security_trailer.offset, l.security_trailer.len),
+        "consumed": l.frame_len,
+        "anomalies": anomalies::<UslpAnomaly>(v.anomalies),
+    });
+    // The fields tile the frame in wire order (CABI-012).
+    assert_eq!(l.tfdf_header.offset + l.tfdf_header.len, l.tfdz.offset);
+    assert_eq!(l.fecf.offset + l.fecf.len, l.frame_len);
+    if v.truncated {
+        assert_eq!(
+            (v.kind, v.ocf_flag, v.vcf_count, v.has_fecf),
+            (CCSDS_USLP_KIND_EXPEDITED, false, 0, false)
+        );
+        return out;
+    }
+    let has_pointer = t.rule <= CCSDS_USLP_RULE_SDU_CONTINUATION;
+    let pointer_kind = match (t.rule, t.pointer == CCSDS_USLP_POINTER_NONE) {
+        (CCSDS_USLP_RULE_PACKETS_SPANNING_FRAMES, false) => Some("packet_starts_at"),
+        (CCSDS_USLP_RULE_PACKETS_SPANNING_FRAMES, true) => Some("no_packet_start_or_end"),
+        (CCSDS_USLP_RULE_SDU_START | CCSDS_USLP_RULE_SDU_CONTINUATION, false) => {
+            Some("last_valid_octet")
+        }
+        (CCSDS_USLP_RULE_SDU_START | CCSDS_USLP_RULE_SDU_CONTINUATION, true) => {
+            Some("sdu_continues")
+        }
+        _ => None,
+    };
+    let extra = json!({
+        "kind": match v.kind {
+            CCSDS_USLP_KIND_SEQUENCE_CONTROLLED => "sequence_controlled",
+            CCSDS_USLP_KIND_EXPEDITED => "expedited",
+            CCSDS_USLP_KIND_PROTOCOL_CONTROL => "protocol_control",
+            other => panic!("kind {other}"),
+        },
+        "ocf_flag": v.ocf_flag,
+        "vcf_count_len": v.vcf_count_len,
+        "vcf_count": v.vcf_count,
+        "insert_zone_hex": part(l.insert_zone.offset, l.insert_zone.len),
+        "pointer": has_pointer.then_some(t.pointer),
+        "pointer_kind": pointer_kind,
+        "ocf_hex": (l.ocf.len != 0).then(|| part(l.ocf.offset, l.ocf.len)),
+        "fecf_hex": v.has_fecf.then(|| format!("{:04X}", v.fecf)),
+    });
+    assert_eq!(v.ocf_flag, l.ocf.len != 0);
+    if v.has_fecf {
+        assert_eq!(
+            uslp_slice(bytes, l.fecf.offset, l.fecf.len),
+            v.fecf.to_be_bytes()
+        );
+    }
+    if let (Value::Object(m), Value::Object(e)) = (&mut out, extra) {
+        m.extend(e);
+    }
+    out
+}
+
+/// An initialized `ccsds_uslp_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+struct UslpTable {
+    storage: Box<ccsds_uslp_table_t>,
+}
+
+impl UslpTable {
+    fn new(
+        pc: &ccsds_uslp_config_t,
+        vcs: &[ccsds_uslp_vc_config_t],
+        maps: &[ccsds_uslp_map_config_t],
+    ) -> R<Self> {
+        let mut storage = Box::new(ccsds_uslp_table_t {
+            words: [0; CCSDS_USLP_TABLE_WORDS],
+        });
+        let vcs_ptr = if vcs.is_empty() {
+            core::ptr::null()
+        } else {
+            vcs.as_ptr()
+        };
+        let maps_ptr = if maps.is_empty() {
+            core::ptr::null()
+        } else {
+            maps.as_ptr()
+        };
+        // SAFETY: `storage` is a live allocation; `pc`, `vcs`, and `maps` are live.
+        call(|e| unsafe {
+            ccsds_uslp_table_init(
+                &raw mut *storage,
+                pc,
+                vcs_ptr,
+                vcs.len(),
+                maps_ptr,
+                maps.len(),
+                e,
+            )
+        })?;
+        Ok(Self { storage })
+    }
+
+    fn as_ptr(&self) -> *const ccsds_uslp_table_t {
+        &raw const *self.storage
+    }
+}
+
+impl Drop for UslpTable {
+    fn drop(&mut self) {
+        // SAFETY: `storage` was initialized by `ccsds_uslp_table_init`.
+        unsafe { ccsds_uslp_table_deinit(&raw mut *self.storage) };
+    }
+}
+
+/// Encodes one frame with `ccsds_uslp_encode` (API-020).
+fn uslp_encode(case: &CodecCase, table: &UslpTable) -> R<Value> {
+    let p = params(case);
+    let fields = uslp_fields(&p);
+    let (iz, tfdz, ocf) = (
+        hex_of(&p, "insert_zone_hex"),
+        hex_of(&p, "tfdz_hex"),
+        uslp_ocf(&p),
+    );
+    let content = ccsds_uslp_content_t {
+        tfdf: uslp_tfdf(&p),
+        insert_zone: iz.as_ptr(),
+        insert_zone_len: iz.len(),
+        tfdz: tfdz.as_ptr(),
+        tfdz_len: tfdz.len(),
+        ocf: ocf.as_ptr(),
+        ocf_len: ocf.len(),
+    };
+    let mut out = vec![0xEE_u8; 70_000];
+    let mut written = 0_usize;
+    // SAFETY: every pointer is to a live local or vector, with its length.
+    let result = call(|e| unsafe {
+        ccsds_uslp_encode(
+            table.as_ptr(),
+            &raw const fields,
+            &raw const content,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut written,
+            e,
+        )
+    });
+    if result.is_err() {
+        assert!(out.iter().all(|&b| b == 0xEE), "{}: out changed", case.id);
+    }
+    result?;
+    Ok(json!({ "output_hex": hex::encode(&out[..written]) }))
+}
+
+fn uslp_encode_truncated(case: &CodecCase, table: &UslpTable) -> R<Value> {
+    let p = params(case);
+    let channel = uslp_channel(&p);
+    let tfdz = hex_of(&p, "tfdz_hex");
+    let content = ccsds_uslp_content_t {
+        tfdf: uslp_tfdf(&p),
+        tfdz: tfdz.as_ptr(),
+        tfdz_len: tfdz.len(),
+        ..ccsds_uslp_content_t::default()
+    };
+    let mut out = [0_u8; 64];
+    let mut n = 0_usize;
+    // SAFETY: every pointer is to a live local or vector, with its length.
+    call(|e| unsafe {
+        ccsds_uslp_encode_truncated(
+            table.as_ptr(),
+            &raw const channel,
+            &raw const content,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
+    })?;
+    Ok(json!({ "output_hex": hex::encode(&out[..n]) }))
+}
+
+/// One OID frame from a generator of `form`, advanced by the case's `oid_skip_octets`
+/// (USLP-009, CMN-021).
+fn uslp_oid_frame(case: &CodecCase, table: &UslpTable, form: u32) -> R<String> {
+    let p = params(case);
+    let oid = Oid::new(form);
+    let _ = oid.fill(usize_of(&p, "oid_skip_octets"));
+    let fields = uslp_fields(&p);
+    let (iz, ocf) = (hex_of(&p, "insert_zone_hex"), uslp_ocf(&p));
+    let content = ccsds_uslp_content_t {
+        insert_zone: iz.as_ptr(),
+        insert_zone_len: iz.len(),
+        ocf: ocf.as_ptr(),
+        ocf_len: ocf.len(),
+        ..ccsds_uslp_content_t::default()
+    };
+    let mut out = vec![0_u8; 70_000];
+    let mut n = 0_usize;
+    // SAFETY: every pointer is to a live local or vector; `oid.h` is a live handle.
+    call(|e| unsafe {
+        ccsds_uslp_encode_oid(
+            table.as_ptr(),
+            &raw const fields,
+            &raw const content,
+            oid.h,
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n,
+            e,
+        )
+    })?;
+    Ok(hex::encode(&out[..n]))
+}
+
+fn uslp_validate(case: &CodecCase, table: &UslpTable) -> Value {
+    let bytes = input(case);
+    let mut item = ccsds_uslp_stream_item_t::default();
+    let mut offset = 0_usize;
+    let mut det = ccsds_error_detail_t::default();
+    // SAFETY: every pointer is to a live local or vector, with its length.
+    let status = unsafe {
+        ccsds_uslp_stream_next(
+            bytes.as_ptr(),
+            bytes.len(),
+            &raw mut offset,
+            table.as_ptr(),
+            usize::MAX,
+            mode(case),
+            &raw mut item,
+            &raw mut det,
+        )
+    };
+    if status != CCSDS_OK {
+        let kind = ErrorKind::from_code(u16::try_from(det.kind).unwrap()).unwrap();
+        let field = NonZeroU16::new(det.field).map(|code| {
+            FieldId::from_code(code.get())
+                .unwrap_or_else(|| panic!("field code {code} is not catalogued"))
+                .code()
+        });
+        return json!({
+            "accepted": false,
+            "error_kind": kind.name(),
+            "error_field": field.map(NonZeroU16::get),
+        });
+    }
+    match item.kind {
+        CCSDS_USLP_STREAM_ACCEPTED => {
+            if item.range.len == bytes.len() {
+                json!({ "accepted": true, "frame_len": item.frame.layout.frame_len })
+            } else {
+                let r = Reason::LengthMismatch;
+                json!({
+                    "accepted": false,
+                    "reason": format!("{r:?}"),
+                    "reason_code": u32::from(r.code()),
+                    "error_kind": "LengthMismatch",
+                    "error_field": 68,
+                })
+            }
+        }
+        CCSDS_USLP_STREAM_DISCARDED => {
+            let (r, kind, field) = match item.discard_reason {
+                CCSDS_USLP_DISCARD_INCOMPLETE_FRAME | CCSDS_USLP_DISCARD_FILL => {
+                    (Reason::LengthMismatch, "LengthMismatch", Some(68_u16))
+                }
+                CCSDS_USLP_DISCARD_NO_TRUNCATED_LENGTH => (
+                    Reason::TruncatedFrameNotAllowed,
+                    "InvalidField",
+                    Some(91_u16),
+                ),
+                reason_code => {
+                    let r = Reason::from_code(u8::try_from(reason_code).unwrap())
+                        .unwrap_or_else(|| panic!("{}: discard reason {}", case.id, reason_code));
+                    let kind =
+                        ErrorKind::from_code(u16::try_from(item.error_code).unwrap()).unwrap();
+                    let field = NonZeroU16::new(item.error_field)
+                        .map(|code| {
+                            FieldId::from_code(code.get())
+                                .unwrap_or_else(|| panic!("field code {code} is not catalogued"))
+                                .code()
+                        })
+                        .map(NonZeroU16::get);
+                    (r, kind.name(), field)
+                }
+            };
+            json!({
+                "accepted": false,
+                "reason": format!("{r:?}"),
+                "reason_code": u32::from(r.code()),
+                "error_kind": kind,
+                "error_field": field,
+            })
+        }
+        other => panic!("{}: unexpected item kind {other}", case.id),
+    }
+}
+
+fn uslp_delimit(case: &CodecCase, table: &UslpTable) -> R<Value> {
+    let unit = input(case);
+    let mut items = Vec::new();
+    let mut at = 0_usize;
+    loop {
+        let mut item = ccsds_uslp_stream_item_t::default();
+        let mut offset = at;
+        // SAFETY: every pointer is to a live local or vector, with its length.
+        call(|e| unsafe {
+            ccsds_uslp_stream_next(
+                unit.as_ptr(),
+                unit.len(),
+                &raw mut offset,
+                table.as_ptr(),
+                usize::MAX,
+                mode(case),
+                &raw mut item,
+                e,
+            )
+        })?;
+        assert_eq!(item.range.offset, at);
+        let kind = match item.kind {
+            CCSDS_USLP_STREAM_END => break,
+            CCSDS_USLP_STREAM_ACCEPTED => "frame",
+            CCSDS_USLP_STREAM_DISCARDED => match item.discard_reason {
+                CCSDS_USLP_DISCARD_FILL => "fill",
+                CCSDS_USLP_DISCARD_LEFTOVER_FILL => "leftover_fill",
+                CCSDS_USLP_DISCARD_INCOMPLETE_FRAME => "incomplete",
+                CCSDS_USLP_DISCARD_NO_TRUNCATED_LENGTH => "no_truncated_length",
+                CCSDS_USLP_DISCARD_NON_TRUNCATED_FRAME_NOT_ALLOWED => "non_truncated_not_allowed",
+                _ => "frame",
+            },
+            other => panic!("delimited kind {other}"),
+        };
+        assert!(item.range.len > 0);
+        if item.kind == CCSDS_USLP_STREAM_ACCEPTED {
+            assert_eq!(
+                item.declared_len, item.range.len,
+                "a frame declares its own length"
+            );
+        }
+        items.push(json!({
+            "kind": kind,
+            "offset": at,
+            "octets_hex": hex::encode(&unit[at..at + item.range.len]),
+            "declared_len": (kind == "incomplete")
+                .then_some(item.declared_len),
+        }));
+        at = offset;
+    }
+    assert_eq!(at, unit.len(), "{}: the items cover the unit", case.id);
+    Ok(json!({ "items": items }))
+}
+
+fn uslp_run(case: &CodecCase) -> R<Value> {
+    let ch = uslp_channels(case);
+    // The configuration is checked first, as the Rust runner builds it (API-040).
+    // SAFETY: every pointer is to a live local or vector.
+    call(|e| unsafe { ccsds_uslp_config_check(&raw const ch.pc, e) })?;
+    let table = UslpTable::new(&ch.pc, &ch.vcs, &ch.maps)?;
+    let bytes = input(case);
+    match case.operation.as_str() {
+        "config" => Ok(json!({ "vcs": ch.vcs.len(), "maps": ch.maps.len() })),
+        "peek_length" => {
+            let mut n = 0_usize;
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe {
+                ccsds_uslp_peek_length(bytes.as_ptr(), bytes.len(), table.as_ptr(), &raw mut n, e)
+            })?;
+            Ok(json!({ "frame_len": n }))
+        }
+        "decode" => {
+            let mut view = ccsds_uslp_frame_t::default();
+            // SAFETY: as above.
+            call(|e| unsafe {
+                ccsds_uslp_decode(
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    table.as_ptr(),
+                    mode(case),
+                    &raw mut view,
+                    e,
+                )
+            })?;
+            Ok(uslp_json(&view, &bytes))
+        }
+        "encode" => uslp_encode(case, &table),
+        "encode_truncated" => uslp_encode_truncated(case, &table),
+        "encode_oid" => {
+            let frame = uslp_oid_frame(case, &table, CCSDS_OID_FIBONACCI)?;
+            // The Galois form writes the same frame (CMN-022).
+            let galois = uslp_oid_frame(case, &table, CCSDS_OID_GALOIS)?;
+            assert_eq!(frame, galois, "{}: the Galois form differs", case.id);
+            Ok(json!({ "output_hex": frame }))
+        }
+        "validate" => Ok(uslp_validate(case, &table)),
+        "delimit" => uslp_delimit(case, &table),
+        op => panic!("{}: unsupported operation {op}", case.id),
+    }
+}
+
+// ---------------------------------------------------------------- end USLP
+
+// ---------------------------------------------------------------- tests
+
+macro_rules! vector_test {
+    ($name:ident, $dir:literal, $file:literal, $run:ident) => {
+        #[test]
+        fn $name() {
+            // req: VER-021, TV-001, TV-002, TV-003, CABI-010, CABI-011, CABI-012, CABI-020, CABI-021
+            run_codec_file(concat!($dir, "/", $file, ".json"), |c| handle(|| $run(c)))
+                .assert_passed();
+        }
+    };
+}
+
+vector_test!(core_crc16, "core", "crc16", core_run);
+vector_test!(core_ocf, "core", "ocf", core_run);
+vector_test!(core_oid, "core", "oid", core_run);
+vector_test!(time_pfield, "time", "pfield", time_run);
+vector_test!(time_cuc, "time", "cuc", time_run);
+vector_test!(time_cds, "time", "cds", time_run);
+vector_test!(time_ccs, "time", "ccs", time_run);
+vector_test!(time_ascii, "time", "ascii", time_run);
+vector_test!(time_convert, "time", "convert", time_run);
+vector_test!(spp_decode_valid, "spp", "decode_valid", spp_run);
+vector_test!(spp_decode_invalid, "spp", "decode_invalid", spp_run);
+vector_test!(spp_field_codes, "spp", "field_codes", spp_run);
+vector_test!(spp_encode_packets, "spp", "encode", spp_run);
+vector_test!(spp_idle_packets, "spp", "idle", spp_run);
+vector_test!(spp_octet_string, "spp", "octet_string", spp_run);
+vector_test!(spp_stream, "spp", "stream", spp_run);
+vector_test!(spp_split_opaque, "spp", "split", spp_run);
+vector_test!(
+    spp_secondary_header_time,
+    "spp",
+    "secondary_header_time",
+    spp_run
+);
+vector_test!(spp_sequence_tracker, "spp", "sequence_tracker", spp_run);
+vector_test!(spp_segment, "spp", "segment", spp_run);
+vector_test!(spp_reassemble, "spp", "reassemble", spp_run);
+vector_test!(epp_header_1, "epp", "header_1", epp_run);
+vector_test!(epp_header_2, "epp", "header_2", epp_run);
+vector_test!(epp_header_4, "epp", "header_4", epp_run);
+vector_test!(epp_header_8, "epp", "header_8", epp_run);
+vector_test!(epp_idle_packets, "epp", "idle", epp_run);
+vector_test!(
+    epp_auto_size_boundaries,
+    "epp",
+    "auto_size_boundaries",
+    epp_run
+);
+vector_test!(epp_invalid, "epp", "invalid", epp_run);
+vector_test!(epp_config_and_validate, "epp", "config", epp_run);
+vector_test!(aos_fhec_encode, "aos", "fhec_encode", aos_run);
+vector_test!(
+    aos_fhec_correct_1_symbol,
+    "aos",
+    "fhec_correct_1_symbol",
+    aos_run
+);
+vector_test!(
+    aos_fhec_correct_2_symbols,
+    "aos",
+    "fhec_correct_2_symbols",
+    aos_run
+);
+vector_test!(aos_fhec_miscorrection, "aos", "fhec_miscorrection", aos_run);
+vector_test!(aos_fhec_uncorrectable, "aos", "fhec_uncorrectable", aos_run);
+vector_test!(aos_minimal, "aos", "minimal", aos_run);
+vector_test!(aos_fhec_frame, "aos", "fhec_frame", aos_run);
+vector_test!(aos_insert_zone, "aos", "insert_zone", aos_run);
+vector_test!(aos_security_layout, "aos", "security_layout", aos_run);
+vector_test!(aos_mpdu_pointers, "aos", "mpdu_pointers", aos_run);
+vector_test!(aos_bpdu_pointers, "aos", "bpdu_pointers", aos_run);
+vector_test!(aos_oid, "aos", "oid", aos_run);
+vector_test!(aos_issue4_compat, "aos", "issue4_compat", aos_run);
+vector_test!(aos_scid_10bit, "aos", "scid_10bit", aos_run);
+vector_test!(aos_config, "aos", "config", aos_run);
+vector_test!(aos_invalid, "aos", "invalid", aos_run);
+vector_test!(
+    aos_unconfigured_channel,
+    "aos",
+    "unconfigured_channel",
+    aos_run
+);
+vector_test!(tm_minimal, "tm", "minimal", tm_run);
+vector_test!(tm_fsh_ocf_fecf, "tm", "fsh_ocf_fecf", tm_run);
+vector_test!(tm_fhp_values, "tm", "fhp_values", tm_run);
+vector_test!(tm_oid_sequence, "tm", "oid_sequence", tm_run);
+vector_test!(tm_security_layout, "tm", "security_layout", tm_run);
+vector_test!(tm_invalid, "tm", "invalid", tm_run);
+
+// ---------------------------------------------------------------- TC (M2 WP-3 module 8)
+
+/// Every file of `test-vectors/tc/` through the C ABI of `ccsds-tc` and the CLCW (M2 plan
+/// WP-3 module 8, D14).
+mod tc {
+    use core::num::NonZeroU16;
+
+    use ccsds_ffi::tc::*;
+    use ccsds_testkit::{CodecCase, hex, run_codec_file};
+    use metal_ccsds::tc::{Reason, TcAnomaly};
+    use serde_json::{Value, json};
+
+    use super::{
+        CCSDS_MODE_LENIENT, CCSDS_OK, ErrorKind, Fail, FieldId, R, anomalies, call,
+        ccsds_error_detail_t, get, handle, input, mode, params, str_of, u8_of, u16_of, usize_of,
+    };
+
+    /// A master channel: its struct, its virtual channels, and its MAPs.
+    type Mc = (
+        ccsds_tc_mc_config_t,
+        Vec<ccsds_tc_vc_config_t>,
+        Vec<ccsds_tc_map_config_t>,
+    );
+
+    /// A TC physical channel and its master channels, one per Spacecraft ID in order of first
+    /// appearance, as C structs (c-abi.md §11: one master channel per call).
+    struct Channels {
+        pc: ccsds_tc_config_t,
+        mcs: Vec<Mc>,
+    }
+
+    impl Channels {
+        /// The one master channel a frame operation runs on.
+        fn mc(&self, case: &CodecCase) -> &Mc {
+            match self.mcs.as_slice() {
+                [mc] => mc,
+                _ => panic!("{}: not one master channel", case.id),
+            }
+        }
+    }
+
+    fn opt_u8(v: &Value, name: &str) -> u8 {
+        v.get(name).map_or(0, |_| u8_of(v, name))
+    }
+
+    fn opt_u16(v: &Value, name: &str) -> u16 {
+        v.get(name).map_or(0, |_| u16_of(v, name))
+    }
+
+    fn flag(v: &Value, name: &str) -> u8 {
+        u8::from(get(v, name).as_bool().unwrap())
+    }
+
+    fn channels(case: &CodecCase) -> Option<Channels> {
+        let cfg = Value::Object(case.config.clone()?);
+        let pc = ccsds_tc_config_t {
+            fecf: flag(&cfg, "fecf"),
+            max_frame_len: usize_of(&cfg, "max_frame_len"),
+        };
+        let vcs = get(&cfg, "vcs").as_array().unwrap();
+        let maps = get(&cfg, "maps").as_array().unwrap();
+        let mut scids: Vec<u16> = Vec::new();
+        for v in vcs.iter().chain(maps) {
+            let scid = u16_of(v, "scid");
+            if !scids.contains(&scid) {
+                scids.push(scid);
+            }
+        }
+        let mcs = scids
+            .into_iter()
+            .map(|scid| {
+                let mc = ccsds_tc_mc_config_t { scid, pc };
+                let on = |v: &&Value| u16_of(v, "scid") == scid;
+                let vcs = vcs
+                    .iter()
+                    .filter(on)
+                    .map(|v| ccsds_tc_vc_config_t {
+                        vcid: u8_of(v, "vcid"),
+                        segment_header: flag(v, "segment_header"),
+                        security_header_len: opt_u8(v, "security_header_len"),
+                        security_trailer_len: opt_u16(v, "security_trailer_len"),
+                        max_frame_len: usize_of(v, "max_frame_len"),
+                    })
+                    .collect();
+                let maps = maps
+                    .iter()
+                    .filter(on)
+                    .map(|m| ccsds_tc_map_config_t {
+                        vcid: u8_of(m, "vcid"),
+                        map_id: u8_of(m, "map_id"),
+                        security_header_len: opt_u8(m, "security_header_len"),
+                        security_trailer_len: opt_u16(m, "security_trailer_len"),
+                    })
+                    .collect();
+                (mc, vcs, maps)
+            })
+            .collect();
+        Some(Channels { pc, mcs })
+    }
+
+    fn frame_type_name(t: u8) -> &'static str {
+        match t {
+            CCSDS_TC_FRAME_AD => "AD",
+            CCSDS_TC_FRAME_BD => "BD",
+            CCSDS_TC_FRAME_BC => "BC",
+            other => panic!("frame type {other}"),
+        }
+    }
+
+    /// The octets of `len` at `offset` in `bytes`, which the view guarantees lie inside it.
+    fn slice(bytes: &[u8], offset: usize, len: usize) -> &[u8] {
+        &bytes[offset..offset + len]
+    }
+
+    /// Every field the view exposes (TV-002), read from the C view and the caller's input.
+    fn json_of(v: &ccsds_tc_frame_t, bytes: &[u8]) -> R<Value> {
+        let (h, l) = (&v.header, &v.layout);
+        // The header alone decodes to the view's header (API-014).
+        let mut header = ccsds_tc_header_t::default();
+        // SAFETY: `bytes` and `header` are live.
+        call(|e| unsafe {
+            ccsds_tc_header_decode(bytes.as_ptr(), bytes.len(), &raw mut header, e)
+        })?;
+        assert_eq!(header, *h);
+        assert_eq!(l.frame_len, h.frame_len);
+        let data = slice(bytes, l.data.offset, l.data.len);
+        let (command, vr) = match v.control.command {
+            CCSDS_TC_CONTROL_NONE => (Value::Null, Value::Null),
+            CCSDS_TC_CONTROL_UNLOCK => (json!("unlock"), Value::Null),
+            CCSDS_TC_CONTROL_SET_VR => (json!("set_vr"), json!(v.control.set_vr_value)),
+            other => panic!("control command {other}"),
+        };
+        if v.control.command != CCSDS_TC_CONTROL_NONE {
+            // The data field decodes to the same command on its own (TC-005).
+            let mut alone = ccsds_tc_control_t::default();
+            // SAFETY: `data` and `alone` are live.
+            call(|e| unsafe {
+                ccsds_tc_control_decode(data.as_ptr(), data.len(), &raw mut alone, e)
+            })?;
+            assert_eq!(alone, v.control);
+        }
+        Ok(json!({
+            "frame_type": frame_type_name(h.frame_type),
+            "bypass_flag": u8::from(h.frame_type != CCSDS_TC_FRAME_AD),
+            "control_command_flag": u8::from(h.frame_type == CCSDS_TC_FRAME_BC),
+            "spacecraft_id": h.scid,
+            "vc_id": h.vcid,
+            "frame_len": h.frame_len,
+            "sequence_number": h.sequence_number,
+            "segment_header": v.has_segment_header.then(|| json!({
+                "sequence_flags": v.sequence_flags,
+                "map_id": v.map_id,
+            })),
+            "security_header_hex": hex::encode(slice(
+                bytes,
+                l.security_header.offset,
+                l.security_header.len
+            )),
+            "data_hex": hex::encode(data),
+            "security_trailer_hex": hex::encode(slice(
+                bytes,
+                l.security_trailer.offset,
+                l.security_trailer.len
+            )),
+            "fecf_hex": v.has_fecf.then(|| format!("{:04X}", v.fecf)),
+            "control_command": command,
+            "set_vr_value": vr,
+            "consumed": l.frame_len,
+            "anomalies": anomalies::<TcAnomaly>(v.anomalies),
+        }))
+    }
+
+    /// The sender's fields of an `encode` case.
+    fn fields_of(p: &Value) -> ccsds_tc_fields_t {
+        let sh = p.get("segment_header").unwrap_or(&Value::Null);
+        ccsds_tc_fields_t {
+            frame_type: match str_of(p, "frame_type") {
+                "AD" => CCSDS_TC_FRAME_AD,
+                "BD" => CCSDS_TC_FRAME_BD,
+                "BC" => CCSDS_TC_FRAME_BC,
+                other => panic!("frame type {other}"),
+            },
+            scid: u16_of(p, "spacecraft_id"),
+            vcid: u8_of(p, "vc_id"),
+            sequence_number: u8_of(p, "sequence_number"),
+            segment_header: u8::from(!sh.is_null()),
+            sequence_flags: if sh.is_null() {
+                0
+            } else {
+                u8_of(sh, "sequence_flags")
+            },
+            map_id: if sh.is_null() { 0 } else { u8_of(sh, "map_id") },
+        }
+    }
+
+    /// An initialized `ccsds_tc_table_t` in heap storage; releases on drop (CABI-031, CABI-032).
+    struct TcTable {
+        storage: Box<ccsds_tc_table_t>,
+    }
+
+    impl TcTable {
+        fn new(
+            mc: &ccsds_tc_mc_config_t,
+            vcs: &[ccsds_tc_vc_config_t],
+            maps: &[ccsds_tc_map_config_t],
+        ) -> R<Self> {
+            let mut storage = Box::new(ccsds_tc_table_t {
+                words: [0; CCSDS_TC_TABLE_WORDS],
+            });
+            let vcs_ptr = if vcs.is_empty() {
+                core::ptr::null()
+            } else {
+                vcs.as_ptr()
+            };
+            let maps_ptr = if maps.is_empty() {
+                core::ptr::null()
+            } else {
+                maps.as_ptr()
+            };
+            // SAFETY: `storage` is a live allocation; `mc`, `vcs`, and `maps` are live.
+            call(|e| unsafe {
+                ccsds_tc_table_init(
+                    &raw mut *storage,
+                    mc,
+                    vcs_ptr,
+                    vcs.len(),
+                    maps_ptr,
+                    maps.len(),
+                    e,
+                )
+            })?;
+            Ok(Self { storage })
+        }
+
+        fn as_ptr(&self) -> *const ccsds_tc_table_t {
+            &raw const *self.storage
+        }
+    }
+
+    impl Drop for TcTable {
+        fn drop(&mut self) {
+            // SAFETY: `storage` was initialized by `ccsds_tc_table_init`.
+            unsafe { ccsds_tc_table_deinit(&raw mut *self.storage) };
+        }
+    }
+
+    /// Encodes one frame with `ccsds_tc_encode`; checks that the two-phase writer agrees on a
+    /// Type-D frame (API-020, API-023) and `ccsds_tc_control_encode` on a Type-C one (TC-005).
+    fn encode(case: &CodecCase, ch: &Channels) -> R<Value> {
+        let (mc, vcs, maps) = ch.mc(case);
+        let table = TcTable::new(mc, vcs, maps)?;
+        let p = params(case);
+        let fields = fields_of(&p);
+        let control = match p.get("control_command").and_then(Value::as_str) {
+            None => ccsds_tc_control_t::default(),
+            Some("unlock") => ccsds_tc_control_t {
+                command: CCSDS_TC_CONTROL_UNLOCK,
+                set_vr_value: 0,
+            },
+            Some("set_vr") => ccsds_tc_control_t {
+                command: CCSDS_TC_CONTROL_SET_VR,
+                set_vr_value: u8_of(&p, "set_vr_value"),
+            },
+            Some(other) => panic!("control command {other}"),
+        };
+        let user = if control.command == CCSDS_TC_CONTROL_NONE {
+            hex::decode(str_of(&p, "user_data_hex")).unwrap()
+        } else {
+            Vec::new()
+        };
+        let content = ccsds_tc_content_t {
+            user_data: user.as_ptr(),
+            user_data_len: user.len(),
+            control,
+        };
+        let mut out = vec![0xEE_u8; 1100];
+        let mut written = 0_usize;
+        // SAFETY: every pointer is to a live local or vector, with its length.
+        let result = call(|e| unsafe {
+            ccsds_tc_encode(
+                table.as_ptr(),
+                &raw const fields,
+                &raw const content,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut written,
+                e,
+            )
+        });
+        if result.is_err() {
+            assert!(out.iter().all(|&b| b == 0xEE), "{}: out changed", case.id);
+        }
+        result?;
+        let frame = &out[..written];
+        if control.command != CCSDS_TC_CONTROL_NONE {
+            let mut octets = [0_u8; 3];
+            let mut n = 0_usize;
+            // SAFETY: every pointer is to a live local.
+            call(|e| unsafe {
+                ccsds_tc_control_encode(
+                    &raw const control,
+                    octets.as_mut_ptr(),
+                    octets.len(),
+                    &raw mut n,
+                    e,
+                )
+            })?;
+            assert_eq!(&frame[5..5 + n], &octets[..n], "{}", case.id);
+        }
+        Ok(json!({ "output_hex": hex::encode(frame) }))
+    }
+
+    /// The Frame Validation Checks: an accepted frame, or a rejection with its reason and the
+    /// error of the failed check (TC-021, TC-022).
+    fn validate(case: &CodecCase, ch: &Channels, bytes: &[u8]) -> R<Value> {
+        let (mc, vcs, maps) = ch.mc(case);
+        let table = TcTable::new(mc, vcs, maps)?;
+        let mut item = ccsds_tc_stream_item_t::default();
+        let mut offset = 0_usize;
+        let mut det = ccsds_error_detail_t::default();
+        // SAFETY: every pointer is to a live local or vector, with its length.
+        let status = unsafe {
+            ccsds_tc_stream_next(
+                bytes.as_ptr(),
+                bytes.len(),
+                &raw mut offset,
+                table.as_ptr(),
+                usize::MAX,
+                mode(case),
+                &raw mut item,
+                &raw mut det,
+            )
+        };
+        if status != CCSDS_OK {
+            let kind = ErrorKind::from_code(u16::try_from(det.kind).unwrap()).unwrap();
+            let field = NonZeroU16::new(det.field).map(|code| {
+                FieldId::from_code(code.get())
+                    .unwrap_or_else(|| panic!("field code {code} is not catalogued"))
+                    .code()
+            });
+            return Err(Fail {
+                kind: kind.name().to_owned(),
+                field,
+            });
+        }
+        match item.kind {
+            CCSDS_TC_STREAM_ACCEPTED => {
+                if item.range.len == bytes.len() {
+                    Ok(json!({ "accepted": true, "frame_len": item.frame.layout.frame_len }))
+                } else {
+                    let r = Reason::LengthMismatch;
+                    Ok(json!({
+                        "accepted": false,
+                        "reason": format!("{r:?}"),
+                        "reason_code": u32::from(r.code()),
+                        "error_kind": "LengthMismatch",
+                        "error_field": 68,
+                    }))
+                }
+            }
+            CCSDS_TC_STREAM_DISCARDED => {
+                let (r, kind, field) = match item.discard_reason {
+                    CCSDS_TC_DISCARD_TRUNCATED_FRAME | CCSDS_TC_DISCARD_FILL => {
+                        (Reason::LengthMismatch, "LengthMismatch", Some(68_u16))
+                    }
+                    reason_code => {
+                        let r = Reason::from_code(u8::try_from(reason_code).unwrap())
+                            .unwrap_or_else(|| {
+                                panic!("{}: discard reason {}", case.id, reason_code)
+                            });
+                        let kind =
+                            ErrorKind::from_code(u16::try_from(item.error_code).unwrap()).unwrap();
+                        let field = NonZeroU16::new(item.error_field)
+                            .map(|code| {
+                                FieldId::from_code(code.get())
+                                    .unwrap_or_else(|| {
+                                        panic!("field code {code} is not catalogued")
+                                    })
+                                    .code()
+                            })
+                            .map(NonZeroU16::get);
+                        (r, kind.name(), field)
+                    }
+                };
+                Ok(json!({
+                    "accepted": false,
+                    "reason": format!("{r:?}"),
+                    "reason_code": u32::from(r.code()),
+                    "error_kind": kind,
+                    "error_field": field,
+                }))
+            }
+            other => panic!("{}: unexpected item kind {other}", case.id),
+        }
+    }
+
+    /// Every item of a data unit, one call each via the intake stream (TC-020).
+    fn delimit(unit: &[u8]) -> R<Value> {
+        let pc = ccsds_tc_config_t {
+            fecf: 0,
+            max_frame_len: 1024,
+        };
+        let mc = ccsds_tc_mc_config_t { scid: 0x155, pc };
+        let vc = ccsds_tc_vc_config_t {
+            vcid: 1,
+            segment_header: 0,
+            security_header_len: 0,
+            security_trailer_len: 0,
+            max_frame_len: 1024,
+        };
+        let table = TcTable::new(&mc, &[vc], &[])?;
+        let mut items = Vec::new();
+        let mut offset = 0;
+        loop {
+            let mut item = ccsds_tc_stream_item_t::default();
+            let mut next_offset = offset;
+            // SAFETY: unit and item are live; `table` is an initialized handle.
+            call(|e| unsafe {
+                ccsds_tc_stream_next(
+                    unit.as_ptr(),
+                    unit.len(),
+                    &raw mut next_offset,
+                    table.as_ptr(),
+                    usize::MAX,
+                    CCSDS_MODE_LENIENT,
+                    &raw mut item,
+                    e,
+                )
+            })?;
+            assert_eq!(item.range.offset, offset);
+            let (kind, declared) = match item.kind {
+                CCSDS_TC_STREAM_END => break,
+                CCSDS_TC_STREAM_ACCEPTED => ("frame", Value::Null),
+                CCSDS_TC_STREAM_DISCARDED => match item.discard_reason {
+                    CCSDS_TC_DISCARD_TRUNCATED_FRAME => ("truncated", json!(item.declared_len)),
+                    CCSDS_TC_DISCARD_FILL => ("fill", Value::Null),
+                    CCSDS_TC_DISCARD_LEFTOVER_FILL => ("leftover_fill", Value::Null),
+                    _ => ("frame", Value::Null),
+                },
+                other => panic!("item kind {other}"),
+            };
+            assert!(item.range.len > 0);
+            items.push(json!({
+                "kind": kind,
+                "offset": offset,
+                "octets_hex": hex::encode(slice(unit, offset, item.range.len)),
+                "declared_len": declared,
+            }));
+            offset = next_offset;
+        }
+        assert_eq!(offset, unit.len());
+        Ok(json!({ "items": items }))
+    }
+
+    fn clcw_json(c: &ccsds_clcw_t, mask: u32) -> Value {
+        let set = |f: u8| {
+            assert!(f <= 1);
+            f == 1
+        };
+        json!({
+            "status": c.status,
+            "cop_in_effect": c.cop_in_effect,
+            "vc_id": c.vcid,
+            "no_rf_available": set(c.no_rf_available),
+            "no_bit_lock": set(c.no_bit_lock),
+            "lockout": set(c.lockout),
+            "wait": set(c.wait),
+            "retransmit": set(c.retransmit),
+            "farm_b_counter": c.farm_b_counter,
+            "report_value": c.report_value,
+            "anomalies": anomalies::<TcAnomaly>(mask),
+        })
+    }
+
+    fn clcw_encode(case: &CodecCase) -> R<Value> {
+        let p = params(case);
+        let c = ccsds_clcw_t {
+            status: u8_of(&p, "status"),
+            cop_in_effect: u8_of(&p, "cop_in_effect"),
+            vcid: u8_of(&p, "vc_id"),
+            no_rf_available: flag(&p, "no_rf_available"),
+            no_bit_lock: flag(&p, "no_bit_lock"),
+            lockout: flag(&p, "lockout"),
+            wait: flag(&p, "wait"),
+            retransmit: flag(&p, "retransmit"),
+            farm_b_counter: u8_of(&p, "farm_b_counter"),
+            report_value: u8_of(&p, "report_value"),
+        };
+        let mut word = 0_u32;
+        // SAFETY: `c` and `word` are live.
+        call(|e| unsafe { ccsds_clcw_encode(&raw const c, &raw mut word, e) })?;
+        Ok(json!({ "output_hex": hex::encode(&word.to_be_bytes()) }))
+    }
+
+    fn run(case: &CodecCase) -> R<Value> {
+        let ch = channels(case);
+        if let Some(ch) = &ch {
+            // The configuration is checked first, as the Rust runner builds it (API-040).
+            // SAFETY: every pointer is to a live local or vector.
+            call(|e| unsafe { ccsds_tc_config_check(&raw const ch.pc, e) })?;
+            for (mc, vcs, maps) in &ch.mcs {
+                let _table = TcTable::new(mc, vcs, maps)?;
+            }
+        }
+        let need = || {
+            ch.as_ref()
+                .unwrap_or_else(|| panic!("{}: no configuration", case.id))
+        };
+        let bytes = input(case);
+        match case.operation.as_str() {
+            "config" => {
+                let mcs = &need().mcs;
+                Ok(json!({
+                    "vcs": mcs.iter().map(|m| m.1.len()).sum::<usize>(),
+                    "maps": mcs.iter().map(|m| m.2.len()).sum::<usize>(),
+                }))
+            }
+            "decode" => {
+                let (mc, vcs, maps) = need().mc(case);
+                let table = TcTable::new(mc, vcs, maps)?;
+                let mut view = ccsds_tc_frame_t::default();
+                // SAFETY: every pointer is to a live local or vector.
+                call(|e| unsafe {
+                    ccsds_tc_decode(
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        table.as_ptr(),
+                        mode(case),
+                        &raw mut view,
+                        e,
+                    )
+                })?;
+                json_of(&view, &bytes)
+            }
+            "peek_length" => {
+                let mut n = 0_usize;
+                // SAFETY: as above.
+                call(|e| unsafe {
+                    ccsds_tc_peek_length(bytes.as_ptr(), bytes.len(), &raw mut n, e)
+                })?;
+                Ok(json!({ "frame_len": n }))
+            }
+            "encode" => encode(case, need()),
+            "validate" => validate(case, need(), &bytes),
+            "delimit" => delimit(&bytes),
+            "clcw_decode" => {
+                let word = u32::from_be_bytes(bytes.as_slice().try_into().unwrap());
+                let (mut c, mut mask) = (ccsds_clcw_t::default(), u32::MAX);
+                // SAFETY: as above.
+                call(|e| unsafe {
+                    ccsds_clcw_decode(word, mode(case), &raw mut c, &raw mut mask, e)
+                })?;
+                Ok(clcw_json(&c, mask))
+            }
+            "clcw_encode" => clcw_encode(case),
+            op => panic!("{}: unsupported operation {op}", case.id),
+        }
+    }
+
+    vector_test!(tc_ad, "tc", "ad", run);
+    vector_test!(tc_bd, "tc", "bd", run);
+    vector_test!(tc_bc_unlock, "tc", "bc_unlock", run);
+    vector_test!(tc_bc_setvr, "tc", "bc_setvr", run);
+    vector_test!(tc_segment_header, "tc", "segment_header", run);
+    vector_test!(tc_max_length, "tc", "max_length", run);
+    vector_test!(
+        tc_delimit_multiple_frames_with_fill,
+        "tc",
+        "delimit_multiple_frames_with_fill",
+        run
+    );
+    vector_test!(tc_validation_failures, "tc", "validation_failures", run);
+    vector_test!(tc_decode_errors, "tc", "decode_errors", run);
+    vector_test!(tc_unconfigured_channel, "tc", "unconfigured_channel", run);
+    vector_test!(tc_fuzz_regression, "tc", "fuzz_regression", run);
+    vector_test!(tc_config, "tc", "config", run);
+    vector_test!(tc_clcw, "tc", "clcw", run);
+}
+
+// ---- USLP (M2 WP-5 module 9)
+vector_test!(uslp_config, "uslp", "config", uslp_run);
+vector_test!(
+    uslp_fixed_packets_rule000,
+    "uslp",
+    "fixed_packets_rule000",
+    uslp_run
+);
+vector_test!(
+    uslp_fixed_mapa_rules001_010,
+    "uslp",
+    "fixed_mapa_rules001_010",
+    uslp_run
+);
+vector_test!(
+    uslp_variable_rules011_111,
+    "uslp",
+    "variable_rules011_111",
+    uslp_run
+);
+vector_test!(
+    uslp_vcf_count_lengths_0_to_7,
+    "uslp",
+    "vcf_count_lengths_0_to_7",
+    uslp_run
+);
+vector_test!(uslp_truncated, "uslp", "truncated", uslp_run);
+vector_test!(
+    uslp_truncated_sdls_layout,
+    "uslp",
+    "truncated_sdls_layout",
+    uslp_run
+);
+vector_test!(uslp_oid, "uslp", "oid", uslp_run);
+vector_test!(uslp_insert_zone, "uslp", "insert_zone", uslp_run);
+vector_test!(
+    uslp_protocol_control_cop1,
+    "uslp",
+    "protocol_control_cop1",
+    uslp_run
+);
+vector_test!(
+    uslp_delimit_multiple_frames_with_fill,
+    "uslp",
+    "delimit_multiple_frames_with_fill",
+    uslp_run
+);
+vector_test!(
+    uslp_validation_failures,
+    "uslp",
+    "validation_failures",
+    uslp_run
+);
+vector_test!(uslp_invalid, "uslp", "invalid", uslp_run);
+vector_test!(
+    uslp_unconfigured_channel,
+    "uslp",
+    "unconfigured_channel",
+    uslp_run
+);
+// ---- end USLP
+
+// ---- COP-1 engines (M3 WP-6): the scenarios of `test-vectors/cop1/scenarios/` through the C ABI
+// of the FOP-1 and FARM-1 handles.
+mod engine;
+
+mod cop1 {
+    macro_rules! vector_test {
+        ($name:ident, "cop1", $file:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, CABI-030, CABI-031, CABI-032, CABI-040
+                super::engine::run_scenario_file(concat!("cop1/", $file, ".json"));
+            }
+        };
+    }
+
+    vector_test!(fop1_table, "cop1", "scenarios/fop1_table");
+    vector_test!(fop1_ad_service, "cop1", "scenarios/fop1_ad_service");
+    vector_test!(fop1_window_timer, "cop1", "scenarios/fop1_window_timer");
+    vector_test!(
+        fop1_wrap_directives,
+        "cop1",
+        "scenarios/fop1_wrap_directives"
+    );
+    vector_test!(fop1_clcw, "cop1", "scenarios/fop1_clcw");
+    vector_test!(farm1_table, "cop1", "scenarios/farm1_table");
+    vector_test!(farm1_window, "cop1", "scenarios/farm1_window");
+    vector_test!(farm1_flow_clcw, "cop1", "scenarios/farm1_flow_clcw");
+}
+// ---- end COP-1
+
+// ---- Link generation engines (M4 WP-7a): the scenarios of `test-vectors/link/send/` for the
+// PacketGenerator, the AccessGenerator, and the BitstreamGenerator through the C ABI handles.
+mod link_engine;
+
+mod link_send {
+    macro_rules! vector_test {
+        ($name:ident, "link", $file:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, CABI-030, CABI-031, CABI-032, CABI-040
+                super::link_engine::run_scenario_file(concat!("link/", $file, ".json"));
+            }
+        };
+    }
+
+    vector_test!(packet_generator_tm, "link", "send/packet_generator_tm");
+    vector_test!(packet_generator_aos, "link", "send/packet_generator_aos");
+    vector_test!(
+        packet_generator_aos_issue4,
+        "link",
+        "send/packet_generator_aos_issue4"
+    );
+    vector_test!(packet_generator_uslp, "link", "send/packet_generator_uslp");
+    vector_test!(access_generator_tm, "link", "send/access_generator_tm");
+    vector_test!(access_generator_aos, "link", "send/access_generator_aos");
+    vector_test!(access_generator_uslp, "link", "send/access_generator_uslp");
+    vector_test!(
+        bitstream_generator_aos,
+        "link",
+        "send/bitstream_generator_aos"
+    );
+}
+// ---- end link generation engines
+
+// ---- Link receiving engines (M4 WP-7b): the scenarios of `test-vectors/link/recv/` for the
+// PacketExtractor and the FrameReceiver through the C ABI handles.
+mod link_recv {
+    macro_rules! vector_test {
+        ($name:ident, "link", $file:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, CABI-030, CABI-031, CABI-032, CABI-040
+                super::link_engine::run_scenario_file(concat!("link/", $file, ".json"));
+            }
+        };
+    }
+
+    vector_test!(packet_extractor_tm, "link", "recv/packet_extractor_tm");
+    vector_test!(packet_extractor_aos, "link", "recv/packet_extractor_aos");
+    vector_test!(packet_extractor_uslp, "link", "recv/packet_extractor_uslp");
+    vector_test!(frame_receiver_tm, "link", "recv/frame_receiver_tm");
+    vector_test!(frame_receiver_tc, "link", "recv/frame_receiver_tc");
+    vector_test!(frame_receiver_aos, "link", "recv/frame_receiver_aos");
+    vector_test!(frame_receiver_uslp, "link", "recv/frame_receiver_uslp");
+}
+// ---- end link receiving engines
+
+// ---- Link ChannelMux (M4 WP-7c): the scenarios of `test-vectors/link/send/channel_mux_*.json`
+// through the C ABI handle.
+mod link_mux {
+    macro_rules! vector_test {
+        ($name:ident, "link", $file:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, CABI-030, CABI-031, CABI-032, CABI-040
+                super::link_engine::run_scenario_file(concat!("link/", $file, ".json"));
+            }
+        };
+    }
+
+    vector_test!(channel_mux_tm, "link", "send/channel_mux_tm");
+    vector_test!(channel_mux_aos, "link", "send/channel_mux_aos");
+    vector_test!(channel_mux_uslp, "link", "send/channel_mux_uslp");
+}
+// ---- end link ChannelMux
+
+// ---- Link MapSegmenter and MapReassembler (M4 WP-7d): the scenarios of
+// `test-vectors/link/send/map_segmenter_*.json` and `test-vectors/link/recv/map_reassembler_*.json`
+// through the C ABI handles.
+mod link_map {
+    macro_rules! vector_test {
+        ($name:ident, "link", $file:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, CABI-030, CABI-031, CABI-032, CABI-040
+                super::link_engine::run_scenario_file(concat!("link/", $file, ".json"));
+            }
+        };
+    }
+
+    vector_test!(map_segmenter_tc, "link", "send/map_segmenter_tc");
+    vector_test!(map_segmenter_uslp, "link", "send/map_segmenter_uslp");
+    vector_test!(map_reassembler_tc, "link", "recv/map_reassembler_tc");
+    vector_test!(map_reassembler_uslp, "link", "recv/map_reassembler_uslp");
+}
+// ---- end link MapSegmenter and MapReassembler
+
+// ---- TM synchronization (M5 WP-4): the vectors of `test-vectors/sync/` through the C ABI of the
+// ASM attach, the randomizer, and the ASM search handle. The runner skips only the cases that
+// state a capacity the handle does not have (`sync_engine`); each test names how many.
+mod sync_engine;
+
+mod sync_codec {
+    macro_rules! vector_test {
+        ($name:ident, "sync", $file:literal, skipped $skipped:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-001, TV-002, TV-003, SYNC-001, SYNC-003, SYNC-004, SYNC-020, CABI-010, CABI-011, CABI-020, CABI-021
+                assert_eq!(
+                    super::sync_engine::run_codec_file(concat!("sync/", $file, ".json")),
+                    $skipped
+                );
+            }
+        };
+    }
+
+    vector_test!(cadu_tm, "sync", "cadu_tm", skipped 0);
+    vector_test!(cadu_aos, "sync", "cadu_aos", skipped 0);
+    vector_test!(cadu_uslp, "sync", "cadu_uslp", skipped 0);
+    vector_test!(cadu_errors, "sync", "cadu_errors", skipped 0);
+    vector_test!(randomizer_131071, "sync", "randomizer_131071", skipped 0);
+    vector_test!(randomizer_255, "sync", "randomizer_255", skipped 0);
+    vector_test!(config, "sync", "config", skipped 2);
+}
+
+mod sync_scenario {
+    macro_rules! vector_test {
+        ($name:ident, "sync", $file:literal, skipped $skipped:literal) => {
+            #[test]
+            fn $name() {
+                // req: VER-021, TV-010, TV-011, TV-012, SYNC-007, SYNC-011, CABI-030, CABI-031, CABI-032, CABI-040
+                assert_eq!(
+                    super::sync_engine::run_scenario_file(concat!("sync/", $file, ".json")),
+                    $skipped
+                );
+            }
+        };
+    }
+
+    vector_test!(search_offsets_tm, "sync", "scenarios/search_offsets_tm", skipped 0);
+    vector_test!(search_offsets_aos, "sync", "scenarios/search_offsets_aos", skipped 0);
+    vector_test!(search_offsets_uslp, "sync", "scenarios/search_offsets_uslp", skipped 0);
+    vector_test!(search_errors, "sync", "scenarios/search_errors", skipped 0);
+    vector_test!(search_first_match, "sync", "scenarios/search_first_match", skipped 0);
+    vector_test!(search_chunks, "sync", "scenarios/search_chunks", skipped 0);
+    vector_test!(search_units, "sync", "scenarios/search_units", skipped 0);
+    vector_test!(search_bounds, "sync", "scenarios/search_bounds", skipped 0);
+    // The one scenario of `search_capacity.json` states a chunk capacity of 16 (Rust runner).
+    vector_test!(search_capacity, "sync", "scenarios/search_capacity", skipped 1);
+}
+// ---- end TM synchronization

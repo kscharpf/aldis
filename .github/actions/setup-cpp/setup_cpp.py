@@ -19,7 +19,7 @@ tools: llvm gcc gcc-s390x qemu, or "all" for every
 tool the lock file provides for this host's architecture.
 
 On GitHub Actions the tools' bin directories are appended to $GITHUB_PATH and their roots
-exported through $GITHUB_ENV (ALDIS_LLVM_ROOT, ...).
+exported through $GITHUB_ENV (CCSDS_LLVM_ROOT, ...).
 """
 
 from __future__ import annotations
@@ -116,7 +116,7 @@ def tools(lock: dict[str, str]) -> dict[str, Tool]:
                 "llvm",
                 "LLVM_VERSION",
                 [Archive("LLVM", llvm_members(llvm_version))],
-                env="ALDIS_LLVM_ROOT",
+                env="CCSDS_LLVM_ROOT",
                 version_cmds=[
                     ["clang++", "-dumpversion"],
                     ["clang-tidy", "--version"],
@@ -220,7 +220,7 @@ def fetch(url: str, expected: str, dest_dir: Path) -> Path:
     for attempt in range(1, len(RETRY_DELAYS) + 2):  # retries around the download only (c0 plan risk table)
         try:
             print(f"setup-cpp: downloading {url}")
-            request = urllib.request.Request(url, headers={"User-Agent": "aldis-setup-cpp"})
+            request = urllib.request.Request(url, headers={"User-Agent": "metal-ccsds-setup-cpp"})
             with urllib.request.urlopen(request, timeout=300) as response, partial.open("wb") as out:
                 shutil.copyfileobj(response, out, 1 << 20)
             break
@@ -347,9 +347,9 @@ def install(selected: list[Tool], lock: dict[str, str], arch: str, downloads: Pa
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--lock", type=Path, default=Path(os.environ.get("ALDIS_TOOLCHAINS_LOCK", DEFAULT_LOCK)))
-    parser.add_argument("--downloads", type=Path, default=Path.home() / ".cache" / "aldis-cpp")
-    default_root = Path(os.environ.get("RUNNER_TOOL_CACHE", Path.home() / ".local")) / "aldis-cpp"
+    parser.add_argument("--lock", type=Path, default=Path(os.environ.get("CCSDS_TOOLCHAINS_LOCK", DEFAULT_LOCK)))
+    parser.add_argument("--downloads", type=Path, default=Path.home() / ".cache" / "metal-ccsds-cpp")
+    default_root = Path(os.environ.get("RUNNER_TOOL_CACHE", Path.home() / ".local")) / "metal-ccsds-cpp"
     parser.add_argument("--tools-dir", type=Path, default=default_root)
     parser.add_argument("command", choices=["check-lock", "cache-keys", "install", "versions"])
     parser.add_argument("tools", nargs="*")

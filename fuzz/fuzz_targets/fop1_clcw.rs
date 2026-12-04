@@ -11,14 +11,14 @@
 
 // req: COP-010, COP-012, COP-041, API-058, GEN-020, VER-022
 
-use aldis_cop1::{
+use ccsds_cop1::{
     Directive, FOP1_TABLE, Fop1, Fop1Config, Fop1Input, Fop1Output, Fop1State, Fop1Target,
     FrameKind, TimeoutType, fop1_max_actions,
 };
-use aldis_core::ErrorKind;
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::time::{Duration, Instant};
-use aldis_tc::{Clcw, TcSpacecraftId, TcVcId};
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::time::{Duration, Instant};
+use ccsds_tc::{Clcw, TcSpacecraftId, TcVcId};
 use core::num::NonZeroU8;
 use libfuzzer_sys::arbitrary::{Error, Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
@@ -63,7 +63,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
     let target = Fop1Target::tc(
         TcSpacecraftId::new(7).unwrap(),
         TcVcId::new(VCID).unwrap(),
-        aldis_tc::PhysicalChannelConfig::new(F, u.arbitrary()?).unwrap(),
+        ccsds_tc::PhysicalChannelConfig::new(F, u.arbitrary()?).unwrap(),
     )
     .unwrap();
     let mut f = Fop1::<Q, F, N>::new(Fop1Config {

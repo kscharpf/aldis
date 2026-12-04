@@ -1,0 +1,61 @@
+[package]
+name = "metal-ccsds"
+description = "Facade re-exporting the metal-ccsds crates behind feature flags"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ccsds-core = { path = "../ccsds-core", default-features = false, optional = true }
+ccsds-time = { path = "../ccsds-time", default-features = false, optional = true }
+ccsds-spp = { path = "../ccsds-spp", default-features = false, optional = true }
+ccsds-epp = { path = "../ccsds-epp", default-features = false, optional = true }
+ccsds-tm = { path = "../ccsds-tm", default-features = false, optional = true }
+ccsds-tc = { path = "../ccsds-tc", default-features = false, optional = true }
+ccsds-aos = { path = "../ccsds-aos", default-features = false, optional = true }
+ccsds-uslp = { path = "../ccsds-uslp", default-features = false, optional = true }
+ccsds-sync = { path = "../ccsds-sync", default-features = false, optional = true }
+ccsds-sdls = { path = "../ccsds-sdls", default-features = false, optional = true }
+ccsds-link = { path = "../ccsds-link", default-features = false, optional = true }
+ccsds-cop1 = { path = "../ccsds-cop1", default-features = false, optional = true }
+
+[features]
+# The codec features also forward to the engines that serve the standard, through weak
+# dependencies, so that `link` or `cop1` with `tm` or `tc` has the engines (no extra feature).
+core = ["dep:ccsds-core"]
+time = ["dep:ccsds-time"]
+spp = ["dep:ccsds-spp", "ccsds-link?/spp"]
+epp = ["dep:ccsds-epp", "ccsds-link?/epp"]
+# The typed time secondary header of the Space Packet (SPP-008): `spp` and `time`, plus
+# `ccsds-spp/time`, without `full`.
+spp-time = ["spp", "time", "ccsds-spp/time"]
+tm = ["dep:ccsds-tm", "ccsds-link?/tm"]
+tc = ["dep:ccsds-tc", "ccsds-link?/tc"]
+aos = ["dep:ccsds-aos", "ccsds-link?/aos"]
+uslp = ["dep:ccsds-uslp", "ccsds-link?/uslp", "ccsds-cop1?/uslp"]
+sync = ["dep:ccsds-sync"]
+sdls = ["dep:ccsds-sdls"]
+link = ["dep:ccsds-link"]
+cop1 = ["dep:ccsds-cop1"]
+full = [
+    "core",
+    "time",
+    "spp",
+    "spp-time",
+    "epp",
+    "tm",
+    "tc",
+    "aos",
+    "uslp",
+    "sync",
+    "sdls",
+    "link",
+    "cop1",
+]
+
+[lints]
+workspace = true

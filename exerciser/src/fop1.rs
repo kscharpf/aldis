@@ -1,19 +1,19 @@
-//! Calls every public `aldis-cop1` FOP-1 API (VER-010; M3 WP-4). Inputs pass through
+//! Calls every public `ccsds-cop1` FOP-1 API (VER-010; M3 WP-4). Inputs pass through
 //! `black_box`.
 
 use core::hint::black_box as bb;
 use core::num::NonZeroU8;
 
-use aldis_cop1::{
+use ccsds_cop1::{
     Directive, Fop1, Fop1Config, Fop1Event, Fop1Format, Fop1Head, Fop1Input, Fop1InputKind,
     Fop1Output, Fop1State, Fop1Store, Fop1Target, FrameKind, SuspendState, TimeoutType, UslpFdu,
     fop1_max_actions,
 };
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::SecurityLayout;
-use aldis_core::time::{Duration, Instant};
-use aldis_tc::{Clcw, ClcwStatus, CopInEffect, FarmBCounter, TcSpacecraftId, TcVcId};
-use aldis_uslp::{
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::security::SecurityLayout;
+use ccsds_core::time::{Duration, Instant};
+use ccsds_tc::{Clcw, ClcwStatus, CopInEffect, FarmBCounter, TcSpacecraftId, TcVcId};
+use ccsds_uslp::{
     MapConfig, PhysicalChannelConfig, TfdfHeader, TfdzRule, TransferFrameType, Upid, UslpMapId,
     UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcfCountLen,
 };
@@ -25,7 +25,7 @@ const Q: usize = 4;
 const F: usize = 64;
 const N: usize = fop1_max_actions(Q);
 type Engine = Fop1<Q, F, N>;
-type UslpEngine = Fop1<Q, F, N, aldis_uslp::UslpFormat>;
+type UslpEngine = Fop1<Q, F, N, ccsds_uslp::UslpFormat>;
 
 /// Steps `f` in place by `decide` and `commit`; `None` if the input failed.
 fn step<'a, P: Fop1Format>(
@@ -62,7 +62,7 @@ fn fresh(t: &mut Tally) -> Option<Engine> {
     let target = Fop1Target::tc(
         TcSpacecraftId::new(bb(42))?,
         TcVcId::new(bb(1))?,
-        aldis_tc::PhysicalChannelConfig::new(bb(F), bb(true)).ok()?,
+        ccsds_tc::PhysicalChannelConfig::new(bb(F), bb(true)).ok()?,
     )
     .ok()?;
     t.check(target.max_frame_len() == F && target.max_fdu_len() == F - 7);

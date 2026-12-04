@@ -1,6 +1,6 @@
 # TM synchronization: ASM, CADU, pseudo-randomizer — CCSDS 131.0-B-6 §9, §10
 
-**Implemented in:** `aldis-sync` (Layer 1, [M5 plan](../milestones/m5-c-abi-completion.md) D2) · **Reference:** `specs/pdf/131x0b6ec1.pdf` ([how to download](../../specs/README.md)) · **Acronyms:** [glossary](../glossary.md)
+**Implemented in:** `ccsds-sync` (Layer 1, [M5 plan](../milestones/m5-c-abi-completion.md) D2) · **Reference:** `specs/pdf/131x0b6ec1.pdf` ([how to download](../../specs/README.md)) · **Acronyms:** [glossary](../glossary.md)
 
 This document specifies the part of 131.0-B-6 that sits between the Transfer Frame and the physical channel when no error-correcting code and no slicing are used: the Attached Sync Marker and the Channel Access Data Unit (§9, with §3.4 and §11), and the pseudo-randomizer (§10). The rest of 131.0 (R-S, Turbo, and LDPC coding, slicing, the convolutional code) is out of v1 (roadmap §7); convolutional coding alone is covered only in so far as the marker and the randomizer sit around it (§4.2.1, §4.2.2).
 
@@ -18,7 +18,7 @@ This document specifies the part of 131.0-B-6 that sits between the Transfer Fra
 
 The length is fixed for a mission phase on a physical channel (§11.2.1) and does not include the marker (§11.2.1 note). A frame length also has a project limit (TM-001); the lower of the two applies.
 
-**The unit.** What follows the ASM is called the *unit*: the (randomized) Transfer Frame. A CADU is the ASM followed by the randomized unit (§9.1.2, Table 9-1: the marker plus the randomized frame, in the uncoded and convolutional rows). Aldis builds and searches CADUs of this form only.
+**The unit.** What follows the ASM is called the *unit*: the (randomized) Transfer Frame. A CADU is the ASM followed by the randomized unit (§9.1.2, Table 9-1: the marker plus the randomized frame, in the uncoded and convolutional rows). metal-ccsds builds and searches CADUs of this form only.
 
 **Order of operations.** Sending end: the frame is randomized, then the ASM is attached (§3.4.1 c–d, §10.2.2, §10.2.3, §10.3.4 note 1). Receiving end: the ASM is found, the unit after it is derandomized, then the frame is decoded (§3.4.2, §10.2.3, §10.3.4). The ASM is not randomized (§10.3.4 note 1).
 

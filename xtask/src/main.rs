@@ -1,4 +1,4 @@
-//! Project tooling for Aldis (docs/milestones/m0-foundations.md WP-2).
+//! Project tooling for metal-ccsds (docs/milestones/m0-foundations.md WP-2).
 //!
 //! Run with `cargo xtask <command>`; see `cargo xtask help`.
 
@@ -61,29 +61,29 @@ commands:
                                (python3 -I test-vectors/models/<m>.py --write), or rewrite them
   vectors schema [--check]     (re)generate test-vectors/schema/, or check it is current
   fields [--write]             check the field catalogue (03-api-model.md §9.1) and that
-                               aldis_core::field and test-vectors/core/fields.json match it,
+                               ccsds_core::field and test-vectors/core/fields.json match it,
                                or regenerate both (API-082)
   status [--write]             check the error catalogue (03-api-model.md §9) and that the
-                               aldis-ffi status codes match it, or regenerate them (CABI-020)
+                               ccsds-ffi status codes match it, or regenerate them (CABI-020)
   layouts [--write]            check that docs/reference/header-layouts.md matches the bit
                                layouts probed from the codec encoders, or regenerate it
                                (VER-072)
-  header [--write]             check that include/aldis/aldis.h and the aldis-ffi capacities
+  header [--write]             check that include/ccsds/ccsds.h and the ccsds-ffi capacities
                                match a fresh generation with the pinned cbindgen, and that the
-                               ALDIS_*_WORDS and protocol constants fit the engine states and
-                               the codec constants (aldis_ffi::layout), or regenerate them
+                               CCSDS_*_WORDS and protocol constants fit the engine states and
+                               the codec constants (ccsds_ffi::layout), or regenerate them
                                (CABI-002, CABI-003, CABI-030, CABI-031)
-  header c-smoke <cc> <c++>    build the aldis-ffi static library and run a C
+  header c-smoke <cc> <c++>    build the ccsds-ffi static library and run a C
                                program with it, as C99, C11, C23, C++11, and C++17 with
                                -Wall -Wextra -Wpedantic -Werror (CABI-001, CABI-003, VER-050)
-  header sanitizers <cc>       build the C vector harness of aldis-ffi with
+  header sanitizers <cc>       build the C vector harness of ccsds-ffi with
                                -fsanitize=address,undefined and run the shared vectors through the
                                C ABI (VER-026)
-  header cpp-engines <c++>     compile include/aldis/aldis.hpp with the tests of
-                               crates/aldis-ffi/tests/cpp/ as C++20 without exceptions and run
+  header cpp-engines <c++>     compile include/ccsds/ccsds.hpp with the tests of
+                               crates/ccsds-ffi/tests/cpp/ as C++20 without exceptions and run
                                the engine-scenario vectors through it (CABI-072)
   header c-tidy <clang-tidy>   the CERT C checks of clang-tidy over the C code of
-                               crates/aldis-ffi/tests/c/ and the README example (VER-051)
+                               crates/ccsds-ffi/tests/c/ and the README example (VER-051)
   sana [--write]               the SANA registry snapshots in specs/sana/ match their SHA-256
                                and the tables generated from them, or regenerate the tables
                                (M2 plan D13, OI-06)
@@ -99,9 +99,9 @@ commands:
                                mutants, the exerciser, layers, READMEs, and the facade; fuzz
                                targets in fuzz/Cargo.toml and the nightly matrix; every vector
                                file in test-vectors/README.md, a test, and the exerciser;
-                               every aldis_ or ALDIS_ name of docs/profiles/c-abi.md and the
-                               ffi README in include/aldis/aldis.h (CABI-002); every engine
-                               of aldis-cop1/aldis-link in capacities.toml or exempted
+                               every ccsds_ or CCSDS_ name of docs/profiles/c-abi.md and the
+                               ffi README in include/ccsds/ccsds.h (CABI-002); every engine
+                               of ccsds-cop1/ccsds-link in capacities.toml or exempted
   loops [list [<crate>...]]    every while, while let, and loop in a library crate, and every
                                iteration over an open range or endless source, has a `// bound:`
                                comment above it, and every such comment is above a loop
@@ -122,10 +122,10 @@ commands:
   restricted [list]            every restricted type of a codec crate (a checked constructor)
                                has a property test with a `// restricted: <Type>` marker, and
                                every marker names one; `list` prints the types (RS-020, VER-023)
-  refapp-deps                  refapp/ uses Aldis only through the `aldis` facade, uses no codec-
-                               facing item of aldis-core (GEN-082), and forbids unsafe
+  refapp-deps                  refapp/ uses metal-ccsds only through the `metal-ccsds` facade, uses no codec-
+                               facing item of ccsds-core (GEN-082), and forbids unsafe
                                code (APP-100, APP-105, APP-168)
-  unsafe-forbid                every crate of the workspace but aldis-ffi has
+  unsafe-forbid                every crate of the workspace but ccsds-ffi has
                                #![forbid(unsafe_code)] at its library and binary roots, and no
                                Rust file of such a crate lowers unsafe_code with allow, expect,
                                or warn (GEN-070, GEN-071, VER-002)
@@ -133,8 +133,8 @@ commands:
                                decoded from refapp/golden/a3-uplink-loss.jsonl and its
                                demo output the one of a fresh run, or rewrite them
                                (APP-153, APP-154)
-  symbols                      no frame-protocol code in a build of aldis-spp alone (VER-031)
-  ffi-imports <target>         the bare-metal aldis-ffi static library needs nothing from the
+  symbols                      no frame-protocol code in a build of ccsds-spp alone (VER-031)
+  ffi-imports <target>         the bare-metal ccsds-ffi static library needs nothing from the
                                integrator beyond memcpy/memset equivalents (CABI-004)
   stack [<target>...]          the worst-case stack of every entry point of the library on each
                                bare-metal target (or those named) within the budgets of
@@ -194,9 +194,9 @@ type Step = (&'static str, fn() -> Result<usize, String>);
 
 /// The steps of `cargo xtask ci`, in order: the checks of the verification run that need no
 /// build, so that a stale generated file fails here, in seconds, before any verification run.
-/// The generated files are checked by `fields` (the field codes of `aldis-core`, the vectors,
-/// and `aldis-ffi`, API-082, CABI-021), `status` (the status codes of `aldis-ffi`, CABI-020) and
-/// `header` (the C header and the `aldis-ffi`
+/// The generated files are checked by `fields` (the field codes of `ccsds-core`, the vectors,
+/// and `ccsds-ffi`, API-082, CABI-021), `status` (the status codes of `ccsds-ffi`, CABI-020) and
+/// `header` (the C header and the `ccsds-ffi`
 /// capacities, CABI-002, CABI-030), which needs the pinned `cbindgen`.
 pub(crate) const CI: &[Step] = &[
     ("spec-lint", spec::lint),
@@ -406,9 +406,9 @@ mod tests {
             assert!(help.contains(name), "{name}");
         }
         // `fields` covers the field-code constants of the C ABI.
-        assert_eq!(fields::FFI, "crates/aldis-ffi/src/field.rs");
+        assert_eq!(fields::FFI, "crates/ccsds-ffi/src/field.rs");
         // `status` covers the status codes of the C ABI.
-        assert_eq!(status::FFI, "crates/aldis-ffi/src/status.rs");
+        assert_eq!(status::FFI, "crates/ccsds-ffi/src/status.rs");
     }
 
     // req: CABI-002

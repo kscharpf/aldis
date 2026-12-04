@@ -897,15 +897,15 @@ mod tests {
         assert!(!matches("docs/**", "docsx/a.md"));
         assert!(!matches("docs/**", "crates/docs/a.md"));
         assert!(matches("*.md", "README.md"));
-        assert!(!matches("*.md", "crates/aldis/README.md"));
+        assert!(!matches("*.md", "crates/metal-ccsds/README.md"));
         assert!(!matches("*.md", "README.mdx"));
         assert!(matches(
             "crates/*/Cargo.toml",
-            "crates/aldis-spp/Cargo.toml"
+            "crates/ccsds-spp/Cargo.toml"
         ));
         assert!(!matches(
             "crates/*/Cargo.toml",
-            "crates/aldis-spp/src/Cargo.toml"
+            "crates/ccsds-spp/src/Cargo.toml"
         ));
         assert!(matches("a/**/*.md", "a/b.md"));
         assert!(matches("a/**/*.md", "a/b/c/d.md"));
@@ -1059,7 +1059,7 @@ mod tests {
         // With code, the code's checks run as before.
         assert!(
             running(
-                &changed(&["scripts/reverify", "crates/aldis-core/src/lib.rs"]),
+                &changed(&["scripts/reverify", "crates/ccsds-core/src/lib.rs"]),
                 Force::default()
             )
             .len()
@@ -1108,12 +1108,12 @@ mod tests {
         let everything = names(|c| !c.nightly);
         // A crate README is a doctest.
         assert_eq!(
-            running(&changed(&["crates/aldis-spp/README.md"]), Force::default()),
+            running(&changed(&["crates/ccsds-spp/README.md"]), Force::default()),
             rust
         );
         assert_eq!(
             running(
-                &changed(&["crates/aldis-spp/src/lib.rs", "README.md"]),
+                &changed(&["crates/ccsds-spp/src/lib.rs", "README.md"]),
                 Force::default()
             ),
             rust
@@ -1121,7 +1121,7 @@ mod tests {
         // A rename out of docs/ lists both sides.
         assert_eq!(
             running(
-                &changed(&["docs/a.md", "crates/aldis/a.md"]),
+                &changed(&["docs/a.md", "crates/metal-ccsds/a.md"]),
                 Force::default()
             ),
             rust
@@ -1131,11 +1131,11 @@ mod tests {
             running(&changed(&["test-vectors/README.md"]), Force::default()),
             names(|c| !matches!(c.name.as_str(), "header" | "shell" | "verus") && !c.nightly)
         );
-        // The committed header is read by the header check and spec, and by a test of `aldis-ffi`
+        // The committed header is read by the header check and spec, and by a test of `ccsds-ffi`
         // that compares it with the mirror enums, so by every Rust check but `stack`, which builds
         // the libraries and runs no test.
         assert_eq!(
-            running(&changed(&["include/aldis/aldis.h"]), Force::default()),
+            running(&changed(&["include/ccsds/ccsds.h"]), Force::default()),
             names(|c| !matches!(c.name.as_str(), "stack" | "shell" | "verus") && !c.nightly)
         );
         // xtask and the image run everything.
@@ -1145,7 +1145,7 @@ mod tests {
             "toolchains.lock",
             "tooling-nightly",
             "Cargo.lock",
-            "crates/aldis-testkit/src/lib.rs",
+            "crates/ccsds-testkit/src/lib.rs",
         ] {
             assert_eq!(
                 running(&changed(&[path]), Force::default()),
@@ -1282,8 +1282,10 @@ mod tests {
 
     impl Repo {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("aldis-verify-scope-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "metal-ccsds-verify-scope-{name}-{}",
+                std::process::id()
+            ));
             drop(std::fs::remove_dir_all(&dir));
             std::fs::create_dir_all(&dir).unwrap();
             let repo = Self(dir);
@@ -1295,8 +1297,10 @@ mod tests {
         }
 
         fn clone_of(origin: &Self, name: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("aldis-verify-scope-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "metal-ccsds-verify-scope-{name}-{}",
+                std::process::id()
+            ));
             drop(std::fs::remove_dir_all(&dir));
             let repo = Self(dir.clone());
             origin.git(&[
@@ -2202,7 +2206,12 @@ mod tests {
             "{behind}"
         );
         // Unreachable origin (e.g. credential-less Nightly checkout): warns and continues.
-        clone.git(&["remote", "set-url", "origin", "/nonexistent/aldis.git"]);
+        clone.git(&[
+            "remote",
+            "set-url",
+            "origin",
+            "/nonexistent/metal-ccsds.git",
+        ]);
         let offline = publish::non_publishing_warning(&clone.0, "HEAD").unwrap();
         assert!(
             offline.contains("origin/main could not be fetched"),

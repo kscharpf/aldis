@@ -26,7 +26,7 @@ pub const SCENARIO_JSON: &str = include_str!("../../scenario/scenario.json");
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
-    /// Scenario identifier, always `aldis-refapp` (§7.2).
+    /// Scenario identifier, always `ccsds-refapp` (§7.2).
     pub scenario: String,
     /// Scenario version (§7.2, APP-002).
     pub scenario_version: u16,
@@ -178,7 +178,7 @@ impl ClcwWord {
     /// # Errors
     /// If the strict CLCW decoder rejects its octets.
     pub fn new(word: u32) -> Result<Self, String> {
-        aldis::tc::Clcw::decode(word.to_be_bytes())
+        metal_ccsds::tc::Clcw::decode(word.to_be_bytes())
             .map(|_| Self(word))
             .map_err(|e| format!("{word:#010x} is not a CLCW: {e:?}"))
     }
@@ -906,9 +906,9 @@ impl Scenario {
     }
 
     fn check(&self) -> Result<(), String> {
-        if self.scenario != "aldis-refapp" {
+        if self.scenario != "ccsds-refapp" {
             return Err(format!(
-                "scenario.json: scenario is `{}`, expected `aldis-refapp`",
+                "scenario.json: scenario is `{}`, expected `ccsds-refapp`",
                 self.scenario
             ));
         }
@@ -1983,7 +1983,7 @@ mod tests {
         assert!(Scenario::parse(&unsorted).is_err());
         let bad_id = good.replace("\"a0-empty\"", "\"A0 empty\"");
         assert!(Scenario::parse(&bad_id).is_err());
-        let wrong_name = good.replace("\"aldis-refapp\"", "\"other\"");
+        let wrong_name = good.replace("\"ccsds-refapp\"", "\"other\"");
         assert!(Scenario::parse(&wrong_name).is_err());
     }
 

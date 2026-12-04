@@ -5,8 +5,8 @@
 
 // req: SPP-002, API-011, GEN-020, VER-022
 
-use aldis_core::{DecodeMode, ErrorKind};
-use aldis_spp::SpacePacket;
+use ccsds_core::{DecodeMode, ErrorKind};
+use ccsds_spp::SpacePacket;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

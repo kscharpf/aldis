@@ -1,16 +1,16 @@
-//! The `aldis-core` OCF, `aldis-time`, `aldis-spp`, `aldis-epp`, `aldis-aos`, `aldis-tm`, and
-//! `aldis-tc`, and `aldis-uslp` vector cases on the target (M1 WP-5, D7; M2 WP-1, WP-2, WP-3, WP-5, D16).
+//! The `ccsds-core` OCF, `ccsds-time`, `ccsds-spp`, `ccsds-epp`, `ccsds-aos`, `ccsds-tm`, and
+//! `ccsds-tc`, and `ccsds-uslp` vector cases on the target (M1 WP-5, D7; M2 WP-1, WP-2, WP-3, WP-5, D16).
 //!
 //! `build.rs` embeds every live case of `test-vectors/core/ocf.json` and
 //! `test-vectors/{time,spp,epp,aos,tm,tc,uslp}/` as a value tree. Each handler (`ocf.rs`, `time.rs`,
 //! `spp.rs`, `epp.rs`, `aos.rs`, `tm.rs`, `tc.rs`, `uslp.rs`) mirrors the host suite of its crate
-//! (`crates/aldis-*/tests/vectors.rs`): it reads the parameters, calls the API with inputs
+//! (`crates/ccsds-*/tests/vectors.rs`): it reads the parameters, calls the API with inputs
 //! through `black_box`, and reports every output value to an [`Out`], which compares them with
 //! the expected values exactly, with no missing and no extra keys (TV-012).
 
 use core::fmt::Write as _;
 
-use aldis_core::Error;
+use ccsds_core::Error;
 
 use crate::exercise::Tally;
 
@@ -30,7 +30,7 @@ pub enum Val {
 /// An object of a vector file.
 pub type Map = &'static [(&'static str, Val)];
 
-/// The crate, or the `aldis-core` module, a case belongs to.
+/// The crate, or the `ccsds-core` module, a case belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Ocf,
@@ -459,8 +459,8 @@ pub fn fresh(buf: &mut [u8], len: usize) -> Result<&mut [u8], Fail> {
 
 /// Two output buffers, each large enough for the largest Space Packet.
 pub struct Scratch {
-    pub a: [u8; aldis_spp::MAX_PACKET_LEN],
-    pub b: [u8; aldis_spp::MAX_PACKET_LEN],
+    pub a: [u8; ccsds_spp::MAX_PACKET_LEN],
+    pub b: [u8; ccsds_spp::MAX_PACKET_LEN],
 }
 
 /// Runs every embedded case through its crate's handler. A case whose length parameter does
@@ -471,8 +471,8 @@ pub struct Scratch {
 )]
 pub fn run(t: &mut Tally) {
     let mut scratch = Scratch {
-        a: [0; aldis_spp::MAX_PACKET_LEN],
-        b: [0; aldis_spp::MAX_PACKET_LEN],
+        a: [0; ccsds_spp::MAX_PACKET_LEN],
+        b: [0; ccsds_spp::MAX_PACKET_LEN],
     };
     for case in CODEC {
         let mut out = Out::new(match case.expect {

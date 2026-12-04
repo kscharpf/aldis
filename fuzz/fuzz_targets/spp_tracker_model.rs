@@ -5,13 +5,13 @@
 
 // req: SPP-011, CMN-031, GEN-011, GEN-024, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::counter::Continuity;
-use aldis_core::ids::{Apid, SeqCount};
-use aldis_spp::{SequenceCounter, SequenceTracker, Tracked};
+use ccsds_core::ErrorKind;
+use ccsds_core::counter::Continuity;
+use ccsds_core::ids::{Apid, SeqCount};
+use ccsds_spp::{SequenceCounter, SequenceTracker, Tracked};
 use libfuzzer_sys::fuzz_target;
 
-/// CMN-031 on a 14-bit count, written out independently of `aldis-core`.
+/// CMN-031 on a 14-bit count, written out independently of `ccsds-core`.
 fn model_classify(prev: u16, next: u16) -> Continuity {
     let d = (next.wrapping_sub(prev)) & 0x3FFF;
     match d {

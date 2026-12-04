@@ -1,11 +1,11 @@
 //! `xtask refapp-deps`: rules for the reference application workspace `refapp/`
 //! (docs/reference-application.md §9).
 //!
-//! APP-100  Aldis only through the `aldis` facade, by path, default features off; no other
-//!          `aldis-*` crate (also not `aldis-testkit`), no `test-hooks` feature, also not as
+//! APP-100  metal-ccsds only through the `metal-ccsds` facade, by path, default features off; no other
+//!          `ccsds-*` crate (also not `ccsds-testkit`), no `test-hooks` feature, also not as
 //!          dev-dependencies.
 //! APP-105  `#![forbid(unsafe_code)]` at the root of every library and binary target.
-//! APP-168  Only the integrator-facing items of `aldis-core`: no `.rs` file names an item of its
+//! APP-168  Only the integrator-facing items of `ccsds-core`: no `.rs` file names an item of its
 //!          codec-facing tier (GEN-082), the modules `bits` and `container`, and the traits
 //!          `FrameFormat`, `PhysicalChannel`, `FramePlan`, `FinishPlan`, `VariablePlan`,
 //!          `Delimiter`, and `StreamFrame`.
@@ -18,10 +18,10 @@ use serde_json::Value;
 use crate::repo;
 use crate::rs020::{Tok, tokens};
 
-/// The modules of the codec-facing tier of `aldis-core` (GEN-082).
+/// The modules of the codec-facing tier of `ccsds-core` (GEN-082).
 const TIER_MODULES: [&str; 2] = ["bits", "container"];
 
-/// The traits of the codec-facing tier of `aldis-core` (GEN-082).
+/// The traits of the codec-facing tier of `ccsds-core` (GEN-082).
 const TIER_TRAITS: [&str; 7] = [
     "FrameFormat",
     "PhysicalChannel",
@@ -32,9 +32,9 @@ const TIER_TRAITS: [&str; 7] = [
     "StreamFrame",
 ];
 
-/// The path segments after which a tier item names the `aldis-core` one: the facade, the crate,
-/// and `core`, which a `use aldis::core::{self, ..}` makes a local name.
-const TIER_ROOTS: [&str; 3] = ["aldis", "aldis_core", "core"];
+/// The path segments after which a tier item names the `ccsds-core` one: the facade, the crate,
+/// and `core`, which a `use metal_ccsds::core::{self, ..}` makes a local name.
+const TIER_ROOTS: [&str; 3] = ["metal_ccsds", "ccsds_core", "core"];
 
 fn is_tier_item(seg: &str) -> bool {
     TIER_MODULES.contains(&seg) || TIER_TRAITS.contains(&seg)
@@ -55,14 +55,14 @@ fn tier_item_of(path: &[String]) -> Option<&str> {
     let glob = last == "*"
         && matches!(
             head.as_slice(),
-            ["aldis", "core"]
-                | ["aldis_core"]
+            ["metal_ccsds", "core"]
+                | ["ccsds_core"]
                 | [
-                    "aldis",
-                    "core" | "aldis_core",
+                    "metal_ccsds",
+                    "core" | "ccsds_core",
                     "format" | "stream" | "writer"
                 ]
-                | ["aldis_core", "format" | "stream" | "writer"]
+                | ["ccsds_core", "format" | "stream" | "writer"]
         );
     glob.then_some("*")
 }
@@ -116,7 +116,7 @@ fn ident_start(t: &Tok) -> bool {
 /// code that names one (also one that starts with `::`), and any identifier that is the name of a
 /// tier trait. A textual scan of the tokens,
 /// as `rs020` does: comments and literals are not code, and a renaming of the crate
-/// (`use aldis::core as c;`) is not followed.
+/// (`use metal_ccsds::core as c;`) is not followed.
 fn tier_problems(file: &str, src: &str) -> Vec<String> {
     let t = tokens(src);
     let mut found: BTreeSet<(usize, String)> = BTreeSet::new();
@@ -163,7 +163,7 @@ fn tier_problems(file: &str, src: &str) -> Vec<String> {
         .into_iter()
         .map(|(line, item)| {
             format!(
-                "APP-168 {file}:{line}: names `{item}`, an item of the codec-facing tier of aldis-core; \
+                "APP-168 {file}:{line}: names `{item}`, an item of the codec-facing tier of ccsds-core; \
                  refapp/ uses the integrator-facing items only"
             )
         })
@@ -187,16 +187,18 @@ fn dependency_problems(pkg: &Value) -> Vec<String> {
         if features.iter().any(|f| f.contains("test-hooks")) {
             problems.push(format!("{at}: enables a test-hooks feature"));
         }
-        if dep == "aldis" {
+        if dep == "metal-ccsds" {
             if d["uses_default_features"].as_bool() != Some(false) {
                 problems.push(format!("{at}: default features must be off"));
             }
             if !d["source"].is_null() {
-                problems.push(format!("{at}: must be the path dependency ../crates/aldis"));
+                problems.push(format!(
+                    "{at}: must be the path dependency ../crates/metal-ccsds"
+                ));
             }
-        } else if dep.starts_with("aldis-") || dep.starts_with("aldis_") {
+        } else if dep.starts_with("ccsds-") || dep.starts_with("ccsds_") {
             problems.push(format!(
-                "{at}: refapp/ uses Aldis only through the `aldis` facade"
+                "{at}: refapp/ uses metal-ccsds only through the `metal-ccsds` facade"
             ));
         }
     }
@@ -314,26 +316,26 @@ mod tests {
     fn codec_facing_tier_is_refused() {
         // req: APP-168
         let ok = "\
-use aldis::core::{Error, ErrorKind, Result, counter, crc::crc16};
-use aldis::core::ids::{Apid, SeqCount};
+use metal_ccsds::core::{Error, ErrorKind, Result, counter, crc::crc16};
+use metal_ccsds::core::ids::{Apid, SeqCount};
 use crate::bits::pack;
-// aldis::core::bits is a comment, and \"aldis::core::container\" a string
-fn f() -> core::option::Option<u8> { let _ = aldis::core::time::Instant::ZERO; None }
+// metal_ccsds::core::bits is a comment, and \"metal_ccsds::core::container\" a string
+fn f() -> core::option::Option<u8> { let _ = metal_ccsds::core::time::Instant::ZERO; None }
 ";
         assert_eq!(tier_problems("a.rs", ok), Vec::<String>::new());
 
         let bad = "\
-use aldis::core::bits::read_u16;
-use aldis::core::{counter, container::FixedVec};
-use aldis_core::format::FrameFormat as Format;
-use aldis::core::*;
-use aldis::core::{self};
-impl aldis::core::stream::Delimiter for Mine {}
+use metal_ccsds::core::bits::read_u16;
+use metal_ccsds::core::{counter, container::FixedVec};
+use ccsds_core::format::FrameFormat as Format;
+use metal_ccsds::core::*;
+use metal_ccsds::core::{self};
+impl metal_ccsds::core::stream::Delimiter for Mine {}
 impl<'a> StreamFrame<'a> for Mine {}
-fn g() { let _ = aldis::core::bits::read_bit(&[0], 0); let _ = core::container::FixedVec::<u8, 1>::new(); }
-use aldis::core::format;
+fn g() { let _ = metal_ccsds::core::bits::read_bit(&[0], 0); let _ = core::container::FixedVec::<u8, 1>::new(); }
+use metal_ccsds::core::format;
 fn h<T: format::FrameFormat>() {}
-fn k() { let _ = ::aldis::core::bits::read_bit(&[0], 0); }
+fn k() { let _ = ::metal_ccsds::core::bits::read_bit(&[0], 0); }
 ";
         let problems = tier_problems("b.rs", bad);
         let lines: Vec<usize> = problems
@@ -356,7 +358,7 @@ fn k() { let _ = ::aldis::core::bits::read_bit(&[0], 0); }
     fn facade_only() {
         // req: APP-100
         let ok = json!({ "name": "refapp-flight", "dependencies": [
-            { "name": "aldis", "kind": null, "uses_default_features": false,
+            { "name": "metal-ccsds", "kind": null, "uses_default_features": false,
               "features": ["core"], "source": null },
             { "name": "refapp-scenario", "kind": null, "uses_default_features": true,
               "features": [], "source": null },
@@ -366,16 +368,16 @@ fn k() { let _ = ::aldis::core::bits::read_bit(&[0], 0); }
         assert_eq!(dependency_problems(&ok), Vec::<String>::new());
 
         let bad = json!({ "name": "refapp-ground", "dependencies": [
-            { "name": "aldis", "kind": null, "uses_default_features": true,
+            { "name": "metal-ccsds", "kind": null, "uses_default_features": true,
               "features": [], "source": null },
-            { "name": "aldis", "kind": "dev", "uses_default_features": false,
+            { "name": "metal-ccsds", "kind": "dev", "uses_default_features": false,
               "features": [], "source": "registry+https://github.com/rust-lang/crates.io-index" },
-            { "name": "aldis-testkit", "kind": "dev", "uses_default_features": true,
+            { "name": "ccsds-testkit", "kind": "dev", "uses_default_features": true,
               "features": [], "source": null },
-            { "name": "aldis-core", "kind": null, "uses_default_features": false,
+            { "name": "ccsds-core", "kind": null, "uses_default_features": false,
               "features": [], "source": null },
             { "name": "other", "kind": null, "uses_default_features": true,
-              "features": ["aldis-core/test-hooks"], "source": null }
+              "features": ["ccsds-core/test-hooks"], "source": null }
         ]});
         let problems = dependency_problems(&bad);
         assert_eq!(problems.len(), 5, "{problems:#?}");
