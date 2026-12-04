@@ -459,6 +459,11 @@ proof fn lemma_packet_encode_decode_roundtrip(
     assert(out[4] == encoded[4]);
     assert(out[5] == encoded[5]);
     lemma_encode_then_decode(hdr);
+    assert forall|i: int| 0 <= i < hdr.data_len as int implies
+        out.subrange(6, 6 + hdr.data_len as int)[i] == (secondary + user)[i]
+    by {
+        assert(out.subrange(0, 6 + hdr.data_len as int)[6 + i] == encoded[6 + i]);
+    }
     assert(out.subrange(6, 6 + hdr.data_len as int) =~= secondary + user);
 }
 
