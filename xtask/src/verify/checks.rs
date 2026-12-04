@@ -193,6 +193,8 @@ pub const VERUS: PathList = PathList {
         "crates/aldis-cop1/src/fop1/kernel.rs",
         "crates/aldis-time/src/cuc_kernel.rs",
         "crates/aldis-spp/src/kernel.rs",
+        "crates/aldis-core/src/kernel.rs",
+        "crates/aldis-sdls/src/kernel.rs",
     ],
 };
 

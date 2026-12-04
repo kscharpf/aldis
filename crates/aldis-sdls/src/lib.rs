@@ -20,6 +20,7 @@
 pub mod aad;
 pub mod engine;
 pub mod header;
+mod kernel;
 pub mod provider;
 pub mod types;
 
