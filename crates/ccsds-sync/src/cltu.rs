@@ -278,6 +278,7 @@ pub fn cltu_decode(input: &[u8], config: CltuConfig, out: &mut [u8]) -> Result<C
     let mut codewords: usize = 0;
     let mut terminated_by_rejection = false;
     let mut scan = body;
+    // bound: at most body.len() / 8 iterations (each step advances by 8 octets)
     while let Some((cw_slice, rest)) = scan.split_at_checked(BCH_CODEWORD_LEN) {
         let mut cw = [0u8; BCH_CODEWORD_LEN];
         copy_octets(&mut cw, cw_slice);

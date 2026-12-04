@@ -41,6 +41,7 @@ const fn build_syndrome_table() -> [u8; 128] {
     // Bit k = 62 (P6, x^0) has syndrome 1; bit k has syndrome x^(62 - k) mod g(x).
     let mut syn: u8 = 1;
     let mut i: u8 = 0;
+    // bound: 63 iterations (i = 0..63, one per BCH codeword bit)
     while i < 63 {
         let bit_pos = 62u8.saturating_sub(i);
         #[expect(
@@ -348,18 +349,21 @@ pub(crate) const fn bch_parity_byte(rem: u8, byte: u8) -> (out: u8)
         decreases shift,
     {
         shift -= 1;
+        let old_r = r;
         let bit = (byte >> shift) & 1u8;
-        let fb = ((r >> 6u8) & 1u8) ^ bit;
-        let shifted = (r << 1u8) & 0x7Fu8;
+        let fb = ((old_r >> 6u8) & 1u8) ^ bit;
+        let shifted = (old_r << 1u8) & 0x7Fu8;
         r = if fb != 0u8 {
-            shifted ^ BCH_POLY
+            shifted ^ 0x45u8
         } else {
             shifted
         };
         proof {
+            assert(shifted < 128u8) by (bit_vector)
+                requires
+                    shifted == ((old_r << 1u8) & 0x7Fu8);
             assert(r < 128u8) by (bit_vector)
                 requires
-                    shifted == ((r ^ (if fb != 0u8 { 0x45u8 } else { 0u8 })) & 0x7Fu8) || true,
                     r == (if fb != 0u8 { shifted ^ 0x45u8 } else { shifted }),
                     shifted < 128u8;
         }
@@ -470,6 +474,7 @@ pub(crate) const fn tc_btg_step_byte(reg: u8) -> (out: (u8, u8))
 pub(crate) const fn bch_parity_byte(rem: u8, byte: u8) -> u8 {
     let mut r = rem;
     let mut shift: u8 = 8;
+    // bound: 8 iterations (shift = 8 down to 0, one per bit in octet)
     while shift > 0 {
         shift = shift.saturating_sub(1);
         let bit = (byte >> shift) & 1;
@@ -520,6 +525,7 @@ pub(crate) const fn tc_btg_step_byte(reg: u8) -> (u8, u8) {
     let mut r = reg;
     let mut mask: u8 = 0;
     let mut i: u8 = 0;
+    // bound: 8 iterations (i = 0..8, one per bit in octet)
     while i < 8 {
         let bit = r & 1;
         mask = (mask << 1) | bit;
