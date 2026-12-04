@@ -31,20 +31,22 @@
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
-use aldis::cop1::farm1::{Farm1, Farm1Config, Farm1Input, Farm1Notify, Farm1Output, Farm1Window};
-use aldis::cop1::farm1_table::{Farm1Event, Farm1State};
-use aldis::core::ids::{FrameSeqNum, VcId};
-use aldis::core::time::Instant as CoreInstant;
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::reassembler::{
+use metal_ccsds::cop1::farm1::{
+    Farm1, Farm1Config, Farm1Input, Farm1Notify, Farm1Output, Farm1Window,
+};
+use metal_ccsds::cop1::farm1_table::{Farm1Event, Farm1State};
+use metal_ccsds::core::ids::{FrameSeqNum, VcId};
+use metal_ccsds::core::time::Instant as CoreInstant;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::reassembler::{
     FduIn, MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerOutput,
     ReassemblyEvent,
 };
-use aldis::link::receiver::{
+use metal_ccsds::link::receiver::{
     CallerDiscardReason, DiscardReason, FrameReceiver, PlainFrame, ReceiverInput, ReceiverOutput,
 };
-use aldis::spp::SpacePacket;
-use aldis::tc::{Clcw, ClcwStatus, TcVcId};
+use metal_ccsds::spp::SpacePacket;
+use metal_ccsds::tc::{Clcw, ClcwStatus, TcVcId};
 use refapp_scenario::generated::{self, cop1};
 use refapp_scenario::{Instant, Output};
 

@@ -4,8 +4,8 @@
 
 // req: GEN-050, GEN-051, GEN-042, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::bits::{get, read_u16, set, write_u16};
+use ccsds_core::ErrorKind;
+use ccsds_core::bits::{get, read_u16, set, write_u16};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

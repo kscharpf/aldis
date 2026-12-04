@@ -4,8 +4,8 @@
  * (modules/time/config/default_cfe_time_extern_typedefs.h): seconds, and subseconds in units of
  * 2^-32 s.
  */
-#ifndef ALDIS_CFE_STUB_CFE_TIME_API_TYPEDEFS_H
-#define ALDIS_CFE_STUB_CFE_TIME_API_TYPEDEFS_H
+#ifndef CCSDS_CFE_STUB_CFE_TIME_API_TYPEDEFS_H
+#define CCSDS_CFE_STUB_CFE_TIME_API_TYPEDEFS_H
 
 #include "common_types.h"
 

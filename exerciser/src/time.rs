@@ -1,11 +1,11 @@
-//! Calls every public `aldis-time` API (VER-010, M1 D7) and runs every `test-vectors/time/`
+//! Calls every public `ccsds-time` API (VER-010, M1 D7) and runs every `test-vectors/time/`
 //! case (`vector`). Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_core::time::Instant;
-use aldis_core::{AnomalySet, DecodeMode, ErrorKind, Lenient};
-use aldis_time::{
+use ccsds_core::time::Instant;
+use ccsds_core::{AnomalySet, DecodeMode, ErrorKind, Lenient};
+use ccsds_time::{
     Agency, AgencyFormat, AsciiFormat, AsciiOptions, AsciiSubset, AsciiTime, CalendarDate, Ccs,
     CcsFormat, CcsValue, CcsVariation, Cds, CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CdsValue,
     Cuc, CucEpoch, CucFormat, CucValue, Decoded, Fraction, Hour, MAX_ASCII_LEN,
@@ -416,7 +416,7 @@ fn fields_and_formats(t: &mut Tally) {
     );
 }
 
-/// Runs the `aldis-time` group.
+/// Runs the `ccsds-time` group.
 pub fn run(t: &mut Tally) {
     pfield(t);
     cuc_codes(t);
@@ -840,7 +840,7 @@ fn convert(case: &Case, o: &mut Out) -> Run {
     }
 }
 
-/// One `test-vectors/time/` case, as `crates/aldis-time/tests/vectors.rs` runs it.
+/// One `test-vectors/time/` case, as `crates/ccsds-time/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, o: &mut Out, _: &mut Scratch) -> Run {
     let p = case.params;
     match case.op {

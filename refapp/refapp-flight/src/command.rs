@@ -6,8 +6,8 @@
 //! function is still a command: it carries the [`Reject`] that its execution reports, because
 //! the checks of function code and arguments happen at execution (§2.3).
 
-use aldis::core::ids::SeqCount;
-use aldis::time::{CucEpoch, CucFormat, TimeCode, TimeFormat, decode_implicit};
+use metal_ccsds::core::ids::SeqCount;
+use metal_ccsds::time::{CucEpoch, CucFormat, TimeCode, TimeFormat, decode_implicit};
 use refapp_scenario::generated::time;
 use refapp_scenario::{Crc16, Instant};
 
@@ -242,7 +242,7 @@ fn call(code: u8, args: &[u8]) -> Result<Call, Reject> {
 mod tests {
     extern crate std;
 
-    use aldis::core::ids::SeqCount;
+    use metal_ccsds::core::ids::SeqCount;
     use refapp_scenario::Instant;
 
     use super::{Call, Command, DumpRegion, Reject, Timing, parse};

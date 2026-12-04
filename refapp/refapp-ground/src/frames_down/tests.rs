@@ -11,11 +11,11 @@ use super::{
     FRAME_REJECTED, FrameDownlink, PARTIAL_DISCARDED,
 };
 use crate::{GroundNode, telemetry};
-use aldis::core::ids::{Apid, SeqCount, VcId};
-use aldis::core::ocf::Ocf;
-use aldis::core::oid::OidGenerator;
-use aldis::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
-use aldis::tm::{
+use metal_ccsds::core::ids::{Apid, SeqCount, VcId};
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::oid::OidGenerator;
+use metal_ccsds::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
+use metal_ccsds::tm::{
     DataFieldStatus, McFrameCount, PacketOffset, PacketPointer, TmFrameContent, TmFrameFields,
     VcFrameCount, encode, encode_oid,
 };
@@ -310,7 +310,7 @@ fn a_frame_of_another_channel_or_spacecraft_is_rejected() {
 
 /// A frame of an unconfigured VC, built on a channel that has it, with the FECF fixed up.
 fn frame_with(vc: u8, data: &[u8], tweak: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-    use aldis::tm::{
+    use metal_ccsds::tm::{
         DataFieldContent, TmMasterChannelConfig, TmPhysicalChannelConfig, TmVirtualChannelConfig,
     };
     let base = FrameDownlink::<Tm>::new().unwrap();

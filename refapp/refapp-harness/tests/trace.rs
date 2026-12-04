@@ -30,7 +30,7 @@ fn writer_reproduces_the_sample() {
     let tm = unhex("0810C00000057D2B75000000");
     let tc = unhex("1880C000000701017D2B75060000");
     let header = Header {
-        scenario: "aldis-refapp".to_owned(),
+        scenario: "ccsds-refapp".to_owned(),
         scenario_version: 1,
         case: "sample".to_owned(),
         trace_version: 1,

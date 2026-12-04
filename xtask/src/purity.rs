@@ -1,5 +1,5 @@
 //! `xtask purity`: mechanical check of GEN-031 and GEN-032 (no clocks, I/O, or global mutable
-//! state) over the library crates of Layers 0–2 and the `aldis` facade.
+//! state) over the library crates of Layers 0–2 and the `metal-ccsds` facade.
 //!
 //! Scans every `.rs` file under `crates/<name>/src/` for each crate of
 //! [`crate::layers::library_crates`], skipping `#[cfg(test)]` and `#[cfg(kani)]` items and
@@ -16,7 +16,7 @@ use crate::repo;
 use crate::rs020::{Tok, tokens};
 
 /// Files permitted to declare immutable `static` lookup tables (never `static mut`).
-const ALLOWED_IMMUTABLE_STATICS: &[&str] = &["crates/aldis-core/src/crc.rs"];
+const ALLOWED_IMMUTABLE_STATICS: &[&str] = &["crates/ccsds-core/src/crc.rs"];
 
 /// Type identifiers that provide interior mutability or synchronization state (GEN-031, GEN-032).
 const INTERIOR_MUTABLE_TYPES: &[&str] = &[
@@ -42,7 +42,7 @@ const INTERIOR_MUTABLE_TYPES: &[&str] = &[
     "LazyLock",
 ];
 
-/// Runs `cargo xtask purity` over all Layers 0–2 crates and the `aldis` facade.
+/// Runs `cargo xtask purity` over all Layers 0–2 crates and the `metal-ccsds` facade.
 pub fn run() -> Result<usize, String> {
     let mut findings = Vec::new();
     for krate in library_crates() {

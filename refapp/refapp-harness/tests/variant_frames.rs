@@ -2,13 +2,13 @@
 //! §4.3, APP-086; A4 WP-2). Each frame is built with the writers of the codecs through the
 //! facade, from the values of the scenario file.
 
-use aldis::aos;
-use aldis::core::ids::{FrameSeqNum, SpacecraftId, VcId};
-use aldis::core::ocf::Ocf;
-use aldis::core::oid::OidGenerator;
-use aldis::core::security::SecurityLayout;
-use aldis::tc::{Clcw, ControlCommand, FrameType};
-use aldis::uslp;
+use metal_ccsds::aos;
+use metal_ccsds::core::ids::{FrameSeqNum, SpacecraftId, VcId};
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::oid::OidGenerator;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::tc::{Clcw, ControlCommand, FrameType};
+use metal_ccsds::uslp;
 use refapp_harness::frame::decode_frame;
 use refapp_harness::scenario::{Level, Scenario, Variant};
 use refapp_harness::trace::Dir;
@@ -212,7 +212,7 @@ fn tc_frame(data: &[u8]) -> Vec<u8> {
     f.push(0);
     f.push(0xC0);
     f.extend_from_slice(data);
-    let crc = aldis::core::crc::crc16(&f);
+    let crc = metal_ccsds::core::crc::crc16(&f);
     f.extend_from_slice(&crc.to_be_bytes());
     f
 }
@@ -736,7 +736,7 @@ fn a_uslp_uplink_frame_with_the_reserved_flags_is_rejected() {
     // the second, and give the frame the FECF it would have.
     let mut reserved = frame[..frame.len() - 2].to_vec();
     reserved[6] |= 0x40;
-    let crc = aldis::core::crc::crc16(&reserved);
+    let crc = metal_ccsds::core::crc::crc16(&reserved);
     reserved.extend_from_slice(&crc.to_be_bytes());
     let e = decode_frame(&s, Level::Cop1, Variant::Uslp, Dir::Up, &reserved).unwrap_err();
     assert!(e.contains("ReservedFlags"), "{e}");

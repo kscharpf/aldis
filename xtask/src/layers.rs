@@ -1,8 +1,8 @@
 //! `xtask layers`: crate dependency rules of docs/01-architecture.md §2.1.
 //!
 //! GEN-001  Layers 0–2: no third-party runtime (normal/build) dependencies.
-//! GEN-002  A crate may depend only on lower layers (exception: aldis-spp → aldis-time).
-//! GEN-003  aldis-spp alone pulls in no frame-protocol crate.
+//! GEN-002  A crate may depend only on lower layers (exception: ccsds-spp → ccsds-time).
+//! GEN-003  ccsds-spp alone pulls in no frame-protocol crate.
 //! GEN-004  Layer 3: third-party runtime dependencies only behind non-default features.
 //! Tooling crates (std, dev-only) may be used by library crates only as dev-dependencies.
 
@@ -15,35 +15,35 @@ use crate::repo;
 
 /// Layer of each library crate (docs/01-architecture.md §2).
 pub const LAYERS: &[(&str, u8)] = &[
-    ("aldis-core", 0),
-    ("aldis-time", 1),
-    ("aldis-spp", 1),
-    ("aldis-epp", 1),
-    ("aldis-tm", 1),
-    ("aldis-tc", 1),
-    ("aldis-aos", 1),
-    ("aldis-uslp", 1),
-    ("aldis-sync", 1),
-    ("aldis-sdls", 1),
-    ("aldis-link", 2),
-    ("aldis-cop1", 2),
+    ("ccsds-core", 0),
+    ("ccsds-time", 1),
+    ("ccsds-spp", 1),
+    ("ccsds-epp", 1),
+    ("ccsds-tm", 1),
+    ("ccsds-tc", 1),
+    ("ccsds-aos", 1),
+    ("ccsds-uslp", 1),
+    ("ccsds-sync", 1),
+    ("ccsds-sdls", 1),
+    ("ccsds-link", 2),
+    ("ccsds-cop1", 2),
 ];
 
-/// Every library crate in Layers 0–2 plus the `aldis` facade.
+/// Every library crate in Layers 0–2 plus the `metal-ccsds` facade.
 pub fn library_crates() -> Vec<&'static str> {
     LAYERS
         .iter()
         .map(|(name, _)| *name)
-        .chain(core::iter::once("aldis"))
+        .chain(core::iter::once("metal-ccsds"))
         .collect()
 }
 
-/// Every library crate in Layers 0–2, the `aldis` facade, and `aldis-ffi`.
+/// Every library crate in Layers 0–2, the `metal-ccsds` facade, and `ccsds-ffi`.
 pub fn all_library_and_ffi_crates() -> Vec<&'static str> {
     LAYERS
         .iter()
         .map(|(name, _)| *name)
-        .chain(["aldis", "aldis-ffi"])
+        .chain(["metal-ccsds", "ccsds-ffi"])
         .collect()
 }
 /// Whether a source file declares a function outside comments.
@@ -75,17 +75,17 @@ pub fn gated() -> Result<Vec<&'static str>, String> {
 }
 
 /// Boundary crates: they may depend on every layer, and nothing depends on them.
-pub const BOUNDARY: &[&str] = &["aldis", "aldis-ffi"];
-const TOOLING: &[&str] = &["aldis-testkit", "xtask"];
+pub const BOUNDARY: &[&str] = &["metal-ccsds", "ccsds-ffi"];
+const TOOLING: &[&str] = &["ccsds-testkit", "xtask"];
 /// The GEN-002 exceptions: same-layer dependencies that are allowed.
-pub const SAME_LAYER_ALLOWED: &[(&str, &str)] = &[("aldis-spp", "aldis-time")];
+pub const SAME_LAYER_ALLOWED: &[(&str, &str)] = &[("ccsds-spp", "ccsds-time")];
 const FRAME_CRATES: &[&str] = &[
-    "aldis-tm",
-    "aldis-tc",
-    "aldis-aos",
-    "aldis-uslp",
-    "aldis-link",
-    "aldis-cop1",
+    "ccsds-tm",
+    "ccsds-tc",
+    "ccsds-aos",
+    "ccsds-uslp",
+    "ccsds-link",
+    "ccsds-cop1",
 ];
 
 struct Dep {
@@ -230,9 +230,9 @@ pub fn check() -> Result<usize, String> {
         }
     }
 
-    // GEN-003: normal-dependency closure of aldis-spp (all features).
+    // GEN-003: normal-dependency closure of ccsds-spp (all features).
     let mut closure = BTreeSet::new();
-    let mut todo = vec!["aldis-spp".to_owned()];
+    let mut todo = vec!["ccsds-spp".to_owned()];
     while let Some(cur) = todo.pop() {
         for d in crates.get(&cur).into_iter().flatten().filter(|d| !d.dev) {
             if crates.contains_key(&d.name) && closure.insert(d.name.clone()) {
@@ -247,7 +247,7 @@ pub fn check() -> Result<usize, String> {
         .collect();
     if !bad.is_empty() {
         errors.push(format!(
-            "GEN-003 aldis-spp pulls in frame-protocol crates: {}",
+            "GEN-003 ccsds-spp pulls in frame-protocol crates: {}",
             bad.join(", ")
         ));
     }
@@ -323,7 +323,7 @@ mod tests {
         for item in members {
             let member = item.as_str().unwrap();
             if let Some(name) = member.strip_prefix("crates/") {
-                if name == "aldis-testkit" {
+                if name == "ccsds-testkit" {
                     continue;
                 }
                 assert!(

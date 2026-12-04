@@ -5,10 +5,10 @@
 
 // req: VER-022, GEN-020, GEN-042, API-073, API-074
 
-use aldis_core::error::{Error, ErrorKind, Result};
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::security::{FrameCtx, SecuredFields, SecurityHook};
-use aldis_sdls::{
+use ccsds_core::error::{Error, ErrorKind, Result};
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::security::{FrameCtx, SecuredFields, SecurityHook};
+use ccsds_sdls::{
     AeadProvider, AntiReplayWindow, FreshNonce, KeyId, NoOpProvider, SaConfig, SdlsEngine, Spi,
 };
 use libfuzzer_sys::arbitrary::Unstructured;

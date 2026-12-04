@@ -5,7 +5,7 @@
 ## Round 1
 
 - **Date:** 2026-10-17
-- **Scope:** commits `3b51e87` (M1 WP-0: DecodeMode and AnomalySet in aldis-core) and `529499c`
+- **Scope:** commits `3b51e87` (M1 WP-0: DecodeMode and AnomalySet in ccsds-core) and `529499c`
   (Record maintainer approval of the revised GEN-022/023 inspection), 20 files, diffed against
   `main`. Reviewed against [M1](../../milestones/m1-packets-time.md) WP-0 and the requirements it
   names (API-030…033, GEN-022, GEN-043, GEN-081), plus the readiness of the anomaly tables for
@@ -14,9 +14,9 @@
   - `cargo fmt --all --check`
   - `cargo clippy --workspace --all-features --all-targets`
   - `cargo test --workspace --all-features`
-  - `cargo clippy -p aldis --no-default-features --features full --target thumbv7em-none-eabihf`
+  - `cargo clippy -p metal-ccsds --no-default-features --features full --target thumbv7em-none-eabihf`
   - `cargo xtask ci` (layers 0 violations; 6 vector files, 83 cases; trace `m0` 60/60)
-  - `cargo xtask coverage`: `aldis-core` regions 0/977, functions 0/189, lines 0/846, branches 0/78
+  - `cargo xtask coverage`: `ccsds-core` regions 0/977, functions 0/189, lines 0/846, branches 0/78
     missed
   - exerciser release build for `thumbv7em-none-eabihf` (panic-freedom link check)
   - `cargo clippy --manifest-path fuzz/Cargo.toml --all-targets`
@@ -37,14 +37,14 @@ become open issues before WP-1 and WP-3 implement them.
 
 #### 1. `FromIterator` loop is not bounded as GEN-022 requires
 
-`crates/aldis-core/src/anomaly.rs:105` · correctness (GEN-022)
+`crates/ccsds-core/src/anomaly.rs:105` · correctness (GEN-022)
 
 GEN-022 allows a loop bounded by "the length of an input buffer, a compile-time capacity, or a
 constant". `from_iter` loops over any caller-supplied `IntoIterator`, which can be infinite. The
 inspection records its bound as "input length (the caller's iterator)", and the approved GEN-022
 row in `analysis-records.md` (`529499c`) says "every loop is bounded by an input length, a
 const-generic capacity, or a constant". That statement is now false. No other loop in
-`aldis-core` library code consumes a caller iterator.
+`ccsds-core` library code consumes a caller iterator.
 
 **Failure scenario:** `core::iter::repeat(SppAnomaly::IdleWithSecondaryHeader).collect::<AnomalySet<_>>()`
 never returns. The set is full after the first item, but `from_iter` cannot know that. The trace
@@ -112,7 +112,7 @@ an OI or in the API-032 row.
 
 #### 4. The `Anomaly` contract is not documented, and violating it fails silently
 
-`crates/aldis-core/src/anomaly.rs:15` · correctness
+`crates/ccsds-core/src/anomaly.rs:15` · correctness
 
 The trait doc says only that `bit` is in 0…31 and stable. `AnomalySet` also relies on two
 unstated invariants: `bit` is injective, and `from_bit(f.bit()) == Some(f)`. A violation is not
@@ -128,13 +128,13 @@ The hand-written `stable_bit_indices` test catches this only if the new variant 
 its `all` array.
 
 **Fix:** State all three invariants in the trait doc. Add one shared conformance check (for
-example `aldis_testkit::check_anomaly::<A>()`, which loops over 0…=255 and checks that `from_bit`
+example `ccsds_testkit::check_anomaly::<A>()`, which loops over 0…=255 and checks that `from_bit`
 and `bit` are inverse and every index is below 32). Call it from each codec crate instead of the
 three hand-written tests. Say in the `len` doc that it counts raw bits.
 
 #### 5. API-033 is traced by tests that do not check it
 
-`crates/aldis-spp/src/anomaly.rs:39` · traceability (VER-020)
+`crates/ccsds-spp/src/anomaly.rs:39` · traceability (VER-020)
 
 API-033 (method I) requires each standard document to list the flags its decoder can raise. The
 m1 trace matrix marks it traced by the three `stable_bit_indices` tests. Those tests check the Rust
@@ -160,7 +160,7 @@ the tables and compare them to `bit()`.
 
 #### 7. Two mutants hang instead of failing
 
-`crates/aldis-core/src/anomaly.rs:142` · test-coverage (VER-025)
+`crates/ccsds-core/src/anomaly.rs:142` · test-coverage (VER-025)
 
 The two `Iter::next` mutants are "caught" only by timing out. The triage is correct. However, the
 nightly `mutants` job tolerates exit code 3 (timeouts) only "in M0" (`nightly.yml:135`), and these
@@ -182,15 +182,15 @@ hanging. Revisit the "in M0" comment either way.
   `AnomalySet::<Flag>::CAPACITY`, while the trait doc refers to it as `AnomalySet::CAPACITY`. A
   module constant `anomaly::CAPACITY` would read better.
 - **The SPP test is thinner than the other two.** It does not check that `iter()` returns the flag
-  (`crates/aldis-spp/src/anomaly.rs:39`). Finding 4's shared check would remove this difference.
+  (`crates/ccsds-spp/src/anomaly.rs:39`). Finding 4's shared check would remove this difference.
 - **The exerciser only uses a test double.** `apis_mode_anomaly` uses a local `Flag`, so the three
   real enums are not linked. This is fine for WP-0 under D7. WP-5's per-crate groups should
   exercise `TimeAnomaly`, `SppAnomaly`, and `EppAnomaly` through a lenient decode.
 
 ### Milestone status
 
-WP-0 is complete except for findings 1 and 4–6. WP-1 to WP-6 have not started: `aldis-time`,
-`aldis-spp`, and `aldis-epp` are still skeletons, there are no vectors under
+WP-0 is complete except for findings 1 and 4–6. WP-1 to WP-6 have not started: `ccsds-time`,
+`ccsds-spp`, and `ccsds-epp` are still skeletons, there are no vectors under
 `test-vectors/{time,spp,epp}/`, there is no `crosscheck/` workspace, and there is no `--scope m1`
 in CI. `xtask trace --scope m1` reports 27 of 87 requirements traced.
 

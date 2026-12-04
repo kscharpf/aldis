@@ -1,15 +1,15 @@
-//! Calls every public `aldis-uslp` API (VER-010, M2 D16) and runs every `test-vectors/uslp/`
+//! Calls every public `ccsds-uslp` API (VER-010, M2 D16) and runs every `test-vectors/uslp/`
 //! case (`vector`). Inputs pass through `black_box`.
 
 use core::fmt::Write as _;
 use core::hint::black_box as bb;
 
-use aldis_core::lookup::{ChannelLookup as _, MapLookup as _, PhysicalLookup as _};
-use aldis_core::ocf::Ocf;
-use aldis_core::oid::{OidGenerator, OidGeneratorGalois};
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_core::{Anomaly, AnomalySet, DecodeMode};
-use aldis_uslp::{
+use ccsds_core::lookup::{ChannelLookup as _, MapLookup as _, PhysicalLookup as _};
+use ccsds_core::ocf::Ocf;
+use ccsds_core::oid::{OidGenerator, OidGeneratorGalois};
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_core::{Anomaly, AnomalySet, DecodeMode};
+use ccsds_uslp::{
     ChannelFields, ConstructionRule, Delimited, FirstHeaderPointer, FrameContent, FrameDelimiter,
     FrameFields, FrameKind, LastValidOctet, MapConfig, OcfUse, PhysicalChannelConfig, Reason,
     SecurityScope, SourceOrDestination, TfdfHeader, TfdzOffset, TfdzRule, TransferFrameType,
@@ -197,15 +197,15 @@ fn tfdf_group(t: &mut Tally) {
         let flags = (k.bypass_flag(), k.protocol_control_flag());
         t.check(
             FrameKind::from_flags(
-                aldis_core::BypassFlag::from_bit(bb(flags.0)),
-                aldis_core::ControlCommandFlag::from_bit(flags.1),
+                ccsds_core::BypassFlag::from_bit(bb(flags.0)),
+                ccsds_core::ControlCommandFlag::from_bit(flags.1),
             ) == Some(k),
         );
     }
     t.check(
         FrameKind::from_flags(
-            bb(aldis_core::BypassFlag::SequenceControlled),
-            aldis_core::ControlCommandFlag::Control,
+            bb(ccsds_core::BypassFlag::SequenceControlled),
+            ccsds_core::ControlCommandFlag::Control,
         )
         .is_none(),
     );
@@ -396,7 +396,7 @@ fn delimit_group(t: &mut Tally) {
     ));
 }
 
-/// Runs the `aldis-uslp` group.
+/// Runs the `ccsds-uslp` group.
 pub fn run(t: &mut Tally) {
     config_group(t);
     tfdf_group(t);
@@ -404,7 +404,7 @@ pub fn run(t: &mut Tally) {
     delimit_group(t);
 }
 
-// ----- the vector handler, as `crates/aldis-uslp/tests/vectors.rs` runs it -----
+// ----- the vector handler, as `crates/ccsds-uslp/tests/vectors.rs` runs it -----
 
 const fn mode(case: &Case) -> DecodeMode {
     if case.lenient {
@@ -775,7 +775,7 @@ fn delimit_case(case: &Case, o: &mut Out) -> Run {
     Ok(())
 }
 
-/// One `test-vectors/uslp/` case, as `crates/aldis-uslp/tests/vectors.rs` runs it.
+/// One `test-vectors/uslp/` case, as `crates/ccsds-uslp/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, o: &mut Out, scratch: &mut Scratch) -> Run {
     match case.op {
         "config" => {

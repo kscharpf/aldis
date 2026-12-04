@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use aldis::spp::SpacePacket;
+use metal_ccsds::spp::SpacePacket;
 use serde_json::{Map, Value, json};
 
 use crate::frame::{FlightIntake, FramedPackets, decode_frame};
@@ -409,7 +409,7 @@ fn check_value(v: &Value, first: bool) -> Result<Option<u64>, String> {
         ));
     }
     if kind == "header" {
-        one_of(m, "scenario", &["aldis-refapp"])?;
+        one_of(m, "scenario", &["ccsds-refapp"])?;
         uint(m, "scenario_version", u64::from(u16::MAX))?;
         uint(m, "trace_version", u64::from(u32::MAX))?;
         if !m.get("case").is_some_and(Value::is_string) {

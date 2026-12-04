@@ -8,8 +8,8 @@
 
 use core::num::NonZeroUsize;
 
-use aldis_core::ids::{Apid, SeqCount};
-use aldis_spp::{
+use ccsds_core::ids::{Apid, SeqCount};
+use ccsds_spp::{
     IdlePacket, OctetStringEncoder, PacketFields, PacketType, SecondaryHeaderLayout,
     SequenceCounter, SequenceFlags, SpacePacket, SpacePacketWriter, SppConfig, encode,
 };

@@ -2,7 +2,7 @@
 //! operation in library code (GEN-020; #317).
 //!
 //! **The rule.** Every call to a `wrapping_*` arithmetic operation in the library code of the
-//! crates of [`crate::loops::crates`] (Layers 0–2, the facade, and `aldis-ffi`, excluding
+//! crates of [`crate::loops::crates`] (Layers 0–2, the facade, and `ccsds-ffi`, excluding
 //! `cfg(test)`, `cfg(kani)`, and `cfg(verus_keep_ghost)` modules and items) must be covered by a
 //! comment block directly above the statement or expression containing it:
 //!

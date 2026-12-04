@@ -1,7 +1,7 @@
 //! The table store (docs/reference-application.md §2.1, §3.3.6; APP-017).
 
-use aldis::core::crc::crc16;
-use aldis::core::{Error, ErrorKind};
+use metal_ccsds::core::crc::crc16;
+use metal_ccsds::core::{Error, ErrorKind};
 use refapp_scenario::{Crc16, TableId, TableLength};
 
 /// The outcome of `ACTIVATE_TABLE` (APP-017).
@@ -85,7 +85,7 @@ impl TableStore {
 mod tests {
     extern crate std;
 
-    use aldis::core::ErrorKind;
+    use metal_ccsds::core::ErrorKind;
     use refapp_scenario::{Crc16, TableId, TableLength};
 
     use super::{Activation, TableStore};

@@ -6,16 +6,16 @@
 //!
 //! Requirements: APP-040…APP-043, APP-139.
 
-use aldis::cop1::farm1::Farm1Input;
-use aldis::core::security::{NoSecurity, SecurityLayout};
-use aldis::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
-use aldis::link::reassembler::{
+use metal_ccsds::cop1::farm1::Farm1Input;
+use metal_ccsds::core::security::{NoSecurity, SecurityLayout};
+use metal_ccsds::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
+use metal_ccsds::link::reassembler::{
     MapReassemblerConfig, ReassemblerChannel, ReassemblerMap, TcReassemblerParams,
 };
-use aldis::link::receiver::{
+use metal_ccsds::link::receiver::{
     FrameReceiver, FrameReceiverConfig, PlainFrame, ReceiverChannel, TcChannel, TcVc, VcEntry,
 };
-use aldis::tc::{
+use metal_ccsds::tc::{
     MapConfig, PhysicalChannelConfig, Reason, SegmentHeaderUse, TcMapId, TcSpacecraftId, TcVcId,
     VcConfig, VcTable, check_frame,
 };

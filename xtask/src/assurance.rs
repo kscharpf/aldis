@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use aldis_testkit::VectorFile;
+use ccsds_testkit::VectorFile;
 use serde_json::json;
 
 use crate::md::{Table, scan_ids, tables};
@@ -24,7 +24,7 @@ const PROSE_FILES: [&str; 2] = [
     "docs/verification/cross-checks.md",
     "docs/verification/formal-verification.md",
 ];
-const HEADER: &str = "include/aldis/aldis.h";
+const HEADER: &str = "include/ccsds/ccsds.h";
 const CODECS: [&str; 9] = [
     "X", "TM", "TC", "AOS", "USLP", "COP1", "LINK", "SYNC", "SDLS",
 ];
@@ -343,15 +343,19 @@ fn identifiers(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// What a code span that is not a reference names in the code (§2.5): an `aldis_` symbol, a
-/// path of a `.rs`, `.h`, or `.toml` file (with or without a line or a range), or a `::` path.
-fn code_name(span: &str) -> Option<&'static str> {
+/// What a code span that is not a reference names in the code (§2.5): a `ccsds_` symbol declared
+/// in the C header, a path of a `.rs`, `.h`, or `.toml` file (with or without a line or a range),
+/// or a `::` path.
+fn code_name(span: &str, symbols: &BTreeSet<String>) -> Option<&'static str> {
     if span.contains("::") {
         return Some("a `::` path");
     }
     let word = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
-    if span.split(word).any(|w| w.starts_with("aldis_")) {
-        return Some("an `aldis_` symbol");
+    if span
+        .split(word)
+        .any(|w| w.starts_with("ccsds_") && symbols.contains(w))
+    {
+        return Some("a `ccsds_` symbol");
     }
     span.split_whitespace()
         .filter_map(|t| t.trim_matches(['(', ')', ',', ';']).split(':').next())
@@ -361,7 +365,7 @@ fn code_name(span: &str) -> Option<&'static str> {
 
 /// The code-name rule (§2.5): outside fenced code, a code span that is not a reference of a kind
 /// of §2.3 names no code item.
-fn code_names(rep: &mut Report, doc: &Doc) {
+fn code_names(rep: &mut Report, doc: &Doc, symbols: &BTreeSet<String>) {
     for (n, line) in doc.lines.iter().enumerate() {
         if doc.in_fence[n] {
             continue;
@@ -370,7 +374,7 @@ fn code_names(rep: &mut Report, doc: &Doc) {
             if parse_ref(span).is_some_and(|(k, _)| KINDS.contains(&k)) {
                 continue;
             }
-            if let Some(what) = code_name(span) {
+            if let Some(what) = code_name(span, symbols) {
                 rep.add(
                     doc.at(n + 1),
                     format!("`{span}` names {what}: cite a reference (`sym:`, `file:`, `test:`) or state the property"),
@@ -382,8 +386,12 @@ fn code_names(rep: &mut Report, doc: &Doc) {
 
 /// What a code span of a requirement row names in the code, beyond [`code_name`] (§2.5a): a Rust
 /// type, a function or method, or a signature.
-fn requirement_code_name(span: &str, kinds: &BTreeSet<String>) -> Option<&'static str> {
-    if let Some(what) = code_name(span) {
+fn requirement_code_name(
+    span: &str,
+    kinds: &BTreeSet<String>,
+    symbols: &BTreeSet<String>,
+) -> Option<&'static str> {
+    if let Some(what) = code_name(span, symbols) {
         return Some(what);
     }
     if span.contains("->") || span.starts_with("fn ") || span.contains(" fn ") {
@@ -423,7 +431,7 @@ const PROFILE_DIR: &str = "docs/profiles/";
 
 /// The code-name rule on the requirement tables (§2.5a): a code span of a requirement that is not
 /// a reference of a kind of §2.3 states an obligation, so it names no code item.
-fn requirement_code_names(rep: &mut Report, spec: &Spec) {
+fn requirement_code_names(rep: &mut Report, spec: &Spec, symbols: &BTreeSet<String>) {
     for r in spec.requirements.values() {
         if crate::spec::is_withdrawn(&r.text) {
             continue;
@@ -436,7 +444,7 @@ fn requirement_code_names(rep: &mut Report, spec: &Spec) {
             if parse_ref(span).is_some_and(|(k, _)| KINDS.contains(&k)) {
                 continue;
             }
-            if let Some(what) = requirement_code_name(span, &spec.error_kinds) {
+            if let Some(what) = requirement_code_name(span, &spec.error_kinds, symbols) {
                 rep.add(
                     At {
                         path: &path,
@@ -660,8 +668,8 @@ impl Env {
             "df" => found(defs.df.contains(target), "defeater"),
             "proposal" => found(defs.proposals.contains_key(target), "proposal"),
             "sym" => found(
-                target.starts_with("aldis_") && self.symbols.contains(target),
-                "`aldis_` symbol in the C header",
+                target.starts_with("ccsds_") && self.symbols.contains(target),
+                "`ccsds_` symbol in the C header",
             ),
             _ => Err("unknown kind".to_owned()),
         }
@@ -1666,10 +1674,10 @@ fn analyse(env: &Env, sources: &[Source], strict: bool) -> Analysis {
             Some(codec) => pass.hazard_file(&doc, codec),
             None => pass.case(&doc),
         }
-        code_names(&mut pass.rep, &doc);
+        code_names(&mut pass.rep, &doc, &env.symbols);
         refs.extend(scan_references(&doc));
     }
-    requirement_code_names(&mut pass.rep, &env.spec);
+    requirement_code_names(&mut pass.rep, &env.spec, &env.symbols);
     cross_checks(&mut pass, &refs);
     for h in &pass.hazards {
         for c in &h.claims {
@@ -1953,7 +1961,7 @@ fn proves() {}
                 ("OI-45".to_owned(), "Open".to_owned()),
                 ("OI-07".to_owned(), "Resolved".to_owned()),
             ]),
-            symbols: set(&["aldis_tc_stream_next"]),
+            symbols: set(&["ccsds_tc_stream_next"]),
         }
     }
 
@@ -2002,7 +2010,7 @@ fn proves() {}
             ("asm", "CTX-1", "ASM-9"),
             ("df", "DF-1", "DF-9"),
             ("proposal", "P-TC-01", "P-TC-09"),
-            ("sym", "aldis_tc_stream_next", "aldis_tc_next_frame"),
+            ("sym", "ccsds_tc_stream_next", "ccsds_tc_next_frame"),
         ];
         assert_eq!(cases.len(), KINDS.len());
         for (kind, good, bad) in cases {
@@ -2546,9 +2554,9 @@ fn proves() {}
     fn code_names_are_problems_and_references_are_not() {
         let t = tc();
         for (span, what) in [
-            ("aldis_tc_stream_next", "an `aldis_` symbol"),
+            ("ccsds_tc_stream_next", "a `ccsds_` symbol"),
             (
-                "crates/aldis-tc/src/view.rs:104\u{2013}109",
+                "crates/ccsds-tc/src/view.rs:104\u{2013}109",
                 "a source file",
             ),
             ("config.toml", "a source file"),
@@ -2564,9 +2572,10 @@ fn proves() {}
         }
         // References, and spans that name no code, pass.
         for span in [
-            "sym:aldis_tc_stream_next",
+            "sym:ccsds_tc_stream_next",
             "file:p/c.rs",
             "validate_frame",
+            "ccsds_combined_deframer",
             "00",
         ] {
             let p = tc_problems(&changed(
@@ -2580,12 +2589,12 @@ fn proves() {}
         let c = changed(
             &case(),
             "| `file:docs/x.md` | s |",
-            "| `file:docs/x.md` | s `aldis_x` |",
+            "| `file:docs/x.md` | s `ccsds_tc_stream_next` |",
         );
-        assert!(has(&case_problems(&c), "an `aldis_` symbol"));
-        let doc = Doc::new("f.md", "```\n`aldis_x`\n```\n");
+        assert!(has(&case_problems(&c), "a `ccsds_` symbol"));
+        let doc = Doc::new("f.md", "```\n`ccsds_tc_stream_next`\n```\n");
         let mut rep = Report::default();
-        code_names(&mut rep, &doc);
+        code_names(&mut rep, &doc, &env().symbols);
         assert_eq!(rep.problems, Vec::<String>::new());
     }
 
@@ -2593,8 +2602,9 @@ fn proves() {}
     #[test]
     fn requirement_spans_name_no_code() {
         let kinds = BTreeSet::from(["InvalidField".to_owned()]);
+        let symbols = BTreeSet::from(["ccsds_tc_decode".to_owned()]);
         for (span, what) in [
-            ("aldis_tc_decode", "an `aldis_` symbol"),
+            ("ccsds_tc_decode", "a `ccsds_` symbol"),
             ("Frame::decode", "a `::` path"),
             ("crates/x/src/a.rs", "a source file"),
             ("const fn new(..) -> Self", "a signature"),
@@ -2603,7 +2613,11 @@ fn proves() {}
             ("validate(&cfg)", "a function call"),
             ("buf.len()", "a method call"),
         ] {
-            assert_eq!(requirement_code_name(span, &kinds), Some(what), "{span}");
+            assert_eq!(
+                requirement_code_name(span, &kinds, &symbols),
+                Some(what),
+                "{span}"
+            );
         }
         for span in [
             "InvalidField",
@@ -2615,10 +2629,15 @@ fn proves() {}
             "<stdint.h>",
             "x86_64",
         ] {
-            assert_eq!(requirement_code_name(span, &kinds), None, "{span}");
+            assert_eq!(
+                requirement_code_name(span, &kinds, &symbols),
+                None,
+                "{span}"
+            );
         }
         let mut rep = Report::default();
-        requirement_code_names(&mut rep, &env().spec);
+        let e = env();
+        requirement_code_names(&mut rep, &e.spec, &e.symbols);
         assert_eq!(rep.problems, Vec::<String>::new());
     }
 
@@ -2626,11 +2645,11 @@ fn proves() {}
     #[test]
     fn sym_resolves_a_name_of_the_header() {
         let (e, d) = (env(), defs());
-        assert_eq!(e.resolve(&d, "sym", "aldis_tc_stream_next"), Ok(()));
-        assert!(e.resolve(&d, "sym", "aldis_tc_next_frame").is_err());
+        assert_eq!(e.resolve(&d, "sym", "ccsds_tc_stream_next"), Ok(()));
+        assert!(e.resolve(&d, "sym", "ccsds_tc_next_frame").is_err());
         assert!(e.resolve(&d, "sym", "stream").is_err());
-        let ids = identifiers("int aldis_a(void); #define ALDIS_B 1");
-        assert!(ids.contains("aldis_a") && ids.contains("ALDIS_B") && !ids.contains("aldis"));
+        let ids = identifiers("int ccsds_a(void); #define CCSDS_B 1");
+        assert!(ids.contains("ccsds_a") && ids.contains("CCSDS_B") && !ids.contains("ccsds"));
     }
 
     // req: VER-066

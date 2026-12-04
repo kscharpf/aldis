@@ -9,7 +9,7 @@ to 5-3 (managed parameters), §6.3 (Security Header and Trailer around the data 
 readings of docs/standards/tm-frame.md (TM-001...TM-011, the anomaly list) and the error kinds
 and field codes of docs/03-api-model.md §9 and §9.1. Parameters and code, no Blue Book text.
 
-Method, chosen to differ from the Rust codec (crates/aldis-tm): frames are assembled and taken
+Method, chosen to differ from the Rust codec (crates/ccsds-tm): frames are assembled and taken
 apart as strings of bits, field by field from the figure widths; the FECF is the remainder of
 a polynomial division of Python integers, X^16 M(X) + X^(n-16) L(X) modulo G(X) (§4.1.6.2.2);
 the OID data is the Fibonacci recurrence x[n] = x[n-1] ^ x[n-2] ^ x[n-22] ^ x[n-32] on a list

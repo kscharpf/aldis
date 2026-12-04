@@ -1,0 +1,417 @@
+//! C ABI of the `CltuPacker` (LNK-044, LNK-003, LNK-074, LNK-075, CABI-030…032, CABI-040; M4 plan
+//! D4, WP-7d).
+//!
+//! The engine is one opaque handle (`ccsds_cltu_packer_t`) in the pattern of the engines of
+//! [`crate::link`]: the caller declares the
+//! typed storage, `_init` places the engine of the protocol named in the configuration in it,
+//! and every input is one `_step` call that returns the actions of the input in a fixed-capacity
+//! actions struct. The frames of a data unit go to the caller's `out` area, one after the other,
+//! and the action holds their `ccsds_range_t` (API-061). The status is a read-only call
+//! (API-056); the engine has no timer, so `_step` takes no time (API-053). A failed call leaves
+//! the engine as it was and writes no actions (API-058).
+//!
+//! **Protocol.** The first member of the configuration is an `ccsds_link_channel_t` whose
+//! `protocol` names the protocol: TC or USLP (TM and AOS are `CCSDS_ERR_INVALID_CONFIG` on
+//! `link_protocol`); the packer reads no other member of the channel. A reconfiguration cannot change the protocol
+//! (LNK-003).
+//!
+//! **Capacity.** The unit in progress is at most `CCSDS_LINK_MAX_FRAME_OCTETS` octets (CABI-030);
+//! the engine is built in place (`crate::handle::place`, OI-91).
+
+use metal_ccsds::core::Result;
+use metal_ccsds::link::cltu::{
+    CLTU_PACKER_MAX_ACTIONS, CltuActions, CltuInput, CltuOutput, CltuPacker, CltuPackerBuffers,
+    CltuPackerConfig, CltuPackerHead, CltuProtocol, FrameIn, Repetitions,
+};
+
+use super::common::{fill_actions, range};
+use crate::abi::{self, Out, flag, invalid_argument};
+use crate::capacities::CCSDS_LINK_MAX_FRAME_OCTETS;
+use crate::handle::{self, Storage};
+use crate::link::{
+    ccsds_link_channel_t, ccsds_link_occupancy_t, ccsds_link_protocol, protocol, qos,
+    unsupported_protocol,
+};
+use crate::mirror::{mirror, parse};
+use crate::range::ccsds_range_t;
+
+/// The unit capacity of the engine: `CCSDS_LINK_MAX_FRAME_OCTETS` (CABI-030).
+const U: usize = CCSDS_LINK_MAX_FRAME_OCTETS;
+
+/// The most actions one `ccsds_cltu_packer_step` returns (LNK-074): the unit the frame did not
+/// fit and the new unit if the frame fills it.
+pub const CCSDS_CLTU_PACKER_MAX_ACTIONS: usize = 2;
+
+const _: () = assert!(CCSDS_CLTU_PACKER_MAX_ACTIONS == CLTU_PACKER_MAX_ACTIONS);
+
+/// 64-bit words of one `ccsds_cltu_packer_t` (CABI-031): the tag and the engine at the build
+/// capacity; the build fails when it outgrows it.
+pub const CCSDS_CLTU_PACKER_WORDS: usize = 270;
+
+const _: () =
+    assert!(size_of::<crate::handle::Slot<CltuPackerState>>() <= CCSDS_CLTU_PACKER_WORDS * 8);
+
+/// The `CltuPacker` of the protocol chosen at `ccsds_cltu_packer_init` (LNK-001).
+pub(crate) type CltuPackerState = CltuPacker<U>;
+
+/// The kind of an `ccsds_cltu_packer_input_t` (LNK-044, LNK-003; API-057).
+///
+/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
+/// the header (OI-57 convention 2; CABI-010).
+///
+/// cbindgen:prefix-with-name=false
+/// cbindgen:rename-all=None
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    non_camel_case_types,
+    reason = "the variants are the C constants (OI-57 convention 2)"
+)]
+pub enum ccsds_cltu_packer_input {
+    /// The next frame (`data`, `qos`, `repetitions`, `truncated`), in the order of transmission
+    /// (LNK-044).
+    CCSDS_CLTU_PACKER_INPUT_ADD_FRAME = 0,
+    /// Return the unit in progress, if any (LNK-044).
+    CCSDS_CLTU_PACKER_INPUT_FLUSH = 1,
+    /// Replace the configuration (`config`) between data units, discarding the frames of the
+    /// unit in progress (LNK-003). The protocol cannot change.
+    CCSDS_CLTU_PACKER_INPUT_RECONFIGURE = 2,
+}
+mirror!(pub ccsds_cltu_packer_input: u32 {
+    CCSDS_CLTU_PACKER_INPUT_ADD_FRAME,
+    CCSDS_CLTU_PACKER_INPUT_FLUSH,
+    CCSDS_CLTU_PACKER_INPUT_RECONFIGURE
+});
+
+/// The kind of an `ccsds_cltu_packer_action_t` (API-057).
+///
+/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
+/// the header (OI-57 convention 2; CABI-010).
+///
+/// cbindgen:prefix-with-name=false
+/// cbindgen:rename-all=None
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    non_camel_case_types,
+    reason = "the variants are the C constants (OI-57 convention 2)"
+)]
+pub enum ccsds_cltu_packer_action {
+    /// A data unit for the coding sublayer, in `out` (LNK-044).
+    CCSDS_CLTU_PACKER_ACTION_DATA_UNIT = 0,
+    /// A reconfiguration discarded `octets` of the unit in progress (LNK-003).
+    CCSDS_CLTU_PACKER_ACTION_DISCARDED = 1,
+}
+mirror!(pub ccsds_cltu_packer_action: u32 {
+    CCSDS_CLTU_PACKER_ACTION_DATA_UNIT,
+    CCSDS_CLTU_PACKER_ACTION_DISCARDED
+});
+
+/// A `CltuPacker` in caller storage: the caller declares an object of this type, and the pointer
+/// to it is the handle (LNK-044, CABI-031, CABI-032). The words are the library's.
+#[repr(C)]
+pub struct ccsds_cltu_packer_t {
+    /// The slot of [`handle`]: the tag, then the state.
+    pub words: [u64; CCSDS_CLTU_PACKER_WORDS],
+}
+
+impl Storage for ccsds_cltu_packer_t {
+    type State = CltuPackerState;
+    const MAGIC: u32 = 0x414C_4350; // "ALCP"
+}
+
+/// The managed parameters of a `CltuPacker` (232.0 §5.1 Table 5-1; 732.1 §5.1 Table 5-1;
+/// LNK-044, LNK-078).
+///
+/// Zero-initialize the struct before setting members: a member that the chosen `protocol` does not
+/// read is ignored (OI-92).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ccsds_cltu_packer_config_t {
+    /// The protocol (TC or USLP) and the VC; the other members of the channel are not read.
+    pub channel: ccsds_link_channel_t,
+    /// The Maximum Number of Transfer Frames Given to the Coding Sublayer as a Single Data
+    /// Unit, at least 1.
+    pub max_frames: usize,
+    /// The Maximum Length of Data Unit in octets (TC; for USLP the project's bound on a unit),
+    /// at least 1 and at most `CCSDS_LINK_MAX_FRAME_OCTETS`.
+    pub max_unit_len: usize,
+}
+
+/// One input of a `CltuPacker` (API-057, CABI-040). A field that the kind does not use is
+/// ignored.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ccsds_cltu_packer_input_t {
+    /// `CCSDS_CLTU_PACKER_INPUT_*`.
+    pub kind: u32,
+    /// For `ADD_FRAME`: the whole frame, FECF included, read once and copied (API-060). `data`
+    /// is checked on every kind and must not overlap the storage or `out`: `NULL` only with
+    /// `data_len` 0.
+    pub data: *const u8,
+    /// The octets at `data`.
+    pub data_len: usize,
+    /// For `ADD_FRAME`: `CCSDS_LINK_QOS_*`; the expedited service is transferred once whatever
+    /// `repetitions` says (LNK-044).
+    pub qos: u32,
+    /// For `ADD_FRAME`: the Repetitions value of the VC for this frame, at least 1 (232.0
+    /// Table 5-3; 732.1 Table 5-3).
+    pub repetitions: u16,
+    /// For `ADD_FRAME`: 1 for a truncated USLP frame (732.1 Annex D), else 0.
+    pub truncated: u8,
+    /// For `RECONFIGURE`: the new configuration.
+    pub config: ccsds_cltu_packer_config_t,
+}
+
+/// One action of a `CltuPacker` (API-057, API-061). A field that the kind does not use is 0.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ccsds_cltu_packer_action_t {
+    /// `CCSDS_CLTU_PACKER_ACTION_*`.
+    pub kind: u32,
+    /// For `DATA_UNIT`: where the frames are in `out`, one after the other.
+    pub unit: ccsds_range_t,
+    /// For `DATA_UNIT`: how many frames the unit holds.
+    pub frames: usize,
+    /// For `DATA_UNIT`: the Repetitions parameter to request, 1 for the expedited service.
+    pub repetitions: u16,
+    /// For `DATA_UNIT`: 1 when the frames are truncated USLP frames.
+    pub truncated: u8,
+    /// For `DISCARDED`: the octets of the frames held.
+    pub octets: usize,
+}
+
+/// The actions of one input of a `CltuPacker`.
+///
+/// Requirements: LNK-044, LNK-074, CABI-040; docs/04-engines.md §4.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ccsds_cltu_packer_actions_t {
+    /// The number of actions in `items`, at most `CCSDS_CLTU_PACKER_MAX_ACTIONS`.
+    pub count: usize,
+    /// The actions; those from `count` on are zero.
+    pub items: [ccsds_cltu_packer_action_t; CCSDS_CLTU_PACKER_MAX_ACTIONS],
+}
+
+/// A read-only snapshot of a `CltuPacker` (API-056, LNK-002).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ccsds_cltu_packer_status_t {
+    /// Frames taken.
+    pub frames_in: u64,
+    /// Data units returned.
+    pub units_out: u64,
+    /// Frames refused as invalid.
+    pub refused: u64,
+    /// Octets discarded by `RECONFIGURE` (LNK-003).
+    pub discarded_octets: u64,
+    /// The unit in progress, in octets.
+    pub pending: ccsds_link_occupancy_t,
+}
+
+/// The packer configuration of `c`.
+fn cp_config(c: &ccsds_cltu_packer_config_t) -> Result<CltuPackerConfig> {
+    let proto = match protocol(&c.channel)? {
+        #[cfg(feature = "tc")]
+        ccsds_link_protocol::CCSDS_LINK_PROTOCOL_TC => CltuProtocol::Tc,
+        #[cfg(not(feature = "tc"))]
+        ccsds_link_protocol::CCSDS_LINK_PROTOCOL_TC => return Err(unsupported_protocol()),
+        #[cfg(feature = "uslp")]
+        ccsds_link_protocol::CCSDS_LINK_PROTOCOL_USLP => CltuProtocol::Uslp,
+        #[cfg(not(feature = "uslp"))]
+        ccsds_link_protocol::CCSDS_LINK_PROTOCOL_USLP => return Err(unsupported_protocol()),
+        ccsds_link_protocol::CCSDS_LINK_PROTOCOL_TM
+        | ccsds_link_protocol::CCSDS_LINK_PROTOCOL_AOS => return Err(unsupported_protocol()),
+    };
+    CltuPackerConfig::new(proto, c.max_frames, c.max_unit_len)
+}
+
+// SAFETY: `head` and `bufs` are the only fields of `CltuPacker`, offsets come from `offset_of!`,
+// and `CltuPackerBuffers` is plain octet arrays, valid when zeroed (OI-91).
+handle::impl_in_place!(unsafe <const NU: usize> CltuPacker<NU> {
+    Head = CltuPackerHead;
+    Buffers = CltuPackerBuffers<NU>;
+});
+
+/// One step of `engine` (API-057).
+fn cp_run(
+    engine: &mut CltuPackerState,
+    input: &ccsds_cltu_packer_input_t,
+    data: &[u8],
+    area: &mut crate::abi::UninitBuf<'_>,
+) -> Result<CltuActions> {
+    let input = match parse::<ccsds_cltu_packer_input>(input.kind)? {
+        ccsds_cltu_packer_input::CCSDS_CLTU_PACKER_INPUT_ADD_FRAME => {
+            CltuInput::AddFrame(FrameIn {
+                frame: data,
+                qos: qos(input.qos)?,
+                repetitions: Repetitions::new(input.repetitions).ok_or_else(invalid_argument)?,
+                truncated: flag(input.truncated)?,
+            })
+        }
+        ccsds_cltu_packer_input::CCSDS_CLTU_PACKER_INPUT_FLUSH => CltuInput::Flush,
+        ccsds_cltu_packer_input::CCSDS_CLTU_PACKER_INPUT_RECONFIGURE => {
+            CltuInput::Reconfigure(cp_config(&input.config)?)
+        }
+    };
+    engine.step(input, area)
+}
+
+fn cp_action(output: &CltuOutput) -> ccsds_cltu_packer_action_t {
+    match output {
+        CltuOutput::DataUnit(u) => ccsds_cltu_packer_action_t {
+            kind: CCSDS_CLTU_PACKER_ACTION_DATA_UNIT,
+            unit: range(u.unit),
+            frames: u.frames,
+            repetitions: u.repetitions.get(),
+            truncated: u8::from(u.truncated),
+            ..ccsds_cltu_packer_action_t::default()
+        },
+        CltuOutput::Discarded { octets } => ccsds_cltu_packer_action_t {
+            kind: CCSDS_CLTU_PACKER_ACTION_DISCARDED,
+            octets: *octets,
+            ..ccsds_cltu_packer_action_t::default()
+        },
+    }
+}
+
+/// Places a `CltuPacker` with no frame held in `storage` (LNK-044; CABI-031, CABI-032).
+///
+/// # Errors
+/// `CCSDS_ERR_INVALID_FIELD` for `NULL` or misaligned `storage` or `cfg` or a constant that is
+/// none; `CCSDS_ERR_INVALID_CONFIG` (`link_protocol`) for TM and AOS, (`max_frames_per_unit`) for
+/// 0 frames, (`max_unit_len`) for 0 octets; `CCSDS_ERR_CAPACITY_EXCEEDED` (`max_unit_len`) above
+/// `CCSDS_LINK_MAX_FRAME_OCTETS`.
+///
+/// # Safety
+/// `storage` is valid for writes of one `ccsds_cltu_packer_t` and outlives its use; `cfg` is
+/// valid for a read; `err` is `NULL` or valid for one write.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ccsds_cltu_packer_init(
+    storage: *mut ccsds_cltu_packer_t,
+    cfg: *const ccsds_cltu_packer_config_t,
+    err: *mut crate::ccsds_error_detail_t,
+) -> u32 {
+    // SAFETY: `err` is NULL or valid for one write as `# Safety` states; `abi::err_slot` checks
+    // alignment and range.
+    unsafe { abi::err_slot(err) }.call(|| {
+        // SAFETY: `cfg` is valid for a read as `# Safety` states; `abi::read` checks NULL and
+        // alignment.
+        let cfg = unsafe { abi::read(cfg) }?;
+        let head = CltuPacker::<U>::new_head(cp_config(&cfg)?)?;
+        // SAFETY: `storage` is valid for writes as `# Safety` states; `handle::init_engine` checks
+        // NULL and alignment.
+        unsafe { handle::init_engine(storage, head) }
+    })
+}
+
+handle::step_io!(
+    ccsds_cltu_packer_t,
+    ccsds_cltu_packer_input_t,
+    ccsds_cltu_packer_actions_t
+);
+
+impl handle::Step for ccsds_cltu_packer_t {
+    fn step(
+        state: &mut CltuPackerState,
+        input: &ccsds_cltu_packer_input_t,
+        data: &[u8],
+        area: &mut crate::abi::UninitBuf<'_>,
+        actions: Out<'_, ccsds_cltu_packer_actions_t>,
+    ) -> Result<()> {
+        let list = cp_run(state, input, data, area)?;
+        let mut result = ccsds_cltu_packer_actions_t::default();
+        result.count = fill_actions(&list, &mut result.items, cp_action);
+        actions.set(result);
+        Ok(())
+    }
+}
+
+/// Runs one input of the `CltuPacker` (API-057, CABI-040).
+///
+/// The frames of a unit go to `out`, which must hold at least twice `max_unit_len` octets for
+/// `ADD_FRAME` and `max_unit_len` for `FLUSH` (LNK-075).
+///
+/// # Errors
+/// `CCSDS_ERR_INVALID_HANDLE`; `CCSDS_ERR_INVALID_FIELD` for a CABI-022 violation, a flag that
+/// is not 0 or 1, a constant that is none, or 0 `repetitions`; for `ADD_FRAME`:
+/// `CCSDS_ERR_LENGTH_MISMATCH` (`frame_len`), `CCSDS_ERR_OUT_OF_RANGE` (`max_unit_len`),
+/// `CCSDS_ERR_INVALID_FIELD` (`truncated_frame_len`), `CCSDS_ERR_BUFFER_TOO_SMALL`; for
+/// `FLUSH`: `CCSDS_ERR_BUFFER_TOO_SMALL`; for `RECONFIGURE`: as `ccsds_cltu_packer_init`, and
+/// `CCSDS_ERR_INVALID_CONFIG` (`link_protocol`) for another protocol. The engine is unchanged
+/// and `actions` is not written.
+///
+/// # Safety
+/// `h` is a handle from `ccsds_cltu_packer_init` whose storage is still valid, or detectably
+/// invalid storage; `input` is valid for a read, and its `data` for `data_len` octets; `out` is
+/// valid for `out_cap` octets of writes (it may be `NULL` when `out_cap` is 0); `actions` is
+/// valid for one write; `err` is `NULL` or valid for one write. No other thread uses the
+/// storage (CABI-050).
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ccsds_cltu_packer_step(
+    h: *mut ccsds_cltu_packer_t,
+    input: *const ccsds_cltu_packer_input_t,
+    out: *mut u8,
+    out_cap: usize,
+    actions: *mut ccsds_cltu_packer_actions_t,
+    err: *mut crate::ccsds_error_detail_t,
+) -> u32 {
+    // SAFETY: every pointer is valid as `# Safety` states; `handle` checks them.
+    unsafe { handle::step::<ccsds_cltu_packer_t>(h, input, out, out_cap, actions, err) }
+}
+
+/// Reads the counters and the occupancy of the `CltuPacker` (API-056, LNK-002). It changes
+/// nothing.
+///
+/// # Errors
+/// `CCSDS_ERR_INVALID_HANDLE`; `CCSDS_ERR_INVALID_FIELD` for a CABI-022 violation.
+///
+/// # Safety
+/// As for [`ccsds_cltu_packer_step`]; `status` is valid for one write.
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ccsds_cltu_packer_status(
+    h: *mut ccsds_cltu_packer_t,
+    status: *mut ccsds_cltu_packer_status_t,
+    err: *mut crate::ccsds_error_detail_t,
+) -> u32 {
+    // SAFETY: every pointer is valid as `# Safety` states; `handle::read_out` checks them.
+    unsafe {
+        handle::read_out(h, status, err, |state| {
+            let s = state.status();
+            ccsds_cltu_packer_status_t {
+                frames_in: s.frames_in.get(),
+                units_out: s.units_out.get(),
+                refused: s.refused.get(),
+                discarded_octets: s.discarded_octets.get(),
+                pending: s.pending.into(),
+            }
+        })
+    }
+}
+
+/// Releases the storage: later calls on it fail with `CCSDS_ERR_INVALID_HANDLE` (CABI-032). An
+/// invalid handle is ignored.
+///
+/// # Safety
+/// As for [`ccsds_cltu_packer_step`].
+#[expect(
+    unsafe_code,
+    reason = "C ABI entry point: unmangled, takes raw pointers (GEN-071)"
+)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ccsds_cltu_packer_deinit(h: *mut ccsds_cltu_packer_t) {
+    // SAFETY: forwarded from the caller; `handle::deinit` checks the tag.
+    unsafe { handle::deinit(h) }
+}

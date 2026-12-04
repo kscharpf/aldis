@@ -1,14 +1,14 @@
-//! Calls every public `aldis-tm` API (VER-010, M2 D16) and runs every `test-vectors/tm/` case
+//! Calls every public `ccsds-tm` API (VER-010, M2 D16) and runs every `test-vectors/tm/` case
 //! (`vector`). Inputs pass through `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::ocf::Ocf;
-use aldis_core::oid::{OidGenerator, OidGeneratorGalois};
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_core::{Anomaly as _, AnomalySet, Check, DecodeMode, Error, ErrorKind};
-use aldis_tm::{
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::ocf::Ocf;
+use ccsds_core::oid::{OidGenerator, OidGeneratorGalois};
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_core::{Anomaly as _, AnomalySet, Check, DecodeMode, Error, ErrorKind};
+use ccsds_tm::{
     DataFieldContent, DataFieldStatus, FirstHeaderPointer, FshLen, McFrameCount, NoSdls,
     PacketOffset, PacketPointer, SegmentLengthId, TmAnomaly, TmFrame, TmFrameContent,
     TmFrameFields, TmFrameWriter, TmMasterChannelConfig, TmPhysicalChannelConfig, TmPlan,
@@ -233,7 +233,7 @@ fn frames(t: &mut Tally, mc: &TmMasterChannelConfig, vc0: VcId<3>, vc1: VcId<3>,
     t.check(one == frame);
 }
 
-/// Runs the `aldis-tm` group.
+/// Runs the `ccsds-tm` group.
 pub fn run(t: &mut Tally) {
     header_group(t);
     frame_group(t);
@@ -265,7 +265,7 @@ fn opt_size(map: Map, key: &str) -> Result<usize, Fail> {
 }
 
 /// The physical channel, and the master channel when the configuration has an SCID, built in
-/// the order of `crates/aldis-tm/tests/vectors.rs`.
+/// the order of `crates/ccsds-tm/tests/vectors.rs`.
 fn config(cfg: Map) -> Result<(TmPhysicalChannelConfig, Option<TmMasterChannelConfig>), Fail> {
     let pc = TmPhysicalChannelConfig::new(bb(cfg.size("frame_len")?), bb(cfg.flag("fecf")?))?;
     if crate::vectors::get(cfg, "scid").is_none() {
@@ -454,7 +454,7 @@ fn encode_oid(p: Map, mc: &TmMasterChannelConfig, out: &mut Out, scratch: &mut S
     Ok(())
 }
 
-/// One `test-vectors/tm/` case, as `crates/aldis-tm/tests/vectors.rs` runs it.
+/// One `test-vectors/tm/` case, as `crates/ccsds-tm/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, out: &mut Out, scratch: &mut Scratch) -> Run {
     let mode = if case.lenient {
         DecodeMode::Lenient

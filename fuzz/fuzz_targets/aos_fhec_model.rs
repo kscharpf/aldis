@@ -1,4 +1,4 @@
-//! The FHEC decoder against the table model of `aldis-testkit` (M2 plan D10): for an arbitrary
+//! The FHEC decoder against the table model of `ccsds-testkit` (M2 plan D10): for an arbitrary
 //! received header the decoder corrects exactly what the model corrects and fails exactly where
 //! the model has no entry; an encoded header decodes with zero corrections; and one or two
 //! symbol errors on it are corrected back (AOS-013, AOS-014, GEN-020).
@@ -6,9 +6,9 @@
 
 // req: AOS-013, AOS-014, GEN-020, VER-022
 
-use aldis_aos::fhec::{self, CorrectedSymbols};
-use aldis_core::ErrorKind;
-use aldis_testkit::oracle::fhec as model;
+use ccsds_aos::fhec::{self, CorrectedSymbols};
+use ccsds_core::ErrorKind;
+use ccsds_testkit::oracle::fhec as model;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

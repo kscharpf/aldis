@@ -7,9 +7,9 @@
 
 // req: CMN-010, CMN-011, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::field;
-use aldis_core::ocf::{FsrReport, OCF_LEN, Ocf, ProjectSpecificReport, Type1Report};
+use ccsds_core::ErrorKind;
+use ccsds_core::field;
+use ccsds_core::ocf::{FsrReport, OCF_LEN, Ocf, ProjectSpecificReport, Type1Report};
 use libfuzzer_sys::fuzz_target;
 
 /// The model: 0 for a Type-1 Report, 2 for project-specific, 3 for an SDLS FSR.
@@ -56,7 +56,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(FsrReport::new(octets).is_some(), kind == 3);
 
         // A rejection names the first bit that disagrees.
-        let named = |e: aldis_core::Error| {
+        let named = |e: ccsds_core::Error| {
             assert_eq!(e.kind(), ErrorKind::InvalidField);
             e.field()
         };

@@ -4,7 +4,7 @@ For people. Agents are not told to read this file: the rules are in [AGENTS.md](
 
 ## AGENTS.md
 
-- **Coverage waiver shrink.** The train's coverage check said "waived but only N missed; shrink the waiver" without the command, so AGENTS.md and agent-brief item 3 carried it: run `cargo xtask coverage -p <crate>` with `ALDIS_COVERAGE_SHRINK=1` and commit the result. The error string in `xtask/src/coverage.rs` now names the command, and both sentences were removed.
+- **Coverage waiver shrink.** The train's coverage check said "waived but only N missed; shrink the waiver" without the command, so AGENTS.md and agent-brief item 3 carried it: run `cargo xtask coverage -p <crate>` with `CCSDS_COVERAGE_SHRINK=1` and commit the result. The error string in `xtask/src/coverage.rs` now names the command, and both sentences were removed.
 - **README first.** AGENTS.md used to say "read README.md first"; the "Where things go" table maps the workspace, so a focused task does not need the README on turn 1.
 - **Independent review section.** It repeated the bullets of review.md and of `.claude/agents/reviewer.md`; the protocol now has one copy, [review.md](review.md). `.claude/agents/reviewer.md` no longer reads decision-rights.md; the definition of blocking from its section 2.6 moved to review.md word for word.
 
@@ -108,12 +108,12 @@ Examples that followed the tables of section 2:
 - **2.1.** OI-35 items 1 and 8 (notes only; 231.0 against 732.1) and AOS-018's limits went to the maintainer; items 2, 3, and 5-7 were answered from the text in the same PR (#61).
 - **2.2.** USLP-016 was a new requirement for a SHALL in scope (#61). Adding TV-023 to the M2 exit table (#74) was the maintainer's: it comes from no frame standard.
 - **2.3.** M2 decisions D1-D17 (#56).
-- **2.4.** The negative status codes and `struct_size` first in `aldis_error_detail_t` (#72); `Ocf` closed (#68); `packet_len` kept as one code (#60).
+- **2.4.** The negative status codes and `struct_size` first in `ccsds_error_detail_t` (#72); `Ocf` closed (#68); `packet_len` kept as one code (#60).
 - **2.5.** The C++ loader stays stricter than the Rust runner (#66, follow-up #67) was the maintainer's; moving the FHEC miscorrection case to `fhec_miscorrection.json` (#64) is routine under the file-name rule.
 - **2.6.** The OID and CRC check fix in `cpp/vectors/` (e73db7d, #66), and the follow-up issues #65, #67, #69, are routine. The maintainer's words of 2026-11-08, given in the coordinating session: "we should strive for max 3 review rounds and open non-blocking items at that point become follow-on issues."
 - **2.7.** The cleanup and review-watch policies, and holding the `xtask` split (#75).
 - **2.8.** `cbindgen` 0.29.4 was checked against VER-055 and recorded (#72).
-- **2.9.** The tag `v0.2.0-m1` (#54), the repository made public (#57), the GHCR package `aldis-verify` made public (#63).
+- **2.9.** The tag `v0.2.0-m1` (#54), the repository made public (#57), the GHCR package `metal-ccsds-verify` made public (#63).
 - **2.11.** The kept branch of the `xtask` split (#75).
 
 ### 2.10, merge trains

@@ -7,23 +7,23 @@
 //! with the strict codecs; this module holds the function and the packets inside the frames,
 //! which the check over the golden traces uses.
 
-use aldis::core::DecodeMode;
-use aldis::core::ids::MapId;
-use aldis::core::ids::{SpacecraftId, VcId};
-use aldis::core::ocf::Ocf;
-use aldis::core::security::SecurityLayout;
-use aldis::link::common::{Qos, ValidPvns};
-use aldis::link::extractor::{
+use metal_ccsds::core::DecodeMode;
+use metal_ccsds::core::ids::MapId;
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::link::common::{Qos, ValidPvns};
+use metal_ccsds::link::extractor::{
     ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketExtractorConfig, PacketRun,
 };
-use aldis::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
-use aldis::spp::{PacketType, SequenceFlags, SpacePacket};
-use aldis::tc::{
+use metal_ccsds::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
+use metal_ccsds::spp::{PacketType, SequenceFlags, SpacePacket};
+use metal_ccsds::tc::{
     Clcw, ControlCommand, FrameType, MapConfig, PhysicalChannelConfig, SegmentHeaderUse, TcFrame,
     VcConfig, VcTable,
 };
-use aldis::tm::{FirstHeaderPointer, TmFrame, TmPhysicalChannelConfig};
-use aldis::{aos, uslp};
+use metal_ccsds::tm::{FirstHeaderPointer, TmFrame, TmPhysicalChannelConfig};
+use metal_ccsds::{aos, uslp};
 use refapp_flight::FrameUplink;
 use refapp_flight::command::parse;
 use refapp_flight::event::{APP_CMD_RECEIVED, APP_PACKET_REJECTED, APP_TABLE_RECEIVED};
@@ -190,10 +190,10 @@ fn decode_tc(scenario: &Scenario, level: Level, octets: &[u8]) -> Result<Decoded
     let max = usize::from(tc.max_frame_length.get());
     let id_err = |what: &str, e: &dyn std::fmt::Debug| format!("TC {what} of the scenario: {e:?}");
     let out_of_range = |what: &str| format!("TC {what} of the scenario is out of range");
-    let scid_t = aldis::tc::TcSpacecraftId::new(scid).ok_or_else(|| out_of_range("SCID"))?;
-    let vc_t = aldis::tc::TcVcId::new(tc.vcid.get()).ok_or_else(|| out_of_range("VCID"))?;
+    let scid_t = metal_ccsds::tc::TcSpacecraftId::new(scid).ok_or_else(|| out_of_range("SCID"))?;
+    let vc_t = metal_ccsds::tc::TcVcId::new(tc.vcid.get()).ok_or_else(|| out_of_range("VCID"))?;
     let map = |id: u8| {
-        aldis::tc::TcMapId::new(id)
+        metal_ccsds::tc::TcMapId::new(id)
             .map(|m| MapConfig::new(scid_t, vc_t, m, SecurityLayout::NONE))
             .ok_or_else(|| out_of_range("MAP ID"))
     };
@@ -229,7 +229,9 @@ fn decode_tc(scenario: &Scenario, level: Level, octets: &[u8]) -> Result<Decoded
     Ok(DecodedFrame {
         vcid: frame.vc_id().get(),
         data: frame.data_field().to_vec(),
-        segment_header: frame.segment_header().map(aldis::tc::SegmentHeader::octet),
+        segment_header: frame
+            .segment_header()
+            .map(metal_ccsds::tc::SegmentHeader::octet),
         frame_type: Some(frame_type),
         sequence: Some(frame.sequence_number().get()),
         control_command: frame.control_command(),
@@ -240,7 +242,7 @@ fn decode_tc(scenario: &Scenario, level: Level, octets: &[u8]) -> Result<Decoded
 /// An AOS frame of the downlink (§4.3.1): FHEC corrected, FECF checked, the channel one of the
 /// configured VCs and no OID frame, the `VC_OCF` a CLCW (APP-169, APP-170, APP-173, APP-174).
 fn decode_aos(scenario: &Scenario, octets: &[u8]) -> Result<DecodedFrame, String> {
-    use aldis::core::Check as _;
+    use metal_ccsds::core::Check as _;
     let scid = scenario.spacecraft_id.get();
     let a = &scenario.aos;
     let id_err = |what: &str, e: &dyn std::fmt::Debug| format!("AOS {what} of the scenario: {e:?}");
@@ -667,7 +669,7 @@ impl FramedPackets {
     /// # Errors
     /// If the scenario does not form a configuration.
     pub fn for_variant(scenario: &Scenario, variant: Variant) -> Result<Self, String> {
-        let bad = |e: aldis::core::Error| format!("packet engines of the scenario: {e:?}");
+        let bad = |e: metal_ccsds::core::Error| format!("packet engines of the scenario: {e:?}");
         let tc_up = || -> Result<Up, String> {
             if !scenario.tc.segment_header {
                 return Err(
@@ -704,11 +706,11 @@ impl FramedPackets {
                 .map_err(bad)?
                 .with_delivery(
                     if a::DELIVER_INCOMPLETE_PACKETS {
-                        aldis::link::extractor::IncompletePackets::Deliver
+                        metal_ccsds::link::extractor::IncompletePackets::Deliver
                     } else {
-                        aldis::link::extractor::IncompletePackets::Discard
+                        metal_ccsds::link::extractor::IncompletePackets::Discard
                     },
-                    aldis::link::extractor::IdlePackets::Drop,
+                    metal_ccsds::link::extractor::IdlePackets::Drop,
                 );
                 let down = Down::Aos {
                     realtime: Extractor::new(config).map_err(bad)?,
@@ -725,7 +727,7 @@ impl FramedPackets {
                     .ok_or_else(|| "USLP MAP ID of the scenario is out of range".to_owned())?;
                 let config = PacketExtractorConfig::new(
                     PacketProtocolConfig::Uslp(
-                        UslpParams::new(aldis::uslp::Upid::Packets, map, Qos::Expedited)
+                        UslpParams::new(metal_ccsds::uslp::Upid::Packets, map, Qos::Expedited)
                             .map_err(bad)?,
                     ),
                     ValidPvns::from_versions(&[u::PACKET_VERSION, u::ENCAPSULATION_PACKET_VERSION])
@@ -735,11 +737,11 @@ impl FramedPackets {
                 .map_err(bad)?
                 .with_delivery(
                     if u::DELIVER_INCOMPLETE_PACKETS {
-                        aldis::link::extractor::IncompletePackets::Deliver
+                        metal_ccsds::link::extractor::IncompletePackets::Deliver
                     } else {
-                        aldis::link::extractor::IncompletePackets::Discard
+                        metal_ccsds::link::extractor::IncompletePackets::Discard
                     },
-                    aldis::link::extractor::IdlePackets::Drop,
+                    metal_ccsds::link::extractor::IdlePackets::Drop,
                 );
                 let down = Down::Uslp {
                     realtime: Extractor::new(config).map_err(bad)?,

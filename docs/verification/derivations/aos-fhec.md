@@ -49,7 +49,7 @@ This is the codeword of §2 with the error `0001` in symbol 6 (`4` received as `
 
 S₆ = α⁵⁴ = α⁹, S₇ = α⁶³ = α³, S₈ = α⁷² = α¹², S₉ = α⁸¹ = α⁶.
 
-The decoder of `aldis_aos::fhec::decode`:
+The decoder of `ccsds_aos::fhec::decode`:
 
 1. Not all syndromes are zero, so the header is not a codeword.
 2. The two-error determinant S₇² + S₆S₈ = α⁶ + α²¹ = α⁶ + α⁶ = 0, so at most one error is possible.

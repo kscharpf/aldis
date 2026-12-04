@@ -9,8 +9,8 @@
 
 // req: USLP-002, USLP-012, USLP-015, USLP-016, API-075, GEN-020, VER-022
 
-use aldis_core::security::SecurityLayout;
-use aldis_uslp::{
+use ccsds_core::security::SecurityLayout;
+use ccsds_uslp::{
     Delimited, FrameDelimiter, MapConfig, PhysicalChannelConfig, SecurityScope, TransferFrameType,
     TruncatedFrameLen, UslpFrame, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig, VcParams,
     VcTable, encode_truncated,

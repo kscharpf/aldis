@@ -1,13 +1,13 @@
-//! Bare-metal exerciser for Aldis (docs/milestones/m0-foundations.md WP-5,
+//! Bare-metal exerciser for metal-ccsds (docs/milestones/m0-foundations.md WP-5,
 //! docs/milestones/m1-packets-time.md WP-5, D6, D7).
 //!
 //! **Panic-freedom proof (VER-010, GEN-021):** the panic handler calls
-//! `aldis_panic_is_unreachable`, a symbol that is defined nowhere. A release build (LTO,
+//! `ccsds_panic_is_unreachable`, a symbol that is defined nowhere. A release build (LTO,
 //! `panic = "abort"`) links only if no panic path survives optimization in any code the
-//! exerciser reaches, which is every public API of `aldis-core`, `aldis-time`, `aldis-spp`
-//! (with `time`), `aldis-epp`, `aldis-tm`, `aldis-tc`, `aldis-uslp`, `aldis-aos`, `aldis-sync`,
-//! `aldis-cop1`, `aldis-link`, `aldis-sdls`, and every function `aldis-ffi` exports (M2 plan D16). The handler is `aldis-ffi`'s, with its
-//! feature `panic-unreachable`, because `aldis-ffi` is also built as a static library and so
+//! exerciser reaches, which is every public API of `ccsds-core`, `ccsds-time`, `ccsds-spp`
+//! (with `time`), `ccsds-epp`, `ccsds-tm`, `ccsds-tc`, `ccsds-uslp`, `ccsds-aos`, `ccsds-sync`,
+//! `ccsds-cop1`, `ccsds-link`, `ccsds-sdls`, and every function `ccsds-ffi` exports (M2 plan D16). The handler is `ccsds-ffi`'s, with its
+//! feature `panic-unreachable`, because `ccsds-ffi` is also built as a static library and so
 //! needs one of its own. Feature `inject-panic` plants a reachable panic to show that the check
 //! fails when it should.
 //!
@@ -45,9 +45,9 @@ mod vectors;
 /// The Rust entry point: the reset handler on Cortex-M, called by the start-up code of
 /// `target.rs` on Cortex-R and RISC-V once the stack is set.
 #[expect(unsafe_code, reason = "the entry symbol must not be mangled")]
-// Why this is sound: `aldis_exerciser_main` is the only definition of this symbol in the image.
+// Why this is sound: `ccsds_exerciser_main` is the only definition of this symbol in the image.
 #[unsafe(no_mangle)]
-pub extern "C" fn aldis_exerciser_main() -> ! {
+pub extern "C" fn ccsds_exerciser_main() -> ! {
     let tally = exercise::run();
     target::report(tally.cases, tally.failures, tally.not_representable);
     target::exit(tally.failures == 0 && tally.cases > 0)
@@ -59,8 +59,8 @@ pub extern "C" fn aldis_exerciser_main() -> ! {
     unsafe_code,
     reason = "the fault symbol is referenced from the vector tables"
 )]
-// Why this is sound: `aldis_exerciser_fault` is the only definition of this symbol in the image.
+// Why this is sound: `ccsds_exerciser_fault` is the only definition of this symbol in the image.
 #[unsafe(no_mangle)]
-pub extern "C" fn aldis_exerciser_fault() -> ! {
+pub extern "C" fn ccsds_exerciser_fault() -> ! {
     target::exit(false)
 }

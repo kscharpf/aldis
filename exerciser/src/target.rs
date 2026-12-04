@@ -7,7 +7,7 @@
 //!
 //! | Target | QEMU machine | Entry | Console and exit |
 //! |---|---|---|---|
-//! | `thumbv7em-none-eabihf` | `mps2-an386` (Cortex-M4) | vector table, reset = [`aldis_exerciser_main`](crate::aldis_exerciser_main) | semihosting, `bkpt 0xAB` |
+//! | `thumbv7em-none-eabihf` | `mps2-an386` (Cortex-M4) | vector table, reset = [`ccsds_exerciser_main`](crate::ccsds_exerciser_main) | semihosting, `bkpt 0xAB` |
 //! | `armv7r-none-eabihf` | `none` with `-cpu cortex-r5f`; also `mps3-an536` (Cortex-R52, QEMU ≥ 9.0) | `_start`: stack, VFP on | semihosting, `svc 0x123456` (A32) |
 //! | `riscv32imac-unknown-none-elf` | `virt` (RV32) | `_start`: stack, `mtvec` | semihosting, `slli`/`ebreak`/`srai` |
 //! | `riscv64gc-unknown-none-elf` | `virt` (RV64) | the same as RV32 | the same as RV32 |
@@ -15,11 +15,11 @@
 //!
 //! QEMU loads the ELF and zero-fills memory, so no copy or clear loop is needed.
 
-/// Writes `aldis-exerciser: <cases> cases, <failures> failed, <n> not representable` to
+/// Writes `ccsds-exerciser: <cases> cases, <failures> failed, <n> not representable` to
 /// the console.
 pub fn report(cases: u32, failures: u32, not_representable: u32) {
     let mut line = Line::new();
-    line.push(b"aldis-exerciser: ");
+    line.push(b"ccsds-exerciser: ");
     line.number(cases);
     line.push(b" cases, ");
     line.number(failures);
@@ -162,7 +162,7 @@ mod semihosting {
 /// Cortex-M4 on QEMU `mps2-an386`: the hardware loads the stack pointer from the vector table.
 #[cfg(cortex_m)]
 mod cortex_m {
-    use crate::{aldis_exerciser_fault, aldis_exerciser_main};
+    use crate::{ccsds_exerciser_fault, ccsds_exerciser_main};
 
     /// Exception vectors after the initial stack pointer: reset, then NMI … `SysTick`.
     #[expect(
@@ -173,21 +173,21 @@ mod cortex_m {
     #[unsafe(link_section = ".vector_table.exceptions")]
     #[used]
     static EXCEPTIONS: [extern "C" fn() -> !; 15] = [
-        aldis_exerciser_main,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
-        aldis_exerciser_fault,
+        ccsds_exerciser_main,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
+        ccsds_exerciser_fault,
     ];
 
     /// Semihosting call: `bkpt 0xAB` with the operation in r0 and its argument in r1.
@@ -209,7 +209,7 @@ mod cortex_m {
 }
 
 /// Cortex-R in A32 state. QEMU starts the image at `_start` (ELF entry); the vector table at
-/// address 0 sends every exception to `aldis_exerciser_fault` with a fresh stack. It serves
+/// address 0 sends every exception to `ccsds_exerciser_fault` with a fresh stack. It serves
 /// both the Cortex-R5F (low vectors, SCTLR.V = 0) and the Cortex-R52, which starts in Hyp
 /// mode with HVBAR = 0.
 #[cfg(cortex_r)]
@@ -222,15 +222,15 @@ mod cortex_r {
         core::arch::global_asm!(
             ".section .vector_table, \"ax\", %progbits",
             ".arm",
-            "aldis_vectors:",
+            "ccsds_vectors:",
             "  ldr pc, =_start",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
-            "  ldr pc, =aldis_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
+            "  ldr pc, =ccsds_fault_entry",
             "  .ltorg",
             ".section .text._start, \"ax\", %progbits",
             ".global _start",
@@ -245,11 +245,11 @@ mod cortex_r {
             "  isb",
             "  mov r0, #0x40000000",
             "  vmsr fpexc, r0",
-            "  bl aldis_exerciser_main",
+            "  bl ccsds_exerciser_main",
             "  b .",
-            "aldis_fault_entry:",
+            "ccsds_fault_entry:",
             "  ldr sp, =_stack_top",
-            "  b aldis_exerciser_fault",
+            "  b ccsds_exerciser_fault",
         );
     }
 
@@ -285,14 +285,14 @@ mod riscv {
             ".global _start",
             "_start:",
             "  la sp, _stack_top",
-            "  la t0, aldis_trap",
+            "  la t0, ccsds_trap",
             "  csrw mtvec, t0",
-            "  call aldis_exerciser_main",
+            "  call ccsds_exerciser_main",
             "  j .",
             ".p2align 2",
-            "aldis_trap:",
+            "ccsds_trap:",
             "  la sp, _stack_top",
-            "  j aldis_exerciser_fault",
+            "  j ccsds_exerciser_fault",
         );
     }
 
@@ -331,7 +331,7 @@ mod riscv {
 /// window 1 invalid, points TBR at the trap table, sets the stack, and enables traps. The trap
 /// table sends window overflow and underflow (trap types 5 and 6) to the usual spill and fill
 /// handlers, which read the number of windows from ASR17 (LEON), and every other trap to
-/// `aldis_exerciser_fault` with fresh window state and stack.
+/// `ccsds_exerciser_fault` with fresh window state and stack.
 #[cfg(sparc)]
 mod leon3 {
     /// APBUART data register: QEMU `hw/sparc/leon3.c` (`LEON3_UART_OFFSET`) and
@@ -406,7 +406,7 @@ mod leon3 {
         // with traps disabled in the invalid window, touch only its locals, %g1 (saved and
         // restored), WIM, and the 64-byte register save area of the window they spill or fill,
         // which the SPARC ABI reserves at that window's %sp. Every other trap restarts from a fresh
-        // stack in `aldis_exerciser_fault`, which never returns.
+        // stack in `ccsds_exerciser_fault`, which never returns.
         core::arch::global_asm!(
             ".section .text._start, \"ax\", @progbits",
             ".global _start",
@@ -417,7 +417,7 @@ mod leon3 {
             "  nop",
             "  nop",
             "  wr %g0, {wim}, %wim",
-            "  set aldis_traps, %g1",
+            "  set ccsds_traps, %g1",
             "  wr %g1, %g0, %tbr",
             "  set _stack_top, %g1",
             "  sub %g1, 96, %sp",
@@ -427,11 +427,11 @@ mod leon3 {
             "  nop",
             "  nop",
             "  nop",
-            "  call aldis_exerciser_main",
+            "  call ccsds_exerciser_main",
             "  nop",
             "1: ba 1b",
             "  nop",
-            "aldis_fault_entry:",
+            "ccsds_fault_entry:",
             "  set {psr_off}, %g1",
             "  wr %g1, %g0, %psr",
             "  nop",
@@ -446,13 +446,13 @@ mod leon3 {
             "  nop",
             "  nop",
             "  nop",
-            "  call aldis_exerciser_fault",
+            "  call ccsds_exerciser_fault",
             "  nop",
             "2: ba 2b",
             "  nop",
             // Window overflow: entered in the invalid window. Rotate WIM right by one, spill
             // the next window (the oldest valid one) to its stack, return to the `save`.
-            "aldis_window_overflow:",
+            "ccsds_window_overflow:",
             "  rd %wim, %l3",
             "  rd %asr17, %l4",
             "  and %l4, 0x1f, %l4",
@@ -479,7 +479,7 @@ mod leon3 {
             "  rett %l2",
             // Window underflow: entered one window below the `restore` that trapped. Rotate
             // WIM left by one, fill the window above that one from its stack, return.
-            "aldis_window_underflow:",
+            "ccsds_window_underflow:",
             "  rd %wim, %l3",
             "  rd %asr17, %l4",
             "  and %l4, 0x1f, %l4",
@@ -505,25 +505,25 @@ mod leon3 {
             "  jmp %l1",
             "  rett %l2",
             // Trap table: 256 entries of four instructions, 4 KiB aligned (TBR.TBA).
-            ".section .text.aldis_traps, \"ax\", @progbits",
+            ".section .text.ccsds_traps, \"ax\", @progbits",
             ".balign 4096",
-            "aldis_traps:",
+            "ccsds_traps:",
             ".rept 5",
-            "  ba aldis_fault_entry",
+            "  ba ccsds_fault_entry",
             "  nop",
             "  nop",
             "  nop",
             ".endr",
-            "  ba aldis_window_overflow",
+            "  ba ccsds_window_overflow",
             "  nop",
             "  nop",
             "  nop",
-            "  ba aldis_window_underflow",
+            "  ba ccsds_window_underflow",
             "  nop",
             "  nop",
             "  nop",
             ".rept 249",
-            "  ba aldis_fault_entry",
+            "  ba ccsds_fault_entry",
             "  nop",
             "  nop",
             "  nop",

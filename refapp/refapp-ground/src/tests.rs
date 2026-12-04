@@ -6,8 +6,8 @@
 )]
 
 use crate::{Call, Execution, GroundError, GroundNode, OpsEntry, telemetry};
-use aldis::core::ids::{Apid, SeqCount};
-use aldis::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode};
+use metal_ccsds::core::ids::{Apid, SeqCount};
+use metal_ccsds::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode};
 use refapp_scenario::{
     Delivered, Duration, Instant, Node, Output, StepInput, TableId, TableLength, Variant,
 };

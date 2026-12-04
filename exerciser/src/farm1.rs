@@ -1,17 +1,17 @@
-//! Calls every public `aldis-cop1` FARM-1 API (VER-010; M3 WP-3). Inputs pass through
+//! Calls every public `ccsds-cop1` FARM-1 API (VER-010; M3 WP-3). Inputs pass through
 //! `black_box`.
 
 use core::hint::black_box as bb;
 
-use aldis_cop1::{
+use ccsds_cop1::{
     Actions, FARM1_MAX_ACTIONS, FARM1_TABLE, Farm1, Farm1Config, Farm1Event, Farm1Frame,
     Farm1Input, Farm1Notify, Farm1Output, Farm1State, Farm1Window, FduKind, OutRange,
 };
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::{NoSecurity, SecurityLayout};
-use aldis_core::time::Instant;
-use aldis_core::{DecodeMode, ErrorKind, Plain, SecuritySlices, field};
-use aldis_tc::{
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::security::{NoSecurity, SecurityLayout};
+use ccsds_core::time::Instant;
+use ccsds_core::{DecodeMode, ErrorKind, Plain, SecuritySlices, field};
+use ccsds_tc::{
     ClcwStatus, ControlCommand, CopInEffect, FrameData, FrameFields, FrameType,
     PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig, VcTable,
     check_frame, encode,
@@ -96,7 +96,7 @@ fn tc_group(t: &mut Tally) {
 
 /// A Type-AD, Type-BD, and Type-BC USLP frame mapped to FARM-1 inputs (`from_uslp`; #718).
 fn uslp_group(t: &mut Tally) {
-    use aldis_uslp as u;
+    use ccsds_uslp as u;
     let (Some(scid), Some(vc), Some(map), Ok(count_len)) = (
         u::UslpSpacecraftId::new(bb(0x155)),
         u::UslpVcId::new(bb(5)),
@@ -176,14 +176,14 @@ fn uslp_group(t: &mut Tally) {
 /// Checks `Farm1Frame::from_uslp` and `Farm1Input::from_uslp` on one checked, plain USLP frame.
 fn check_uslp_farm1(
     t: &mut Tally,
-    kind: aldis_uslp::FrameKind,
-    upid: aldis_uslp::Upid,
+    kind: ccsds_uslp::FrameKind,
+    upid: ccsds_uslp::Upid,
     set: ControlCommand,
-    plain: &Plain<aldis_core::Checked<aldis_uslp::UslpFrame<'_>>>,
+    plain: &Plain<ccsds_core::Checked<ccsds_uslp::UslpFrame<'_>>>,
 ) {
-    use aldis_uslp as u;
+    use ccsds_uslp as u;
     let is_bad_bc = kind == u::FrameKind::ProtocolControl && upid != u::Upid::Cop1ControlCommands;
-    let is_reserved_cmd = |e: aldis_core::Error| {
+    let is_reserved_cmd = |e: ccsds_core::Error| {
         e.kind() == ErrorKind::ReservedValue && e.field() == Some(field::CONTROL_COMMAND)
     };
     let frame = Farm1Frame::from_uslp(plain);
@@ -235,7 +235,7 @@ fn step_tc(
     payload: &[u8],
     buffer_available: bool,
     out: &mut [u8],
-) -> aldis_core::Result<Step> {
+) -> ccsds_core::Result<Step> {
     let mut wire = [0_u8; 32];
     let total = 5usize.saturating_add(payload.len());
     let flags = match frame_type {
@@ -244,7 +244,7 @@ fn step_tc(
         FrameType::Bc => 0x30,
     };
     let len_minus_1 = u16::try_from(total.saturating_sub(1))
-        .map_err(|_| aldis_core::Error::new(ErrorKind::InternalError))?;
+        .map_err(|_| ccsds_core::Error::new(ErrorKind::InternalError))?;
     let vc_len = (u16::from(vc_id.get()) << 10) | len_minus_1;
     let [hi, lo] = vc_len.to_be_bytes();
     if let Some(hdr) = wire.get_mut(..5) {
@@ -253,7 +253,7 @@ fn step_tc(
     if let Some(dst) = wire.get_mut(5..total) {
         dst.copy_from_slice(payload);
     }
-    let scid = TcSpacecraftId::new(0).ok_or(aldis_core::Error::new(ErrorKind::InternalError))?;
+    let scid = TcSpacecraftId::new(0).ok_or(ccsds_core::Error::new(ErrorKind::InternalError))?;
     let pc = PhysicalChannelConfig::new(1024, false)?;
     let vcc = VcConfig::new(
         scid,
@@ -264,7 +264,7 @@ fn step_tc(
     let table = VcTable::<1, 0>::new(pc, &[vcc], &[])?;
     let slice = wire
         .get(..total)
-        .ok_or(aldis_core::Error::new(ErrorKind::InternalError))?;
+        .ok_or(ccsds_core::Error::new(ErrorKind::InternalError))?;
     let checked = check_frame(bb(slice), &table, DecodeMode::Lenient).map_err(|r| r.error())?;
     let plain = checked.into_view().into_plain(NoSecurity)?;
     f.step(bb(Farm1Input::from_tc(&plain, buffer_available)), NOW, out)

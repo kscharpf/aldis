@@ -16,15 +16,15 @@ use super::{
     PARTIAL_DISCARDED,
 };
 use crate::{Call, Execution, Fop1Directive, GroundNode, OpsEntry};
-use aldis::aos::{
+use metal_ccsds::aos::{
     AosEdition, AosFrameContent, AosFrameFields, AosPhysicalChannelConfig, AosVirtualChannelConfig,
     DataFieldContent, PacketOffset, PacketPointer, PduHeader, VcFrameCount, VcTable, encode,
     encode_oid,
 };
-use aldis::core::ids::{Apid, SeqCount, VcId};
-use aldis::core::ocf::Ocf;
-use aldis::core::oid::OidGenerator;
-use aldis::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
+use metal_ccsds::core::ids::{Apid, SeqCount, VcId};
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::oid::OidGenerator;
+use metal_ccsds::spp::{PacketFields, PacketType, SequenceFlags, SppConfig, encode as spp_encode};
 use refapp_scenario::generated::SPACECRAFT_ID;
 use refapp_scenario::{Delivered, Instant, Node, Output, StepInput, Variant};
 
@@ -108,7 +108,7 @@ fn frame_of(
     out
 }
 
-type SpacecraftId10 = aldis::core::ids::SpacecraftId<10>;
+type SpacecraftId10 = metal_ccsds::core::ids::SpacecraftId<10>;
 
 /// An idle `M_PDU` of VC 7 (APP-170, APP-172).
 fn idle_frame(count: u32, ocf: [u8; 4]) -> Vec<u8> {

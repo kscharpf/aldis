@@ -1,28 +1,28 @@
-//! Random packets compared between Aldis and NASA cFE's `MSG` module (VER-040,
+//! Random packets compared between metal-ccsds and NASA cFE's `MSG` module (VER-040,
 //! cross-checks.md §2).
 //!
-//! The packets come from `aldis_testkit::strategies::spp`, built by `aldis-spp`'s own encoder,
+//! The packets come from `ccsds_testkit::strategies::spp`, built by `ccsds-spp`'s own encoder,
 //! with a fixed seed so that every run checks the same cases. Each property compares both ways:
-//! cFE reads what Aldis wrote, and cFE builds from the same fields the octets Aldis wrote.
+//! cFE reads what metal-ccsds wrote, and cFE builds from the same fields the octets metal-ccsds wrote.
 
-use aldis_spp::{PacketFields, PacketType, SppConfig, encode};
-use aldis_testkit::strategies::proptest::prelude::*;
-use aldis_testkit::strategies::proptest::strategy::ValueTree;
-use aldis_testkit::strategies::proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
-use aldis_testkit::strategies::{octets, spp};
-use aldis_time::{Cuc, CucEpoch, CucFormat, CucValue, TimeCode};
+use ccsds_spp::{PacketFields, PacketType, SppConfig, encode};
+use ccsds_testkit::strategies::proptest::prelude::*;
+use ccsds_testkit::strategies::proptest::strategy::ValueTree;
+use ccsds_testkit::strategies::proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+use ccsds_testkit::strategies::{octets, spp};
+use ccsds_time::{Cuc, CucEpoch, CucFormat, CucValue, TimeCode};
 
 use crate::cfe_msg::{self, Fields, Header};
 
 /// The seed of every property run, so that the cases are the same in each run.
-const SEED: [u8; 32] = *b"aldis-crosscheck-cfe-msg-v7.0.1!";
+const SEED: [u8; 32] = *b"ccsds-crosscheck-cfe-msg-v7.0.1!";
 
 /// The result of one property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertyReport {
     /// What the property compares.
     pub name: &'static str,
-    /// Cases on which cFE and Aldis agree.
+    /// Cases on which cFE and metal-ccsds agree.
     pub agreed: usize,
     /// Disagreements: the case and the differences.
     pub disagreements: Vec<String>,
@@ -61,7 +61,7 @@ pub fn run() -> Vec<PropertyReport> {
 /// Draws `cases` values from `strategy` with the fixed seed and checks each with `check`.
 ///
 /// # Panics
-/// If the strategy rejects too many values to produce one, which `aldis_testkit`'s strategies
+/// If the strategy rejects too many values to produce one, which `ccsds_testkit`'s strategies
 /// do not.
 fn property<S: Strategy>(
     name: &'static str,
@@ -106,7 +106,7 @@ const fn cfe_fields(fields: PacketFields, secondary_header: bool) -> Fields {
     }
 }
 
-/// cFE reads the fields Aldis encoded, and builds the same octets from them.
+/// cFE reads the fields metal-ccsds encoded, and builds the same octets from them.
 fn header_agrees(packet: &spp::EncodedSpacePacket) -> Result<(), String> {
     let fields = cfe_fields(packet.fields, !packet.secondary_header.is_empty());
     let want = Header {
@@ -120,12 +120,12 @@ fn header_agrees(packet: &spp::EncodedSpacePacket) -> Result<(), String> {
     };
     let got = cfe_msg::read_header(&packet.octets).map_err(|e| format!("cFE returns {e}"))?;
     if got != want {
-        return Err(format!("cFE reads {got:?}, Aldis encoded {want:?}"));
+        return Err(format!("cFE reads {got:?}, metal-ccsds encoded {want:?}"));
     }
     let built = cfe_msg::build(fields, &packet.data_field()).map_err(|e| e.to_string())?;
     if built != packet.octets {
         return Err(format!(
-            "{fields:?}: cFE builds {} octets that differ from Aldis's {}",
+            "{fields:?}: cFE builds {} octets that differ from metal-ccsds's {}",
             built.len(),
             packet.octets.len()
         ));
@@ -134,7 +134,7 @@ fn header_agrees(packet: &spp::EncodedSpacePacket) -> Result<(), String> {
 }
 
 /// A telemetry packet whose secondary header is a CUC 4+2 time code without a P-field: cFE
-/// reads the time Aldis wrote, and writes the same octets into a packet it built.
+/// reads the time metal-ccsds wrote, and writes the same octets into a packet it built.
 fn time_agrees(fields: PacketFields, coarse: u32, fine: u16, user: &[u8]) -> Result<(), String> {
     let fields = PacketFields {
         packet_type: PacketType::Telemetry,
@@ -159,7 +159,7 @@ fn time_agrees(fields: PacketFields, coarse: u32, fine: u16, user: &[u8]) -> Res
     let read = cfe_msg::read_time(&octets).map_err(|e| format!("cFE returns {e}"))?;
     if read != (coarse, subseconds) {
         return Err(format!(
-            "cFE reads {read:?}, Aldis wrote ({coarse}, {subseconds:#010x})"
+            "cFE reads {read:?}, metal-ccsds wrote ({coarse}, {subseconds:#010x})"
         ));
     }
     let data_field = [tfield.as_slice(), user].concat();
@@ -172,7 +172,7 @@ fn time_agrees(fields: PacketFields, coarse: u32, fine: u16, user: &[u8]) -> Res
         .map_err(|e| format!("cFE returns {e}"))?;
     if written != octets {
         return Err(format!(
-            "cFE writes the time ({coarse}, {subseconds:#010x}) differently from Aldis"
+            "cFE writes the time ({coarse}, {subseconds:#010x}) differently from metal-ccsds"
         ));
     }
     Ok(())

@@ -27,8 +27,8 @@
 //! **Exemptions.** [`EXEMPTIONS`] lists each finding that is not a gap, as an `[[exemption]]`
 //! table with the item's path and a reason: a length or offset whose only bound is the type, a
 //! raw wire value of a lenient view (API-032), a full-width counter. The path is that of the
-//! definition (`aldis_core::layout::FrameLayout.frame_len`,
-//! `aldis_tm::header::PacketPointer::StartsAt.0`), or of the re-export for an item of a private
+//! definition (`ccsds_core::layout::FrameLayout.frame_len`,
+//! `ccsds_tm::header::PacketPointer::StartsAt.0`), or of the re-export for an item of a private
 //! module. An exemption without a reason, with an unknown key, listed twice, or that no longer
 //! matches a finding is a problem, so the list stays exact.
 //!
@@ -47,22 +47,22 @@ use crate::repo;
 /// The codec crates (Layers 0 and 1): `rs020` checks their public API, and `restricted` reads
 /// the public types of the same crates. A codec crate belongs here and so reaches both checks.
 pub const CODEC_CRATES: &[&str] = &[
-    "aldis-core",
-    "aldis-time",
-    "aldis-spp",
-    "aldis-epp",
-    "aldis-tm",
-    "aldis-tc",
-    "aldis-aos",
-    "aldis-uslp",
-    "aldis-sdls",
+    "ccsds-core",
+    "ccsds-time",
+    "ccsds-spp",
+    "ccsds-epp",
+    "ccsds-tm",
+    "ccsds-tc",
+    "ccsds-aos",
+    "ccsds-uslp",
+    "ccsds-sdls",
 ];
 
 /// The engine crates: only `rs020` reads them. An engine's checked constructor is `new(config)`,
 /// and the range it accepts is the configuration's, already a restricted type of a codec crate,
 /// so `restricted` skips the engines (maintainer decision Q3, 2026-11-17; the RS-020
 /// verification record says why).
-pub const ENGINE_CRATES: &[&str] = &["aldis-link", "aldis-cop1", "aldis-sync"];
+pub const ENGINE_CRATES: &[&str] = &["ccsds-link", "ccsds-cop1", "ccsds-sync"];
 
 /// The crates `rs020` checks: the codec crates, then the engine crates.
 fn crates() -> impl Iterator<Item = &'static &'static str> {
@@ -988,7 +988,7 @@ fn resolve_use(
     Some(Target::Type(at, last.clone()))
 }
 
-/// Every bare integer in the public API of crate `krate` (`aldis-core`), sorted by item.
+/// Every bare integer in the public API of crate `krate` (`ccsds-core`), sorted by item.
 fn crate_findings(
     krate: &str,
     read: &dyn Fn(&str) -> Option<String>,
@@ -1204,13 +1204,13 @@ pub fn check() -> Result<usize, String> {
 mod tests {
     use super::*;
 
-    /// The findings of a crate `aldis-x` made of `files` (paths under `crates/aldis-x/src/`).
+    /// The findings of a crate `ccsds-x` made of `files` (paths under `crates/ccsds-x/src/`).
     fn scan(files: &[(&str, &str)]) -> Vec<String> {
         let files: BTreeMap<String, String> = files
             .iter()
-            .map(|(p, t)| (format!("crates/aldis-x/src/{p}"), (*t).to_owned()))
+            .map(|(p, t)| (format!("crates/ccsds-x/src/{p}"), (*t).to_owned()))
             .collect();
-        crate_findings("aldis-x", &|rel| files.get(rel).cloned())
+        crate_findings("ccsds-x", &|rel| files.get(rel).cloned())
             .unwrap()
             .into_iter()
             .map(|f| f.item)
@@ -1233,12 +1233,12 @@ mod tests {
         assert_eq!(
             scan(&[("lib.rs", lib), ("bpdu.rs", bpdu)]),
             [
-                "aldis_x::Named::At.offset",
-                "aldis_x::Named::Ref.0",
-                "aldis_x::Named::Tup.0",
-                "aldis_x::Pair::Both.1",
-                "aldis_x::Pointer::ValidBits.0",
-                "aldis_x::bpdu::Bitstream::Valid.1",
+                "ccsds_x::Named::At.offset",
+                "ccsds_x::Named::Ref.0",
+                "ccsds_x::Named::Tup.0",
+                "ccsds_x::Pair::Both.1",
+                "ccsds_x::Pointer::ValidBits.0",
+                "ccsds_x::bpdu::Bitstream::Valid.1",
             ]
         );
     }
@@ -1266,11 +1266,11 @@ mod tests {
         assert_eq!(
             scan(&[("lib.rs", lib), ("layout.rs", layout)]),
             [
-                "aldis_x::Count.0",
-                "aldis_x::Layout.frame_len",
-                "aldis_x::Mixed.2",
-                "aldis_x::Raw.word",
-                "aldis_x::layout::Frame.count",
+                "ccsds_x::Count.0",
+                "ccsds_x::Layout.frame_len",
+                "ccsds_x::Mixed.2",
+                "ccsds_x::Raw.word",
+                "ccsds_x::layout::Frame.count",
             ]
         );
     }
@@ -1305,11 +1305,11 @@ mod tests {
                 ("internal.rs", internal),
             ]),
             [
-                "aldis_x::Exported.0",
-                "aldis_x::Globbed.0",
-                "aldis_x::Public.0",
-                "aldis_x::inline::InlinePub.0",
-                "aldis_x::upid::Upid::Assigned.0",
+                "ccsds_x::Exported.0",
+                "ccsds_x::Globbed.0",
+                "ccsds_x::Public.0",
+                "ccsds_x::inline::InlinePub.0",
+                "ccsds_x::upid::Upid::Assigned.0",
             ]
         );
     }
@@ -1337,9 +1337,9 @@ mod tests {
         assert_eq!(
             scan(&[("lib.rs", lib)]),
             [
-                "aldis_x::bounded!::Open.0",
-                "aldis_x::bounded!::Open.1",
-                "aldis_x::flags!::Wide::$flag.0",
+                "ccsds_x::bounded!::Open.0",
+                "ccsds_x::bounded!::Open.1",
+                "ccsds_x::flags!::Wide::$flag.0",
             ]
         );
     }
@@ -1348,16 +1348,16 @@ mod tests {
     fn unreadable_source_is_an_error() {
         // req: RS-020
         let missing = BTreeMap::from([(
-            "crates/aldis-x/src/lib.rs".to_owned(),
+            "crates/ccsds-x/src/lib.rs".to_owned(),
             "pub mod gone;".to_owned(),
         )]);
-        let e = crate_findings("aldis-x", &|rel| missing.get(rel).cloned()).unwrap_err();
+        let e = crate_findings("ccsds-x", &|rel| missing.get(rel).cloned()).unwrap_err();
         assert!(e.contains("module `gone` has no file"), "{e}");
         let open = BTreeMap::from([(
-            "crates/aldis-x/src/lib.rs".to_owned(),
+            "crates/ccsds-x/src/lib.rs".to_owned(),
             "pub struct S { pub x: u8 ".to_owned(),
         )]);
-        let e = crate_findings("aldis-x", &|rel| open.get(rel).cloned()).unwrap_err();
+        let e = crate_findings("ccsds-x", &|rel| open.get(rel).cloned()).unwrap_err();
         assert!(e.contains("unclosed"), "{e}");
     }
 
@@ -1381,7 +1381,7 @@ mod tests {
     fn finding(item: &str) -> Finding {
         Finding {
             item: item.to_owned(),
-            file: "crates/aldis-x/src/lib.rs".to_owned(),
+            file: "crates/ccsds-x/src/lib.rs".to_owned(),
             line: 7,
             ty: "u16".to_owned(),
         }
@@ -1391,16 +1391,16 @@ mod tests {
     fn exemptions_silence_findings_with_a_reason() {
         // req: RS-020
         let findings = [
-            finding("aldis_x::Layout.frame_len"),
-            finding("aldis_x::Gap.0"),
+            finding("ccsds_x::Layout.frame_len"),
+            finding("ccsds_x::Gap.0"),
         ];
-        let list = "# comment\n\n[[exemption]]\nitem = \"aldis_x::Layout.frame_len\"\nreason = \"a length in octets with no range beyond usize\"\n";
+        let list = "# comment\n\n[[exemption]]\nitem = \"ccsds_x::Layout.frame_len\"\nreason = \"a length in octets with no range beyond usize\"\n";
         let (p, exempted) = problems(&findings, list);
         assert_eq!(exempted, 1);
         assert_eq!(
             p,
             [
-                "crates/aldis-x/src/lib.rs:7: RS-020 aldis_x::Gap.0 is a bare integer (`u16`): give it a type with a checked constructor, or exempt it with a reason in xtask/rs020-exemptions.toml"
+                "crates/ccsds-x/src/lib.rs:7: RS-020 ccsds_x::Gap.0 is a bare integer (`u16`): give it a type with a checked constructor, or exempt it with a reason in xtask/rs020-exemptions.toml"
             ]
         );
     }
@@ -1408,24 +1408,24 @@ mod tests {
     #[test]
     fn exemptions_are_validated() {
         // req: RS-020
-        let findings = [finding("aldis_x::A.0"), finding("aldis_x::B.0")];
+        let findings = [finding("ccsds_x::A.0"), finding("ccsds_x::B.0")];
         let list = "\
-item = \"aldis_x::Outside.0\"
+item = \"ccsds_x::Outside.0\"
 [[exemption]]
-item = \"aldis_x::A.0\"
+item = \"ccsds_x::A.0\"
 [[exemption]]
-item = \"aldis_x::B.0\"
+item = \"ccsds_x::B.0\"
 reason = \"  \"
 [[exemption]]
-item = \"aldis_x::Stale.0\"
+item = \"ccsds_x::Stale.0\"
 reason = \"an offset\"
 [[exemption]]
-item = \"aldis_x::A.0\"
+item = \"ccsds_x::A.0\"
 reason = \"twice\"
 [[exemption]]
 reason = \"no item\"
 [[exemption]]
-item = \"aldis_x::C.0\"
+item = \"ccsds_x::C.0\"
 note = \"x\"
 reason = 'single'
 reason = \"x\"
@@ -1439,12 +1439,12 @@ garbage
             ":18: `reason` must be one string on one line",
             ":20: `reason` given twice in one exemption",
             ":21: expected `key = \"value\"` or `[[exemption]]`",
-            ":2: the exemption of aldis_x::A.0 gives no reason",
-            ":4: the exemption of aldis_x::B.0 gives no reason",
-            ":10: aldis_x::A.0 is exempted twice",
+            ":2: the exemption of ccsds_x::A.0 gives no reason",
+            ":4: the exemption of ccsds_x::B.0 gives no reason",
+            ":10: ccsds_x::A.0 is exempted twice",
             ":13: an exemption without an `item`",
-            ":7: aldis_x::Stale.0 matches no bare integer in the public API",
-            ":15: aldis_x::C.0 matches no bare integer in the public API",
+            ":7: ccsds_x::Stale.0 matches no bare integer in the public API",
+            ":15: ccsds_x::C.0 matches no bare integer in the public API",
         ];
         assert_eq!(p.len(), expected.len(), "{p:#?}");
         for (got, want) in p.iter().zip(expected) {

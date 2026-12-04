@@ -10,16 +10,16 @@
 //! upload share MAP 0 and nothing is segmented. The reasons are the open library questions of
 //! #235 and OI-71, and the `api-feedback` issue #719 for the single-MAP target (with #661).
 
-use aldis::cop1::{Fop1Format, Fop1Target, UslpFdu};
-use aldis::core::ids::{MapId, SpacecraftId, VcId};
-use aldis::core::security::SecurityLayout;
-use aldis::core::{Error, ErrorKind};
-use aldis::link::segmenter::{
+use metal_ccsds::cop1::{Fop1Format, Fop1Target, UslpFdu};
+use metal_ccsds::core::ids::{MapId, SpacecraftId, VcId};
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::core::{Error, ErrorKind};
+use metal_ccsds::link::segmenter::{
     MapEntry, MapSegmenterConfig, SegmenterChannel, SegmenterService, TcSegmenterParams,
     UslpSegmenterParams,
 };
-use aldis::tc::{PhysicalChannelConfig, TcFormat};
-use aldis::uslp::{self, UslpFormat};
+use metal_ccsds::tc::{PhysicalChannelConfig, TcFormat};
+use metal_ccsds::uslp::{self, UslpFormat};
 use refapp_scenario::Apid;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, tc, uslp_up};
 

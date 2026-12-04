@@ -8,13 +8,13 @@
 use super::super::{AD_REPETITIONS, BC_REPETITIONS, WINDOW};
 use crate::frames_up::FrameUplink;
 use crate::ops::Fop1Directive;
-use aldis::cop1::{Fop1, Fop1Config, Fop1Target, FrameKind, HeldKind, TimeoutType};
-use aldis::core::ErrorKind;
-use aldis::core::ids::{SpacecraftId, VcId};
-use aldis::core::time::{Duration, Instant};
-use aldis::tc::PhysicalChannelConfig;
-use aldis::tc::TcFormat as Tc;
 use core::num::NonZeroU8;
+use metal_ccsds::cop1::{Fop1, Fop1Config, Fop1Target, FrameKind, HeldKind, TimeoutType};
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::core::time::{Duration, Instant};
+use metal_ccsds::tc::PhysicalChannelConfig;
+use metal_ccsds::tc::TcFormat as Tc;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, cop1, tc};
 use refapp_scenario::{Apid, Output};
 

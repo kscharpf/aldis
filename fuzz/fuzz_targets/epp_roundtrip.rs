@@ -5,7 +5,7 @@
 
 // req: API-020, API-021, API-022, API-023, EPP-008, EPP-010, GEN-042, VER-022
 
-use aldis_epp::{
+use ccsds_epp::{
     EncapsulationFields, EncapsulationPacket, EncapsulationWriter, Epi, EpiExtension, EpiSet,
     EppConfig, ExtendedEpiSet, HeaderLen, HeaderSize, UserDefined, encode,
 };

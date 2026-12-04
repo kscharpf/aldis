@@ -4,7 +4,7 @@ Engine scenarios for the sending engines of [docs/04-engines.md](../../../docs/0
 
 **The JSON is never edited by hand.** `link_send.py --write` writes every file here in a fixed order and format; change the model, then regenerate. A file that is not released yet changes by regeneration; a released file only by new cases and `superseded` marks (TV-021).
 
-The `packet_generator_*.json` files are run by `crates/aldis-link/tests/packet_generator_vectors.rs` (M4 WP-3), the `channel_mux_*.json` files by `channel_mux_vectors.rs`, the `access_generator_*.json` files by `access_generator_vectors.rs`, and `bitstream_generator_aos.json` by `bitstream_generator_vectors.rs` (M4 WP-4). The `map_segmenter_*.json` files by `map_segmenter_vectors.rs` (M4 WP-6).
+The `packet_generator_*.json` files are run by `crates/ccsds-link/tests/packet_generator_vectors.rs` (M4 WP-3), the `channel_mux_*.json` files by `channel_mux_vectors.rs`, the `access_generator_*.json` files by `access_generator_vectors.rs`, and `bitstream_generator_aos.json` by `bitstream_generator_vectors.rs` (M4 WP-4). The `map_segmenter_*.json` files by `map_segmenter_vectors.rs` (M4 WP-6).
 
 | File | Engine | Content | Requirements |
 |---|---|---|---|

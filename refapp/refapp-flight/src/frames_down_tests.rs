@@ -6,10 +6,10 @@ extern crate std;
 
 use std::vec::Vec;
 
-use aldis::core::crc::verify_fecf;
-use aldis::core::ids::{Apid, SeqCount};
-use aldis::spp::{PacketFields, PacketType, SequenceFlags, SpacePacketWriter, SppConfig};
-use aldis::tc::SequenceFlags as TcFlags;
+use metal_ccsds::core::crc::verify_fecf;
+use metal_ccsds::core::ids::{Apid, SeqCount};
+use metal_ccsds::spp::{PacketFields, PacketType, SequenceFlags, SpacePacketWriter, SppConfig};
+use metal_ccsds::tc::SequenceFlags as TcFlags;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, time, tm};
 use refapp_scenario::{Delivered, Instant, Node, StepInput, Variant};
 
@@ -563,7 +563,7 @@ fn a_packet_a_generator_cannot_take_raises_downlink_refused_and_is_counted() {
             Out::Packet(..) | Out::Unit(_) | Out::Event(..) => None,
         })
         .collect();
-    let would_block = u64::from(aldis::core::ErrorKind::WouldBlock.code());
+    let would_block = u64::from(metal_ccsds::core::ErrorKind::WouldBlock.code());
     assert_eq!(refused.len(), 28);
     assert_eq!(refused[0], (2_500_000, std::vec![would_block, 1]));
     assert!(refused.contains(&(16_000_000, std::vec![would_block, 0])));
@@ -584,19 +584,22 @@ fn a_failed_slot_raises_downlink_refused_with_the_error_code_alone() {
     // req: APP-142
     let mut node = FlightNode::new_frames(Variant::TmTc).unwrap();
     let mut rec = Rec::default();
-    node.slot_failed(aldis::core::ErrorKind::InternalError, &mut At(0, &mut rec));
-    let code = u64::from(aldis::core::ErrorKind::InternalError.code());
+    node.slot_failed(
+        metal_ccsds::core::ErrorKind::InternalError,
+        &mut At(0, &mut rec),
+    );
+    let code = u64::from(metal_ccsds::core::ErrorKind::InternalError.code());
     assert_eq!(rec.0, [(0, Out::Event(113, std::vec![code]))]);
     assert_eq!(node.build_failures(), 1);
 }
 
 // The AOS downlink (A4 WP-3a, docs/reference-application.md §4.3.1, APP-169…APP-173).
 
-use aldis::aos::{
+use metal_ccsds::aos::{
     AosEdition, AosFrame, AosPhysicalChannelConfig, AosVirtualChannelConfig, DataFieldContent,
     DataUnit, PacketPointer, VcTable, fhec,
 };
-use aldis::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
 use refapp_scenario::generated::aos;
 
 fn aos_run() -> Run {

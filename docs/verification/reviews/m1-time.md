@@ -7,7 +7,7 @@
 - **Date:** 2026-10-18
 - **Commit:** `e03ec63` (Merge branch 'm1/epp' into m1/time) on branch `m1/time`, PR #19
 - **Baseline:** `main` (with `m1/epp` merged into `m1/time`)
-- **Scope:** 37 files (+6,177, −22 lines vs `m1/epp`), implementing Layer 1 CCSDS 301.0-B-4 binary time codes (`aldis-time`: P-field, CUC, CDS, CCS, agency codes), shared conformance test vectors, bare-metal exerciser integration, fuzz targets, coverage gate, and inspections.
+- **Scope:** 37 files (+6,177, −22 lines vs `m1/epp`), implementing Layer 1 CCSDS 301.0-B-4 binary time codes (`ccsds-time`: P-field, CUC, CDS, CCS, agency codes), shared conformance test vectors, bare-metal exerciser integration, fuzz targets, coverage gate, and inspections.
 - **Reviewed Against:** CCSDS 301.0-B-4 (§3.1–3.4, §3.6, Annex A), [Milestone M1 Plan](../../milestones/m1-packets-time.md) WP-1 (part 1), [Time Codes Spec](../../standards/time-codes.md), [Design Rules](../../02-design-rules.md), and `AGENTS.md`.
 
 ---
@@ -21,10 +21,10 @@ All automated gates were executed locally and pass with **zero warnings and zero
 | **Formatting** | `cargo fmt --all --check` | Pass |
 | **Workspace Clippy** | `cargo clippy --workspace --all-features --all-targets` | Pass (0 warnings; `all`, `pedantic`, restriction lints clean) |
 | **Workspace Test Suite** | `cargo test --workspace --all-features` | Pass (39 core, 26 epp, 25 time unit tests, 8 epp vectors, 4 time vectors, 7 core vectors, 6 testkit tests) |
-| **Bare-metal Clippy** | `cargo clippy -p aldis --no-default-features --features full --target thumbv7em-none-eabihf` | Pass |
+| **Bare-metal Clippy** | `cargo clippy -p metal-ccsds --no-default-features --features full --target thumbv7em-none-eabihf` | Pass |
 | **Architecture & CI Suite** | `cargo xtask ci` | Pass (15 workspace crates, 0 layer violations; 18 vector files, 286 cases valid; 0 link or spec lint errors) |
-| **Coverage Gate (VER-024)** | `cargo xtask coverage` | Pass (**100.0%** across regions 929/929, functions 111/111, lines 881/881, branches 104/104 in `aldis-time`; 100% in `aldis-core` and `aldis-epp`) |
-| **Panic Freedom (VER-010)** | `(cd exerciser && cargo build --release --target thumbv7em-none-eabihf)` | Pass (LTO link check succeeds against undefined `aldis_panic_is_unreachable`) |
+| **Coverage Gate (VER-024)** | `cargo xtask coverage` | Pass (**100.0%** across regions 929/929, functions 111/111, lines 881/881, branches 104/104 in `ccsds-time`; 100% in `ccsds-core` and `ccsds-epp`) |
+| **Panic Freedom (VER-010)** | `(cd exerciser && cargo build --release --target thumbv7em-none-eabihf)` | Pass (LTO link check succeeds against undefined `ccsds_panic_is_unreachable`) |
 | **Fuzz Targets (VER-022)** | `cargo clippy --manifest-path fuzz/Cargo.toml --all-targets` | Pass (`time_pfield`, `time_cuc`, `time_cds`, `time_ccs` clean) |
 | **M1 Trace Matrix** | `cargo xtask trace --scope m1` | 72/91 requirements traced (TIME-001…TIME-006, TIME-010…TIME-014, TIME-020…TIME-022, TIME-030, TIME-034, etc.) |
 
@@ -61,18 +61,18 @@ Wire definitions and Annex A tables from CCSDS 301.0-B-4 were verified:
 
 #### 1. Error Detail: Lower-bound violations report upper limit instead of minimum bound (GEN-041)
 - **Files:**
-  - `crates/aldis-time/src/cuc.rs:53-58` (`CucFormat::new` for `coarse_octets == 0`)
-  - `crates/aldis-time/src/code.rs:32-38` (`AgencyFormat::new` for `t_len == 0`)
-  - `crates/aldis-time/src/ccs.rs:178-196` (`Ccs::new` / `validate` for `year == 0`, `month == 0`, `day == 0`, `doy == 0`)
+  - `crates/ccsds-time/src/cuc.rs:53-58` (`CucFormat::new` for `coarse_octets == 0`)
+  - `crates/ccsds-time/src/code.rs:32-38` (`AgencyFormat::new` for `t_len == 0`)
+  - `crates/ccsds-time/src/ccs.rs:178-196` (`Ccs::new` / `validate` for `year == 0`, `month == 0`, `day == 0`, `doy == 0`)
 - **Issue:**
   When 1-based fields (requiring a value $\ge 1$) receive `0`, `out_of_range` is invoked reporting the maximum upper limit as `expected` with `found: 0`. For example, `CucFormat::new(epoch, 0, 0)` returns `Error::out_of_range("coarse_octets", 7, 0)`.
 - **Impact:**
-  Contradicts GEN-041 and established conventions in `aldis-core` (e.g. `bits.rs:30-33`, `counter.rs:63-66`, and PR #18 review finding 4 for `EncapsulationHeader::idle(0)`). Lower-bound violations should report the violated minimum bound (`expected: 1, found: 0`).
+  Contradicts GEN-041 and established conventions in `ccsds-core` (e.g. `bits.rs:30-33`, `counter.rs:63-66`, and PR #18 review finding 4 for `EncapsulationHeader::idle(0)`). Lower-bound violations should report the violated minimum bound (`expected: 1, found: 0`).
 - **Remedy:**
   Separate lower-bound checks so that `0` returns `Error::out_of_range(field, 1, 0)`.
 
 #### 2. Error Detail: `Agency::new` omits `ErrorDetail` on `LengthMismatch` (GEN-041)
-- **File:** `crates/aldis-time/src/code.rs:94-98`
+- **File:** `crates/ccsds-time/src/code.rs:94-98`
 - **Issue:**
   In `Agency::new`:
   ```rust
@@ -87,7 +87,7 @@ Wire definitions and Annex A tables from CCSDS 301.0-B-4 were verified:
   Attach `.with_detail(ErrorDetail::Expected { expected: format.t_len() as u64, found: t.len() as u64 })`.
 
 #### 3. Traceability & Item Documentation (RS-015)
-- **Files:** `crates/aldis-time/src/{pfield, cuc, cds, ccs, code}.rs`
+- **Files:** `crates/ccsds-time/src/{pfield, cuc, cds, ccs, code}.rs`
 - **Issue:**
   Per RS-015, every public item's documentation must cite the relevant CCSDS clause and requirement IDs. Several public accessors and constructors lack explicit citations:
   - `PField::first`, `PField::rest`, `PField::id`, `PField::len` (301.0 §3.1.1, TIME-001, TIME-005)
@@ -113,9 +113,9 @@ Wire definitions and Annex A tables from CCSDS 301.0-B-4 were verified:
   Update the status text to record that PR #17 is merged.
 
 #### 5. Verification Records & Process Sign-Offs
-- **Files:** `docs/verification/inspections/gen-022-023-aldis-time.md`, `docs/verification/analysis-records.md:31`
+- **Files:** `docs/verification/inspections/gen-022-023-ccsds-time.md`, `docs/verification/analysis-records.md:31`
 - **Issue:**
-  The `aldis-time` GEN-022/GEN-023 inspection is currently recorded as `awaiting maintainer approval`.
+  The `ccsds-time` GEN-022/GEN-023 inspection is currently recorded as `awaiting maintainer approval`.
 - **Remedy:**
   Record maintainer review and approval once this review round is approved.
 
@@ -123,4 +123,4 @@ Wire definitions and Annex A tables from CCSDS 301.0-B-4 were verified:
 
 ### Recommendation
 
-The `aldis-time` binary time code implementation is in outstanding condition. The automated test and verification suites are comprehensive and pass with 100% coverage and zero warnings. Addressing the diagnostic bounds reporting (GEN-041) and documentation citations (RS-015) will make WP-1 part 1 fully polished and ready for part 2 (ASCII time codes and conversions).
+The `ccsds-time` binary time code implementation is in outstanding condition. The automated test and verification suites are comprehensive and pass with 100% coverage and zero warnings. Addressing the diagnostic bounds reporting (GEN-041) and documentation citations (RS-015) will make WP-1 part 1 fully polished and ready for part 2 (ASCII time codes and conversions).

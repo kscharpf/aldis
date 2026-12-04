@@ -5,11 +5,13 @@ extern crate std;
 
 use std::vec::Vec;
 
-use aldis::core::ErrorKind;
-use aldis::core::crc::crc16;
-use aldis::core::ids::FrameSeqNum;
-use aldis::tc::{ControlCommand, FrameData, FrameFields, FrameType, SegmentHeader, SequenceFlags};
-use aldis::tc::{TcMapId, TcSpacecraftId, TcVcId, encode};
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::crc::crc16;
+use metal_ccsds::core::ids::FrameSeqNum;
+use metal_ccsds::tc::{
+    ControlCommand, FrameData, FrameFields, FrameType, SegmentHeader, SequenceFlags,
+};
+use metal_ccsds::tc::{TcMapId, TcSpacecraftId, TcVcId, encode};
 use refapp_scenario::Variant;
 use refapp_scenario::generated::SPACECRAFT_ID;
 

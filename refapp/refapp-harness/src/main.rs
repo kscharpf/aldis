@@ -23,7 +23,7 @@ commands:
                                cfs <staging-dir> <port>     core-cpu1 of an external staging
                                                             directory, over loopback TCP
                              --component records a part of the node in the manifest (cFS
-                             release, aldis-ffi build; APP-084)
+                             release, ccsds-ffi build; APP-084)
   compare [<case>]           run a case (default: every case) and compare it byte for byte
                              with refapp/golden/<case>.jsonl
   bless <case>               write the run's trace to refapp/golden/<case>.jsonl (changing a
@@ -271,7 +271,7 @@ mod tests {
     fn traversal_case_ids_are_rejected_before_touching_filesystem() {
         // req: APP-087
         let out_dir = std::env::temp_dir().join(format!(
-            "aldis-harness-traversal-test-{}",
+            "ccsds-harness-traversal-test-{}",
             std::process::id()
         ));
         assert!(!out_dir.exists());

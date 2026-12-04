@@ -1,15 +1,15 @@
-//! Calls every public `aldis-tc` API (VER-010, M2 D16) and runs every `test-vectors/tc/` case
+//! Calls every public `ccsds-tc` API (VER-010, M2 D16) and runs every `test-vectors/tc/` case
 //! (`vector`). Inputs pass through `black_box`.
 
 use core::fmt::Write as _;
 use core::hint::black_box as bb;
 
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::lookup::{ChannelLookup as _, MapLookup as _, PhysicalLookup as _};
-use aldis_core::ocf::{Ocf, Type1Report};
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_core::{Anomaly, AnomalySet, DecodeMode, Error, ErrorKind};
-use aldis_tc::{
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::lookup::{ChannelLookup as _, MapLookup as _, PhysicalLookup as _};
+use ccsds_core::ocf::{Ocf, Type1Report};
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_core::{Anomaly, AnomalySet, DecodeMode, Error, ErrorKind};
+use ccsds_tc::{
     Clcw, ClcwStatus, ControlCommand, CopInEffect, Delimited, FarmBCounter, FrameData,
     FrameDelimiter, FrameFields, FrameType, MapConfig, PhysicalChannelConfig, Reason,
     SegmentHeader, SegmentHeaderUse, SequenceFlags, TcAnomaly, TcFrame, TcMapId, TcPlan,
@@ -94,8 +94,8 @@ fn config_group(t: &mut Tally) {
 fn header_group(t: &mut Tally) {
     for (b, c) in [(false, false), (true, false), (true, true), (false, true)] {
         let ft = FrameType::from_flags(
-            aldis_core::BypassFlag::from_bit(bb(b)),
-            aldis_core::ControlCommandFlag::from_bit(bb(c)),
+            ccsds_core::BypassFlag::from_bit(bb(b)),
+            ccsds_core::ControlCommandFlag::from_bit(bb(c)),
         );
         t.check(ft.map(|f| (f.bypass_flag(), f.control_command_flag())) == ft.map(|_| (b, c)));
     }
@@ -268,7 +268,7 @@ fn clcw_group(t: &mut Tally) {
     t.check(u8::from(CopInEffect::COP_1) == 1 && u8::from(ClcwStatus::default()) == 0);
 }
 
-/// Runs the `aldis-tc` group.
+/// Runs the `ccsds-tc` group.
 pub fn run(t: &mut Tally) {
     config_group(t);
     header_group(t);
@@ -277,7 +277,7 @@ pub fn run(t: &mut Tally) {
     clcw_group(t);
 }
 
-// ----- the vector handler, as `crates/aldis-tc/tests/vectors.rs` runs it -----
+// ----- the vector handler, as `crates/ccsds-tc/tests/vectors.rs` runs it -----
 
 const fn mode(case: &Case) -> DecodeMode {
     if case.lenient {
@@ -567,7 +567,7 @@ fn clcw_encode(case: &Case, o: &mut Out) -> Run {
     Ok(())
 }
 
-/// One `test-vectors/tc/` case, as `crates/aldis-tc/tests/vectors.rs` runs it.
+/// One `test-vectors/tc/` case, as `crates/ccsds-tc/tests/vectors.rs` runs it.
 pub fn vector(case: &Case, o: &mut Out, s: &mut Scratch) -> Run {
     match case.op {
         "config" => {

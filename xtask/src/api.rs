@@ -396,7 +396,7 @@ fn decide(raw: Raw, index: &mut Index) {
     }
 }
 
-/// The index of the library crates named (`aldis-core`, …), from `crates/<name>/src`.
+/// The index of the library crates named (`ccsds-core`, …), from `crates/<name>/src`.
 pub fn index(crates: &[&str]) -> Result<Index, String> {
     let mut index = Index::default();
     for krate in crates {
@@ -535,20 +535,20 @@ mod tests {
     #[test]
     fn reads_the_keys_of_demangled_names() {
         assert_eq!(
-            keys_of("<aldis_aos::config::VcTable<64>>::new"),
-            [method("aldis_aos", "VcTable", "new")]
+            keys_of("<ccsds_aos::config::VcTable<64>>::new"),
+            [method("ccsds_aos", "VcTable", "new")]
         );
         assert_eq!(
-            keys_of("aldis_aos::writer::encode::<aldis_aos::config::VcTable<64>>"),
+            keys_of("ccsds_aos::writer::encode::<ccsds_aos::config::VcTable<64>>"),
             [Key::Free {
-                krate: "aldis_aos".to_owned(),
+                krate: "ccsds_aos".to_owned(),
                 path: "writer::encode".to_owned()
             }]
         );
         assert_eq!(
-            keys_of("<aldis_core::error::Error as core::fmt::Display>::fmt"),
+            keys_of("<ccsds_core::error::Error as core::fmt::Display>::fmt"),
             [
-                method("aldis_core", "Error", "fmt"),
+                method("ccsds_core", "Error", "fmt"),
                 Key::Provided {
                     krate: "core".to_owned(),
                     tr: "Display".to_owned(),
@@ -558,19 +558,19 @@ mod tests {
         );
         assert_eq!(
             keys_of(
-                "<[aldis_tm::config::TmMasterChannelConfig] as aldis_tm::config::VcLookup>::security_layout"
+                "<[ccsds_tm::config::TmMasterChannelConfig] as ccsds_tm::config::VcLookup>::security_layout"
             )[0],
-            method("aldis_tm", "[TmMasterChannelConfig]", "security_layout")
+            method("ccsds_tm", "[TmMasterChannelConfig]", "security_layout")
         );
         assert_eq!(
-            keys_of("<aldis_x::T<fn(u8) -> u8>>::begin::<aldis_x::Q<1>>"),
-            [method("aldis_x", "T", "begin")]
+            keys_of("<ccsds_x::T<fn(u8) -> u8>>::begin::<ccsds_x::Q<1>>"),
+            [method("ccsds_x", "T", "begin")]
         );
         assert_eq!(
-            keys_of("aldis_ffi::tc::aldis_tc_validate::{closure#0}"),
+            keys_of("ccsds_ffi::tc::ccsds_tc_validate::{closure#0}"),
             Vec::<Key>::new()
         );
-        assert_eq!(keys_of("<aldis_x::T>::f::{closure#0}"), Vec::<Key>::new());
+        assert_eq!(keys_of("<ccsds_x::T>::f::{closure#0}"), Vec::<Key>::new());
         assert_eq!(keys_of("memcpy"), Vec::<Key>::new());
     }
 
@@ -647,15 +647,15 @@ mod tests {
     // req: VER-011
     #[test]
     fn indexes_the_library_crates() {
-        let i = index(&["aldis-aos", "aldis-tc"]).unwrap();
-        assert!(i.public(&method("aldis_aos", "VcTable", "new")));
+        let i = index(&["ccsds-aos", "ccsds-tc"]).unwrap();
+        assert!(i.public(&method("ccsds_aos", "VcTable", "new")));
         assert!(i.public(&Key::Free {
-            krate: "aldis_aos".to_owned(),
+            krate: "ccsds_aos".to_owned(),
             path: "writer::encode".to_owned()
         }));
         for (krate, path) in [
-            ("aldis_tc", "config::longest_frame"),
-            ("aldis_aos", "config::fill"),
+            ("ccsds_tc", "config::longest_frame"),
+            ("ccsds_aos", "config::fill"),
         ] {
             let key = Key::Free {
                 krate: krate.to_owned(),

@@ -97,7 +97,7 @@ pub struct PathList {
 
 /// Read by every check: the verification run itself. `xtask/` holds the harness that runs and
 /// judges every check, the image definition (`xtask/verify/`), and every `cargo xtask` command;
-/// building xtask reads the workspace manifests, `.cargo/`, and `aldis-testkit`; the image is
+/// building xtask reads the workspace manifests, `.cargo/`, and `ccsds-testkit`; the image is
 /// built from the files of `image::INPUTS`.
 pub const RUN: PathList = PathList {
     name: "run",
@@ -107,7 +107,7 @@ pub const RUN: PathList = PathList {
         "Cargo.lock",
         ".cargo/**",
         "crates/*/Cargo.toml",
-        "crates/aldis-testkit/**",
+        "crates/ccsds-testkit/**",
         "rust-toolchain.toml",
         "tooling-nightly",
         "toolchains.lock",
@@ -118,7 +118,7 @@ pub const RUN: PathList = PathList {
 /// Read by every Rust check: the crates and the separate workspaces (`exerciser/`, `fuzz/`,
 /// `refapp/`, `crosscheck/`), their lint, format, licence, and coverage settings, the vectors that
 /// their tests and the exerciser load, and the SANA snapshots a test compares with the generated
-/// tables (`aldis-uslp/tests/restricted.rs`), and the committed header, which a test of `aldis-ffi`
+/// tables (`ccsds-uslp/tests/restricted.rs`), and the committed header, which a test of `ccsds-ffi`
 /// compares with its mirror enums (`src/mirror.rs`). One list for all of them: a finer split would save
 /// little and risk missing a path. The workflows, which no check reads, are in `GITHUB`.
 pub const RUST: PathList = PathList {
@@ -131,7 +131,7 @@ pub const RUST: PathList = PathList {
         "crosscheck/**",
         "test-vectors/**",
         "specs/sana/**",
-        "include/aldis/aldis.h",
+        "include/ccsds/ccsds.h",
         "clippy.toml",
         "rustfmt.toml",
         ".rustfmt.toml",
@@ -154,11 +154,11 @@ pub const CPP: PathList = PathList {
     patterns: &[],
 };
 
-/// Read by the `header` check (CABI-001…003): the C ABI crate `aldis-ffi`, every crate that its
-/// `aldis` dependency builds with `full`, which the check compiles into the static library,
-/// and the committed header `include/` with its C++ wrapper `aldis.hpp`. One pattern
+/// Read by the `header` check (CABI-001…003): the C ABI crate `ccsds-ffi`, every crate that its
+/// `metal-ccsds` dependency builds with `full`, which the check compiles into the static library,
+/// and the committed header `include/` with its C++ wrapper `ccsds.hpp`. One pattern
 /// for the crates: `full` enables all of them, and a narrower list would miss a crate when the
-/// facade gains it. The engine-scenario vectors that the C++ tests of `aldis.hpp` run (CABI-072):
+/// facade gains it. The engine-scenario vectors that the C++ tests of `ccsds.hpp` run (CABI-072):
 /// `test-vectors/cop1/` and `test-vectors/link/`.
 pub const FFI: PathList = PathList {
     name: "ffi",
@@ -177,9 +177,9 @@ pub const C_SANITIZERS_LIST: PathList = PathList {
     patterns: &["crates/**", "include/**", "test-vectors/**"],
 };
 
-/// Read by the check `ffi-miri` (VER-026, GEN-071): the crates the `aldis-ffi` tests build, the
-/// vectors its tests read, and the committed header, which a unit test of `aldis-ffi` embeds with
-/// `include_str!` (`crates/aldis-ffi/src/mirror.rs`) and compares with the mirror enums.
+/// Read by the check `ffi-miri` (VER-026, GEN-071): the crates the `ccsds-ffi` tests build, the
+/// vectors its tests read, and the committed header, which a unit test of `ccsds-ffi` embeds with
+/// `include_str!` (`crates/ccsds-ffi/src/mirror.rs`) and compares with the mirror enums.
 pub const FFI_MIRI_LIST: PathList = PathList {
     name: "ffi-miri",
     patterns: &["crates/**", "include/**", "test-vectors/**"],
@@ -190,15 +190,15 @@ pub const FFI_MIRI_LIST: PathList = PathList {
 pub const VERUS: PathList = PathList {
     name: "verus",
     patterns: &[
-        "crates/aldis-cop1/src/fop1/kernel.rs",
-        "crates/aldis-time/src/cuc_kernel.rs",
-        "crates/aldis-spp/src/kernel.rs",
-        "crates/aldis-core/src/kernel.rs",
-        "crates/aldis-sdls/src/kernel.rs",
+        "crates/ccsds-cop1/src/fop1/kernel.rs",
+        "crates/ccsds-time/src/cuc_kernel.rs",
+        "crates/ccsds-spp/src/kernel.rs",
+        "crates/ccsds-core/src/kernel.rs",
+        "crates/ccsds-sdls/src/kernel.rs",
     ],
 };
 
-/// Read by the check `stack` (VER-011, GEN-022): the library crates and `aldis-ffi`, whose
+/// Read by the check `stack` (VER-011, GEN-022): the library crates and `ccsds-ffi`, whose
 /// static library it builds for each bare-metal target; the exerciser, which it also builds, and
 /// the vectors that the exerciser's build script embeds. Its budgets and exemptions
 /// (`xtask/stack-budgets.toml`), its module, and the tooling nightly that builds it are in `RUN`.
@@ -465,9 +465,9 @@ fn rust() -> Vec<Check> {
                 false,
                 6,
                 format!(
-                "cargo build --locked -p aldis --no-default-features --features full --target {t}\n\
-                 cargo clippy --locked -p aldis --no-default-features --features full --target {t}\n\
-                 cargo build --locked -p aldis-ffi --no-default-features \
+                "cargo build --locked -p metal-ccsds --no-default-features --features full --target {t}\n\
+                 cargo clippy --locked -p metal-ccsds --no-default-features --features full --target {t}\n\
+                 cargo build --locked -p ccsds-ffi --no-default-features \
                  --features panic-handler,full --target {t} --release\n\
                  # The C ABI static library needs no heap, threads, or C runtime (CABI-004).\n\
                  cargo xtask ffi-imports {t}\n"
@@ -573,7 +573,7 @@ const MIRI_LIB_SECS: u16 = 455;
 
 /// The check `ffi-miri`: gating, run when its inputs change (maintainer decision 2026-11-07,
 /// after the nightly of issue #310 found in a test a finding that had merged without Miri; it
-/// amends m5 plan D4). It runs the integration tests of `aldis-ffi` under Miri, leaving out
+/// amends m5 plan D4). It runs the integration tests of `ccsds-ffi` under Miri, leaving out
 /// `--lib` and the one slow test of `sync`, which are in the nightly-only check `ffi-miri-lib`,
 /// and `vectors`, which takes about two hours and runs weekly
 /// (`.github/workflows/miri-weekly.yml`). At about 95 s it still fits the `coverage` group
@@ -595,9 +595,9 @@ fn ffi_miri_check() -> Check {
     )
 }
 
-/// The check `ffi-miri-lib`: the unit tests of `aldis-ffi` and the integration tests that the gating
+/// The check `ffi-miri-lib`: the unit tests of `ccsds-ffi` and the integration tests that the gating
 /// check skips (today one, about 5 minutes under Miri) under Miri, nightly-only and
-/// non-gating (maintainer decision 2026-11-07: Miri over all of `aldis-ffi` in the
+/// non-gating (maintainer decision 2026-11-07: Miri over all of `ccsds-ffi` in the
 /// gate took too long). Same inputs as `ffi-miri`.
 fn ffi_miri_lib_check() -> Check {
     Check {
@@ -651,7 +651,7 @@ fn exerciser(target: &str) -> String {
          \x20 echo 'exerciser linked with a reachable panic; the VER-010 check is broken' >&2\n\
          \x20 exit 1\n\
          fi\n\
-         grep -q aldis_panic_is_unreachable \"$RUNNER_TEMP/canary.log\"\n\
+         grep -q ccsds_panic_is_unreachable \"$RUNNER_TEMP/canary.log\"\n\
          echo 'canary failed to link, as it should'\n\
          # Every vector case on the target under QEMU, through semihosting (M1 D6). QEMU can\n\
          # misbehave on a busy host (m0 plan risk table): one retry, each run time-limited.\n\
@@ -683,9 +683,9 @@ std=(-Z build-std=core)
 host_flags="${RUSTFLAGS:-}"
 unset RUSTFLAGS
 export CARGO_TARGET_SPARC_UNKNOWN_NONE_ELF_RUSTFLAGS="$host_flags -C target-cpu=leon3"
-cargo +"$nightly" build "${std[@]}" -p aldis --no-default-features --features full --target $t
-cargo +"$nightly" clippy "${std[@]}" -p aldis --no-default-features --features full --target $t
-cargo +"$nightly" build "${std[@]}" -p aldis-ffi --no-default-features \
+cargo +"$nightly" build "${std[@]}" -p metal-ccsds --no-default-features --features full --target $t
+cargo +"$nightly" clippy "${std[@]}" -p metal-ccsds --no-default-features --features full --target $t
+cargo +"$nightly" build "${std[@]}" -p ccsds-ffi --no-default-features \
   --features panic-handler,full --target $t --release
 # CABI-004 is reported, not checked, on this target: the compiler_builtins that build-std makes
 # for 32-bit SPARC refers to the quad-float routines of the SPARC ABI (_Q_add, ...), which
@@ -701,7 +701,7 @@ if cargo +"$nightly" build "${std[@]}" --release --locked --target $t --features
   echo 'exerciser linked with a reachable panic; the VER-010 check is broken' >&2
   exit 1
 fi
-grep -q aldis_panic_is_unreachable "$RUNNER_TEMP/canary.log"
+grep -q ccsds_panic_is_unreachable "$RUNNER_TEMP/canary.log"
 echo 'canary failed to link, as it should'
 # Every vector case under QEMU leon3_generic: one retry, each run time-limited.
 timeout 120 cargo +"$nightly" run "${std[@]}" --release --locked --target $t \
@@ -735,7 +735,7 @@ cargo clippy --locked --manifest-path crosscheck/Cargo.toml --all-targets
 pub(crate) const TEST: &str = "cargo test --locked --workspace --all-features\n";
 
 const FFI_MIRI_SCRIPT: &str = r#"
-# Every integration test of aldis-ffi but `vectors` under Miri on the tooling nightly, Stacked
+# Every integration test of ccsds-ffi but `vectors` under Miri on the tooling nightly, Stacked
 # Borrows (VER-026, GEN-071; m5 plan D4): the unit tests and every test marked
 # `cfg_attr(miri, ignore)` (today one in `sync`) are the nightly check `ffi-miri-lib`, and
 # `vectors`, which takes about two hours, runs weekly (.github/workflows/miri-weekly.yml).
@@ -750,16 +750,16 @@ sysroot_dir="$(mktemp -d)"
 export MIRI_SYSROOT="$sysroot_dir/sysroot"
 cargo +"$nightly" miri setup
 tests=()
-for f in crates/aldis-ffi/tests/*.rs; do
+for f in crates/ccsds-ffi/tests/*.rs; do
   name="$(basename "$f" .rs)"
   [ "$name" = vectors ] || tests+=(--test "$name")
 done
 MIRIFLAGS="-Zmiri-disable-isolation" \
-  cargo +"$nightly" miri test --locked -p aldis-ffi "${tests[@]}"
+  cargo +"$nightly" miri test --locked -p ccsds-ffi "${tests[@]}"
 "#;
 
 const FFI_MIRI_LIB_SCRIPT: &str = r#"
-# The unit tests of aldis-ffi, and the integration tests that the gate skips under Miri
+# The unit tests of ccsds-ffi, and the integration tests that the gate skips under Miri
 # (`cfg_attr(miri, ignore)`; today the largest-frame test of `sync`, about 5 minutes), under Miri
 # on the tooling nightly, Stacked Borrows (VER-026, GEN-071). The ignored run takes the test list
 # of the gating script, so it covers whatever that skips. Nightly-only: the gate runs the other
@@ -770,18 +770,18 @@ sysroot_dir="$(mktemp -d)"
 export MIRI_SYSROOT="$sysroot_dir/sysroot"
 cargo +"$nightly" miri setup
 tests=()
-for f in crates/aldis-ffi/tests/*.rs; do
+for f in crates/ccsds-ffi/tests/*.rs; do
   name="$(basename "$f" .rs)"
   [ "$name" = vectors ] || tests+=(--test "$name")
 done
 MIRIFLAGS="-Zmiri-disable-isolation" \
-  cargo +"$nightly" miri test --locked -p aldis-ffi --lib
+  cargo +"$nightly" miri test --locked -p ccsds-ffi --lib
 MIRIFLAGS="-Zmiri-disable-isolation" \
-  cargo +"$nightly" miri test --locked -p aldis-ffi "${tests[@]}" -- --ignored
+  cargo +"$nightly" miri test --locked -p ccsds-ffi "${tests[@]}" -- --ignored
 "#;
 
 const C_SANITIZERS_SCRIPT: &str = "\
-# The C vector harness of aldis-ffi, built with -fsanitize=address,undefined by the pinned clang,
+# The C vector harness of ccsds-ffi, built with -fsanitize=address,undefined by the pinned clang,
 # runs the shared vectors through the C ABI (VER-026). It prints the compiler it ran. Clang only,
 # by decision of the maintainer (2026-11-05): GCC stays in the header checks (VER-050).
 cargo xtask header sanitizers clang
@@ -796,12 +796,12 @@ cargo xtask header
 # against the library runs (CABI-003, VER-050).
 cargo xtask header c-smoke gcc-14 g++-14
 cargo xtask header c-smoke clang clang++
-# The C++20 wrapper aldis.hpp of the engine handles, without exceptions and with -Wall -Wextra
+# The C++20 wrapper ccsds.hpp of the engine handles, without exceptions and with -Wall -Wextra
 # -Wpedantic -Werror: the engine-scenario vectors of COP-1 and the link engines run through it,
 # and a capacity that differs from the library's does not compile (CABI-072, CABI-030).
 cargo xtask header cpp-engines g++-14
 cargo xtask header cpp-engines clang++
-# The CERT C checks of the pinned clang-tidy over the C code under crates/aldis-ffi/tests/c/
+# The CERT C checks of the pinned clang-tidy over the C code under crates/ccsds-ffi/tests/c/
 # and the README example (VER-051).
 cargo xtask header c-tidy clang-tidy
 ";
@@ -816,10 +816,10 @@ cargo test --locked --workspace --all-features --target s390x-unknown-linux-gnu
 const LAYERS: &str = "\
 cargo xtask layers
 cargo xtask symbols
-# refapp/ uses Aldis only through the facade, names no item of the codec-facing tier of
-# aldis-core (GEN-082), and forbids unsafe (APP-100, APP-105, APP-168).
+# refapp/ uses metal-ccsds only through the facade, names no item of the codec-facing tier of
+# ccsds-core (GEN-082), and forbids unsafe (APP-100, APP-105, APP-168).
 cargo xtask refapp-deps
-# Only aldis-ffi may use unsafe code: every other crate forbids it at its roots and lowers
+# Only ccsds-ffi may use unsafe code: every other crate forbids it at its roots and lowers
 # the lint nowhere, and every manifest keeps the workspace table or its own deny or forbid
 # (GEN-070, GEN-071, VER-002).
 cargo xtask unsafe-forbid
@@ -911,7 +911,7 @@ if cargo build --manifest-path qemu/Cargo.toml --release --locked --target thumb
   echo 'refapp-qemu linked with a reachable panic; the APP-102 check is broken' >&2\n\
   exit 1\n\
 fi\n\
-grep -q aldis_panic_is_unreachable \"$RUNNER_TEMP/refapp-qemu-canary.log\"\n\
+grep -q ccsds_panic_is_unreachable \"$RUNNER_TEMP/refapp-qemu-canary.log\"\n\
 # Reproduce every golden trace byte-for-byte on bare-metal Cortex-M4F QEMU (APP-004).\n\
 qemu_elf=\"${CARGO_TARGET_DIR:-qemu/target}/thumbv7em-none-eabihf/release/refapp-qemu\"\n\
 harness=\"${CARGO_TARGET_DIR:-target}/debug/refapp-harness\"\n\
@@ -1108,7 +1108,7 @@ mod tests {
             "exerciser/src/target.rs",
             "exerciser/link-leon3.x",
             "exerciser/.cargo/config.toml",
-            "crates/aldis-core/src/lib.rs",
+            "crates/ccsds-core/src/lib.rs",
             "test-vectors/spp/encode.json",
             "tooling-nightly",
             "xtask/verify/Containerfile",
@@ -1131,7 +1131,7 @@ mod tests {
         // The static library keeps every function: `full` is not a default of a `--no-default-features` build.
         assert!(s.contains("--features panic-handler,full --target $t --release"));
         assert!(s.contains("--features inject-panic"));
-        assert!(s.contains("grep -q aldis_panic_is_unreachable"));
+        assert!(s.contains("grep -q ccsds_panic_is_unreachable"));
         assert!(s.contains(r#"timeout 120 cargo +"$nightly" run "${std[@]}" --release"#));
         // xtask, a host build, runs without the LEON3 CPU flag.
         assert!(s.contains(r#"RUSTFLAGS="$host_flags" cargo xtask ffi-imports $t"#));
@@ -1222,7 +1222,7 @@ mod tests {
             );
         }
         let not_docs = [
-            "crates/aldis-spp/README.md",
+            "crates/ccsds-spp/README.md",
             "cpp/README.md",
             "refapp/README.md",
             "refapp/golden/CHANGES.md",
@@ -1289,12 +1289,12 @@ mod tests {
     fn the_header_check_reads_the_ffi_crates_and_the_header() {
         let header = all().into_iter().find(|c| c.name == "header").unwrap();
         for path in [
-            "crates/aldis-ffi/src/spp.rs",
-            "crates/aldis-ffi/cbindgen.toml",
-            "crates/aldis-ffi/capacities.toml",
-            "crates/aldis-spp/src/view.rs",
-            "crates/aldis-tm/src/lib.rs",
-            "include/aldis/aldis.h",
+            "crates/ccsds-ffi/src/spp.rs",
+            "crates/ccsds-ffi/cbindgen.toml",
+            "crates/ccsds-ffi/capacities.toml",
+            "crates/ccsds-spp/src/view.rs",
+            "crates/ccsds-tm/src/lib.rs",
+            "include/ccsds/ccsds.h",
             "xtask/src/header.rs",
             "xtask/verify/Containerfile",
         ] {
@@ -1308,8 +1308,8 @@ mod tests {
         assert!(header.script.contains("c-tidy clang-tidy"));
         // CABI-072: the C++ wrapper's tests and the vectors they run are inputs of the check.
         for path in [
-            "include/aldis/aldis.hpp",
-            "crates/aldis-ffi/tests/cpp/engines.cpp",
+            "include/ccsds/ccsds.hpp",
+            "crates/ccsds-ffi/tests/cpp/engines.cpp",
             "test-vectors/cop1/scenarios/fop1_table.json",
             "test-vectors/link/send/channel_mux_tm.json",
         ] {
@@ -1325,9 +1325,9 @@ mod tests {
         let stack = all().into_iter().find(|c| c.name == "stack").unwrap();
         assert!(stack.gating && !stack.nightly);
         for path in [
-            "crates/aldis-core/src/crc.rs",
-            "crates/aldis-ffi/src/tc.rs",
-            "crates/aldis-ffi/capacities.toml",
+            "crates/ccsds-core/src/crc.rs",
+            "crates/ccsds-ffi/src/tc.rs",
+            "crates/ccsds-ffi/capacities.toml",
             "xtask/stack-budgets.toml",
             "xtask/src/stack.rs",
             "tooling-nightly",
@@ -1345,7 +1345,7 @@ mod tests {
         for path in [
             "cpp/src/x.cpp",
             "docs/06-verification.md",
-            "include/aldis/aldis.h",
+            "include/ccsds/ccsds.h",
         ] {
             assert!(!stack.inputs.contains(path), "{path}");
         }
@@ -1376,8 +1376,8 @@ mod tests {
         assert!(fuzz_smoke.gating && !fuzz_smoke.nightly);
         for path in [
             "fuzz/fuzz_targets/ffi_decode.rs",
-            "crates/aldis-core/src/crc.rs",
-            "crates/aldis-ffi/src/tc.rs",
+            "crates/ccsds-core/src/crc.rs",
+            "crates/ccsds-ffi/src/tc.rs",
             "Cargo.lock",
         ] {
             assert!(fuzz_smoke.inputs.contains(path), "{path}");

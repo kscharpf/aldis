@@ -10,15 +10,15 @@
 
 use core::marker::PhantomData;
 
-use aldis::core::ocf::Ocf;
-use aldis::core::{Error, ErrorKind};
-use aldis::link::extractor::{
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::{Error, ErrorKind};
+use metal_ccsds::link::extractor::{
     ExtractionError, ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketRun,
 };
-use aldis::link::receiver::{
+use metal_ccsds::link::receiver::{
     CallerDiscardReason, ChannelScope, DiscardReason, FrameReceiver, ReceiverInput, ReceiverOutput,
 };
-use aldis::tc::Clcw;
+use metal_ccsds::tc::Clcw;
 use refapp_scenario::{Instant, Output, Variant};
 
 use crate::GroundError;

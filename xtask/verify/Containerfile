@@ -22,23 +22,23 @@ RUN apt-get update -q \
  && git config --system --add safe.directory '*'
 
 # Shared toolchains from the lock file: LLVM (clang, llvm-cov, etc.), GCC (host and s390x cross),
-# and QEMU (VER-056). setup_cpp.py finds the lock relative to itself under /opt/aldis. It
+# and QEMU (VER-056). setup_cpp.py finds the lock relative to itself under /opt/metal-ccsds. It
 # records the tool directories and root variables in the GITHUB_PATH and GITHUB_ENV files;
 # entrypoint.sh applies them.
-COPY toolchains.lock /opt/aldis/
-COPY .github/actions/setup-cpp/setup_cpp.py /opt/aldis/.github/actions/setup-cpp/
-RUN mkdir -p /opt/aldis-cpp \
- && GITHUB_PATH=/opt/aldis-cpp/path GITHUB_ENV=/opt/aldis-cpp/env \
-      python3 -I /opt/aldis/.github/actions/setup-cpp/setup_cpp.py \
-        --downloads /tmp/aldis-cpp-downloads --tools-dir /opt/aldis-cpp/tools install all \
- && rm -rf /tmp/aldis-cpp-downloads /var/lib/apt/lists/* \
+COPY toolchains.lock /opt/metal-ccsds/
+COPY .github/actions/setup-cpp/setup_cpp.py /opt/metal-ccsds/.github/actions/setup-cpp/
+RUN mkdir -p /opt/metal-ccsds-cpp \
+ && GITHUB_PATH=/opt/metal-ccsds-cpp/path GITHUB_ENV=/opt/metal-ccsds-cpp/env \
+      python3 -I /opt/metal-ccsds/.github/actions/setup-cpp/setup_cpp.py \
+        --downloads /tmp/metal-ccsds-cpp-downloads --tools-dir /opt/metal-ccsds-cpp/tools install all \
+ && rm -rf /tmp/metal-ccsds-cpp-downloads /var/lib/apt/lists/* \
  && ln -s "$(command -v gcc-14)" /usr/local/bin/cc \
  && ln -s "$(command -v gcc-14)" /usr/local/bin/gcc \
  && ln -s "$(command -v g++-14)" /usr/local/bin/c++ \
  && ln -s "$(command -v g++-14)" /usr/local/bin/g++
 
 # Rust: rustup-init 1.29.1, checked against its published SHA-256, then the pinned toolchains and
-# cargo tools. cbindgen generates include/aldis/aldis.h (CABI-002; MPL-2.0, VER-055); its version
+# cargo tools. cbindgen generates include/ccsds/ccsds.h (CABI-002; MPL-2.0, VER-055); its version
 # is also pinned in xtask/src/header.rs, which refuses another. The tooling nightly carries
 # rust-src for `-Z build-std` and Clippy for the LEON3 check, whose target is tier 3 (OI-08),
 # and Miri (VER-026, checks ffi-miri and ffi-miri-lib). The image holds the Miri component but no
@@ -56,8 +56,8 @@ RUN case "$TARGETARCH" in \
  && chmod +x /tmp/rustup-init \
  && /tmp/rustup-init -y -q --no-modify-path --profile minimal --default-toolchain none \
  && rm /tmp/rustup-init
-COPY rust-toolchain.toml tooling-nightly /opt/aldis-rust/
-RUN cd /opt/aldis-rust \
+COPY rust-toolchain.toml tooling-nightly /opt/ccsds-rust/
+RUN cd /opt/ccsds-rust \
  && rustup toolchain install \
  && rustup target add s390x-unknown-linux-gnu \
  && rustup toolchain install "$(cat tooling-nightly)" --profile minimal \
@@ -75,7 +75,7 @@ RUN apt-get update -q \
  && apt-get install -y -q --no-install-recommends binutils-sparc64-linux-gnu qemu-system-sparc \
  && rm -rf /var/lib/apt/lists/* \
  && sparc64-linux-gnu-ld --version | head -n 1 | grep -q ' 2\.42$' \
- && qemu="$(sed -n 's/^QEMU_VERSION=//p' /opt/aldis/toolchains.lock)" \
+ && qemu="$(sed -n 's/^QEMU_VERSION=//p' /opt/metal-ccsds/toolchains.lock)" \
  && qemu-system-sparc --version | head -n 1 | grep -q "version $qemu "
 
 # shellcheck 0.11.0 for the check shell (VER-071; GPL-3.0, a tool, not linked), the upstream
@@ -137,6 +137,6 @@ RUN case "$TARGETARCH" in \
  && rm -rf /tmp/verus.zip /tmp/verus-unpack \
  && verus --version | grep -q 'Version: 0\.2026\.11\.22\.1ce6a59'
 
-COPY xtask/verify/entrypoint.sh /usr/local/bin/aldis-verify
-RUN chmod 0755 /usr/local/bin/aldis-verify
-ENTRYPOINT ["/usr/local/bin/aldis-verify"]
+COPY xtask/verify/entrypoint.sh /usr/local/bin/metal-ccsds-verify
+RUN chmod 0755 /usr/local/bin/metal-ccsds-verify
+ENTRYPOINT ["/usr/local/bin/metal-ccsds-verify"]

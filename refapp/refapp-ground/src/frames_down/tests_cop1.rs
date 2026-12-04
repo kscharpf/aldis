@@ -9,10 +9,10 @@
 use super::Tm;
 use super::{CLCW_CHANGED, FrameDownlink};
 use crate::{Call, Execution, Fop1Directive, GroundNode, OpsEntry};
-use aldis::core::ids::{Apid, VcId};
-use aldis::core::ocf::Ocf;
-use aldis::core::oid::OidGenerator;
-use aldis::tm::{McFrameCount, TmFrameFields, VcFrameCount, encode_oid};
+use metal_ccsds::core::ids::{Apid, VcId};
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::oid::OidGenerator;
+use metal_ccsds::tm::{McFrameCount, TmFrameFields, VcFrameCount, encode_oid};
 use refapp_scenario::{Delivered, Instant, Node, Output, StepInput, TableId, TableLength, Variant};
 
 /// One output of a step, in order.

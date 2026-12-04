@@ -1,9 +1,9 @@
 # Milestone 4 — Link engines
 
-**Goal:** the link-layer engines of CCSDS frame generation and reception in `aldis-link`, as deterministic sans-I/O step functions with compile-time capacities: the PacketGenerator, the AOS BitstreamGenerator and VC Access generator, the ChannelMux with its multiplexing policies, the FrameReceiver, the PacketExtractor, the MapSegmenter and MapReassembler, and the CLTU packer, for TM, TC, AOS, and USLP. Each engine has its C ABI handle in `aldis-ffi`. Placement of the First Header Pointer and reassembly are verified by blind vectors and by property tests. Verified to the project standard: 100 % coverage, bare-metal panic-freedom, fuzzing, mutation testing, worst-case stack measurement, and hazard analysis.
+**Goal:** the link-layer engines of CCSDS frame generation and reception in `ccsds-link`, as deterministic sans-I/O step functions with compile-time capacities: the PacketGenerator, the AOS BitstreamGenerator and VC Access generator, the ChannelMux with its multiplexing policies, the FrameReceiver, the PacketExtractor, the MapSegmenter and MapReassembler, and the CLTU packer, for TM, TC, AOS, and USLP. Each engine has its C ABI handle in `ccsds-ffi`. Placement of the First Header Pointer and reassembly are verified by blind vectors and by property tests. Verified to the project standard: 100 % coverage, bare-metal panic-freedom, fuzzing, mutation testing, worst-case stack measurement, and hazard analysis.
 **Roadmap entry:** [08-roadmap.md](../08-roadmap.md) §1 · **Builds on:** [M3](m3-cop1.md) (`v0.4.0-m3`) · **Release:** `v0.5.0-m4`
 
-**Status: exit criteria met (the triage of the `aldis-link` mutation timeouts is closed in [mutants-triage.md](../verification/mutants-triage.md): the complete run has 10 timeouts); the release `v0.5.0-m4` is the maintainer's.** Entry gate: M3 (roadmap §1), met by PR #211 (`v0.4.0-m3`); decisions D1–D5 (§2) accepted (maintainer, 2026-11-01).
+**Status: exit criteria met (the triage of the `ccsds-link` mutation timeouts is closed in [mutants-triage.md](../verification/mutants-triage.md): the complete run has 10 timeouts); the release `v0.5.0-m4` is the maintainer's.** Entry gate: M3 (roadmap §1), met by PR #211 (`v0.4.0-m3`); decisions D1–D5 (§2) accepted (maintainer, 2026-11-01).
 
 | WP | State | PRs | Notes |
 |---|---|---|---|
@@ -15,7 +15,7 @@
 | WP-3 PacketGenerator & PacketExtractor | merged | #227 | Shared link config, action, and status types; absorbs issue #154 |
 | WP-4 ChannelMux, policies, Access/Bitstream generators | merged | #228 | |
 | WP-5 FrameReceiver | merged | #229 | |
-| WP-6 MapSegmenter, MapReassembler, CLTU packer | merged | #234 | FDUs fed to FOP-1 through `aldis-cop1` |
+| WP-6 MapSegmenter, MapReassembler, CLTU packer | merged | #234 | FDUs fed to FOP-1 through `ccsds-cop1` |
 | WP-7 C ABI handles | merged | #239, #246, #247, #260 | One handle per engine; #217 is its own PR (D5) |
 | WP-8 Gates & hazards | merged | #257 | |
 | WP-9 Exit | merged | #262 | |
@@ -25,18 +25,18 @@ A pull request that starts or merges a work package changes only its row (roadma
 History:
 - 2026-11-01: plan drafted following the M3 release.
 - 2026-11-02: WP-1b added for the maintainer's decisions on the blind models' open cases.
-- 2026-11-04: WP-9: LNK-001 inspected, `trace --scope m4 --strict` enforced, RS-015 citations completed, `ALDIS_ABI_VERSION_MINOR` raised to 11, exit criteria filled.
+- 2026-11-04: WP-9: LNK-001 inspected, `trace --scope m4 --strict` enforced, RS-015 citations completed, `CCSDS_ABI_VERSION_MINOR` raised to 11, exit criteria filled.
 
 ## 1. Starting point
 
 | In place after M3 | Missing for M4 |
 |---|---|
-| `aldis-link`: skeleton crate in the workspace | All engine logic, configuration, action, and status types |
-| Frame codecs `aldis-tm`, `aldis-tc`, `aldis-aos`, `aldis-uslp`, and packet codecs `aldis-spp`, `aldis-epp`, with SPP and EPP tracker, segmenter, and reassembler in `aldis-core` where M1 placed them | Packet placement into data fields and extraction from them (FHP, M_PDU, TFDZ rule `000`), idle fill, release deadlines |
-| `aldis-cop1`: FOP-1 and FARM-1 step functions, `buffer_available` and `BufferReleased` inputs of FARM-1, CLCW generation | FDUs of the segmenter fed to FOP-1 (LNK-043); CLCW delivery from the receiver to FOP-1 (LNK-053) |
+| `ccsds-link`: skeleton crate in the workspace | All engine logic, configuration, action, and status types |
+| Frame codecs `ccsds-tm`, `ccsds-tc`, `ccsds-aos`, `ccsds-uslp`, and packet codecs `ccsds-spp`, `ccsds-epp`, with SPP and EPP tracker, segmenter, and reassembler in `ccsds-core` where M1 placed them | Packet placement into data fields and extraction from them (FHP, M_PDU, TFDZ rule `000`), idle fill, release deadlines |
+| `ccsds-cop1`: FOP-1 and FARM-1 step functions, `buffer_available` and `BufferReleased` inputs of FARM-1, CLCW generation | FDUs of the segmenter fed to FOP-1 (LNK-043); CLCW delivery from the receiver to FOP-1 (LNK-053) |
 | The engine step contract of [03-api-model.md](../03-api-model.md) §5–§6 (API-057…API-062, OI-56), proven by `Fop1` and `Farm1` | Its application to the link engines: action bound `N` and output-area bound of each engine |
-| `aldis-ffi`: engine handle pattern (caller-owned opaque storage, magic tags, `capacities.toml`, limits) from `aldis_fop1_*` and `aldis_farm1_*` | Handles for the link engines; capacities entries for them |
-| `test-vectors/schema/engine-scenario.schema.json`, the `aldis-testkit` engine-scenario loader, and the blind-model method of `test-vectors/models/cop1.py` | `test-vectors/link/` scenarios and a link model |
+| `ccsds-ffi`: engine handle pattern (caller-owned opaque storage, magic tags, `capacities.toml`, limits) from `ccsds_fop1_*` and `ccsds_farm1_*` | Handles for the link engines; capacities entries for them |
+| `test-vectors/schema/engine-scenario.schema.json`, the `ccsds-testkit` engine-scenario loader, and the blind-model method of `test-vectors/models/cop1.py` | `test-vectors/link/` scenarios and a link model |
 | Field-code block 200–249 reserved for `link` ([03](../03-api-model.md) §9.1) | Codes allocated for the link fields |
 | Specification: [04-engines.md](../04-engines.md) (area LNK) | Clause-by-clause reading record; OI-11 settled |
 
@@ -60,7 +60,7 @@ WP-0 Plan ─▶ WP-1 Spec ─┤                            │   (needs 2a and
                         └─▶ WP-2b Blind: receiving ──┴─▶ WP-6 Segmenter, Reassembler, CLTU packer ───────────────┘
 ```
 
-WP-6 needs more than WP-1 and `aldis-cop1`: its segmentation scenarios (LNK-040…042) come from WP-2a and its reassembly scenarios (LNK-070…072) from WP-2b, so it starts after both. LNK-043 (FOP-1 hand-off) and LNK-044 (CLTU packer) have no blind scenario: WP-6 tests them against `aldis-cop1` and with hand-derived cases.
+WP-6 needs more than WP-1 and `ccsds-cop1`: its segmentation scenarios (LNK-040…042) come from WP-2a and its reassembly scenarios (LNK-070…072) from WP-2b, so it starts after both. LNK-043 (FOP-1 hand-off) and LNK-044 (CLTU packer) have no blind scenario: WP-6 tests them against `ccsds-cop1` and with hand-derived cases.
 
 ### WP-0 Plan (S)
 - This plan, D1–D5, and the `--scope m4` trace gate (D1); OI-11 resolved (D2).
@@ -99,26 +99,26 @@ WP-6 needs more than WP-1 and `aldis-cop1`: its segmentation scenarios (LNK-040�
 - Checklist: "Adding an engine to a new or an existing crate".
 
 ### WP-6 MapSegmenter, MapReassembler, CLTU packer (L) — LNK-040…044, 070…073
-- TC Segment Header and USLP variable-length rules; FDUs fed to FOP-1 (integration test through `aldis-cop1`).
+- TC Segment Header and USLP variable-length rules; FDUs fed to FOP-1 (integration test through `ccsds-cop1`).
 - Reassembly round-trip property test.
 - Checklist: "Adding an engine to a new or an existing crate".
 
 ### WP-7 C ABI handles (M) — CABI-030…033, CABI-040
 - One opaque handle per engine (D4), the exerciser group, and the generated header.
-- Split into four pull requests (maintainer, 2026-11-02; each titled `feat(m4/wp-7a…7d)`): **7a** the `[link]` constants, the protocol dispatch (the protocol is the first member of each configuration; one handle holds the engine of that protocol), and the PacketGenerator, AccessGenerator, and BitstreamGenerator; **7b** the PacketExtractor and the FrameReceiver; **7c** the ChannelMux; **7d** the MapSegmenter, MapReassembler, and CltuPacker. The engines of the handles are built in place (`aldis::link::inplace`; maintainer, 2026-11-03, [#240](https://github.com/kscharpf/aldis/issues/240)): an engine is a `repr(C)` head and octet buffers, and `aldis-ffi` writes the head and zeroes the buffers in the caller's storage, so `[link]` keeps 8 192 and 2 048 octets within the unchanged stack budgets. The `WouldBlock` cut-off of the C ABI runner stays: the refusal depends on the 48 or 64 octets of a scenario's queue, which the build constant fixes. 7b to 7d apply the same split to their engines.
-- The FOP-1 hand-off of Segment Header FDUs (OI-71 (a)) and of per-FDU TFDF headers, with the `Fop1Target` change it needs, planned together with this work package (maintainer, 2026-11-02; [#235](https://github.com/kscharpf/aldis/issues/235)); it did not land and moved to v1.1 ([roadmap §7](../08-roadmap.md#7-later-standards-proposed-order)); LNK-043 is partly met by WP-6.
+- Split into four pull requests (maintainer, 2026-11-02; each titled `feat(m4/wp-7a…7d)`): **7a** the `[link]` constants, the protocol dispatch (the protocol is the first member of each configuration; one handle holds the engine of that protocol), and the PacketGenerator, AccessGenerator, and BitstreamGenerator; **7b** the PacketExtractor and the FrameReceiver; **7c** the ChannelMux; **7d** the MapSegmenter, MapReassembler, and CltuPacker. The engines of the handles are built in place (`metal_ccsds::link::inplace`; maintainer, 2026-11-03, [#240](https://github.com/kscharpf/metal-ccsds/issues/240)): an engine is a `repr(C)` head and octet buffers, and `ccsds-ffi` writes the head and zeroes the buffers in the caller's storage, so `[link]` keeps 8 192 and 2 048 octets within the unchanged stack budgets. The `WouldBlock` cut-off of the C ABI runner stays: the refusal depends on the 48 or 64 octets of a scenario's queue, which the build constant fixes. 7b to 7d apply the same split to their engines.
+- The FOP-1 hand-off of Segment Header FDUs (OI-71 (a)) and of per-FDU TFDF headers, with the `Fop1Target` change it needs, planned together with this work package (maintainer, 2026-11-02; [#235](https://github.com/kscharpf/metal-ccsds/issues/235)); it did not land and moved to v1.1 ([roadmap §7](../08-roadmap.md#7-later-standards-proposed-order)); LNK-043 is partly met by WP-6.
 - Issue #217 (a `capacities.toml` entry for every engine, checked by `consistency`) is its own pull request (D5).
 - Builds the engine handles at the `[link]` sizes of `capacities.toml`, deferred from WP-3 to WP-6 by the maintainer, 2026-11-02 (an exception to the checklist "Adding an engine").
 
 ### WP-8 Gates & hazards (M) — VER-010, VER-011, VER-022…025, VER-065, VER-066
 - 100 % coverage, mutants triaged, fuzz targets, stack bounds at the `capacities.toml` sizes, QEMU on three targets.
-- The survivors of `aldis-link` are triaged in WP-8; its mutation timeouts are triaged in WP-9 from the nightly `mutants` report (maintainer, 2026-11-04).
+- The survivors of `ccsds-link` are triaged in WP-8; its mutation timeouts are triaged in WP-9 from the nightly `mutants` report (maintainer, 2026-11-04).
 - The `stack` check measures the engines at those sizes (the engines of WP-3 to WP-6 are built at them in WP-7).
 - Hazard analysis `docs/verification/hazards/link.md` and the assurance case.
 
 ### WP-9 Exit (S) — LNK-001, VER-020, RS-015
 - The inspection record of LNK-001 (one frame protocol per engine, method I) in `docs/verification/records/`, in the format of [analysis-records.md](../verification/analysis-records.md).
-- The triage of the `aldis-link` mutation timeouts, from the nightly `mutants` report ([mutants-triage.md](../verification/mutants-triage.md); deferred from WP-8).
+- The triage of the `ccsds-link` mutation timeouts, from the nightly `mutants` report ([mutants-triage.md](../verification/mutants-triage.md); deferred from WP-8).
 - `cargo xtask trace --scope m4 --strict` replaces the non-strict run (VER-020); rustdoc citations (RS-015); roadmap, README, and open issues.
 - The release `v0.5.0-m4` is the maintainer's.
 
@@ -128,7 +128,7 @@ Milestone 4 is complete when every item below is green on `main`. The results co
 
 | Area | Criteria | Results / evidence |
 |---|---|---|
-| Common engine behavior | LNK-001…003, LNK-074, LNK-075, LNK-078, RS-021 | **Met.** LNK-001 by inspection ([records/LNK-001.md](../verification/records/LNK-001.md)); housekeeping (LNK-002, LNK-003, LNK-078) in `crates/aldis-link/tests/engine_housekeeping.rs`; the action bound of every input driven to its worst case and the output-area bound checked before any change (LNK-074, LNK-075; [assurance case](../verification/assurance-case.md)); the in-progress units of the CltuPacker, MapSegmenter, and MapReassembler are closed enums (RS-021) |
+| Common engine behavior | LNK-001…003, LNK-074, LNK-075, LNK-078, RS-021 | **Met.** LNK-001 by inspection ([records/LNK-001.md](../verification/records/LNK-001.md)); housekeeping (LNK-002, LNK-003, LNK-078) in `crates/ccsds-link/tests/engine_housekeeping.rs`; the action bound of every input driven to its worst case and the output-area bound checked before any change (LNK-074, LNK-075; [assurance case](../verification/assurance-case.md)); the in-progress units of the CltuPacker, MapSegmenter, and MapReassembler are closed enums (RS-021) |
 | PacketGenerator | LNK-010…015 | **Met.** The blind vectors `test-vectors/link/send/packet_generator_*.json` pass (`packet_generator_vectors.rs`); the round-trip property test `packet_roundtrip.rs` (VER-023) and the fuzz target `link_packet_roundtrip` |
 | Access and Bitstream generators | LNK-020, LNK-021 | **Met.** `access_generator_*.json` and `bitstream_generator_aos.json` pass (`access_generator_vectors.rs`, `bitstream_generator_vectors.rs`); the engine tests in `generators_engine.rs` |
 | ChannelMux | LNK-030…036, LNK-076, LNK-082 | **Met.** `channel_mux_{tm,aos,uslp}.json` pass (`channel_mux_vectors.rs`); the engine tests in `channel_mux_engine.rs`; the fuzz target `link_mux` |
@@ -137,16 +137,16 @@ Milestone 4 is complete when every item below is green on `main`. The results co
 | PacketExtractor | LNK-060…064 | **Met.** `packet_extractor_{tm,aos,uslp}.json` pass (`packet_extractor_vectors.rs`); the round trip with the PacketGenerator in `packet_roundtrip.rs` |
 | Reassembler | LNK-070…073 | **Met.** `map_reassembler_{tc,uslp}.json` pass (`map_reassembler_vectors.rs`); `map_reassembler_engine.rs`; the round trip with the segmenter in `map_roundtrip.rs` |
 | Engine contract & sans-I/O | GEN-011, GEN-015, GEN-030…032, API-050, API-052, API-053, API-056, API-057, API-060, API-062, API-074, RS-020, RS-023 | **Met.** All traced (`trace --scope m4 --strict` passes in `cargo xtask ci`); API-062 by inspection ([records/API-062.md](../verification/records/API-062.md)): each of the nine engines states its per-input bound in the module docs; the receiver takes only the codec's `Plain` frame (RS-023) |
-| C ABI handles | CABI-030…033, CABI-040, API-082 | **Met.** One handle per engine, built in place in the caller's storage at the `[link]` sizes of `capacities.toml` (#240): generators (#239), extractor and receiver (#246), mux (#247), segmenter, reassembler, and packer (#260); the tests `crates/aldis-ffi/tests/link_*.rs`; `ALDIS_ABI_VERSION_MINOR` raised to 11 for the handles (maintainer, 2026-11-04) |
+| C ABI handles | CABI-030…033, CABI-040, API-082 | **Met.** One handle per engine, built in place in the caller's storage at the `[link]` sizes of `capacities.toml` (#240): generators (#239), extractor and receiver (#246), mux (#247), segmenter, reassembler, and packer (#260); the tests `crates/ccsds-ffi/tests/link_*.rs`; `CCSDS_ABI_VERSION_MINOR` raised to 11 for the handles (maintainer, 2026-11-04) |
 | Panic freedom & resources | VER-010, VER-011, GEN-020…024 | **Met.** The exerciser links every engine and every C ABI function on the three bare-metal targets (VER-010); stack sizes of the handles measured by `cargo xtask stack` within the budgets ([records/VER-011.md](../verification/records/VER-011.md)) |
 | Portability | GEN-005…007, VER-030, VER-031 | **Met.** The checks `features`, `big-endian` (s390x), and the exerciser on three QEMU targets run in the verification run |
-| Verification gates | VER-022…025, VER-054 | **Met.** Coverage at 100 % with the `aldis-link` waivers of `coverage-waivers.toml`; five link fuzz targets in the nightly; mutation survivors triaged in WP-8 ([mutants-triage.md](../verification/mutants-triage.md)). The `aldis-link` mutation timeouts are triaged from the complete nightly report (10 timeouts, [mutants-triage.md](../verification/mutants-triage.md)) |
+| Verification gates | VER-022…025, VER-054 | **Met.** Coverage at 100 % with the `ccsds-link` waivers of `coverage-waivers.toml`; five link fuzz targets in the nightly; mutation survivors triaged in WP-8 ([mutants-triage.md](../verification/mutants-triage.md)). The `ccsds-link` mutation timeouts are triaged from the complete nightly report (10 timeouts, [mutants-triage.md](../verification/mutants-triage.md)) |
 | Vectors and trace | TV-001…003, TV-010…012, TV-020, TV-021, TV-023, VER-020, VER-021, VER-023 | **Met.** The scenarios validate against `engine-scenario.schema.json`; the blind Python models `test-vectors/models/link_send.py` and `link_recv.py` are the cross-check (TV-023), with the VER-040 search of [cross-checks.md](../verification/cross-checks.md) §6, accepted by the maintainer 2026-11-05; the property tests of VER-023 are `packet_roundtrip.rs` and `map_roundtrip.rs`; `trace --scope m4 --strict` passes (WP-9) |
 | Hazards & assurance case | VER-065, VER-066 | **Met.** [hazards/link.md](../verification/hazards/link.md) and the link claims of the [assurance case](../verification/assurance-case.md) (#257) |
 
 Property tests for FHP placement and reassembly (VER-023) are part of the roadmap exit. The release `v0.5.0-m4` is the maintainer's.
 
-Not in M4: C ABI versioning and the C++ wrapper `aldis.hpp` (M5); framework runtime stacks (after v1); sync and channel coding (the ASM and TM randomizer in M5, the rest later, OI-12).
+Not in M4: C ABI versioning and the C++ wrapper `ccsds.hpp` (M5); framework runtime stacks (after v1); sync and channel coding (the ASM and TM randomizer in M5, the rest later, OI-12).
 
 ## 5. Risks
 
@@ -162,6 +162,6 @@ Not in M4: C ABI versioning and the C++ wrapper `aldis.hpp` (M5); framework runt
 
 | Track | Needs from M4 | When |
 |---|---|---|
-| A — A2 to A4 (refapp engines) | The `aldis-link` engines, used by the application from A2 on (a1-packets.md D3) | M4 exit (A2 entry gate) |
+| A — A2 to A4 (refapp engines) | The `ccsds-link` engines, used by the application from A2 on (a1-packets.md D3) | M4 exit (A2 entry gate) |
 | ACFS — P2 and P3 (engine handles) | The C ABI handles of the link engines | M4 exit |
 | R — M5 | The link handles in the C ABI for the sanitizer harness, header checks, and ABI versioning | M4 exit |

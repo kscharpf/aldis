@@ -8,25 +8,25 @@
 
 use core::fmt::Debug;
 
-use aldis::aos::{
+use metal_ccsds::aos::{
     AosEdition, AosFrame, AosPhysicalChannelConfig, AosVirtualChannelConfig,
     DataFieldContent as AosContentKind, VcTable,
 };
-use aldis::core::ids::{MapId, SpacecraftId, VcId};
-use aldis::core::security::{NoSecurity, SecurityLayout};
-use aldis::core::{Check, DecodeMode, Error, ErrorKind, SecuritySlices};
-use aldis::link::common::{Qos, ValidPvns};
-use aldis::link::extractor::PacketExtractorConfig;
-use aldis::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
-use aldis::link::receiver::{
+use metal_ccsds::core::ids::{MapId, SpacecraftId, VcId};
+use metal_ccsds::core::security::{NoSecurity, SecurityLayout};
+use metal_ccsds::core::{Check, DecodeMode, Error, ErrorKind, SecuritySlices};
+use metal_ccsds::link::common::{Qos, ValidPvns};
+use metal_ccsds::link::extractor::PacketExtractorConfig;
+use metal_ccsds::link::protocol::{AosParams, PacketProtocolConfig, UslpParams};
+use metal_ccsds::link::receiver::{
     AosChannel, AosContent, AosVc, DeliveryService, FrameReceiverConfig, MapSet, PlainFrame,
     ReceiverChannel, TmChannel, TmVc, UslpChannel, UslpVc, VcEntry,
 };
-use aldis::tm::{
+use metal_ccsds::tm::{
     DataFieldContent, TmFrame, TmMasterChannelConfig, TmPhysicalChannelConfig,
     TmVirtualChannelConfig,
 };
-use aldis::uslp;
+use metal_ccsds::uslp;
 use refapp_scenario::generated::{SPACECRAFT_ID, aos, tm, uslp_down};
 
 /// Capacity of the receiver's VC table: VC 0, 1, and 7.
@@ -163,7 +163,7 @@ impl DownlinkProtocol for Tm {
     }
 
     fn extractor_config() -> Result<PacketExtractorConfig, Error> {
-        use aldis::link::extractor::{IdlePackets, IncompletePackets};
+        use metal_ccsds::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
             PacketProtocolConfig::Tm,
             ValidPvns::from_versions(&[tm::PACKET_VERSION])?,
@@ -232,7 +232,7 @@ impl DownlinkProtocol for Aos {
     }
 
     fn extractor_config() -> Result<PacketExtractorConfig, Error> {
-        use aldis::link::extractor::{IdlePackets, IncompletePackets};
+        use metal_ccsds::link::extractor::{IdlePackets, IncompletePackets};
         Ok(PacketExtractorConfig::new(
             PacketProtocolConfig::Aos(AosParams {
                 edition: AosEdition::Issue5,
@@ -319,8 +319,8 @@ impl DownlinkProtocol for Uslp {
                 VcId::<6>::new(id).ok_or_else(invalid)?,
                 UslpVc::new(
                     maps,
-                    aldis::link::receiver::CopInEffect::Disabled,
-                    aldis::link::receiver::VcService::Served,
+                    metal_ccsds::link::receiver::CopInEffect::Disabled,
+                    metal_ccsds::link::receiver::VcService::Served,
                 ),
             ))
         };
@@ -346,14 +346,14 @@ impl DownlinkProtocol for Uslp {
         )?
         .with_delivery(
             if uslp_down::DELIVER_INCOMPLETE_PACKETS {
-                aldis::link::extractor::IncompletePackets::Deliver
+                metal_ccsds::link::extractor::IncompletePackets::Deliver
             } else {
-                aldis::link::extractor::IncompletePackets::Discard
+                metal_ccsds::link::extractor::IncompletePackets::Discard
             },
             if USLP_DELIVER_IDLE_PACKETS {
-                aldis::link::extractor::IdlePackets::Deliver
+                metal_ccsds::link::extractor::IdlePackets::Deliver
             } else {
-                aldis::link::extractor::IdlePackets::Drop
+                metal_ccsds::link::extractor::IdlePackets::Drop
             },
         ))
     }

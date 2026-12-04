@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aldis_core::FieldId;
+use ccsds_core::FieldId;
 
 /// What names a bit of a header that a decoder rejects: the field the error names, or the
 /// reason a decoder gave when the bit changed how the header is read.
@@ -49,7 +49,7 @@ pub enum How {
 pub struct Field {
     /// The name shown in the table.
     pub name: &'static str,
-    /// The field of the catalogue (`aldis_core::field`), if it has a row there.
+    /// The field of the catalogue (`ccsds_core::field`), if it has a row there.
     pub id: Option<FieldId>,
     /// The clause the rustdoc of the field cites (RS-015).
     pub clause: &'static str,
@@ -473,7 +473,7 @@ mod tests {
     fn checked(check: fn(u8) -> u8) -> Header {
         let rejected = Field {
             name: "fixed",
-            id: Some(aldis_core::field::FRAME_VERSION),
+            id: Some(ccsds_core::field::FRAME_VERSION),
             clause: "-",
             how: How::Rejected,
         };
@@ -505,7 +505,7 @@ mod tests {
             fields: vec![x, rejected, derived],
             reject: Box::new(|h| {
                 (h.first().copied().unwrap_or(0) & 0x1F != 0)
-                    .then_some(aldis_core::field::FRAME_VERSION)
+                    .then_some(ccsds_core::field::FRAME_VERSION)
             }),
         }
     }
@@ -534,7 +534,7 @@ mod tests {
     fn a_decoder_that_rejects_the_baseline_fails() {
         // req: VER-072
         let mut h = checked(|v| v);
-        h.reject = Box::new(|_| Some(aldis_core::field::FRAME_VERSION));
+        h.reject = Box::new(|_| Some(ccsds_core::field::FRAME_VERSION));
         let e = probe(&h).unwrap_err();
         assert!(e.contains("rejects the baseline header"), "{e}");
     }

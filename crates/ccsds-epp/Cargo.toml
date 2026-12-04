@@ -1,0 +1,22 @@
+[package]
+name = "ccsds-epp"
+description = "CCSDS 133.1-B-3 Encapsulation Packet Protocol codec"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ccsds-core = { path = "../ccsds-core", default-features = false }
+
+[features]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ccsds-testkit = { path = "../ccsds-testkit", features = ["strategies-epp"] }
+serde_json = "1.0.154"

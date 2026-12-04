@@ -9,11 +9,11 @@
 
 // req: USLP-001, USLP-002, USLP-003, USLP-004, USLP-005, USLP-006, USLP-014, USLP-015, USLP-016, API-020, GEN-020, GEN-042, VER-022
 
-use aldis_core::DecodeMode;
-use aldis_core::ErrorKind;
-use aldis_core::crc::crc16;
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_uslp::{
+use ccsds_core::DecodeMode;
+use ccsds_core::ErrorKind;
+use ccsds_core::crc::crc16;
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_uslp::{
     Delimited, FrameContent, FrameFields, MapConfig, OcfUse, PhysicalChannelConfig, Reason,
     SecurityScope, TransferFrameType, TruncatedFrameLen, UslpFrame, UslpMapId, UslpPlan,
     UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcTable, VcfCountLen, check_frame,

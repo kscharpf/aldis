@@ -5,16 +5,16 @@
 //!
 //! Requirements: APP-030…APP-035, APP-132, APP-134.
 
-use aldis::core::crc::write_fecf;
-use aldis::core::ids::{SpacecraftId, VcId};
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::mux::{
+use metal_ccsds::core::crc::write_fecf;
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::mux::{
     ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta, MuxVcParams, Scope,
     TmChannel, TmOffer, TmVc, VcConfig,
 };
-use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::PacketChannel;
-use aldis::tm::{
+use metal_ccsds::link::policy::MuxPolicy;
+use metal_ccsds::link::protocol::PacketChannel;
+use metal_ccsds::tm::{
     DataFieldContent, FirstHeaderPointer, TmPhysicalChannelConfig, TmVirtualChannelConfig,
 };
 use refapp_scenario::generated::{SPACECRAFT_ID, tm};

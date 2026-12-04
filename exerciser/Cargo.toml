@@ -1,5 +1,5 @@
 [package]
-name = "aldis-exerciser"
+name = "ccsds-exerciser"
 description = "Bare-metal exerciser: panic-freedom link check (VER-010) and on-target vector run"
 version = "0.1.0"
 edition = "2024"
@@ -19,24 +19,24 @@ test = false
 bench = false
 
 [dependencies]
-aldis-aos = { path = "../crates/aldis-aos", default-features = false }
-aldis-cop1 = { path = "../crates/aldis-cop1", default-features = false, features = ["uslp"] }
-aldis-core = { path = "../crates/aldis-core", default-features = false, features = ["crc-table", "test-hooks"] }
-aldis-epp = { path = "../crates/aldis-epp", default-features = false }
+ccsds-aos = { path = "../crates/ccsds-aos", default-features = false }
+ccsds-cop1 = { path = "../crates/ccsds-cop1", default-features = false, features = ["uslp"] }
+ccsds-core = { path = "../crates/ccsds-core", default-features = false, features = ["crc-table", "test-hooks"] }
+ccsds-epp = { path = "../crates/ccsds-epp", default-features = false }
 # The C ABI (M2 plan D16), with its panic handler for the link check: it calls the undefined
-# aldis_panic_is_unreachable (VER-010), and is the only panic handler of the image.
-aldis-ffi = { path = "../crates/aldis-ffi", default-features = false, features = ["panic-unreachable", "full"] }
-aldis-link = { path = "../crates/aldis-link", default-features = false, features = ["spp", "epp", "tm", "tc", "aos", "uslp"] }
-aldis-sdls = { path = "../crates/aldis-sdls", default-features = false, features = ["test-hooks"] }
-aldis-spp = { path = "../crates/aldis-spp", default-features = false, features = ["time"] }
-aldis-sync = { path = "../crates/aldis-sync", default-features = false }
-aldis-tc = { path = "../crates/aldis-tc", default-features = false }
-aldis-time = { path = "../crates/aldis-time", default-features = false }
-aldis-uslp = { path = "../crates/aldis-uslp", default-features = false }
-aldis-tm = { path = "../crates/aldis-tm", default-features = false }
+# ccsds_panic_is_unreachable (VER-010), and is the only panic handler of the image.
+ccsds-ffi = { path = "../crates/ccsds-ffi", default-features = false, features = ["panic-unreachable", "full"] }
+ccsds-link = { path = "../crates/ccsds-link", default-features = false, features = ["spp", "epp", "tm", "tc", "aos", "uslp"] }
+ccsds-sdls = { path = "../crates/ccsds-sdls", default-features = false, features = ["test-hooks"] }
+ccsds-spp = { path = "../crates/ccsds-spp", default-features = false, features = ["time"] }
+ccsds-sync = { path = "../crates/ccsds-sync", default-features = false }
+ccsds-tc = { path = "../crates/ccsds-tc", default-features = false }
+ccsds-time = { path = "../crates/ccsds-time", default-features = false }
+ccsds-uslp = { path = "../crates/ccsds-uslp", default-features = false }
+ccsds-tm = { path = "../crates/ccsds-tm", default-features = false }
 
 [build-dependencies]
-aldis-testkit = { path = "../crates/aldis-testkit" }
+ccsds-testkit = { path = "../crates/ccsds-testkit" }
 serde_json = "1.0.154"
 
 [features]

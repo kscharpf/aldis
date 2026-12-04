@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "scenario": {
-      "description": "Scenario identifier, always `aldis-refapp` (§7.2).",
+      "description": "Scenario identifier, always `ccsds-refapp` (§7.2).",
       "type": "string"
     },
     "scenario_version": {

@@ -3,175 +3,6 @@
 version = 4
 
 [[package]]
-name = "aldis"
-version = "0.9.0"
-dependencies = [
- "aldis-aos",
- "aldis-cop1",
- "aldis-core",
- "aldis-epp",
- "aldis-link",
- "aldis-sdls",
- "aldis-spp",
- "aldis-sync",
- "aldis-tc",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
-]
-
-[[package]]
-name = "aldis-aos"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-cop1"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-tc",
- "aldis-testkit",
- "aldis-uslp",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-core"
-version = "0.9.0"
-dependencies = [
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-epp"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-ffi"
-version = "0.9.0"
-dependencies = [
- "aldis",
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-link"
-version = "0.9.0"
-dependencies = [
- "aldis-aos",
- "aldis-cop1",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-testkit",
- "aldis-tm",
- "aldis-uslp",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-sdls"
-version = "0.9.0"
-dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-sdls",
- "aldis-tc",
- "aldis-testkit",
- "aldis-tm",
- "aldis-uslp",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-spp"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "aldis-time",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-sync"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-tc"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-testkit"
-version = "0.9.0"
-dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-time"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-tm"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
-name = "aldis-uslp"
-version = "0.9.0"
-dependencies = [
- "aldis-core",
- "aldis-tc",
- "aldis-testkit",
- "serde_json",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,6 +71,157 @@ name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
+
+[[package]]
+name = "ccsds-aos"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-cop1"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-tc",
+ "ccsds-testkit",
+ "ccsds-uslp",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-core"
+version = "0.9.0"
+dependencies = [
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-epp"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-ffi"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "metal-ccsds",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-link"
+version = "0.9.0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-cop1",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-testkit",
+ "ccsds-tm",
+ "ccsds-uslp",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-sdls"
+version = "0.9.0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-sdls",
+ "ccsds-tc",
+ "ccsds-testkit",
+ "ccsds-tm",
+ "ccsds-uslp",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-spp"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "ccsds-time",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-sync"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-tc"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-testkit"
+version = "0.9.0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-time"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-tm"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "ccsds-uslp"
+version = "0.9.0"
+dependencies = [
+ "ccsds-core",
+ "ccsds-tc",
+ "ccsds-testkit",
+ "serde_json",
+]
 
 [[package]]
 name = "cfg-if"
@@ -399,6 +381,24 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "metal-ccsds"
+version = "0.9.0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-cop1",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-link",
+ "ccsds-sdls",
+ "ccsds-spp",
+ "ccsds-sync",
+ "ccsds-tc",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
+]
 
 [[package]]
 name = "num-traits"
@@ -749,15 +749,15 @@ dependencies = [
 name = "xtask"
 version = "0.9.0"
 dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-testkit",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-testkit",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
  "serde_json",
  "sha2",
  "toml_edit",

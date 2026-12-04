@@ -12,16 +12,16 @@
 
 // req: COP-040, COP-041, COP-010, COP-030, COP-035, GEN-020, VER-022
 
-use aldis_cop1::{
+use ccsds_cop1::{
     Directive, DirectiveNotification, DirectiveNotify, Farm1, Farm1Config, Farm1Input, Farm1Output,
     Farm1Window, FduKind, Fop1, Fop1Config, Fop1Input, Fop1Output, Fop1State, Fop1Target,
     FrameKind, TimeoutType, TransferNotification, fop1_max_actions,
 };
-use aldis_core::ids::FrameSeqNum;
-use aldis_core::security::{NoSecurity, SecurityLayout};
-use aldis_core::time::{Duration, Instant};
-use aldis_core::{DecodeMode, SecuritySlices};
-use aldis_tc::{
+use ccsds_core::ids::FrameSeqNum;
+use ccsds_core::security::{NoSecurity, SecurityLayout};
+use ccsds_core::time::{Duration, Instant};
+use ccsds_core::{DecodeMode, SecuritySlices};
+use ccsds_tc::{
     Clcw, ClcwStatus, PhysicalChannelConfig, SegmentHeaderUse, TcSpacecraftId, TcVcId, VcConfig,
     VcTable, check_frame,
 };
@@ -95,7 +95,7 @@ fn run(u: &mut Unstructured<'_>) -> Result<()> {
         target: Fop1Target::tc(
             scid,
             vc,
-            aldis_tc::PhysicalChannelConfig::new(F, true).unwrap(),
+            ccsds_tc::PhysicalChannelConfig::new(F, true).unwrap(),
         )
         .unwrap(),
         t1_initial: Duration::from_micros(u.int_in_range(1..=2_000)?),

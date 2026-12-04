@@ -1,4 +1,4 @@
-//! `ByteQueue` (of `aldis-testkit`) and `FixedVec` against `VecDeque`/`Vec` models under
+//! `ByteQueue` (of `ccsds-testkit`) and `FixedVec` against `VecDeque`/`Vec` models under
 //! arbitrary operation sequences (GEN-012, VER-022).
 #![no_main]
 
@@ -6,9 +6,9 @@
 
 use std::collections::VecDeque;
 
-use aldis_core::ErrorKind;
-use aldis_core::container::FixedVec;
-use aldis_testkit::byte_queue::{ByteQueue, ByteQueueError};
+use ccsds_core::ErrorKind;
+use ccsds_core::container::FixedVec;
+use ccsds_testkit::byte_queue::{ByteQueue, ByteQueueError};
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 

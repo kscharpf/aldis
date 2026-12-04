@@ -4,7 +4,7 @@
 
 // req: TIME-020, TIME-021, GEN-020, API-020, VER-022
 
-use aldis_time::{
+use ccsds_time::{
     CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, MsOfDay, TimeCode, TimeFormat,
     decode_implicit_lenient,
 };

@@ -25,14 +25,14 @@
 
 use core::marker::PhantomData;
 
-use aldis::core::engine::Actions;
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::common::{IdlePacketKind, IdlePolicy, ValidPvns};
-use aldis::link::generator::{
+use metal_ccsds::core::engine::Actions;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::common::{IdlePacketKind, IdlePolicy, ValidPvns};
+use metal_ccsds::link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis::link::mux::{ChannelMux, FrameClass, MuxInput, MuxOfferMeta, MuxOutput, Offer};
-use aldis::link::protocol::PacketChannel;
+use metal_ccsds::link::mux::{ChannelMux, FrameClass, MuxInput, MuxOfferMeta, MuxOutput, Offer};
+use metal_ccsds::link::protocol::PacketChannel;
 use refapp_scenario::generated::{self, link};
 use refapp_scenario::{Duration, Instant, Output};
 
@@ -488,11 +488,11 @@ impl Output for Tap<'_> {
         }
     }
 
-    fn packet_out(&mut self, apid: aldis::core::ids::Apid, octets: &[u8]) {
+    fn packet_out(&mut self, apid: metal_ccsds::core::ids::Apid, octets: &[u8]) {
         self.out.packet_out(apid, octets);
     }
 
-    fn packet_in(&mut self, apid: aldis::core::ids::Apid, octets: &[u8]) {
+    fn packet_in(&mut self, apid: metal_ccsds::core::ids::Apid, octets: &[u8]) {
         self.out.packet_in(apid, octets);
     }
 
@@ -632,7 +632,7 @@ mod slot_failure_tests {
             Instant::from_micros(80_000_000),
             &mut At(1, &mut failed),
         );
-        let code = u64::from(aldis::core::ErrorKind::WouldBlock.code());
+        let code = u64::from(metal_ccsds::core::ErrorKind::WouldBlock.code());
         assert_eq!(failed.0, [(1, Out::Event(113, std::vec![code]))]);
         assert_eq!(node.build_failures(), 1);
     }

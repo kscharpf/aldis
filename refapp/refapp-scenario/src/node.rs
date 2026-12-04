@@ -4,8 +4,8 @@
 //! current instant and the step's inputs, and the node reports its outputs, in order, through
 //! an [`Output`]. The harness owns time, the link, faults, and the trace (APP-070).
 
-use aldis::core::ids::Apid;
-use aldis::core::time::Instant;
+use metal_ccsds::core::ids::Apid;
+use metal_ccsds::core::time::Instant;
 
 /// One delivered link unit: the octets of a unit that the link handed to the node (§6.2).
 pub type LinkUnit<'a> = &'a [u8];

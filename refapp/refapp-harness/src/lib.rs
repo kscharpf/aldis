@@ -1,4 +1,4 @@
-//! Harness of the Aldis reference application.
+//! Harness of the metal-ccsds reference application.
 //!
 //! Specification: `docs/reference-application.md`. The harness owns simulated time, the link,
 //! faults, and the trace writer (§6, §7); the nodes are sans-I/O (§8). Tooling crate (`std`,
@@ -144,7 +144,7 @@ pub enum Transport {
 /// The run manifest (§7.2) of any run, kept out of the trace (APP-084).
 ///
 /// `components` names what the implementation is made of, such as the cFS
-/// release and the `aldis-ffi` build (ACFS D13), in the order given.
+/// release and the `ccsds-ffi` build (ACFS D13), in the order given.
 #[must_use]
 pub fn manifest_for(
     case_id: &str,

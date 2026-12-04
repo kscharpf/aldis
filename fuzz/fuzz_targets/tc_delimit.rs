@@ -8,7 +8,7 @@
 
 // req: TC-020, GEN-020, GEN-022, VER-022
 
-use aldis_tc::{Delimited, FrameDelimiter, next_frame};
+use ccsds_tc::{Delimited, FrameDelimiter, next_frame};
 use libfuzzer_sys::fuzz_target;
 
 /// The model: (kind, offset, length, declared length) of each item.

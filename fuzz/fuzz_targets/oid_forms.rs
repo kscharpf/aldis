@@ -4,7 +4,7 @@
 
 // req: CMN-020, CMN-021, CMN-022, CMN-023, VER-022
 
-use aldis_core::oid::{OidGenerator, OidGeneratorGalois};
+use ccsds_core::oid::{OidGenerator, OidGeneratorGalois};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

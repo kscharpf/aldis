@@ -6,12 +6,12 @@
 
 // req: API-020, API-021, API-022, API-023, TM-009, TM-010, TM-011, CMN-021, GEN-042, VER-022
 
-use aldis_core::Check;
-use aldis_core::ids::{SpacecraftId, VcId};
-use aldis_core::ocf::Ocf;
-use aldis_core::oid::OidGenerator;
-use aldis_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
-use aldis_tm::{
+use ccsds_core::Check;
+use ccsds_core::ids::{SpacecraftId, VcId};
+use ccsds_core::ocf::Ocf;
+use ccsds_core::oid::OidGenerator;
+use ccsds_core::security::{FrameCtx, PreFilledSecurity, SecurityLayout};
+use ccsds_tm::{
     DataFieldContent, DataFieldStatus, FirstHeaderPointer, FshLen, McFrameCount, PacketOffset,
     PacketPointer, SegmentLengthId, TmFrame, TmFrameContent, TmFrameFields, TmMasterChannelConfig,
     TmPhysicalChannelConfig, TmPlan, TmVirtualChannelConfig, VcFrameCount, encode,

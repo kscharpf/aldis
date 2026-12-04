@@ -15,15 +15,15 @@ use super::checks::Host;
 /// names the record it takes its result from (`source`), and may be `reused` from an earlier
 /// commit of the branch (VER-056, VER-057). A tool that knows only formats 1 and 2 refuses it
 /// rather than accept its reuses.
-pub const FORMAT: &str = "aldis-verify-record/3";
+pub const FORMAT: &str = "metal-ccsds-verify-record/3";
 
 /// The format of the records written with the input rule before reuse: with the `scope` of the
 /// rule, a skip measured against the base and the record covering it. Still read.
-pub const FORMAT_2: &str = "aldis-verify-record/2";
+pub const FORMAT_2: &str = "metal-ccsds-verify-record/2";
 
 /// The format of the records written before the input rule, with only the C++ scope `cpp`.
 /// Still read: a skip in one is accepted for a C++ check whose scope says C++ was not affected.
-pub const FORMAT_1: &str = "aldis-verify-record/1";
+pub const FORMAT_1: &str = "metal-ccsds-verify-record/1";
 
 /// Result of one check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,8 +383,8 @@ mod tests {
                 &json!({"checks": [{"name": "fmt", "host": "container", "gating": true, "result": "pass"}]})
             ),
             [
-                "not a `aldis-verify-record/3`, `aldis-verify-record/2`, or \
-                 `aldis-verify-record/1` record"
+                "not a `metal-ccsds-verify-record/3`, `metal-ccsds-verify-record/2`, or \
+                 `metal-ccsds-verify-record/1` record"
             ]
         );
     }

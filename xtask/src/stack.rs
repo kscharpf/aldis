@@ -4,7 +4,7 @@
 //! **Builds.** Two builds per target, both on the tooling nightly (RS-002) with
 //! `-Z build-std=core`, so that `core` and `compiler_builtins` are compiled with the same flags as
 //! the library, and with `-Z emit-stack-sizes --emit=llvm-ir,link`:
-//! - `ffi`: the static library of the C ABI as it ships (`cargo build -p aldis-ffi
+//! - `ffi`: the static library of the C ABI as it ships (`cargo build -p ccsds-ffi
 //!   --no-default-features --features panic-handler,full --release`). The archive holds one object per
 //!   crate (the release profile's LTO does not apply to a crate that is also an `rlib`).
 //! - `exerciser`: the exerciser (`exerciser/`), which calls every public function with real
@@ -25,7 +25,7 @@
 //! diverging function of `core` (the panic machinery), counting its frame: GEN-020 forbids panics
 //! and VER-010 proves that no panic path survives the release link, so its callees never run.
 //!
-//! **Entry points.** Every `aldis_*` function of the C ABI (in `ffi`), and every function whose
+//! **Entry points.** Every `ccsds_*` function of the C ABI (in `ffi`), and every function whose
 //! demangled path names a public function of a library crate ([`api`]: by the item's Rust
 //! visibility, not by the symbol's binding), wherever it is emitted: a monomorphisation of a
 //! generic function lies, with local binding, in the object of the crate that instantiates it.
@@ -79,7 +79,7 @@ const TARGET_DIR: &str = "target/stack";
 /// The two kinds of entry point, each with its own budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    /// A function of the C ABI (`aldis_*` in `aldis-ffi`).
+    /// A function of the C ABI (`ccsds_*` in `ccsds-ffi`).
     CAbi,
     /// A global function of a Rust library crate.
     Rust,
@@ -322,8 +322,8 @@ fn text<'a>(v: &'a Value, path: &[&str]) -> &'a str {
     field(v, path).as_str().unwrap_or("")
 }
 
-/// The crate of an archive member: `aldis_core-<hash>.aldis_core.<hash>-cgu.0.rcgu.o`, or
-/// `aldis_ffi.aldis_ffi.<hash>-cgu.0.rcgu.o` for the crate of the archive itself.
+/// The crate of an archive member: `ccsds_core-<hash>.ccsds_core.<hash>-cgu.0.rcgu.o`, or
+/// `ccsds_ffi.ccsds_ffi.<hash>-cgu.0.rcgu.o` for the crate of the archive itself.
 fn member_crate(file: &str) -> String {
     let member = file
         .rsplit_once('(')
@@ -815,14 +815,14 @@ struct Analysis {
 /// Whether a function is an entry of the panic machinery: a function of `core` that never
 /// returns (`core::panicking::panic_fmt`, `panic_bounds_check`, the `slice_*_fail`
 /// functions, `unwrap_failed`, …; with `panic = "abort"` nothing else in `core` diverges),
-/// `rust_begin_unwind`, or the diverging panic handler of `aldis-ffi`.
+/// `rust_begin_unwind`, or the diverging panic handler of `ccsds-ffi`.
 /// GEN-020 forbids panics and VER-010 proves that no panic path survives the release link, but a
 /// build without LTO keeps some of them; the walk counts the frame of that function and stops
 /// there, since its callees (the message formatting and the panic handler) never run.
 fn panic_entry(node: &Node) -> bool {
     (node.krate == "core" && node.ir.is_some_and(|f| f.noreturn))
         || node.display == "rust_begin_unwind"
-        || (node.krate == "aldis_ffi"
+        || (node.krate == "ccsds_ffi"
             && node.display.contains("panic")
             && node.ir.is_some_and(|f| f.noreturn))
 }
@@ -970,7 +970,7 @@ impl Walk<'_> {
 /// Whether a crate is a Rust library crate whose public functions are entry points (not the C
 /// ABI crate, whose Rust items are not its API).
 fn library_crate(krate: &str) -> bool {
-    (krate == "aldis" || krate.starts_with("aldis_")) && krate != "aldis_ffi"
+    (krate == "metal_ccsds" || krate.starts_with("ccsds_")) && krate != "ccsds_ffi"
 }
 
 /// The crate a key names.
@@ -985,7 +985,7 @@ fn key_crate(key: &api::Key) -> &str {
 /// The entry points among `nodes`, and how many Rust entry points the source index did not
 /// know (taken by the fallback rule).
 ///
-/// - C ABI (when `c_abi`): the global `aldis_*` functions of the `aldis_ffi` object.
+/// - C ABI (when `c_abi`): the global `ccsds_*` functions of the `ccsds_ffi` object.
 /// - Rust: every function whose demangled path names a public function of a library crate in
 ///   `index`, wherever it is emitted: a monomorphisation of a generic function lies in the
 ///   object of the crate that instantiates it, with local binding. A function the index does
@@ -995,7 +995,7 @@ fn entry_points(nodes: &[Node], index: &api::Index, c_abi: bool) -> (Vec<(Kind, 
     let mut out = Vec::new();
     let mut unindexed = 0;
     for (i, n) in nodes.iter().enumerate() {
-        if n.krate == "aldis_ffi" && n.global && n.names.iter().any(|s| s.starts_with("aldis_")) {
+        if n.krate == "ccsds_ffi" && n.global && n.names.iter().any(|s| s.starts_with("ccsds_")) {
             if c_abi {
                 out.push((Kind::CAbi, i));
             }
@@ -1280,7 +1280,7 @@ fn report(s: &Summary<'_>, config: &Config) -> String {
     let mut md = format!(
         "# Worst-case stack per entry point — `{target}` (VER-011)\n\n\
          Generated by `cargo xtask stack {target}` on `{nightly}` (`-Z build-std=core`, \
-         `-Z emit-stack-sizes`) from two builds: `ffi`, the release build of the `aldis-ffi` \
+         `-Z emit-stack-sizes`) from two builds: `ffi`, the release build of the `ccsds-ffi` \
          static library (`--no-default-features --features panic-handler,full`), and `exerciser`, \
          the exerciser (`exerciser/`, which calls every public function with real capacities) \
          without LTO, its own crate in 256 codegen units and without MIR inlining, so that the \
@@ -1380,8 +1380,8 @@ fn artefacts(stream: &str) -> Vec<PathBuf> {
 }
 
 /// The IR files that the compilations of `artefacts` wrote: in each artefact's directory, the
-/// files named after its stem (`aldis_tc-<hash>.ll`, `aldis_tc-<hash>.<cgu>.rcgu.ll`, or
-/// `aldis_ffi.ll` for the crate of the build), so that an older compilation's file in the same
+/// files named after its stem (`ccsds_tc-<hash>.ll`, `ccsds_tc-<hash>.<cgu>.rcgu.ll`, or
+/// `ccsds_ffi.ll` for the crate of the build), so that an older compilation's file in the same
 /// directory, or another unit's, is not read.
 fn ir_files(artefacts: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = BTreeSet::new();
@@ -1449,7 +1449,7 @@ fn build_ffi(nightly: &str, target: &str) -> Result<Built, String> {
             "build-std=core",
             "--locked",
             "-p",
-            "aldis-ffi",
+            "ccsds-ffi",
             "--no-default-features",
             "--features",
             "panic-handler,full",
@@ -1459,17 +1459,17 @@ fn build_ffi(nightly: &str, target: &str) -> Result<Built, String> {
             "--message-format=json-render-diagnostics",
         ],
         &[],
-        &format!("the aldis-ffi build for {target}"),
+        &format!("the ccsds-ffi build for {target}"),
     )?;
     let files = artefacts(&stream);
     let archive = files
         .iter()
-        .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("libaldis_ffi.a"))
-        .ok_or("the build reported no libaldis_ffi.a")?
+        .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("libccsds_ffi.a"))
+        .ok_or("the build reported no libccsds_ffi.a")?
         .clone();
     let ir = ir_files(&files);
     if ir.is_empty() {
-        return Err("the aldis-ffi build wrote no LLVM IR (--emit=llvm-ir)".to_owned());
+        return Err("the ccsds-ffi build wrote no LLVM IR (--emit=llvm-ir)".to_owned());
     }
     Ok(Built {
         name: "ffi",
@@ -1492,7 +1492,7 @@ fn build_exerciser(nightly: &str, target: &str) -> Result<Built, String> {
         &[
             "clean",
             "-p",
-            "aldis-exerciser",
+            "ccsds-exerciser",
             "--release",
             "--target",
             target,
@@ -1541,7 +1541,7 @@ fn build_exerciser(nightly: &str, target: &str) -> Result<Built, String> {
         .cloned()
         .collect();
     let mut ir = ir_files(&files);
-    let units = target_dir.join("release/build/aldis-exerciser");
+    let units = target_dir.join("release/build/ccsds-exerciser");
     for dir in std::fs::read_dir(&units)
         .map_err(|e| format!("{}: {e}", repo::rel(&units)))?
         .flatten()
@@ -1814,12 +1814,12 @@ start:
     #[test]
     fn names_the_crate_of_an_archive_member() {
         assert_eq!(
-            member_crate("libaldis_ffi.a(aldis_core-f9bd.aldis_core.d358-cgu.0.rcgu.o)"),
-            "aldis_core"
+            member_crate("libccsds_ffi.a(ccsds_core-f9bd.ccsds_core.d358-cgu.0.rcgu.o)"),
+            "ccsds_core"
         );
         assert_eq!(
-            member_crate("libaldis_ffi.a(aldis_ffi.aldis_ffi.f4f0-cgu.0.rcgu.o)"),
-            "aldis_ffi"
+            member_crate("libccsds_ffi.a(ccsds_ffi.ccsds_ffi.f4f0-cgu.0.rcgu.o)"),
+            "ccsds_ffi"
         );
         assert_eq!(member_crate("core-1.core.2-cgu.0.rcgu.o"), "core");
     }
@@ -1846,7 +1846,7 @@ start:
             "Symbol": {"Name": "", "Value": symbol}}})
     }
 
-    /// Two objects: `aldis_core` with `entry` (global, section 2) calling `helper` (local,
+    /// Two objects: `ccsds_core` with `entry` (global, section 2) calling `helper` (local,
     /// section 3) and the undefined `memcpy`, and taking a label in its own section; and
     /// `compiler_builtins` defining `memcpy` (weak) and an alias of it.
     fn archive() -> (Value, Value) {
@@ -1860,7 +1860,7 @@ start:
         ];
         let objects = json!([
             {
-                "FileSummary": {"File": "lib.a(aldis_core-1.aldis_core.2-cgu.0.rcgu.o)"},
+                "FileSummary": {"File": "lib.a(ccsds_core-1.ccsds_core.2-cgu.0.rcgu.o)"},
                 "Sections": [section(2, 0, true), section(3, 0, true), section(4, 2, false),
                              section(5, 3, false), section(6, 0, false)],
                 "Symbols": core_syms,
@@ -1884,8 +1884,8 @@ start:
         ]);
         let demangled = json!([
             {"Symbols": [{"Symbol": {"Name": {"Name": ""}}},
-                         {"Symbol": {"Name": {"Name": "aldis_core::entry"}}},
-                         {"Symbol": {"Name": {"Name": "aldis_core::helper"}}}]},
+                         {"Symbol": {"Name": {"Name": "ccsds_core::entry"}}},
+                         {"Symbol": {"Name": {"Name": "ccsds_core::helper"}}}]},
             {"Symbols": []}
         ]);
         (objects, demangled)
@@ -1898,8 +1898,8 @@ start:
         let nodes = graph(&objects, &demangled).unwrap();
         assert_eq!(nodes.len(), 3, "{nodes:#?}");
         let entry = &nodes[0];
-        assert_eq!(entry.display, "aldis_core::entry");
-        assert_eq!(entry.krate, "aldis_core");
+        assert_eq!(entry.display, "ccsds_core::entry");
+        assert_eq!(entry.krate, "ccsds_core");
         assert!(entry.global);
         assert_eq!(entry.frame, Some(32));
         // helper, and memcpy resolved in the other object; not the label in its own section.
@@ -1922,7 +1922,7 @@ start:
             names: vec![name.to_owned()],
             display: name.to_owned(),
             krate: krate.to_owned(),
-            global: name.starts_with("aldis_") || krate != "aldis_ffi",
+            global: name.starts_with("ccsds_") || krate != "ccsds_ffi",
             frame,
             edges: edges.iter().copied().collect(),
             undefined: BTreeSet::new(),
@@ -1943,39 +1943,39 @@ start:
         let mut nodes = vec![
             // A monomorphisation emitted into the C ABI's object, local.
             node(
-                "<aldis_aos::config::VcTable<64>>::new",
-                "aldis_ffi",
+                "<ccsds_aos::config::VcTable<64>>::new",
+                "ccsds_ffi",
                 Some(1),
                 &[],
             ),
             // A `pub(crate)` helper, global because generic code calls it.
-            node("aldis_tc::config::longest_frame", "aldis_tc", Some(1), &[]),
+            node("ccsds_tc::config::longest_frame", "ccsds_tc", Some(1), &[]),
             // A public free function, and its closure.
             node(
-                "aldis_aos::writer::encode::<aldis_aos::config::VcTable<64>>",
-                "aldis_ffi",
+                "ccsds_aos::writer::encode::<ccsds_aos::config::VcTable<64>>",
+                "ccsds_ffi",
                 Some(1),
                 &[],
             ),
             node(
-                "aldis_aos::writer::encode::{closure#0}",
-                "aldis_ffi",
+                "ccsds_aos::writer::encode::{closure#0}",
+                "ccsds_ffi",
                 Some(1),
                 &[],
             ),
             // The C ABI.
-            node("aldis_tc_decode", "aldis_ffi", Some(1), &[]),
+            node("ccsds_tc_decode", "ccsds_ffi", Some(1), &[]),
             // The C ABI crate's own Rust items are not entry points.
             node(
-                "aldis_ffi::tc::master_channel_at",
-                "aldis_ffi",
+                "ccsds_ffi::tc::master_channel_at",
+                "ccsds_ffi",
                 Some(1),
                 &[],
             ),
             // A trait method of a public type.
             node(
-                "<aldis_core::error::Error as core::fmt::Display>::fmt",
-                "aldis_core",
+                "<ccsds_core::error::Error as core::fmt::Display>::fmt",
+                "ccsds_core",
                 Some(1),
                 &[],
             ),
@@ -1994,17 +1994,17 @@ start:
         for (key, public) in [
             (
                 api::Key::Method {
-                    krate: "aldis_aos".to_owned(),
+                    krate: "ccsds_aos".to_owned(),
                     ty: "VcTable".to_owned(),
                     name: "new".to_owned(),
                 },
                 true,
             ),
-            (free("aldis_tc", "config::longest_frame"), false),
-            (free("aldis_aos", "writer::encode"), true),
+            (free("ccsds_tc", "config::longest_frame"), false),
+            (free("ccsds_aos", "writer::encode"), true),
             (
                 api::Key::Method {
-                    krate: "aldis_core".to_owned(),
+                    krate: "ccsds_core".to_owned(),
                     ty: "Error".to_owned(),
                     name: "fmt".to_owned(),
                 },
@@ -2033,9 +2033,9 @@ start:
     #[test]
     fn the_worst_case_is_the_deepest_chain_of_frames() {
         let nodes = vec![
-            node("aldis_x_call", "aldis_ffi", Some(100), &[2, 3]),
-            node("aldis_core::f", "aldis_core", Some(40), &[3]),
-            node("helper", "aldis_ffi", Some(10), &[3]),
+            node("ccsds_x_call", "ccsds_ffi", Some(100), &[2, 3]),
+            node("ccsds_core::f", "ccsds_core", Some(40), &[3]),
+            node("helper", "ccsds_ffi", Some(10), &[3]),
             node("leaf", "core", Some(8), &[]),
         ];
         let points = [(Kind::CAbi, 0), (Kind::Rust, 1)];
@@ -2072,12 +2072,12 @@ start:
         assert_eq!(over.len(), 2, "{over:?}");
         assert!(
             over[0].contains(
-                "`aldis_x_call` needs 118 bytes of stack, 1 over the c-abi budget of 117 bytes on t"
+                "`ccsds_x_call` needs 118 bytes of stack, 1 over the c-abi budget of 117 bytes on t"
             ),
             "{over:?}"
         );
         assert!(
-            over[1].contains("`aldis_core::f` needs 60 bytes of stack, 12 over the rust budget"),
+            over[1].contains("`ccsds_core::f` needs 60 bytes of stack, 12 over the rust budget"),
             "{over:?}"
         );
         assert_eq!(
@@ -2099,7 +2099,7 @@ start:
     #[test]
     fn recursion_and_gaps_fail_unless_exempted() {
         let mut nodes = vec![
-            node("aldis_core::a", "aldis_core", Some(16), &[1, 2, 3]),
+            node("ccsds_core::a", "ccsds_core", Some(16), &[1, 2, 3]),
             node("b", "core", Some(8), &[0]),
             node("asm_fn", "compiler_builtins", None, &[]),
             node("dyn_caller", "core", Some(4), &[]),
@@ -2114,7 +2114,7 @@ start:
         let (_, problems) = analyse(&nodes, &points, "t", &[]);
         let text = problems.join("\n");
         assert!(
-            text.contains("recursion (GEN-022): aldis_core::a → b → aldis_core::a"),
+            text.contains("recursion (GEN-022): ccsds_core::a → b → ccsds_core::a"),
             "{text}"
         );
         assert!(
@@ -2166,7 +2166,7 @@ start:
     #[test]
     fn an_indirect_exemption_covers_only_its_own_indirect_calls() {
         let mut nodes = vec![
-            node("aldis_core::a", "aldis_core", Some(16), &[1]),
+            node("ccsds_core::a", "ccsds_core", Some(16), &[1]),
             node("callee", "core", Some(8), &[]),
         ];
         nodes[0].ir = Some(IrFacts {
@@ -2178,15 +2178,15 @@ start:
             indirect: 2,
             ..IrFacts::default()
         });
-        let exemptions = [exemption("aldis_core::a", &[], Bound::Indirect(0), 1)];
+        let exemptions = [exemption("ccsds_core::a", &[], Bound::Indirect(0), 1)];
         let (a, problems) = analyse(&nodes, &[(Kind::Rust, 0)], "t", &exemptions);
         let text = problems.join("\n");
         // Its own indirect call is accepted ...
-        assert!(!text.contains("`aldis_core::a` makes"), "{text}");
+        assert!(!text.contains("`ccsds_core::a` makes"), "{text}");
         assert_eq!(a.used, BTreeSet::from([0]));
         // ... but not its inline assembly, nor its callee's indirect calls.
         assert!(
-            text.contains("`aldis_core::a` runs inline assembly (1)"),
+            text.contains("`ccsds_core::a` runs inline assembly (1)"),
             "{text}"
         );
         assert!(text.contains("`callee` makes 2 indirect call(s)"), "{text}");
@@ -2201,20 +2201,20 @@ start:
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&out).unwrap();
         for f in [
-            "libaldis_tc-new.rlib",
-            "aldis_tc-new.ll",
-            "aldis_tc-old.ll",
-            "aldis_tc-new.aldis_tc.x-cgu.0.rcgu.ll",
-            "libaldis_ffi.rlib",
-            "aldis_ffi.ll",
-            "aldis_ffi_extra.ll",
-            "aldis_tc-newer.ll",
+            "libccsds_tc-new.rlib",
+            "ccsds_tc-new.ll",
+            "ccsds_tc-old.ll",
+            "ccsds_tc-new.ccsds_tc.x-cgu.0.rcgu.ll",
+            "libccsds_ffi.rlib",
+            "ccsds_ffi.ll",
+            "ccsds_ffi_extra.ll",
+            "ccsds_tc-newer.ll",
         ] {
             std::fs::write(out.join(f), "").unwrap();
         }
         let ir = ir_files(&[
-            out.join("libaldis_tc-new.rlib"),
-            out.join("libaldis_ffi.rlib"),
+            out.join("libccsds_tc-new.rlib"),
+            out.join("libccsds_ffi.rlib"),
         ]);
         let names: Vec<String> = ir
             .iter()
@@ -2223,9 +2223,9 @@ start:
         assert_eq!(
             names,
             [
-                "aldis_ffi.ll",
-                "aldis_tc-new.aldis_tc.x-cgu.0.rcgu.ll",
-                "aldis_tc-new.ll"
+                "ccsds_ffi.ll",
+                "ccsds_tc-new.ccsds_tc.x-cgu.0.rcgu.ll",
+                "ccsds_tc-new.ll"
             ]
         );
         drop(std::fs::remove_dir_all(&dir));
@@ -2293,16 +2293,16 @@ start:
             noreturn: true,
             ..IrFacts::default()
         });
-        let entry = node("aldis_foo", "aldis_ffi", Some(32), &[1]);
+        let entry = node("ccsds_foo", "ccsds_ffi", Some(32), &[1]);
         let nodes = vec![entry, panic_fn];
         let (analysis, gaps) = analyse(&nodes, &[(Kind::CAbi, 0)], "thumbv7em-none-eabihf", &[]);
         assert!(gaps.is_empty(), "{gaps:?}");
         let problems = ffi_panic_problems(&nodes, &analysis);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("core::panicking::panic_fmt"));
-        assert!(problems[0].contains("aldis_foo"));
+        assert!(problems[0].contains("ccsds_foo"));
 
-        let clean = vec![node("aldis_bar", "aldis_ffi", Some(32), &[])];
+        let clean = vec![node("ccsds_bar", "ccsds_ffi", Some(32), &[])];
         let (analysis, gaps) = analyse(&clean, &[(Kind::CAbi, 0)], "thumbv7em-none-eabihf", &[]);
         assert!(gaps.is_empty(), "{gaps:?}");
         assert_eq!(ffi_panic_problems(&clean, &analysis), Vec::<String>::new());

@@ -5,7 +5,7 @@
 
 // req: TIME-010, TIME-011, TIME-012, TIME-013, API-020, VER-022
 
-use aldis_time::{
+use ccsds_time::{
     Cuc, CucEpoch, CucFormat, CucValue, TimeCode, TimeFormat, decode_implicit, decode_with_pfield,
 };
 use libfuzzer_sys::arbitrary::{Result, Unstructured};

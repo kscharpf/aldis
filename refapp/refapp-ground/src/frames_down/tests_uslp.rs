@@ -18,9 +18,9 @@ use super::{
 use crate::frames_up::Uplink;
 use crate::telemetry::Telemetry;
 use crate::{Fop1Directive, GroundError};
-use aldis::core::ocf::Ocf;
-use aldis::core::oid::OidGenerator;
-use aldis::uslp::{
+use metal_ccsds::core::ocf::Ocf;
+use metal_ccsds::core::oid::OidGenerator;
+use metal_ccsds::uslp::{
     FirstHeaderPointer, FrameContent, FrameFields, FrameKind, SourceOrDestination, TfdfHeader,
     TfdzOffset, TfdzRule, Upid, UslpMapId, encode, encode_oid,
 };
@@ -39,7 +39,7 @@ const fn offset(n: u16) -> TfdzOffset {
 /// An Encapsulation Idle Packet of `len` octets (LNK-013).
 fn idle(len: usize) -> Vec<u8> {
     let mut out = vec![0; len];
-    let n = aldis::epp::idle(len, 0, out.as_mut_slice()).unwrap();
+    let n = metal_ccsds::epp::idle(len, 0, out.as_mut_slice()).unwrap();
     assert_eq!(n, len);
     out
 }
@@ -53,9 +53,9 @@ fn zone(parts: &[&[u8]]) -> Vec<u8> {
 
 fn fields(vc: u8, count: u64) -> FrameFields {
     FrameFields {
-        spacecraft_id: aldis::uslp::UslpSpacecraftId::new(SPACECRAFT_ID).unwrap(),
+        spacecraft_id: metal_ccsds::uslp::UslpSpacecraftId::new(SPACECRAFT_ID).unwrap(),
         source_or_destination: SourceOrDestination::Source,
-        vc_id: aldis::uslp::UslpVcId::new(vc).unwrap(),
+        vc_id: metal_ccsds::uslp::UslpVcId::new(vc).unwrap(),
         map_id: UslpMapId::new(0).unwrap(),
         kind: FrameKind::Expedited,
         vcf_count: count,

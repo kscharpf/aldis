@@ -115,7 +115,7 @@ fn changed_checkout(status: &str) -> Option<String> {
 /// Runs every container check selected by `opts`, in run order, stopping at the first gating
 /// failure with `--fail-fast` (`super::run_in_order`); returns the number of gating failures.
 pub fn run(out: &Path, opts: &Options) -> Result<usize, String> {
-    if std::env::var_os("ALDIS_VERIFY_INSIDE").is_none() {
+    if std::env::var_os("CCSDS_VERIFY_INSIDE").is_none() {
         return Err(
             "`verify inside` runs only in the verification image; use `cargo xtask verify`"
                 .to_owned(),

@@ -4,22 +4,22 @@ resolver = "3"
 # cross-checks (M1 WP-4), and the reference application (track A, docs/reference-application.md).
 exclude = ["crosscheck", "exerciser", "fuzz", "refapp"]
 members = [
-    "crates/aldis-core",
-    "crates/aldis-time",
-    "crates/aldis-spp",
-    "crates/aldis-epp",
-    "crates/aldis-tm",
-    "crates/aldis-tc",
-    "crates/aldis-aos",
-    "crates/aldis-uslp",
-    "crates/aldis-sync",
-    "crates/aldis-sdls",
-    "crates/aldis-link",
-    "crates/aldis-cop1",
-    "crates/aldis",
-    "crates/aldis-ffi",
+    "crates/ccsds-core",
+    "crates/ccsds-time",
+    "crates/ccsds-spp",
+    "crates/ccsds-epp",
+    "crates/ccsds-tm",
+    "crates/ccsds-tc",
+    "crates/ccsds-aos",
+    "crates/ccsds-uslp",
+    "crates/ccsds-sync",
+    "crates/ccsds-sdls",
+    "crates/ccsds-link",
+    "crates/ccsds-cop1",
+    "crates/metal-ccsds",
+    "crates/ccsds-ffi",
     # Tooling (std, dev-only; not part of the layered library)
-    "crates/aldis-testkit",
+    "crates/ccsds-testkit",
     "xtask",
 ]
 
@@ -28,10 +28,10 @@ version = "0.9.0"
 edition = "2024"
 rust-version = "1.100.0"        # RS-001: equals rust-toolchain.toml (OI-07)
 license = "MIT OR Apache-2.0"  # OI-01 (resolved; dual since 2026-10-24)
-repository = "https://github.com/kscharpf/aldis"
+repository = "https://github.com/kscharpf/metal-ccsds"
 
 # Lint set required by docs/profiles/rust.md §5 and docs/06-verification.md VER-001.
-# aldis-ffi inherits this table too (GEN-071); every other crate also carries
+# ccsds-ffi inherits this table too (GEN-071); every other crate also carries
 # #![forbid(unsafe_code)] at its target roots, which `cargo xtask unsafe-forbid` checks (GEN-070).
 [workspace.lints.rust]
 unsafe_code = "deny"

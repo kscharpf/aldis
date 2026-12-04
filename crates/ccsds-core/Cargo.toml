@@ -1,0 +1,25 @@
+[package]
+name = "ccsds-core"
+description = "Foundation types and shared algorithms for metal-ccsds"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+
+
+[features]
+crc-table = []
+# Test-only security hook that writes fixed patterns (API-073); never enable in flight builds.
+test-hooks = []
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ccsds-testkit = { path = "../ccsds-testkit", features = ["strategies"] }
+serde_json = "1.0.154"

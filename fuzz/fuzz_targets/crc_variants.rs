@@ -4,8 +4,8 @@
 
 // req: CMN-001, CMN-002, CMN-003, CMN-004, VER-022
 
-use aldis_core::ErrorKind;
-use aldis_core::crc::{crc16, crc16_bitwise, crc16_table, syndrome, verify_fecf, write_fecf};
+use ccsds_core::ErrorKind;
+use ccsds_core::crc::{crc16, crc16_bitwise, crc16_table, syndrome, verify_fecf, write_fecf};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

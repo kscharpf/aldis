@@ -7,19 +7,19 @@
 
 // req: VER-022, VER-023, LNK-011, LNK-012, LNK-013, LNK-060, LNK-061, LNK-063, LNK-064, LNK-074, API-057, API-058
 
-use aldis_aos::AosEdition;
-use aldis_core::ErrorKind;
-use aldis_core::ids::{MapId, VcId};
-use aldis_core::time::{Duration, Instant};
-use aldis_link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
-use aldis_link::extractor::{
+use ccsds_aos::AosEdition;
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::{MapId, VcId};
+use ccsds_core::time::{Duration, Instant};
+use ccsds_link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
+use ccsds_link::extractor::{
     ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketExtractorConfig, PacketRun,
 };
-use aldis_link::generator::{
+use ccsds_link::generator::{
     GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
 };
-use aldis_link::protocol::{AosParams, PacketChannel, PacketProtocolConfig, UslpParams};
-use aldis_uslp::Upid;
+use ccsds_link::protocol::{AosParams, PacketChannel, PacketProtocolConfig, UslpParams};
+use ccsds_uslp::Upid;
 use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
@@ -239,14 +239,14 @@ fn extractor_inputs(u: &mut Unstructured<'_>) -> Result<()> {
         .unwrap()
         .with_delivery(
             if u.arbitrary()? {
-                aldis_link::extractor::IncompletePackets::Deliver
+                ccsds_link::extractor::IncompletePackets::Deliver
             } else {
-                aldis_link::extractor::IncompletePackets::Discard
+                ccsds_link::extractor::IncompletePackets::Discard
             },
             if u.arbitrary()? {
-                aldis_link::extractor::IdlePackets::Deliver
+                ccsds_link::extractor::IdlePackets::Deliver
             } else {
-                aldis_link::extractor::IdlePackets::Drop
+                ccsds_link::extractor::IdlePackets::Drop
             },
         );
     let mut extractor = PacketExtractor::<M, 24>::new(config).unwrap();

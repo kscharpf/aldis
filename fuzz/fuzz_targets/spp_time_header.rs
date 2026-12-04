@@ -6,9 +6,9 @@
 
 // req: SPP-008, SPP-007, GEN-020, VER-022
 
-use aldis_core::DecodeMode;
-use aldis_spp::{SecondaryHeaderLayout, SpacePacket, TimeHeaderLayout};
-use aldis_time::{CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CucEpoch, CucFormat, TimeFormat};
+use ccsds_core::DecodeMode;
+use ccsds_spp::{SecondaryHeaderLayout, SpacePacket, TimeHeaderLayout};
+use ccsds_time::{CdsDayLen, CdsEpoch, CdsFormat, CdsSubMs, CucEpoch, CucFormat, TimeFormat};
 use libfuzzer_sys::fuzz_target;
 
 fn format(selector: u8) -> TimeFormat {

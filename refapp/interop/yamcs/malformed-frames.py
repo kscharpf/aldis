@@ -29,7 +29,7 @@ cases = {
     "224 octets": f + b"\x00",
     "attached sync marker 1ACFFC1D + frame (227 octets)": bytes.fromhex("1ACFFC1D") + f,
 }
-api = "http://127.0.0.1:8090/api/links/aldis/aldis-tm"
+api = "http://127.0.0.1:8090/api/links/ccsds/ccsds-tm"
 def counts():
     if urllib.parse.urlparse(api).scheme not in ("http", "https"):
         raise ValueError(f"unsupported URL scheme: {api}")

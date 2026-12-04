@@ -2,34 +2,34 @@
 //! check; part of `cargo xtask ci`). The definition of done it supports is
 //! `docs/milestones/checklists.md`.
 //!
-//! **Engines.** Every stateful engine of `aldis-cop1` and `aldis-link` has a section in
-//! `crates/aldis-ffi/capacities.toml` or a recorded exemption ([`ENGINES`]).
+//! **Engines.** Every stateful engine of `ccsds-cop1` and `ccsds-link` has a section in
+//! `crates/ccsds-ffi/capacities.toml` or a recorded exemption ([`ENGINES`]).
 //!
 //! **Crates.** A library crate of Layers 0–2 *has code* when a non-comment line of its `src/`
 //! declares a function (`fn `); the skeletons declare modules only. Every crate with code is in
 //! the coverage gate and the `features` check ([`crate::layers::gated`], VER-024),
 //! which derive their crates from that set. The same set must appear in the `-p` list of the
 //! nightly `mutants` job (`.github/workflows/nightly.yml`, VER-025), and the exerciser (`exerciser/Cargo.toml` dependencies, VER-010), and each crate other than
-//! `aldis-core`, whose vectors the exerciser names one by one, has a vector group in
+//! `ccsds-core`, whose vectors the exerciser names one by one, has a vector group in
 //! `exerciser/build.rs`. Every crate of the layers check ([`crate::layers::LAYERS`], GEN-002) is
 //! a workspace member, and every gated crate is in it. A boundary crate other than the facade
-//! that declares a function (`aldis-ffi`) is in [`crate::coverage::REPORTED`], and every
+//! that declares a function (`ccsds-ffi`) is in [`crate::coverage::REPORTED`], and every
 //! reported crate is exercised too, with its `ffi` group (`mod ffi;` in `exerciser/src/main.rs`,
 //! run by `exerciser/src/exercise.rs`; M2 plan D16). Every workspace crate under `crates/`
 //! has a `README.md` linked from the root `README.md`, and every layered crate has a facade
-//! feature in `crates/aldis` that enables it, and is part of `full`.
+//! feature in `crates/metal-ccsds` that enables it, and is part of `full`.
 //!
 //! **Fuzz targets.** The `[[bin]]` targets of `fuzz/Cargo.toml` and the matrix of the nightly
 //! `fuzz` job are the same set (VER-022). Every `fuzz/fuzz_targets/*.rs` is the `path` of a
 //! `[[bin]]` (a file with no entry is never compiled, and so never linted or run), and every
 //! `[[bin]]` path exists.
 //!
-//! **C names.** Every `aldis_` or `ALDIS_` name that `docs/profiles/c-abi.md` and
-//! `crates/aldis-ffi/README.md` mention is declared by `include/aldis/aldis.h` (CABI-002), or is
+//! **C names.** Every `ccsds_` or `CCSDS_` name that `docs/profiles/c-abi.md` and
+//! `crates/ccsds-ffi/README.md` mention is declared by `include/ccsds/ccsds.h` (CABI-002), or is
 //! listed with its reason in [`NOT_IN_HEADER`] (a removed name that a history row recalls, an
 //! illustration, a name of a module not yet built). A name followed by `*` or ending in `_` is a
-//! prefix: some name of the header starts with it. A placeholder (`ALDIS_<STD>_REASON_*`,
-//! `aldis_<module>_<name>_t`, a bare `ALDIS_*`) is not checked, and `consistency` counts them.
+//! prefix: some name of the header starts with it. A placeholder (`CCSDS_<STD>_REASON_*`,
+//! `ccsds_<module>_<name>_t`, a bare `CCSDS_*`) is not checked, and `consistency` counts them.
 //! The header is read without its comments, so a name that only a comment mentions is not
 //! declared. A listed name that the header now declares, or that no document mentions, is
 //! reported too, so the list shrinks when the code catches up (CABI-005).
@@ -51,16 +51,16 @@
 //! generated field catalogue, [`crate::vectors::is_vector_file`]) is matched by a path in the
 //! first column of a table of `test-vectors/README.md` (braces and `*` expand), and every such
 //! path matches a file. A host test runs the file: some `.rs` file under `crates/*/tests/`
-//! (which includes the C ABI runner in `crates/aldis-ffi/tests/`) contains the string literal
+//! (which includes the C ABI runner in `crates/ccsds-ffi/tests/`) contains the string literal
 //! `"<area>/<name>.json"`, or both `concat!("<area>/"` and the literal `"<name>"`, the form of
 //! the `vector_test!` macros. This is a textual check: it shows that a test names the file, and
 //! the test itself fails when the file does not pass. When the area's crate is exercised, the
 //! exerciser embeds the file: `exerciser/build.rs` names `"<name>.json"` for `core`, and lists
 //! the area as a vector group otherwise (it then embeds every file of the directory). An area
-//! of a codec with C ABI functions (`crates/aldis-ffi/src/<area>.rs` exists), or that the C ABI
-//! runner `crates/aldis-ffi/tests/vectors.rs` already covers (it names one of its files in a
+//! of a codec with C ABI functions (`crates/ccsds-ffi/src/<area>.rs` exists), or that the C ABI
+//! runner `crates/ccsds-ffi/tests/vectors.rs` already covers (it names one of its files in a
 //! `vector_test!` invocation), is covered whole by that runner, and the runner names no missing file
-//! (M2 plan D4). `aldis-core` has a C ABI for part of its modules only (M2 plan D14): the runner
+//! (M2 plan D4). `ccsds-core` has a C ABI for part of its modules only (M2 plan D14): the runner
 //! runs the `core/` files of those modules (`FFI_FILES`), and `core/` is not required whole.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,7 +91,7 @@ struct Crates {
     exerciser: BTreeSet<String>,
     /// Vector groups of `exerciser/build.rs`.
     groups: BTreeSet<String>,
-    /// Vector directories of the codecs with C ABI functions: `crates/aldis-ffi/src/<area>.rs`
+    /// Vector directories of the codecs with C ABI functions: `crates/ccsds-ffi/src/<area>.rs`
     /// exists. Every file in them runs through the C ABI runner (M2 plan D4, WP-0c).
     ffi_areas: BTreeSet<String>,
     /// Whether the exerciser has its `ffi` group: `mod ffi;` in `exerciser/src/main.rs`, run
@@ -101,9 +101,9 @@ struct Crates {
     readmes: BTreeSet<String>,
     /// The root `README.md`.
     root_readme: String,
-    /// `crates/aldis/README.md`, whose example is a doctest.
+    /// `crates/metal-ccsds/README.md`, whose example is a doctest.
     facade_readme: String,
-    /// Features of the facade `aldis`: name → entries.
+    /// Features of the facade `metal-ccsds`: name → entries.
     facade: Vec<(String, Vec<String>)>,
     /// Dependencies of the facade.
     facade_deps: BTreeSet<String>,
@@ -309,15 +309,15 @@ fn fuzz_source_problems(bins: &[(String, String)], files: &BTreeSet<String>) -> 
     p
 }
 
-/// The `aldis-*` names in the `[dependencies]` table of a manifest.
-fn aldis_dependencies(manifest: &str) -> BTreeSet<String> {
+/// The `ccsds-*` names in the `[dependencies]` table of a manifest.
+fn ccsds_dependencies(manifest: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut in_deps = false;
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
             in_deps = line == "[dependencies]";
         } else if in_deps
-            && line.starts_with("aldis-")
+            && line.starts_with("ccsds-")
             && let Some((name, _)) = line.split_once('=')
         {
             out.insert(name.trim().to_owned());
@@ -369,7 +369,7 @@ fn crate_problems(c: &Crates) -> Vec<String> {
     }
     // The C ABI crate, once it exports functions, is measured (M2 plan D16) and exercised.
     for n in c.boundary.intersection(&c.with_code) {
-        if n != "aldis" && !c.reported.contains(n) {
+        if n != "metal-ccsds" && !c.reported.contains(n) {
             p.push(format!(
                 "{n}: has code but is neither a gated crate (Layers 0-2) nor in `REPORTED` (xtask/src/coverage.rs)"
             ));
@@ -380,9 +380,9 @@ fn crate_problems(c: &Crates) -> Vec<String> {
             "{n}: in `REPORTED` (xtask/src/coverage.rs) but declares no function"
         ));
     }
-    if c.exerciser.contains("aldis-ffi") && !c.ffi_group {
+    if c.exerciser.contains("ccsds-ffi") && !c.ffi_group {
         p.push(
-            "aldis-ffi: the exerciser has no `ffi` group (`mod ffi;` in exerciser/src/main.rs, \
+            "ccsds-ffi: the exerciser has no `ffi` group (`mod ffi;` in exerciser/src/main.rs, \
              `crate::ffi::run` in exerciser/src/exercise.rs)"
                 .to_owned(),
         );
@@ -403,12 +403,12 @@ fn crate_problems(c: &Crates) -> Vec<String> {
     );
     let groups: BTreeSet<String> = gated
         .iter()
-        .filter(|n| n.as_str() != "aldis-core")
-        .filter_map(|n| n.strip_prefix("aldis-").map(str::to_owned))
+        .filter(|n| n.as_str() != "ccsds-core")
+        .filter_map(|n| n.strip_prefix("ccsds-").map(str::to_owned))
         .collect();
     for g in groups.difference(&c.groups) {
         p.push(format!(
-            "aldis-{g}: no vector group `{g}` in exerciser/build.rs"
+            "ccsds-{g}: no vector group `{g}` in exerciser/build.rs"
         ));
     }
     for g in c.groups.difference(&groups) {
@@ -441,7 +441,7 @@ fn packaging_problems(c: &Crates, layered: &BTreeSet<String>) -> Vec<String> {
     match first_rust_block(&c.root_readme) {
         None => p.push("README.md: no ```rust example".to_owned()),
         Some(block) if !c.facade_readme.contains(block) => p.push(
-            "README.md: its first ```rust example is not in crates/aldis/README.md, where a \
+            "README.md: its first ```rust example is not in crates/metal-ccsds/README.md, where a \
              doctest compiles it"
                 .to_owned(),
         ),
@@ -449,9 +449,11 @@ fn packaging_problems(c: &Crates, layered: &BTreeSet<String>) -> Vec<String> {
     }
     let feature = |name: &str| c.facade.iter().find(|(f, _)| f == name).map(|(_, e)| e);
     for n in layered {
-        let short = n.strip_prefix("aldis-").unwrap_or(n);
+        let short = n.strip_prefix("ccsds-").unwrap_or(n);
         if !c.facade_deps.contains(n) {
-            p.push(format!("{n}: not a dependency of the facade crates/aldis"));
+            p.push(format!(
+                "{n}: not a dependency of the facade crates/metal-ccsds"
+            ));
         }
         if !feature(short).is_some_and(|e| e.contains(&format!("dep:{n}"))) {
             p.push(format!(
@@ -616,7 +618,7 @@ fn vector_problems(
                 "test-vectors/{f}: has C ABI functions (`FFI_FILES`), but the C ABI runner {FFI_RUNNER} does not run it"
             ));
         }
-        if !c.exerciser.contains(&format!("aldis-{area}")) {
+        if !c.exerciser.contains(&format!("ccsds-{area}")) {
             continue;
         }
         let embedded = if area == "core" {
@@ -626,7 +628,7 @@ fn vector_problems(
         };
         if !embedded {
             p.push(format!(
-                "test-vectors/{f}: aldis-{area} is exercised but exerciser/build.rs does not embed it"
+                "test-vectors/{f}: ccsds-{area} is exercised but exerciser/build.rs does not embed it"
             ));
         }
     }
@@ -647,7 +649,7 @@ fn vector_problems(
 /// files went one by one: the `PacketGenerator` and `PacketExtractor` files left with M4 WP-3, the
 /// `ChannelMux`, Access, and Bitstream generator files with WP-4, the `FrameReceiver` files with
 /// WP-5, and the `MapSegmenter` and `MapReassembler` files with WP-6. `sync/` (M5 WP-2) left with
-/// the Rust runner of `aldis-sync` (M5 WP-3). No file waits now.
+/// the Rust runner of `ccsds-sync` (M5 WP-3). No file waits now.
 const AWAITING_RUNNER: &[&str] = &[];
 
 /// Whether `f`, relative to `test-vectors/`, is a vector file that no runner runs yet. Such a
@@ -659,11 +661,11 @@ pub fn awaiting_runner(f: &str) -> bool {
 }
 
 /// The vector runner through the C ABI (M2 plan D4).
-const FFI_RUNNER: &str = "crates/aldis-ffi/tests/vectors.rs";
+const FFI_RUNNER: &str = "crates/ccsds-ffi/tests/vectors.rs";
 
 /// The vector files of an area whose crate has a C ABI for some of its modules only: each runs
 /// through [`FFI_RUNNER`], and the rest of the area need not (M2 plan D14, WP-1: the CRC-16,
-/// the OCF, and the OID generator of `aldis-core`).
+/// the OCF, and the OID generator of `ccsds-core`).
 const FFI_FILES: &[&str] = &["core/crc16.json", "core/ocf.json", "core/oid.json"];
 
 fn metadata() -> Result<Value, String> {
@@ -684,9 +686,9 @@ fn metadata() -> Result<Value, String> {
 
 /// The vector areas with a C ABI module: a directory of `test-vectors/` other than `core`
 /// (whose C ABI covers some modules only, `FFI_FILES`) with a file `<area>.rs` in
-/// `crates/aldis-ffi/src/`.
+/// `crates/ccsds-ffi/src/`.
 fn ffi_areas() -> BTreeSet<String> {
-    let src: BTreeSet<String> = repo::files("crates/aldis-ffi/src", &["rs"])
+    let src: BTreeSet<String> = repo::files("crates/ccsds-ffi/src", &["rs"])
         .iter()
         .filter_map(|p| p.file_stem().and_then(|n| n.to_str()).map(str::to_owned))
         .collect();
@@ -697,44 +699,44 @@ fn ffi_areas() -> BTreeSet<String> {
         .collect()
 }
 
-/// The documents whose `aldis_` and `ALDIS_` names the C header must declare.
-const NAMED_IN_DOCS: [&str; 2] = ["docs/profiles/c-abi.md", "crates/aldis-ffi/README.md"];
+/// The documents whose `ccsds_` and `CCSDS_` names the C header must declare.
+const NAMED_IN_DOCS: [&str; 2] = ["docs/profiles/c-abi.md", "crates/ccsds-ffi/README.md"];
 
 /// The generated C header (CABI-002).
-const C_HEADER: &str = "include/aldis/aldis.h";
+const C_HEADER: &str = "include/ccsds/ccsds.h";
 
 /// Names the documents mention that the header does not declare, each with the reason.
 const NOT_IN_HEADER: &[(&str, &str)] = &[
     (
-        "aldis_limits",
+        "ccsds_limits",
         "removed by OI-57 convention 5; recalled by the history rows",
     ),
     (
-        "aldis_limits_t",
+        "ccsds_limits_t",
         "removed by OI-57 convention 5; recalled by the history rows",
     ),
     (
-        "ALDIS_ERROR_DETAIL_MIN_SIZE",
+        "CCSDS_ERROR_DETAIL_MIN_SIZE",
         "removed by OI-57 convention 5; recalled by the history rows",
     ),
-    ("aldis_x", "illustrative storage struct of convention 4"),
+    ("ccsds_x", "illustrative storage struct of convention 4"),
     (
-        "aldis_x_t",
+        "ccsds_x_t",
         "illustrative storage struct of convention 4 and spike 2a",
     ),
-    ("aldis_kind_t", "scratch enum of spike 1"),
-    ("ALDIS_KIND_T_ALPHA", "scratch enum of spike 1"),
-    ("aldis_action_t", "scratch type of spike 2b"),
+    ("ccsds_kind_t", "scratch enum of spike 1"),
+    ("CCSDS_KIND_T_ALPHA", "scratch enum of spike 1"),
+    ("ccsds_action_t", "scratch type of spike 2b"),
     (
-        "aldis_instant_t",
+        "ccsds_instant_t",
         "illustrative type of the engine call of CABI-040",
     ),
     (
-        "aldis_security_ops_t",
+        "ccsds_security_ops_t",
         "the withdrawn CABI-041 says the library has no such type",
     ),
     (
-        "aldis_panic_is_unreachable",
+        "ccsds_panic_is_unreachable",
         "undefined on purpose: its link failure is the panic check (VER-010)",
     ),
 ];
@@ -747,17 +749,17 @@ enum Form {
     /// A prefix (it ends in `_` or is followed by `*`): the header declares a name that starts
     /// with it.
     Prefix,
-    /// A placeholder (`ALDIS_<STD>_REASON_*`, `aldis_<module>_<name>_t`, a bare `ALDIS_*`): not
+    /// A placeholder (`CCSDS_<STD>_REASON_*`, `ccsds_<module>_<name>_t`, a bare `CCSDS_*`): not
     /// checked.
     Placeholder,
 }
 
-/// The `aldis_` and `ALDIS_` names in `text`, each with how it is written. A name starts where no
+/// The `ccsds_` and `CCSDS_` names in `text`, each with how it is written. A name starts where no
 /// identifier character precedes it.
 fn c_names(text: &str) -> BTreeSet<(String, Form)> {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut found = BTreeSet::new();
-    for start in ["aldis_", "ALDIS_"] {
+    for start in ["ccsds_", "CCSDS_"] {
         for (at, _) in text.match_indices(start) {
             if text
                 .get(..at)
@@ -868,12 +870,12 @@ fn crates() -> Result<Crates, String> {
         boundary: names(crate::layers::BOUNDARY),
         mutants: mutants_crates(&read(".github/workflows/nightly.yml")?)
             .map_err(|e| format!(".github/workflows/nightly.yml: {e}"))?,
-        exerciser: aldis_dependencies(&read("exerciser/Cargo.toml")?),
+        exerciser: ccsds_dependencies(&read("exerciser/Cargo.toml")?),
         groups: exerciser_groups(&read("exerciser/build.rs")?)?,
         ffi_group: read("exerciser/src/main.rs")?.contains("mod ffi;")
             && read("exerciser/src/exercise.rs")?.contains("crate::ffi::run("),
         root_readme: read("README.md")?,
-        facade_readme: read("crates/aldis/README.md")?,
+        facade_readme: read("crates/metal-ccsds/README.md")?,
         ffi_areas: ffi_areas(),
         ..Crates::default()
     };
@@ -895,7 +897,7 @@ fn crates() -> Result<Crates, String> {
         if code {
             c.with_code.insert(name.clone());
         }
-        if name == "aldis" {
+        if name == "metal-ccsds" {
             if let Some(features) = pkg["features"].as_object() {
                 for (f, entries) in features {
                     let entries = entries
@@ -920,9 +922,9 @@ fn crates() -> Result<Crates, String> {
     Ok(c)
 }
 
-/// The stateful engines of `aldis-cop1` and `aldis-link`: a type `X` next to its configuration
+/// The stateful engines of `ccsds-cop1` and `ccsds-link`: a type `X` next to its configuration
 /// type `XConfig` (the convention of the checklist "Adding an engine"), and how each is sized
-/// in the C ABI. `Sized("fop1")` names the section of `crates/aldis-ffi/capacities.toml`
+/// in the C ABI. `Sized("fop1")` names the section of `crates/ccsds-ffi/capacities.toml`
 /// (CABI-030) whose sizes the engine is built at, so that `stack` measures it as a C integrator
 /// gets it (`Fop1::step` exceeded its stack budget only at those sizes, #202). `Exempt` marks
 /// an engine with none, with the reason in a comment.
@@ -985,7 +987,7 @@ fn engine_problems(
     for name in found {
         match table.iter().find(|(n, _)| n == name) {
             None => problems.push(format!(
-                "engine {name} has no entry in ENGINES (xtask/src/consistency.rs): add a [section] to crates/aldis-ffi/capacities.toml and build the engine at those sizes, or record why it has none"
+                "engine {name} has no entry in ENGINES (xtask/src/consistency.rs): add a [section] to crates/ccsds-ffi/capacities.toml and build the engine at those sizes, or record why it has none"
             )),
             Some((_, Sizing::Sized(s))) if !sections.contains(*s) => problems.push(format!(
                 "engine {name}: {CAPACITIES} has no [{s}] section"
@@ -996,7 +998,7 @@ fn engine_problems(
     for (name, _) in table {
         if !found.contains(*name) {
             problems.push(format!(
-                "ENGINES lists {name}, which is no engine of aldis-cop1 or aldis-link"
+                "ENGINES lists {name}, which is no engine of ccsds-cop1 or ccsds-link"
             ));
         }
     }
@@ -1011,7 +1013,7 @@ fn engine_check() -> Result<Vec<String>, String> {
         .collect();
     let mut sources = Vec::new();
     let mut unread = Vec::new();
-    for dir in ["crates/aldis-cop1/src", "crates/aldis-link/src"] {
+    for dir in ["crates/ccsds-cop1/src", "crates/ccsds-link/src"] {
         let files = repo::files(dir, &["rs"]);
         if files.is_empty() {
             unread.push(format!(
@@ -1172,34 +1174,34 @@ pub fn check() -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Crates, Form, Sizing, aldis_dependencies, awaiting_runner, bin_paths, bin_targets, c_names,
+        Crates, Form, Sizing, awaiting_runner, bin_paths, bin_targets, c_names, ccsds_dependencies,
         crate_problems, engine_problems, engines_in, exerciser_groups, expand_braces,
         ffi_runner_files, fuzz_problems, fuzz_source_problems, glob, has_code, has_later_plan,
         header_name_problems, matrix_targets, mutants_crates, named_by_test, names, plan_id,
         readme_patterns, status_table_problems, vector_problems, without_c_comments,
     };
 
-    /// A consistent registration of the M1 crates and `aldis-aos`, with two skeletons.
+    /// A consistent registration of the M1 crates and `ccsds-aos`, with two skeletons.
     fn consistent() -> Crates {
         let code = [
-            "aldis-core",
-            "aldis-time",
-            "aldis-spp",
-            "aldis-epp",
-            "aldis-aos",
+            "ccsds-core",
+            "ccsds-time",
+            "ccsds-spp",
+            "ccsds-epp",
+            "ccsds-aos",
         ];
         let layered = [
-            ("aldis-core", 0),
-            ("aldis-time", 1),
-            ("aldis-spp", 1),
-            ("aldis-epp", 1),
-            ("aldis-aos", 1),
-            ("aldis-tm", 1),
-            ("aldis-link", 2),
+            ("ccsds-core", 0),
+            ("ccsds-time", 1),
+            ("ccsds-spp", 1),
+            ("ccsds-epp", 1),
+            ("ccsds-aos", 1),
+            ("ccsds-tm", 1),
+            ("ccsds-link", 2),
         ];
         let mut facade = vec![("full".to_owned(), Vec::new())];
         for (n, _) in layered {
-            let short = n.strip_prefix("aldis-").unwrap();
+            let short = n.strip_prefix("ccsds-").unwrap();
             facade.push((short.to_owned(), vec![format!("dep:{n}")]));
             facade[0].1.push(short.to_owned());
         }
@@ -1242,30 +1244,30 @@ mod tests {
             let set = [&mut c.mutants, &mut c.exerciser];
             for (i, s) in set.into_iter().enumerate() {
                 if i == list {
-                    s.remove("aldis-spp");
+                    s.remove("ccsds-spp");
                 }
             }
             assert!(!crate_problems(&c).is_empty(), "list {list}");
         }
         // A crate in a list that is not a crate with code.
         let mut c = consistent();
-        c.mutants.insert("aldis-tm".to_owned());
+        c.mutants.insert("ccsds-tm".to_owned());
         assert_eq!(
             crate_problems(&c),
             [
-                "aldis-tm: in the nightly mutants job (`-p`, .github/workflows/nightly.yml), but not a crate with code"
+                "ccsds-tm: in the nightly mutants job (`-p`, .github/workflows/nightly.yml), but not a crate with code"
             ]
         );
         // The exerciser group, the READMEs, and the facade.
         let mut c = consistent();
         c.groups.remove("aos");
-        c.readmes.remove("aldis-tm");
-        c.root_readme = c.root_readme.replace("crates/aldis-link/README.md", "");
+        c.readmes.remove("ccsds-tm");
+        c.root_readme = c.root_readme.replace("crates/ccsds-link/README.md", "");
         c.facade.retain(|(f, _)| f != "link");
-        c.facade_deps.remove("aldis-tm");
+        c.facade_deps.remove("ccsds-tm");
         assert_eq!(crate_problems(&c).len(), 5, "{:?}", crate_problems(&c));
         let mut c = consistent();
-        c.members.remove("aldis-link");
+        c.members.remove("ccsds-link");
         assert!(crate_problems(&c)[0].contains("not a workspace member"));
         // The example of the root README is the one the facade README compiles.
         let mut c = consistent();
@@ -1312,7 +1314,7 @@ mod tests {
     #[test]
     fn workflow_and_manifest_parsing() {
         // req: VER-022, VER-025, VER-010
-        let yml = "jobs:\n  fuzz:\n    strategy:\n      matrix:\n        target:\n          - a_decode\n          - b_roundtrip\n    runs-on: x\n  mutants:\n    steps:\n      - run: |\n          cargo mutants -p aldis-core -p aldis-aos --all-features || code=$?\n";
+        let yml = "jobs:\n  fuzz:\n    strategy:\n      matrix:\n        target:\n          - a_decode\n          - b_roundtrip\n    runs-on: x\n  mutants:\n    steps:\n      - run: |\n          cargo mutants -p ccsds-core -p ccsds-aos --all-features || code=$?\n";
         assert_eq!(
             matrix_targets(yml, "fuzz").unwrap(),
             names(&["a_decode", "b_roundtrip"])
@@ -1320,31 +1322,31 @@ mod tests {
         assert!(matrix_targets(yml, "mutants").is_err());
         assert_eq!(
             mutants_crates(yml).unwrap(),
-            names(&["aldis-core", "aldis-aos"])
+            names(&["ccsds-core", "ccsds-aos"])
         );
-        let yml_matrix = "jobs:\n  mutants:\n    strategy:\n      matrix:\n        crate: [aldis-core, aldis-aos]\n";
+        let yml_matrix = "jobs:\n  mutants:\n    strategy:\n      matrix:\n        crate: [ccsds-core, ccsds-aos]\n";
         assert_eq!(
             mutants_crates(yml_matrix).unwrap(),
-            names(&["aldis-core", "aldis-aos"])
+            names(&["ccsds-core", "ccsds-aos"])
         );
-        let yml_shards = "jobs:\n  mutants:\n    strategy:\n      matrix:\n        include:\n          - { crate: aldis-core, shard: 0, shards: 1 }\n          - { crate: aldis-link, shard: 0, shards: 2 }\n          - { crate: aldis-link, shard: 1, shards: 2 }\n  other:\n    strategy:\n      matrix:\n        include:\n          - { crate: aldis-tm }\n";
+        let yml_shards = "jobs:\n  mutants:\n    strategy:\n      matrix:\n        include:\n          - { crate: ccsds-core, shard: 0, shards: 1 }\n          - { crate: ccsds-link, shard: 0, shards: 2 }\n          - { crate: ccsds-link, shard: 1, shards: 2 }\n  other:\n    strategy:\n      matrix:\n        include:\n          - { crate: ccsds-tm }\n";
         assert_eq!(
             mutants_crates(yml_shards).unwrap(),
-            names(&["aldis-core", "aldis-link"])
+            names(&["ccsds-core", "ccsds-link"])
         );
         for bad in [
-            "          - { crate: aldis-link, shard: 0, shards: 2 }\n",
-            "          - { crate: aldis-link, shard: 0, shards: 2 }\n          - { crate: aldis-link, shard: 1, shards: 3 }\n",
-            "          - { crate: aldis-link, shard: 0, shards: 1 }\n          - { crate: aldis-link, shard: 0, shards: 1 }\n",
+            "          - { crate: ccsds-link, shard: 0, shards: 2 }\n",
+            "          - { crate: ccsds-link, shard: 0, shards: 2 }\n          - { crate: ccsds-link, shard: 1, shards: 3 }\n",
+            "          - { crate: ccsds-link, shard: 0, shards: 1 }\n          - { crate: ccsds-link, shard: 0, shards: 1 }\n",
         ] {
             let yml =
                 format!("jobs:\n  mutants:\n    strategy:\n      matrix:\n        include:\n{bad}");
             assert!(mutants_crates(&yml).is_err(), "{bad}");
         }
         assert!(mutants_crates("no such line").is_err());
-        let toml = "[package]\nname = \"aldis-fuzz\"\n\n[dependencies]\naldis-core = { path = \"x\" }\nlibfuzzer-sys = \"1\"\n\n[[bin]]\nname = \"a_decode\"\npath = \"a.rs\"\n\n[[bin]]\nname = \"b_roundtrip\"\n";
+        let toml = "[package]\nname = \"ccsds-fuzz\"\n\n[dependencies]\nccsds-core = { path = \"x\" }\nlibfuzzer-sys = \"1\"\n\n[[bin]]\nname = \"a_decode\"\npath = \"a.rs\"\n\n[[bin]]\nname = \"b_roundtrip\"\n";
         assert_eq!(bin_targets(toml), names(&["a_decode", "b_roundtrip"]));
-        assert_eq!(aldis_dependencies(toml), names(&["aldis-core"]));
+        assert_eq!(ccsds_dependencies(toml), names(&["ccsds-core"]));
         assert_eq!(
             fuzz_problems(&names(&["a", "b"]), &names(&["b", "c"])),
             [
@@ -1466,11 +1468,11 @@ mod tests {
             [
                 "test-vectors/core/layout.json: not listed in test-vectors/README.md",
                 "test-vectors/core/layout.json: no test in crates/*/tests/ runs it",
-                "test-vectors/core/layout.json: aldis-core is exercised but exerciser/build.rs does not embed it",
+                "test-vectors/core/layout.json: ccsds-core is exercised but exerciser/build.rs does not embed it",
                 "test-vectors/uslp/frame.json: not listed in test-vectors/README.md",
                 "test-vectors/uslp/frame.json: no test in crates/*/tests/ runs it",
                 // ---- USLP (M2 WP-5 module 9): `uslp` is an area of the C ABI.
-                "test-vectors/uslp/frame.json: the C ABI runner crates/aldis-ffi/tests/vectors.rs covers `uslp/` but not this file",
+                "test-vectors/uslp/frame.json: the C ABI runner crates/ccsds-ffi/tests/vectors.rs covers `uslp/` but not this file",
                 "test-vectors/README.md: `aos/gone.json` matches no vector file",
             ]
         );
@@ -1486,7 +1488,7 @@ mod tests {
                 &c
             ),
             [
-                "test-vectors/time/cuc.json: aldis-time is exercised but exerciser/build.rs does not embed it"
+                "test-vectors/time/cuc.json: ccsds-time is exercised but exerciser/build.rs does not embed it"
             ]
         );
     }
@@ -1510,16 +1512,16 @@ mod tests {
         assert_eq!(
             vector_problems(&files, readme, &tests, "", runner, &c),
             [
-                "crates/aldis-ffi/tests/vectors.rs: names test-vectors/spp/split.json, which is not a vector file",
-                "test-vectors/time/cds.json: the C ABI runner crates/aldis-ffi/tests/vectors.rs covers `time/` but not this file",
+                "crates/ccsds-ffi/tests/vectors.rs: names test-vectors/spp/split.json, which is not a vector file",
+                "test-vectors/time/cds.json: the C ABI runner crates/ccsds-ffi/tests/vectors.rs covers `time/` but not this file",
             ]
         );
         // The M1 codec directories are required even when the runner names none of their files.
         assert_eq!(
             vector_problems(&files, readme, &tests, "", "", &c),
             [
-                "test-vectors/time/cuc.json: the C ABI runner crates/aldis-ffi/tests/vectors.rs covers `time/` but not this file",
-                "test-vectors/time/cds.json: the C ABI runner crates/aldis-ffi/tests/vectors.rs covers `time/` but not this file",
+                "test-vectors/time/cuc.json: the C ABI runner crates/ccsds-ffi/tests/vectors.rs covers `time/` but not this file",
+                "test-vectors/time/cds.json: the C ABI runner crates/ccsds-ffi/tests/vectors.rs covers `time/` but not this file",
             ]
         );
         // Another directory joins only when the runner names one of its files (a fictitious one,
@@ -1541,7 +1543,7 @@ mod tests {
                 &c
             ),
             [
-                "test-vectors/demo/other.json: the C ABI runner crates/aldis-ffi/tests/vectors.rs covers `demo/` but not this file"
+                "test-vectors/demo/other.json: the C ABI runner crates/ccsds-ffi/tests/vectors.rs covers `demo/` but not this file"
             ]
         );
     }
@@ -1566,7 +1568,7 @@ mod tests {
         assert_eq!(
             vector_problems(&files, readme, &tests, "", "", &c),
             [
-                "test-vectors/core/crc16.json: has C ABI functions (`FFI_FILES`), but the C ABI runner crates/aldis-ffi/tests/vectors.rs does not run it"
+                "test-vectors/core/crc16.json: has C ABI functions (`FFI_FILES`), but the C ABI runner crates/ccsds-ffi/tests/vectors.rs does not run it"
             ]
         );
     }
@@ -1593,7 +1595,7 @@ mod tests {
         assert_eq!(
             vector_problems(&core, readme, &tests, "", runner, &c),
             [
-                "test-vectors/core/oid.json: has C ABI functions (`FFI_FILES`), but the C ABI runner crates/aldis-ffi/tests/vectors.rs does not run it"
+                "test-vectors/core/oid.json: has C ABI functions (`FFI_FILES`), but the C ABI runner crates/ccsds-ffi/tests/vectors.rs does not run it"
             ]
         );
         let runner = format!("{runner}\nvector_test!(c, \"core\", \"oid\", r);");
@@ -1607,57 +1609,57 @@ mod tests {
     fn the_c_abi_crate_is_measured_and_exercised() {
         // req: VER-010, VER-024
         let mut c = consistent();
-        c.boundary = names(&["aldis", "aldis-ffi"]);
-        c.with_code.insert("aldis-ffi".to_owned());
-        c.with_code.insert("aldis".to_owned());
+        c.boundary = names(&["metal-ccsds", "ccsds-ffi"]);
+        c.with_code.insert("ccsds-ffi".to_owned());
+        c.with_code.insert("metal-ccsds".to_owned());
         assert_eq!(
             crate_problems(&c),
             [
-                "aldis-ffi: has code but is neither a gated crate (Layers 0-2) nor in `REPORTED` (xtask/src/coverage.rs)"
+                "ccsds-ffi: has code but is neither a gated crate (Layers 0-2) nor in `REPORTED` (xtask/src/coverage.rs)"
             ]
         );
-        c.reported.insert("aldis-ffi".to_owned());
+        c.reported.insert("ccsds-ffi".to_owned());
         assert_eq!(
             crate_problems(&c),
-            ["aldis-ffi: missing from the exerciser (dependencies, exerciser/Cargo.toml)"]
+            ["ccsds-ffi: missing from the exerciser (dependencies, exerciser/Cargo.toml)"]
         );
-        c.exerciser.insert("aldis-ffi".to_owned());
+        c.exerciser.insert("ccsds-ffi".to_owned());
         assert_eq!(
             crate_problems(&c),
             [
-                "aldis-ffi: the exerciser has no `ffi` group (`mod ffi;` in exerciser/src/main.rs, `crate::ffi::run` in exerciser/src/exercise.rs)"
+                "ccsds-ffi: the exerciser has no `ffi` group (`mod ffi;` in exerciser/src/main.rs, `crate::ffi::run` in exerciser/src/exercise.rs)"
             ]
         );
         c.ffi_group = true;
         assert_eq!(crate_problems(&c), Vec::<String>::new());
-        c.with_code.remove("aldis-ffi");
+        c.with_code.remove("ccsds-ffi");
         assert_eq!(
             crate_problems(&c),
-            ["aldis-ffi: in `REPORTED` (xtask/src/coverage.rs) but declares no function"]
+            ["ccsds-ffi: in `REPORTED` (xtask/src/coverage.rs) but declares no function"]
         );
     }
 
     const HEADER: &str = "\
-#define ALDIS_TC_DISCARD_NONE 0
-typedef struct aldis_tc_config_t { int x; } aldis_tc_config_t;
-enum aldis_status { ALDIS_OK = 0, ALDIS_ERR_INCOMPLETE = 2 };
-uint32_t aldis_tc_encode(void);
+#define CCSDS_TC_DISCARD_NONE 0
+typedef struct ccsds_tc_config_t { int x; } ccsds_tc_config_t;
+enum ccsds_status { CCSDS_OK = 0, CCSDS_ERR_INCOMPLETE = 2 };
+uint32_t ccsds_tc_encode(void);
 ";
 
     #[test]
     fn names_are_found_whole_and_prefixes_are_marked() {
         // req: CABI-005
         let found = c_names(
-            "`aldis_tc_encode` and ALDIS_ERR_*, `ALDIS_TC_DISCARD_` x_aldis_no ALDIS_OK, \
-             ALDIS_<STD>_REASON_*, aldis_<module>_<name>_t, and ALDIS_*.",
+            "`ccsds_tc_encode` and CCSDS_ERR_*, `CCSDS_TC_DISCARD_` x_ccsds_no CCSDS_OK, \
+             CCSDS_<STD>_REASON_*, ccsds_<module>_<name>_t, and CCSDS_*.",
         );
         let want = vec![
-            ("ALDIS_", Form::Placeholder),
-            ("ALDIS_ERR_", Form::Prefix),
-            ("ALDIS_OK", Form::Whole),
-            ("ALDIS_TC_DISCARD_", Form::Prefix),
-            ("aldis_", Form::Placeholder),
-            ("aldis_tc_encode", Form::Whole),
+            ("CCSDS_", Form::Placeholder),
+            ("CCSDS_ERR_", Form::Prefix),
+            ("CCSDS_OK", Form::Whole),
+            ("CCSDS_TC_DISCARD_", Form::Prefix),
+            ("ccsds_", Form::Placeholder),
+            ("ccsds_tc_encode", Form::Whole),
         ];
         let got: Vec<(&str, Form)> = found.iter().map(|(n, f)| (n.as_str(), *f)).collect();
         assert_eq!(got, want);
@@ -1666,19 +1668,19 @@ uint32_t aldis_tc_encode(void);
     #[test]
     fn comments_of_the_header_declare_nothing() {
         // req: CABI-005
-        let header = "/* ALDIS_IN_BLOCK and\n   aldis_in_block_too */\nint aldis_f(void); // ALDIS_IN_LINE\n#define ALDIS_X 1 /* ALDIS_AFTER */\n";
+        let header = "/* CCSDS_IN_BLOCK and\n   ccsds_in_block_too */\nint ccsds_f(void); // CCSDS_IN_LINE\n#define CCSDS_X 1 /* CCSDS_AFTER */\n";
         assert_eq!(
             without_c_comments(header),
-            "\nint aldis_f(void); \n#define ALDIS_X 1 "
+            "\nint ccsds_f(void); \n#define CCSDS_X 1 "
         );
         let docs = [(
             "a.md",
-            "`aldis_f` `ALDIS_X` `ALDIS_IN_BLOCK` `ALDIS_IN_LINE`",
+            "`ccsds_f` `CCSDS_X` `CCSDS_IN_BLOCK` `CCSDS_IN_LINE`",
         )];
         let problems = header_name_problems(&docs, header, &[]);
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(
-            problems[0].contains("`ALDIS_IN_BLOCK`") && problems[1].contains("`ALDIS_IN_LINE`")
+            problems[0].contains("`CCSDS_IN_BLOCK`") && problems[1].contains("`CCSDS_IN_LINE`")
         );
     }
 
@@ -1687,7 +1689,7 @@ uint32_t aldis_tc_encode(void);
         // req: CABI-005
         let docs = [(
             "a.md",
-            "Use ALDIS_<STD>_REASON_* and aldis_<module>_<name>_t.",
+            "Use CCSDS_<STD>_REASON_* and ccsds_<module>_<name>_t.",
         )];
         assert_eq!(header_name_problems(&docs, "", &[]), Vec::<String>::new());
     }
@@ -1697,7 +1699,7 @@ uint32_t aldis_tc_encode(void);
         // req: CABI-005
         let docs = [(
             "a.md",
-            "Call `aldis_tc_encode`; it returns ALDIS_OK or ALDIS_ERR_*, see ALDIS_TC_DISCARD_*.",
+            "Call `ccsds_tc_encode`; it returns CCSDS_OK or CCSDS_ERR_*, see CCSDS_TC_DISCARD_*.",
         )];
         assert_eq!(
             header_name_problems(&docs, HEADER, &[]),
@@ -1711,33 +1713,33 @@ uint32_t aldis_tc_encode(void);
         let docs = [
             (
                 "a.md",
-                "Call `aldis_tc_encode_all`, or set ALDIS_ERR_INVALID_FIELD.",
+                "Call `ccsds_tc_encode_all`, or set CCSDS_ERR_INVALID_FIELD.",
             ),
-            ("b.md", "Use ALDIS_USLP_DISCARD_* values."),
+            ("b.md", "Use CCSDS_USLP_DISCARD_* values."),
         ];
         let problems = header_name_problems(&docs, HEADER, &[]);
         assert_eq!(problems.len(), 3, "{problems:?}");
         assert!(
-            problems[0].starts_with("a.md:") && problems[0].contains("`ALDIS_ERR_INVALID_FIELD`")
+            problems[0].starts_with("a.md:") && problems[0].contains("`CCSDS_ERR_INVALID_FIELD`")
         );
-        assert!(problems[1].contains("`aldis_tc_encode_all`"));
+        assert!(problems[1].contains("`ccsds_tc_encode_all`"));
         assert!(
             problems[2].starts_with("b.md:")
-                && problems[2].contains("starts with `ALDIS_USLP_DISCARD_`")
+                && problems[2].contains("starts with `CCSDS_USLP_DISCARD_`")
         );
     }
 
     #[test]
     fn a_listed_name_passes_until_it_is_stale() {
         // req: CABI-005
-        let allowed = [("aldis_limits", "removed")];
-        let docs = [("a.md", "`aldis_limits` is gone.")];
+        let allowed = [("ccsds_limits", "removed")];
+        let docs = [("a.md", "`ccsds_limits` is gone.")];
         assert_eq!(
             header_name_problems(&docs, HEADER, &allowed),
             Vec::<String>::new()
         );
         // Declared by the header now: the entry is stale.
-        let header = format!("{HEADER}void aldis_limits(void);\n");
+        let header = format!("{HEADER}void ccsds_limits(void);\n");
         let problems = header_name_problems(&docs, &header, &allowed);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("declared by the header now"));

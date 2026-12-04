@@ -1,4 +1,4 @@
-# Aldis — CCSDS reference documents (not redistributed; fetched by ./fetch.sh)
+# metal-ccsds — CCSDS reference documents (not redistributed; fetched by ./fetch.sh)
 # Columns (tab-separated): group	document	file	sha256	url	title
 # Groups: v1 = standards implemented in v1; ref = cited by the specification.
 v1	CCSDS 133.0-B-2	133x0b2e2.pdf	a7d3acaa7d8af5f306917dff454b69de187855c45a51bb76ac4636fb5b23e34e	https://ccsds.org/wp-content/uploads/gravity_forms/5-448e85c647331d9cbaf66c096458bdd5/2025/01//133x0b2e2.pdf	Space Packet Protocol

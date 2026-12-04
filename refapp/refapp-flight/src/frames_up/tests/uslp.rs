@@ -5,12 +5,12 @@ extern crate std;
 
 use std::vec::Vec;
 
-use aldis::core::ErrorKind;
-use aldis::core::crc::crc16;
-use aldis::core::security::SecurityLayout;
-use aldis::link::reassembler::ReassemblyEvent;
-use aldis::tc::ControlCommand;
-use aldis::uslp::{
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::crc::crc16;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::link::reassembler::ReassemblyEvent;
+use metal_ccsds::tc::ControlCommand;
+use metal_ccsds::uslp::{
     FrameContent, FrameFields, FrameKind, MapConfig, OcfUse, PhysicalChannelConfig,
     SourceOrDestination, TfdfHeader, TfdzRule, TransferFrameType, Upid, UslpMapId,
     UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcTable, VcfCountLen, encode,

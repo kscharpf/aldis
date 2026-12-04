@@ -5,8 +5,8 @@
  * modules/core_api/fsw/inc/cfe_sb_api_typedefs.h): a struct holding a uint32, where 0 is the
  * invalid identifier.
  */
-#ifndef ALDIS_CFE_STUB_CFE_SB_API_TYPEDEFS_H
-#define ALDIS_CFE_STUB_CFE_SB_API_TYPEDEFS_H
+#ifndef CCSDS_CFE_STUB_CFE_SB_API_TYPEDEFS_H
+#define CCSDS_CFE_STUB_CFE_SB_API_TYPEDEFS_H
 
 #include "common_types.h"
 

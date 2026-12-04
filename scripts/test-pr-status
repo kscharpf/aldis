@@ -85,7 +85,7 @@ jq -r "$filter" "$STUB/$file"
 STUB
 chmod +x "$work/bin/gh"
 export STUB="$work/stub"
-echo '{"required_status_checks":{"contexts":["aldis/verify"]}}' >"$STUB/protection.json"
+echo '{"required_status_checks":{"contexts":["metal-ccsds/verify"]}}' >"$STUB/protection.json"
 echo '[]' >"$STUB/inline.json"
 echo '[]' >"$STUB/timeline.json"
 
@@ -103,7 +103,7 @@ pr() { # pr <head> <reviews json array> <comments json array> [branch] [verify s
         state: "OPEN", isDraft: false, headRefOid: $head, headRefName: $branch,
         baseRefName: "main", reviewDecision: "",
         statusCheckRollup: (if $verify == "" then []
-                            else [{context: "aldis/verify", state: $verify}] end),
+                            else [{context: "metal-ccsds/verify", state: $verify}] end),
         labels: ($labels | split(",") | map(select(. != "") | {name: .})),
         reviews: $reviews, comments: $comments}' >"$STUB/pr.json"
 }
@@ -211,7 +211,7 @@ FLAG=
 pr "$old" "[$review]" "[$reply]" feature ""
 expect "NOT READY" "the default verdict stays strict" "behind origin/main by 1"
 pr "$current" "[$review]" "[$reply]" feature ""
-expect "NOT READY" "the default verdict asks for the record" "aldis/verify missing"
+expect "NOT READY" "the default verdict asks for the record" "metal-ccsds/verify missing"
 # The flag may stand after the numbers.
 pr "$current" "[$review]" "[$(named "$current")]" feature ""
 out="$(cd "$repo" && PATH="$work/bin:$PATH" "$script" 7 --train 2>&1)"

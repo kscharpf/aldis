@@ -147,7 +147,7 @@ impl Header {
             .map(|(dir, index)| format!("{{\"dir\":\"{}\",\"index\":{index}}}", dir.as_str()))
             .collect();
         format!(
-            "{{\"kind\":\"header\",\"log\":\"aldis-interop-run\",\"log_version\":1,\
+            "{{\"kind\":\"header\",\"log\":\"ccsds-interop-run\",\"log_version\":1,\
              \"case\":{},\"ground_version\":{},\"image_digest\":{},\"node_commit\":{},\
              \"loss_script\":[{}]}}\n",
             json_string(&self.case),
@@ -310,7 +310,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[0],
-            "{\"kind\":\"header\",\"log\":\"aldis-interop-run\",\"log_version\":1,\
+            "{\"kind\":\"header\",\"log\":\"ccsds-interop-run\",\"log_version\":1,\
              \"case\":\"a3-nominal\",\"ground_version\":\"5.14.0\",\"image_digest\":null,\
              \"node_commit\":null,\"loss_script\":[{\"dir\":\"up\",\"index\":2}]}"
         );

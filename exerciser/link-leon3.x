@@ -15,7 +15,7 @@ _stack_top = ORIGIN(RAM) + LENGTH(RAM);
 
 SECTIONS
 {
-  .text : { KEEP(*(.text._start)) KEEP(*(.text.aldis_traps)) *(.text .text.*) } > CODE
+  .text : { KEEP(*(.text._start)) KEEP(*(.text.ccsds_traps)) *(.text .text.*) } > CODE
   .rodata : { *(.rodata .rodata.* .data.rel.ro .data.rel.ro.*) } > CODE
   .data : { *(.data .data.*) } > CODE
   .bss (NOLOAD) : { *(.bss .bss.*) *(COMMON) } > CODE

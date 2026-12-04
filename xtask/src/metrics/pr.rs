@@ -18,7 +18,7 @@ use super::waits::{self, Commit, Waits};
 pub const MARKER: &str = "🤖 Generated with";
 
 /// The commit status a published passing record sets (VER-058).
-const STATUS: &str = "aldis/verify";
+const STATUS: &str = "metal-ccsds/verify";
 
 /// The top-level areas a change is reported by; every other path is `other`.
 pub const AREAS: &[&str] = &["crates", "cpp", "xtask", "docs", "test-vectors", ".github"];
@@ -135,7 +135,7 @@ pub struct Pr {
     pub commits: usize,
     /// Its verification runs, oldest first.
     pub runs: Vec<Run>,
-    /// `aldis/verify` statuses set on its commits.
+    /// `metal-ccsds/verify` statuses set on its commits.
     pub statuses: usize,
     /// Milliseconds and number of runs per check group, over every published record of its
     /// commits, counting the checks that ran.
@@ -859,7 +859,7 @@ pub mod tests {
                 "changed_files": 3, "additions": 120, "deletions": 20,
                 "body": "Follows #64; Miri becomes #71. Not abc#9, not ##.",
             }),
-            files: ["crates/aldis-testkit/src/lib.rs", "docs/x.md", "Cargo.lock"]
+            files: ["crates/ccsds-testkit/src/lib.rs", "docs/x.md", "Cargo.lock"]
                 .iter()
                 .map(|f| json!({"filename": f}))
                 .collect(),
@@ -906,7 +906,7 @@ pub mod tests {
             statuses: BTreeMap::from([(
                 "e".to_owned(),
                 vec![
-                    json!({"context": "aldis/verify", "state": "success"}),
+                    json!({"context": "metal-ccsds/verify", "state": "success"}),
                     json!({"context": "other", "state": "success"}),
                 ],
             )]),
@@ -984,7 +984,7 @@ pub mod tests {
         assert_eq!(group("cpp-bare-metal-rv32imac-gcc"), "cpp-bare-metal");
         assert_eq!(group("cpp-tidy"), "cpp-tidy");
         assert_eq!(group("no-std-armv7r-none-eabihf"), "no-std");
-        assert_eq!(area("crates/aldis-core/src/lib.rs"), "crates");
+        assert_eq!(area("crates/ccsds-core/src/lib.rs"), "crates");
         assert_eq!(area(".github/workflows/nightly.yml"), ".github");
         assert_eq!(area("docs"), "other");
         assert_eq!(area("README.md"), "other");

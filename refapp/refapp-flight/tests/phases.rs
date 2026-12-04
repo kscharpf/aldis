@@ -3,8 +3,8 @@
 
 #[cfg(test)]
 mod phases {
-    use aldis::core::ids::{Apid, SeqCount};
-    use aldis::spp::{PacketFields, PacketType, SequenceFlags, SpacePacketWriter, SppConfig};
+    use metal_ccsds::core::ids::{Apid, SeqCount};
+    use metal_ccsds::spp::{PacketFields, PacketType, SequenceFlags, SpacePacketWriter, SppConfig};
     use refapp_flight::FlightNode;
     use refapp_scenario::generated::{apid, time};
     use refapp_scenario::{Delivered, Instant, Node, Output, StepInput};

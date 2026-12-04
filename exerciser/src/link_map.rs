@@ -1,31 +1,31 @@
-//! Calls every public `aldis-link` API of the MAP engines of M4 WP-6 (VER-010): the `MapSegmenter`
+//! Calls every public `ccsds-link` API of the MAP engines of M4 WP-6 (VER-010): the `MapSegmenter`
 //! and the `MapReassembler` for TC and USLP with their configurations, inputs, refusals, and
 //! status, and the `CltuPacker` for TC and USLP. Inputs pass through `black_box`. The `link/`
 //! vector files are engine scenarios the host suites run.
 
 use core::hint::black_box as bb;
 
-use aldis_core::ErrorKind;
-use aldis_core::ids::{MapId, VcId};
-use aldis_core::time::{Duration, Instant};
-use aldis_link::cltu::{
+use ccsds_core::ErrorKind;
+use ccsds_core::ids::{MapId, VcId};
+use ccsds_core::time::{Duration, Instant};
+use ccsds_link::cltu::{
     CLTU_PACKER_MAX_ACTIONS, CltuInput, CltuOutput, CltuPacker, CltuPackerConfig, CltuProtocol,
     FrameIn, Repetitions,
 };
-use aldis_link::common::{MapService, Qos};
-use aldis_link::extractor::PacketRun;
-use aldis_link::reassembler::{
+use ccsds_link::common::{MapService, Qos};
+use ccsds_link::extractor::PacketRun;
+use ccsds_link::reassembler::{
     FduIn, MAP_REASSEMBLER_MAX_ACTIONS, MapReassembler, MapReassemblerConfig, ReassemblerChannel,
     ReassemblerInput, ReassemblerMap, ReassemblerOutput, ReassemblyEvent, TcReassemblerParams,
     Unit,
 };
-use aldis_link::segmenter::{
+use ccsds_link::segmenter::{
     Framing, MAP_SEGMENTER_MAX_ACTIONS, MapEntry, MapSegmenter, MapSegmenterConfig,
     SegmenterChannel, SegmenterInput, SegmenterMapParams, SegmenterOutput, SegmenterService,
     TcSegmenterParams, UslpSegmenterParams,
 };
-use aldis_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
-use aldis_uslp::{TransferFrameType, Upid, VcParams, VcfCountLen};
+use ccsds_tc::PhysicalChannelConfig as TcPhysicalChannelConfig;
+use ccsds_uslp::{TransferFrameType, Upid, VcParams, VcfCountLen};
 
 use crate::exercise::Tally;
 

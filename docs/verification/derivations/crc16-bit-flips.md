@@ -23,10 +23,10 @@ The FECF of TM, TC, AOS, and USLP is the same CRC-16: the generating polynomial 
 
 ## 3. How the numbers were computed
 
-Twice, by programs that share no code with `aldis-core`'s CRC, over GF(2) polynomials held as integers:
+Twice, by programs that share no code with `ccsds-core`'s CRC, over GF(2) polynomials held as integers:
 
 - First, a separate Python program (below, run with Python 3 on 2026-10-24). It is not kept in the repository; its output is.
-- Then `aldis_testkit::bitflip` (`crates/aldis-testkit/src/bitflip.rs`), whose test `the_double_bit_bound_is_the_order_of_x` recomputes the order of X modulo G(X) and modulo P(X), the divisibility by X + 1, and the octet bound, and fails if any differs.
+- Then `ccsds_testkit::bitflip` (`crates/ccsds-testkit/src/bitflip.rs`), whose test `the_double_bit_bound_is_the_order_of_x` recomputes the order of X modulo G(X) and modulo P(X), the divisibility by X + 1, and the octet bound, and fails if any differs.
 
 ```python
 G = (1 << 16) | (1 << 12) | (1 << 5) | 1
@@ -50,7 +50,7 @@ Output: `32767 32767 4095`. The quotient G(X)/(X + 1) was computed by the same l
 
 ## 4. The suites
 
-`crates/aldis-{tm,tc,aos,uslp}/tests/bit_flips.rs` flip bits of fixed valid frames, built by each crate's encoder, and check the decoder's outcome for every error they enumerate. Each file's module documentation states the outcome per region of the frame:
+`crates/ccsds-{tm,tc,aos,uslp}/tests/bit_flips.rs` flip bits of fixed valid frames, built by each crate's encoder, and check the decoder's outcome for every error they enumerate. Each file's module documentation states the outcome per region of the frame:
 
 - **TM:** every error is `CrcMismatch`, in both modes: the FECF is checked before any field (TM-005), and the frame length is fixed.
 - **TC and USLP:** every error is rejected by the Frame Validation Checks, `check_frame` (TC-021, USLP-014). An error in the Frame Length field (TC bits 22–31, 232.0 §4.1.2.7.1; USLP bits 32–47, 732.1 §4.1.2.7.1) changes the length the frame claims; `check_frame` compares it with the octets present (check (d)), but `decode`, which reads a frame from the start of a longer input (API-011), then checks the FECF of a shorter frame, which the bound of §2 does not cover. For those errors the suites assert only that `decode` never returns a frame of the input's whole length; the TC suite builds a frame for which `decode` does return the shorter frame.

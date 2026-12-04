@@ -3,8 +3,8 @@
  * cFE's build generates this wrapper (modules/msg/mission_build.cmake); its fallback, used here,
  * is the default secondary header layout.
  */
-#ifndef ALDIS_CFE_STUB_CFE_MSG_SECHDR_H
-#define ALDIS_CFE_STUB_CFE_MSG_SECHDR_H
+#ifndef CCSDS_CFE_STUB_CFE_MSG_SECHDR_H
+#define CCSDS_CFE_STUB_CFE_MSG_SECHDR_H
 
 #include "default_cfe_msg_sechdr.h"
 

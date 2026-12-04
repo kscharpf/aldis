@@ -1,6 +1,6 @@
-//! `xtask header`: the C header `include/aldis/aldis.h`, generated from `aldis-ffi` by the
+//! `xtask header`: the C header `include/ccsds/ccsds.h`, generated from `ccsds-ffi` by the
 //! pinned `cbindgen` (CABI-002, CABI-003; M2 plan D4), and the build-time capacities of
-//! `crates/aldis-ffi/capacities.toml` that it publishes (CABI-030; M2 plan D5).
+//! `crates/ccsds-ffi/capacities.toml` that it publishes (CABI-030; M2 plan D5).
 //!
 //! `cargo xtask header` regenerates both generated files in memory and fails when the
 //! committed ones differ, when `cbindgen` is not the pinned version, or when the header
@@ -9,11 +9,11 @@
 //! builds the static library and compiles, links, and runs a C program with it,
 //! as C99, C11, C23, C++11, and C++17,
 //! with `-Wall -Wextra -Wpedantic -Werror` (CABI-001, CABI-003, VER-050).
-//! `cargo xtask header cpp-engines <c++>` compiles the C++20 wrapper `include/aldis/aldis.hpp` of the
-//! engine handles with the tests of `crates/aldis-ffi/tests/cpp/`, which run the engine-scenario
+//! `cargo xtask header cpp-engines <c++>` compiles the C++20 wrapper `include/ccsds/ccsds.hpp` of the
+//! engine handles with the tests of `crates/ccsds-ffi/tests/cpp/`, which run the engine-scenario
 //! vectors of `test-vectors/cop1/` and `test-vectors/link/` through it (CABI-072).
 //! `cargo xtask header c-tidy <clang-tidy>` runs the CERT C checks of clang-tidy over the C code
-//! of `crates/aldis-ffi/tests/c/` and the README example (VER-051).
+//! of `crates/ccsds-ffi/tests/c/` and the README example (VER-051).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -25,24 +25,24 @@ use crate::repo;
 /// (`xtask/verify/Containerfile`). MPL-2.0, checked against VER-055 in M2 WP-0c.
 pub const CBINDGEN_VERSION: &str = "0.29.4";
 /// The generated header.
-pub const HEADER: &str = "include/aldis/aldis.h";
+pub const HEADER: &str = "include/ccsds/ccsds.h";
 /// The capacities of the build (CABI-030).
-pub const CAPACITIES_TOML: &str = "crates/aldis-ffi/capacities.toml";
+pub const CAPACITIES_TOML: &str = "crates/ccsds-ffi/capacities.toml";
 /// The Rust constants generated from it.
-pub const CAPACITIES_RS: &str = "crates/aldis-ffi/src/capacities.rs";
+pub const CAPACITIES_RS: &str = "crates/ccsds-ffi/src/capacities.rs";
 /// The C program of `c-smoke`.
-const SMOKE: &str = "crates/aldis-ffi/tests/c/smoke.c";
+const SMOKE: &str = "crates/ccsds-ffi/tests/c/smoke.c";
 /// Its first `c` block is the usage example that `c-smoke` compiles against the header.
-const README: &str = "crates/aldis-ffi/README.md";
+const README: &str = "crates/ccsds-ffi/README.md";
 /// The C standards the header and the smoke program compile as (VER-050); `c2x` is C23 under the
 /// spelling of the compilers before `c23`.
 const C_STANDARDS: [&str; 3] = ["c99", "c11", "c2x"];
 /// The C++ standards likewise (VER-050).
 const CXX_STANDARDS: [&str; 2] = ["c++11", "c++17"];
-/// The only headers `aldis.h` may include (CABI-003).
+/// The only headers `ccsds.h` may include (CABI-003).
 const INCLUDES: [&str; 3] = ["<stdint.h>", "<stddef.h>", "<stdbool.h>"];
 
-/// A capacity the C ABI publishes: `[section] key` becomes `ALDIS_<SECTION>_<KEY>`.
+/// A capacity the C ABI publishes: `[section] key` becomes `CCSDS_<SECTION>_<KEY>`.
 struct Capacity {
     section: &'static str,
     key: &'static str,
@@ -58,56 +58,56 @@ const CAPACITIES: &[Capacity] = &[
     Capacity {
         section: "spp",
         key: "tracker_max_apids",
-        doc: "APIDs that one `aldis_spp_tracker_t` tracks (SPP-011; M2 plan D5)",
+        doc: "APIDs that one `ccsds_spp_tracker_t` tracks (SPP-011; M2 plan D5)",
         range: (1, 2048),
     },
     // TC (M2 WP-3 module 8).
     Capacity {
         section: "tc",
         key: "max_maps",
-        doc: "MAPs that one `aldis_tc_*` call takes with a master channel (232.0 Table 5-4; M2 plan D14)",
+        doc: "MAPs that one `ccsds_tc_*` call takes with a master channel (232.0 Table 5-4; M2 plan D14)",
         range: (1, 4096),
     },
-    // ---- USLP (M2 WP-5 module 9): the capacities of the channel table every `aldis_uslp_*`
-    // call builds, `VcTable<ALDIS_USLP_MAX_VCS, ALDIS_USLP_MAX_MAPS>` (M2 plan D14).
+    // ---- USLP (M2 WP-5 module 9): the capacities of the channel table every `ccsds_uslp_*`
+    // call builds, `VcTable<CCSDS_USLP_MAX_VCS, CCSDS_USLP_MAX_MAPS>` (M2 plan D14).
     Capacity {
         section: "uslp",
         key: "max_vcs",
-        doc: "Virtual channels in the channel table of one `aldis_uslp_*` call (API-040; M2 plan D14)",
+        doc: "Virtual channels in the channel table of one `ccsds_uslp_*` call (API-040; M2 plan D14)",
         range: (1, 1024),
     },
     Capacity {
         section: "uslp",
         key: "max_maps",
-        doc: "MAP channels in the channel table of one `aldis_uslp_*` call (API-040; M2 plan D14)",
+        doc: "MAP channels in the channel table of one `ccsds_uslp_*` call (API-040; M2 plan D14)",
         range: (1, 4096),
     },
     // ---- end USLP
-    // FOP-1 (M3 WP-6): the Sent_Queue and the frame size of one `aldis_fop1_t`,
-    // `Fop1<ALDIS_FOP1_SENT_QUEUE_FRAMES, ALDIS_FOP1_MAX_FRAME_OCTETS, _>` (M3 plan D10).
+    // FOP-1 (M3 WP-6): the Sent_Queue and the frame size of one `ccsds_fop1_t`,
+    // `Fop1<CCSDS_FOP1_SENT_QUEUE_FRAMES, CCSDS_FOP1_MAX_FRAME_OCTETS, _>` (M3 plan D10).
     Capacity {
         section: "fop1",
         key: "sent_queue_frames",
-        doc: "Frames on the `Sent_Queue` of one `aldis_fop1_t`, the largest FOP Sliding Window Width K (232.1 §5.1.7, §5.1.12; COP-011, COP-015)",
+        doc: "Frames on the `Sent_Queue` of one `ccsds_fop1_t`, the largest FOP Sliding Window Width K (232.1 §5.1.7, §5.1.12; COP-011, COP-015)",
         range: (1, 255),
     },
     Capacity {
         section: "fop1",
         key: "max_frame_octets",
-        doc: "Octets of the largest TC Transfer Frame one `aldis_fop1_t` builds (232.0 §4.1.2.7; COP-010)",
+        doc: "Octets of the largest TC Transfer Frame one `ccsds_fop1_t` builds (232.0 §4.1.2.7; COP-010)",
         range: (6, 1024),
     },
     // The link engines (M4 WP-7): `[link]` sizes their queues, buffers, and tables.
     Capacity {
         section: "link",
         key: "max_virtual_channels",
-        doc: "Virtual channels of one `aldis_channel_mux_t` and of one `aldis_frame_receiver_t` (LNK-030, LNK-050; M4 plan D4)",
+        doc: "Virtual channels of one `ccsds_channel_mux_t` and of one `ccsds_frame_receiver_t` (LNK-030, LNK-050; M4 plan D4)",
         range: (1, 64),
     },
     Capacity {
         section: "link",
         key: "max_map_channels",
-        doc: "MAP channels of one `aldis_map_reassembler_t` (LNK-070; M4 plan D4)",
+        doc: "MAP channels of one `ccsds_map_reassembler_t` (LNK-070; M4 plan D4)",
         range: (1, 64),
     },
     Capacity {
@@ -123,17 +123,17 @@ const CAPACITIES: &[Capacity] = &[
         range: (16, 65536),
     },
     // The ASM search handle (M5 WP-4): `[sync]` sizes its chunk and its partial unit,
-    // `AsmSearch<ALDIS_SYNC_MAX_FRAME_OCTETS, ALDIS_SYNC_MAX_CHUNK_OCTETS, _>`.
+    // `AsmSearch<CCSDS_SYNC_MAX_FRAME_OCTETS, CCSDS_SYNC_MAX_CHUNK_OCTETS, _>`.
     Capacity {
         section: "sync",
         key: "max_chunk_octets",
-        doc: "Octets of the largest input chunk of one `aldis_sync_search_t` (SYNC-014; M5 plan D3)",
+        doc: "Octets of the largest input chunk of one `ccsds_sync_search_t` (SYNC-014; M5 plan D3)",
         range: (1, 65536),
     },
     Capacity {
         section: "sync",
         key: "max_frame_octets",
-        doc: "Octets of the largest frame, and of the partial unit, of one `aldis_sync_search_t` (SYNC-002, SYNC-012; M5 plan D3)",
+        doc: "Octets of the largest frame, and of the partial unit, of one `ccsds_sync_search_t` (SYNC-002, SYNC-012; M5 plan D3)",
         range: (1, 65536),
     },
 ];
@@ -171,10 +171,10 @@ pub(crate) fn parse_toml(text: &str) -> Result<Vec<(String, String, u64)>, Strin
 /// The generated `capacities.rs` for the entries of `capacities.toml`.
 fn capacities_rs(entries: &[(String, String, u64)]) -> Result<String, String> {
     let mut out = String::from(
-        "// Generated by `cargo xtask header --write` from crates/aldis-ffi/capacities.toml.\n\
+        "// Generated by `cargo xtask header --write` from crates/ccsds-ffi/capacities.toml.\n\
          // Do not edit: change capacities.toml and regenerate.\n\
          \n\
-         //! Build-time capacities of the C ABI (CABI-030, GEN-011): the `ALDIS_*_MAX_*` constants\n\
+         //! Build-time capacities of the C ABI (CABI-030, GEN-011): the `CCSDS_*_MAX_*` constants\n\
          //! of the header.\n",
     );
     for c in CAPACITIES {
@@ -197,7 +197,7 @@ fn capacities_rs(entries: &[(String, String, u64)]) -> Result<String, String> {
                 c.section, c.key, c.range.0, c.range.1
             ));
         }
-        let name = format!("ALDIS_{}_{}", c.section, c.key).to_ascii_uppercase();
+        let name = format!("CCSDS_{}_{}", c.section, c.key).to_ascii_uppercase();
         write!(
             out,
             "\n/// {}.\n///\n/// `[{}] {}` of `capacities.toml` (CABI-030).\npub const {name}: usize = {value};\n",
@@ -259,11 +259,11 @@ fn generate(root: &Path) -> Result<String, String> {
     }
     let out_dir = root.join("target/header");
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    let output = out_dir.join("aldis.h");
+    let output = out_dir.join("ccsds.h");
     let status = Command::new("cbindgen")
         .args(["--config", "cbindgen.toml", "--quiet", "--output"])
         .arg(&output)
-        .current_dir(root.join("crates/aldis-ffi"))
+        .current_dir(root.join("crates/ccsds-ffi"))
         .status()
         .map_err(|e| format!("cbindgen: {e}"))?;
     if !status.success() {
@@ -324,7 +324,7 @@ pub fn run(write: bool) -> Result<usize, String> {
     Ok(problems.len())
 }
 
-/// One line of the `layout` example of `aldis-ffi` (`aldis_ffi::layout`): a constant of the
+/// One line of the `layout` example of `ccsds-ffi` (`ccsds_ffi::layout`): a constant of the
 /// header, the literal of its definition, the value the type or the codec gives, and whether the
 /// literal must equal it or only be at least it.
 #[derive(Debug, PartialEq, Eq)]
@@ -387,8 +387,8 @@ fn rewrite_literal(text: &str, name: &str, value: u64) -> Option<String> {
 
 /// Checks the constants that the header publishes as literals against the values of the types
 /// and the codecs (CABI-030, CABI-031; M6 plan WP-3d), or with `write` rewrites the literals.
-/// Returns the problems left. The values come from `aldis_ffi::layout`, which the `layout`
-/// example prints, because `xtask` does not link `aldis-ffi`.
+/// Returns the problems left. The values come from `ccsds_ffi::layout`, which the `layout`
+/// example prints, because `xtask` does not link `ccsds-ffi`.
 fn constants(root: &Path, write: bool) -> Result<Vec<String>, String> {
     let out = run_cmd(
         Command::new("cargo")
@@ -398,7 +398,7 @@ fn constants(root: &Path, write: bool) -> Result<Vec<String>, String> {
                 "run",
                 "--quiet",
                 "-p",
-                "aldis-ffi",
+                "ccsds-ffi",
                 "--example",
                 "layout",
             ])
@@ -411,7 +411,7 @@ fn constants(root: &Path, write: bool) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     for row in misfits(&rows) {
         if write && row.exact {
-            let done = repo::files("crates/aldis-ffi/src", &["rs"])
+            let done = repo::files("crates/ccsds-ffi/src", &["rs"])
                 .into_iter()
                 .any(|path| {
                     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -427,12 +427,12 @@ fn constants(root: &Path, write: bool) -> Result<Vec<String>, String> {
         }
         problems.push(if row.exact {
             format!(
-                "{} is {} in crates/aldis-ffi/src, but the type or codec gives {}; run `cargo xtask header --write`",
+                "{} is {} in crates/ccsds-ffi/src, but the type or codec gives {}; run `cargo xtask header --write`",
                 row.name, row.literal, row.value
             )
         } else {
             format!(
-                "{} is {} in crates/aldis-ffi/src, below the {} words the state needs; raise it by hand",
+                "{} is {} in crates/ccsds-ffi/src, below the {} words the state needs; raise it by hand",
                 row.name, row.literal, row.value
             )
         });
@@ -453,7 +453,7 @@ fn example_unit(readme: &str) -> Result<String, String> {
     block.peek().ok_or("the README has no fenced c block")?;
     let (directives, body): (Vec<&str>, Vec<&str>) = block.partition(|l| l.starts_with('#'));
     Ok(format!(
-        "{}\nint aldis_readme_example(const uint8_t *bytes, size_t len)\n{{\n    (void)bytes;\n    (void)len;\n{}\n    return 0;\n}}\n",
+        "{}\nint ccsds_readme_example(const uint8_t *bytes, size_t len)\n{{\n    (void)bytes;\n    (void)len;\n{}\n    return 0;\n}}\n",
         directives.join("\n"),
         body.join("\n")
     ))
@@ -485,7 +485,7 @@ fn native_static_libs(note: &str) -> Vec<String> {
 }
 
 /// The C vector harness of `sanitizers` (VER-026).
-const VECTOR_HARNESS: &str = "crates/aldis-ffi/tests/c/vectors.c";
+const VECTOR_HARNESS: &str = "crates/ccsds-ffi/tests/c/vectors.c";
 
 /// `xtask header sanitizers <cc>`: the C vector harness, built by `cc` with
 /// `-fsanitize=address,undefined` against the static library, runs the shared vectors through the
@@ -496,19 +496,19 @@ pub fn sanitizers(cc: &str) -> Result<usize, String> {
     let note = run_cmd(
         Command::new("cargo")
             .args(["--color", "never"])
-            .args(["rustc", "-p", "aldis-ffi", "--release", "--lib"])
+            .args(["rustc", "-p", "ccsds-ffi", "--release", "--lib"])
             .args(["--crate-type", "staticlib"])
             .args(["--", "--print", "native-static-libs"])
             .current_dir(&root),
     )?;
     run_cmd(
         Command::new("cargo")
-            .args(["build", "-p", "aldis-ffi", "--release", "--lib"])
+            .args(["build", "-p", "ccsds-ffi", "--release", "--lib"])
             .current_dir(&root),
     )?;
-    let lib = root.join("target/release/libaldis_ffi.a");
+    let lib = root.join("target/release/libccsds_ffi.a");
     if !lib.is_file() {
-        return Err("target/release/libaldis_ffi.a was not built (CABI-001)".into());
+        return Err("target/release/libccsds_ffi.a was not built (CABI-001)".into());
     }
     let version = run_cmd(Command::new(cc).arg("--version"))?;
     let out_dir = root.join("target/header");
@@ -557,14 +557,14 @@ pub fn sanitizers(cc: &str) -> Result<usize, String> {
     Ok(0)
 }
 
-/// Builds the static library `libaldis_ffi.a` of the host (CABI-001) and returns its directory and
+/// Builds the static library `libccsds_ffi.a` of the host (CABI-001) and returns its directory and
 /// the note that lists its native dependencies, printed while it is built. Without colour, so that
 /// no escape sequence of `CARGO_TERM_COLOR=always` ends up in a library name.
 fn build_static_library(root: &Path) -> Result<(PathBuf, String), String> {
     let note = run_cmd(
         Command::new("cargo")
             .args(["--color", "never"])
-            .args(["rustc", "-p", "aldis-ffi", "--release", "--lib"])
+            .args(["rustc", "-p", "ccsds-ffi", "--release", "--lib"])
             .args([
                 "--crate-type",
                 "staticlib",
@@ -575,8 +575,8 @@ fn build_static_library(root: &Path) -> Result<(PathBuf, String), String> {
             .current_dir(root),
     )?;
     let lib_dir = root.join("target/release");
-    if !lib_dir.join("libaldis_ffi.a").is_file() {
-        return Err("target/release/libaldis_ffi.a was not built (CABI-001)".into());
+    if !lib_dir.join("libccsds_ffi.a").is_file() {
+        return Err("target/release/libccsds_ffi.a was not built (CABI-001)".into());
     }
     Ok((lib_dir, note))
 }
@@ -606,7 +606,7 @@ pub fn c_smoke(cc: &str, cxx: &str) -> Result<usize, String> {
                 .arg("-I")
                 .arg(&include)
                 .arg(&smoke)
-                .arg(lib_dir.join("libaldis_ffi.a"))
+                .arg(lib_dir.join("libccsds_ffi.a"))
                 .args(native_static_libs(&note))
                 .arg("-o")
                 .arg(&exe),
@@ -643,7 +643,7 @@ pub fn c_smoke(cc: &str, cxx: &str) -> Result<usize, String> {
                 .arg(&include)
                 .arg(&smoke)
                 .args(["-x", "none"])
-                .arg(lib_dir.join("libaldis_ffi.a"))
+                .arg(lib_dir.join("libccsds_ffi.a"))
                 .args(native_static_libs(&note))
                 .arg("-o")
                 .arg(&exe),
@@ -661,10 +661,10 @@ pub fn c_smoke(cc: &str, cxx: &str) -> Result<usize, String> {
     Ok(0)
 }
 
-/// The C++ tests of `aldis.hpp` (CABI-072): the engine scenarios and the capacity check.
-const CPP_TESTS: &str = "crates/aldis-ffi/tests/cpp";
+/// The C++ tests of `ccsds.hpp` (CABI-072): the engine scenarios and the capacity check.
+const CPP_TESTS: &str = "crates/ccsds-ffi/tests/cpp";
 
-/// `xtask header cpp-engines <c++>`: compiles `engines.cpp` against `aldis.hpp` and the static
+/// `xtask header cpp-engines <c++>`: compiles `engines.cpp` against `ccsds.hpp` and the static
 /// library as C++20 without exceptions, with `-Wall -Wextra -Wpedantic -Werror`, and runs it over
 /// the engine-scenario vectors (CABI-072, CABI-030, CABI-031). `capacity_mismatch.cpp` must fail
 /// to compile with the `static_assert` of the capacity, and compile once the capacity is right.
@@ -691,7 +691,7 @@ pub fn cpp_engines(cxx: &str) -> Result<usize, String> {
             .arg("-I")
             .arg(&tests)
             .arg(tests.join("engines.cpp"))
-            .arg(lib_dir.join("libaldis_ffi.a"))
+            .arg(lib_dir.join("libccsds_ffi.a"))
             .args(native_static_libs(&note))
             .arg("-o")
             .arg(&exe),
@@ -709,7 +709,7 @@ pub fn cpp_engines(cxx: &str) -> Result<usize, String> {
             .arg("-I")
             .arg(root.join("include"));
         if ok {
-            cmd.arg("-DALDIS_HPP_CAPACITY_OK");
+            cmd.arg("-DCCSDS_HPP_CAPACITY_OK");
         }
         cmd.arg(&mismatch);
         run_cmd(&mut cmd)
@@ -721,7 +721,7 @@ pub fn cpp_engines(cxx: &str) -> Result<usize, String> {
                 "{CPP_TESTS}/capacity_mismatch.cpp compiled with a wrong capacity (CABI-072)"
             ));
         }
-        Err(e) if e.contains("ALDIS_FOP1_SENT_QUEUE_FRAMES (CABI-030)") => {}
+        Err(e) if e.contains("CCSDS_FOP1_SENT_QUEUE_FRAMES (CABI-030)") => {}
         Err(e) => {
             return Err(format!(
                 "{CPP_TESTS}/capacity_mismatch.cpp failed for another reason:\n{e}"
@@ -736,7 +736,7 @@ pub fn cpp_engines(cxx: &str) -> Result<usize, String> {
 const CERT_C_CHECKS: &str = "-*,cert-*-c";
 
 /// `xtask header c-tidy <clang-tidy>`: the CERT C checks of clang-tidy over every `.c` file of
-/// `crates/aldis-ffi/tests/c/` and the C example of the README, each finding an error (VER-051).
+/// `crates/ccsds-ffi/tests/c/` and the C example of the README, each finding an error (VER-051).
 /// A deviation is a `NOLINT` with its reason in the source and a row in
 /// `docs/verification/records/VER-051.md`.
 pub fn c_tidy(tidy: &str) -> Result<usize, String> {
@@ -785,9 +785,9 @@ mod tests {
     // req: CABI-005
     #[test]
     fn the_readme_example_becomes_a_function_body() {
-        let readme = "text\n\n```sh\nls\n```\n\n```c\n#include \"aldis/aldis.h\"\n\nuint32_t rc = f(bytes, len);\nif (rc) {\n}\n```\n\n```c\nnot this\n```\n";
+        let readme = "text\n\n```sh\nls\n```\n\n```c\n#include \"ccsds/ccsds.h\"\n\nuint32_t rc = f(bytes, len);\nif (rc) {\n}\n```\n\n```c\nnot this\n```\n";
         let unit = example_unit(readme).unwrap();
-        assert!(unit.starts_with("#include \"aldis/aldis.h\"\nint aldis_readme_example("));
+        assert!(unit.starts_with("#include \"ccsds/ccsds.h\"\nint ccsds_readme_example("));
         assert!(unit.contains("{\n    (void)bytes;\n    (void)len;\n\nuint32_t rc = f(bytes, len);\nif (rc) {\n}\n    return 0;\n}\n"));
         assert!(!unit.contains("not this") && !unit.contains("ls"));
         assert!(example_unit("no code here\n").is_err());
@@ -805,15 +805,15 @@ mod tests {
         assert_eq!(entries.len(), 12);
         let rs = capacities_rs(&entries).unwrap();
         assert!(rs.starts_with("// Generated by `cargo xtask header --write`"));
-        assert!(rs.contains("pub const ALDIS_SPP_TRACKER_MAX_APIDS: usize = 16;\n"));
-        assert!(rs.contains("pub const ALDIS_TC_MAX_MAPS: usize = 64;\n"));
-        assert!(rs.contains("pub const ALDIS_USLP_MAX_VCS: usize = 16;\n"));
-        assert!(rs.contains("pub const ALDIS_USLP_MAX_MAPS: usize = 32;\n"));
-        assert!(rs.contains("pub const ALDIS_FOP1_SENT_QUEUE_FRAMES: usize = 16;\n"));
-        assert!(rs.contains("pub const ALDIS_FOP1_MAX_FRAME_OCTETS: usize = 1024;\n"));
-        assert!(rs.contains("pub const ALDIS_LINK_PACKET_QUEUE_OCTETS: usize = 2048;\n"));
-        assert!(rs.contains("pub const ALDIS_SYNC_MAX_CHUNK_OCTETS: usize = 256;\n"));
-        assert!(rs.contains("pub const ALDIS_SYNC_MAX_FRAME_OCTETS: usize = 65536;\n"));
+        assert!(rs.contains("pub const CCSDS_SPP_TRACKER_MAX_APIDS: usize = 16;\n"));
+        assert!(rs.contains("pub const CCSDS_TC_MAX_MAPS: usize = 64;\n"));
+        assert!(rs.contains("pub const CCSDS_USLP_MAX_VCS: usize = 16;\n"));
+        assert!(rs.contains("pub const CCSDS_USLP_MAX_MAPS: usize = 32;\n"));
+        assert!(rs.contains("pub const CCSDS_FOP1_SENT_QUEUE_FRAMES: usize = 16;\n"));
+        assert!(rs.contains("pub const CCSDS_FOP1_MAX_FRAME_OCTETS: usize = 1024;\n"));
+        assert!(rs.contains("pub const CCSDS_LINK_PACKET_QUEUE_OCTETS: usize = 2048;\n"));
+        assert!(rs.contains("pub const CCSDS_SYNC_MAX_CHUNK_OCTETS: usize = 256;\n"));
+        assert!(rs.contains("pub const CCSDS_SYNC_MAX_FRAME_OCTETS: usize = 65536;\n"));
     }
 
     // req: CABI-030
@@ -854,24 +854,24 @@ mod tests {
     // req: CABI-030
     #[test]
     fn a_literal_is_rewritten_in_place() {
-        let text = "/// doc\npub const ALDIS_X_WORDS: usize = 12;\n\nconst _: () = ();\n";
+        let text = "/// doc\npub const CCSDS_X_WORDS: usize = 12;\n\nconst _: () = ();\n";
         assert_eq!(
-            rewrite_literal(text, "ALDIS_X_WORDS", 7).unwrap(),
-            "/// doc\npub const ALDIS_X_WORDS: usize = 7;\n\nconst _: () = ();\n"
+            rewrite_literal(text, "CCSDS_X_WORDS", 7).unwrap(),
+            "/// doc\npub const CCSDS_X_WORDS: usize = 7;\n\nconst _: () = ();\n"
         );
-        assert!(rewrite_literal(text, "ALDIS_Y_WORDS", 7).is_none());
+        assert!(rewrite_literal(text, "CCSDS_Y_WORDS", 7).is_none());
     }
 
     // req: CABI-002, CABI-030
     #[test]
     fn a_stale_or_missing_generated_file_is_a_problem() {
-        let fresh = "/* Generated */\n#define ALDIS_X 1\n";
+        let fresh = "/* Generated */\n#define CCSDS_X 1\n";
         let from = "a fresh generation (CABI-002)";
         assert_eq!(stale(HEADER, Some(fresh), fresh, from), None);
         let old = stale(HEADER, Some("/* Generated */\n"), fresh, from).unwrap();
         assert_eq!(
             old,
-            "include/aldis/aldis.h differs from a fresh generation (CABI-002); run \
+            "include/ccsds/ccsds.h differs from a fresh generation (CABI-002); run \
              `cargo xtask header --write`"
         );
         assert!(stale(CAPACITIES_RS, None, fresh, CAPACITIES_TOML).is_some());

@@ -10,12 +10,12 @@
 use super::{FrameUplink, Uplink};
 use crate::ops::Fop1Directive;
 use crate::{GroundNode, OpsEntry};
-use aldis::cop1::{FrameKind as Fop1Kind, HeldKind};
-use aldis::core::DecodeMode;
-use aldis::core::ids::Apid as CoreApid;
-use aldis::core::security::SecurityLayout;
-use aldis::uslp;
-use aldis::uslp::UslpFormat as Uslp;
+use metal_ccsds::cop1::{FrameKind as Fop1Kind, HeldKind};
+use metal_ccsds::core::DecodeMode;
+use metal_ccsds::core::ids::Apid as CoreApid;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::uslp;
+use metal_ccsds::uslp::UslpFormat as Uslp;
 use refapp_scenario::generated::{SPACECRAFT_ID, apid, uslp_up};
 use refapp_scenario::{
     Apid, Delivered, Instant, Node, Output, StepInput, TableId, TableLength, Variant,

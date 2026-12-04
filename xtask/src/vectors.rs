@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use aldis_testkit::{
+use ccsds_testkit::{
     CodecCase, CodecFile, Expect, FieldCatalogue, Provenance, ScenarioFile, Superseded, VectorFile,
     hex,
 };
@@ -719,7 +719,7 @@ pub fn generated(write: bool) -> Result<usize, String> {
             println!("wrote {dir}/ with {model}");
             continue;
         }
-        let scratch = std::env::temp_dir().join(format!("aldis-gen{n}-{}", std::process::id()));
+        let scratch = std::env::temp_dir().join(format!("ccsds-gen{n}-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&scratch));
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         let result = run_generator(model, Some(&scratch))
@@ -752,15 +752,15 @@ pub fn schema(check: bool) -> Result<usize, String> {
     let generated = [
         (
             "codec.schema.json",
-            aldis_testkit::schemars::schema_for!(CodecFile),
+            ccsds_testkit::schemars::schema_for!(CodecFile),
         ),
         (
             "engine-scenario.schema.json",
-            aldis_testkit::schemars::schema_for!(ScenarioFile),
+            ccsds_testkit::schemars::schema_for!(ScenarioFile),
         ),
         (
             "fields.schema.json",
-            aldis_testkit::schemars::schema_for!(FieldCatalogue),
+            ccsds_testkit::schemars::schema_for!(FieldCatalogue),
         ),
     ];
     let mut stale = 0;
@@ -792,7 +792,7 @@ mod tests {
         ReleaseFindings, check_against_released, check_by_links, check_field, check_released,
         check_superseded, is_vector_file, release_tags, tag_blobs,
     };
-    use aldis_testkit::{Superseded, VectorFile};
+    use ccsds_testkit::{Superseded, VectorFile};
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
@@ -807,7 +807,7 @@ mod tests {
         fn new(name: &str) -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(
-                "aldis-xtask-{name}-{}-{}",
+                "ccsds-xtask-{name}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -896,8 +896,8 @@ mod tests {
     fn field_codes_need_an_error_and_the_catalogue() {
         // req: API-082, TV-001
         let codes = BTreeMap::from([(4, "packet_version".to_owned())]);
-        let expect = |v: Value| -> aldis_testkit::Expect { serde_json::from_value(v).unwrap() };
-        let check = |e: &aldis_testkit::Expect| {
+        let expect = |v: Value| -> ccsds_testkit::Expect { serde_json::from_value(v).unwrap() };
+        let check = |e: &ccsds_testkit::Expect| {
             let mut problems = Vec::new();
             check_field(e, &codes, "f#c", &mut problems);
             problems

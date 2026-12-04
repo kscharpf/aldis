@@ -1,6 +1,6 @@
 # CCSDS reference documents
 
-Aldis implements standards published by the **Consultative Committee for Space Data Systems (CCSDS)**. The CCSDS documents are © CCSDS and are distributed by CCSDS at <https://ccsds.org/publications/>. **They are not included in this repository.** Download them locally with the steps below. The `specs/pdf/` folder is git-ignored.
+metal-ccsds implements standards published by the **Consultative Committee for Space Data Systems (CCSDS)**. The CCSDS documents are © CCSDS and are distributed by CCSDS at <https://ccsds.org/publications/>. **They are not included in this repository.** Download them locally with the steps below. The `specs/pdf/` folder is git-ignored.
 
 ## Download
 
@@ -54,7 +54,7 @@ Protocol values that a registry of the Space Assigned Numbers Authority (SANA) a
 
 | Registry | Snapshot | Generated from it |
 |---|---|---|
-| `uslp_protocol_id`, USLP Protocol Identifier (732.1 reference [14]) | [`sana/uslp_protocol_id.tsv`](sana/uslp_protocol_id.tsv) | `crates/aldis-uslp/src/upid/table.rs` (USLP-007) |
+| `uslp_protocol_id`, USLP Protocol Identifier (732.1 reference [14]) | [`sana/uslp_protocol_id.tsv`](sana/uslp_protocol_id.tsv) | `crates/ccsds-uslp/src/upid/table.rs` (USLP-007) |
 
 ```sh
 cargo xtask sana import uslp_protocol_id   # download, write the snapshot and the table

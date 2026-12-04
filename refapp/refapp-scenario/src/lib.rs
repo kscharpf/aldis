@@ -1,4 +1,4 @@
-//! Scenario values and node interface of the Aldis reference application.
+//! Scenario values and node interface of the metal-ccsds reference application.
 //!
 //! Specification: `docs/reference-application.md`. The values in [`generated`] come from
 //! `refapp/scenario/scenario.json`, the one language-neutral scenario file (APP-107); the
@@ -13,10 +13,10 @@ pub mod node;
 pub mod table;
 pub mod variant;
 
-pub use aldis::core::crc::Crc16;
-pub use aldis::core::ids::Apid;
-pub use aldis::core::time::Duration;
-pub use aldis::core::time::Instant;
+pub use metal_ccsds::core::crc::Crc16;
+pub use metal_ccsds::core::ids::Apid;
+pub use metal_ccsds::core::time::Duration;
+pub use metal_ccsds::core::time::Instant;
 pub use node::{Delivered, LinkUnit, Node, Output, StepInput};
 pub use table::{TableId, TableLength};
 pub use variant::Variant;

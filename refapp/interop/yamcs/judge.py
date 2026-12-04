@@ -4,7 +4,7 @@
 it decides nothing the facts do not: a person reads the output (the records of plan D9 are by inspection).
 
 Usage: python3 -I judge.py <driver-run-log.jsonl> <ops-log.jsonl> <golden-a3-nominal.jsonl> [yamcs.log]
-  yamcs.log is the output of `podman logs aldis-yamcs` for the run (optional): its warnings are listed.
+  yamcs.log is the output of `podman logs metal-ccsds-yamcs` for the run (optional): its warnings are listed.
 Standard library only.
 """
 

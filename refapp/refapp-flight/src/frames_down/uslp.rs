@@ -19,17 +19,17 @@
 //!
 //! **The frame.** The mux leaves the FECF zero (LNK-035); it is the only field finished after it.
 
-use aldis::core::crc::write_fecf;
-use aldis::core::ids::{MapId, SpacecraftId, VcId};
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::common::Qos;
-use aldis::link::mux::{
+use metal_ccsds::core::crc::write_fecf;
+use metal_ccsds::core::ids::{MapId, SpacecraftId, VcId};
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::common::Qos;
+use metal_ccsds::link::mux::{
     ChannelMux, ChannelMuxConfig, MuxChannel, MuxInput, MuxOfferMeta, MuxVcParams, Scope,
     UslpChannel, UslpOffer, UslpVc, VcConfig,
 };
-use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{PacketChannel, UslpParams};
-use aldis::uslp::{
+use metal_ccsds::link::policy::MuxPolicy;
+use metal_ccsds::link::protocol::{PacketChannel, UslpParams};
+use metal_ccsds::uslp::{
     OcfUse, PhysicalChannelConfig, SourceOrDestination, TransferFrameType, Upid,
     VcConfig as CodecVcConfig, VcParams, VcfCountLen,
 };
@@ -160,8 +160,8 @@ mod tests {
 
     use std::vec::Vec;
 
-    use aldis::core::crc::crc16;
-    use aldis::uslp::Upid;
+    use metal_ccsds::core::crc::crc16;
+    use metal_ccsds::uslp::Upid;
     use refapp_scenario::Instant;
     use refapp_scenario::generated::{SPACECRAFT_ID, tm};
 

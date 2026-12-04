@@ -15,10 +15,10 @@ values are read at run time from the committed SANA snapshot specs/sana/uslp_pro
 What the Blue Book leaves to the implementation is taken from docs/standards/uslp-frame.md:
 the configuration the codec keeps and its errors (§2.1), the check order, error kinds, and
 reason codes (§3.1), the delimiter's valid header (§3.2), and the writers' error order (§3.3);
-and from the vector file contract of the aldis-uslp host runner (the JSON keys and the order
+and from the vector file contract of the ccsds-uslp host runner (the JSON keys and the order
 in which a configuration is built).
 
-The model was written from those clauses, not from the Rust code (crates/aldis-uslp), and
+The model was written from those clauses, not from the Rust code (crates/ccsds-uslp), and
 must stay independent of it: never port code from it, and never fix the model to agree with
 it. Its methods: the headers are assembled and read as bit strings from the field widths of
 Figure 4-2 and Figure D-2; the FECF is the remainder of the Annex B equation computed by

@@ -1,13 +1,13 @@
-//! Arbitrary bytes into `aldis-sdls` Security Header decoding, round-trip encoding, and AAD
+//! Arbitrary bytes into `ccsds-sdls` Security Header decoding, round-trip encoding, and AAD
 //! masking (VER-022, GEN-020, API-070, API-071).
 #![no_main]
 
 // req: VER-022, GEN-020, API-070, API-071
 
-use aldis_core::ids::{MapId, SpacecraftId, VcId};
-use aldis_core::security::{FrameCtx, SecuredFields};
-use aldis_sdls::header::decode_spi;
-use aldis_sdls::{
+use ccsds_core::ids::{MapId, SpacecraftId, VcId};
+use ccsds_core::security::{FrameCtx, SecuredFields};
+use ccsds_sdls::header::decode_spi;
+use ccsds_sdls::{
     HeaderFormat, IvLen, MAX_AAD_LEN, PlLen, SecurityHeaderView, SnLen, build_aad, encode_header,
 };
 use libfuzzer_sys::arbitrary::Unstructured;

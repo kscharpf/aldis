@@ -15,9 +15,9 @@
 //! a `macro_rules!` body defines with a checked constructor counts once for each invocation of
 //! the macro, named by its first identifier.
 //!
-//! Each restricted type `T` of crate `aldis-x` must be named by a marker comment
+//! Each restricted type `T` of crate `ccsds-x` must be named by a marker comment
 //! `// restricted: T` (several names may share one marker, separated by commas) in a file of
-//! `crates/aldis-x/tests/`, placed in the property test that shows the type's accepted range,
+//! `crates/ccsds-x/tests/`, placed in the property test that shows the type's accepted range,
 //! its rejected values, and its wire round trip. A marker that names no restricted type of its
 //! crate is a problem too, so the markers stay exact. The check is textual: it shows that a test
 //! claims the type; the test itself shows the property.
@@ -473,10 +473,10 @@ mod tests {
             .map(|(t, f)| ((*t).to_owned(), vec![(*f).to_owned()]))
             .collect();
         let tests = vec![(
-            "crates/aldis-x/tests/properties.rs".to_owned(),
+            "crates/ccsds-x/tests/properties.rs".to_owned(),
             "fn t() {\n    // restricted: A, Gone\n}\n".to_owned(),
         )];
-        let p = problems("aldis-x", &types, &tests);
+        let p = problems("ccsds-x", &types, &tests);
         assert_eq!(p.len(), 2, "{p:?}");
         assert!(p[0].contains(":2: `// restricted: Gone`"), "{p:?}");
         assert!(p[1].contains("`B`"), "{p:?}");
@@ -484,6 +484,6 @@ mod tests {
             "t.rs".to_owned(),
             "// restricted: A\n// restricted: B\n".to_owned(),
         )];
-        assert_eq!(problems("aldis-x", &types, &tests), Vec::<String>::new());
+        assert_eq!(problems("ccsds-x", &types, &tests), Vec::<String>::new());
     }
 }

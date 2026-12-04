@@ -2,7 +2,7 @@
 //!
 //! A record is published as a git note on the verified commit under `refs/notes/verify`, pushed
 //! to `origin`. A passing record of a commit that contains the tip of `main` then sets the commit
-//! status `aldis/verify`, which branch protection on `main` requires. A passing record of a
+//! status `metal-ccsds/verify`, which branch protection on `main` requires. A passing record of a
 //! commit that no longer contains it, because `main` moved during the run, is published all the
 //! same, without the status: it can be a source for a later commit (VER-056), and the head needs
 //! a merge from `main` before it can merge (VER-058).
@@ -20,7 +20,7 @@ const NOTES: &str = "refs/notes/verify";
 /// Where `origin`'s notes are fetched to before a merge or a check.
 const NOTES_ORIGIN: &str = "refs/notes/verify-origin";
 /// The commit status a passing record sets.
-const CONTEXT: &str = "aldis/verify";
+const CONTEXT: &str = "metal-ccsds/verify";
 
 /// What `verify publish` needs from GitHub: whether it has a commit, and setting a commit status.
 /// [`Gh`] does it with the `gh` command; the tests record the calls instead.

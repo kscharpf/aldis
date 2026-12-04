@@ -1,6 +1,6 @@
 # Space Packet — CCSDS 133.0-B-2
 
-**Crate:** `aldis-spp` · **Reference:** `specs/pdf/133x0b2e2.pdf` ([how to download](../../specs/README.md)) · **Acronyms:** [glossary](../glossary.md)
+**Crate:** `ccsds-spp` · **Reference:** `specs/pdf/133x0b2e2.pdf` ([how to download](../../specs/README.md)) · **Acronyms:** [glossary](../glossary.md)
 
 ## 1. Wire format (§4.1)
 
@@ -21,7 +21,7 @@ Total packet length is 7 to 65 542 octets (§4.1.2.2).
 | SPP-005 | The encoder SHALL reject an empty Packet Data Field. It SHALL reject Secondary Header Flag = 0 with an empty User Data Field, and Secondary Header Flag = 1 with a zero-length secondary header. | §4.1.4.1.2, §4.1.4.2.1.2, §4.1.4.3.2 | V |
 | SPP-006 | The encoder SHALL reject a total packet length above the configured `max_packet_len` (managed parameter, ≤ 65 542) with `OutOfRange`. | §5.2 Table 5-1 | T |
 | SPP-007 | Secondary header length is a managed parameter per APID. When it is supplied, the view SHALL split the Packet Data Field into the secondary header and the user data; otherwise it SHALL expose only the data field. | §4.1.4.2.1.4 | T |
-| SPP-008 | When a secondary header layout of a time code of a configured format, with an ancillary length where given, is configured, the view SHALL decode the time code via `aldis-time` (feature `time`). A P-field SHALL be expected exactly when the configuration says so. | §4.1.4.2.1.5, §4.1.4.2.2.4–5 | T |
+| SPP-008 | When a secondary header layout of a time code of a configured format, with an ancillary length where given, is configured, the view SHALL decode the time code via `ccsds-time` (feature `time`). A P-field SHALL be expected exactly when the configuration says so. | §4.1.4.2.1.5, §4.1.4.2.2.4–5 | T |
 | SPP-009 | The Packet Type SHALL be exposed. The 14-bit field SHALL be exposed as the sequence count for both types, with the name packet name for telecommand packets, without reinterpreting the bits. | §4.1.3.4.3.2 | T |
 | SPP-010 | An idle-packet builder SHALL produce an Idle Packet of any requested total length ≥ 7, with APID 2047, Secondary Header Flag 0, Sequence Flags `11`, and a caller-supplied idle pattern (default `0x00`). | §4.1.3.3.4.4, §4.1.4.3.4 | V |
 | SPP-011 | A sequence counter helper SHALL generate per-APID counts modulo 16384. A sequence tracker SHALL classify received counts per APID as in-sequence, gap (with count of missing packets), repeat, or reset (CMN-030 semantics). Capacity (number of APIDs tracked) is compile-time. | §4.1.3.4.3.3–4, §4.3.2.2 | T/V |
@@ -65,7 +65,7 @@ These rules fill in what the requirements leave to the implementation. 133.0 is 
 - **`SequenceCounter`:** yields the current count and advances modulo 16 384 (GEN-024). Use one counter per APID.
 - **`SequenceTracker<N>`:** tracks up to N APIDs.
   - The first packet of an APID returns `First`.
-  - Later packets return the `aldis-core` `Continuity` of CMN-031; `Backwards` is the "reset" of SPP-011.
+  - Later packets return the `ccsds-core` `Continuity` of CMN-031; `Backwards` is the "reset" of SPP-011.
   - A new APID while N APIDs are tracked is `CapacityExceeded` and changes nothing; `forget(apid)` frees a slot.
 
 ### 5.4 Segmentation and reassembly (SPP-013; OI-30 point 4)

@@ -1,8 +1,8 @@
 # Common link features
 
-**Implemented in:** `aldis-core` · **Used by:** TM (132.0), TC (232.0), AOS (732.0), USLP (732.1) · **Acronyms:** [glossary](../glossary.md)
+**Implemented in:** `ccsds-core` · **Used by:** TM (132.0), TC (232.0), AOS (732.0), USLP (732.1) · **Acronyms:** [glossary](../glossary.md)
 
-This document specifies algorithms and fields shared by several data link protocols. Each is implemented once in `aldis-core`.
+This document specifies algorithms and fields shared by several data link protocols. Each is implemented once in `ccsds-core`.
 
 ## 1. Frame Error Control Field (CRC-16)
 
@@ -32,12 +32,12 @@ The OCF is 4 octets, present per the TM/USLP OCF flag or the AOS per-VC managed 
 | 1 | 0 | Type-2 Report, project-specific |
 | 1 | 1 | Type-2 Report, SDLS Frame Security Report (FSR) |
 
-The table is the same in 132.0-B-3 §4.1.5.4–5, 732.0-B-4 and 732.0-B-5 §4.1.5.4–5, and 732.1-B-3 §4.1.5.2.1–2. None of the four values of bits 0–1 is reserved, so every four octets are an OCF and classification cannot fail. In a Type-1 Report bit 1 belongs to the report (it is the first bit of the CLCW Version Number, 232.0 §4.2.1.3). The FSR is defined in SDLS Extended Procedures (355.1-B-1), which `specs/` does not hold; `aldis-core` decodes neither the CLCW nor the FSR. `aldis_core::ocf` holds each report as its four octets, with the flag bits checked by the report's constructor (RS-020); a constructor given octets of another report fails with `InvalidField` naming `ocf_type_flag` or `ocf_report_use` ([03 §9.1](../03-api-model.md#91-field-codes)).
+The table is the same in 132.0-B-3 §4.1.5.4–5, 732.0-B-4 and 732.0-B-5 §4.1.5.4–5, and 732.1-B-3 §4.1.5.2.1–2. None of the four values of bits 0–1 is reserved, so every four octets are an OCF and classification cannot fail. In a Type-1 Report bit 1 belongs to the report (it is the first bit of the CLCW Version Number, 232.0 §4.2.1.3). The FSR is defined in SDLS Extended Procedures (355.1-B-1), which `specs/` does not hold; `ccsds-core` decodes neither the CLCW nor the FSR. `ccsds_core::ocf` holds each report as its four octets, with the flag bits checked by the report's constructor (RS-020); a constructor given octets of another report fails with `InvalidField` naming `ocf_type_flag` or `ocf_report_use` ([03 §9.1](../03-api-model.md#91-field-codes)).
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
 | CMN-010 | OCF decoding of the four octets SHALL classify the report as a CLCW, a project-specific report, or an SDLS FSR, each with its raw value, using bits 0–1. On USLP a Type-1 Report (the CLCW) may also be a PLCW (732.1 §4.1.5.2.1 a); the class keeps its name, and the caller that knows the channel decodes it. The enum is closed: the Blue Books assign all four values of the two bits (GEN-081 applies to enums that may grow). | 132.0 §4.1.5.4–5; 732.0 §4.1.5.4–5; 732.1 §4.1.5.2.1–2 | V |
-| CMN-011 | CLCW field decoding SHALL be delegated to the TC codec ([tc-frame.md §5](tc-frame.md#5-clcw)). `aldis-core` treats the CLCW as opaque except for bit 0. | 232.0 §4.2 | I |
+| CMN-011 | CLCW field decoding SHALL be delegated to the TC codec ([tc-frame.md §5](tc-frame.md#5-clcw)). `ccsds-core` treats the CLCW as opaque except for bit 0. | 232.0 §4.2 | I |
 
 ## 3. Only-Idle-Data (OID) pattern
 
@@ -71,7 +71,7 @@ The first 20 output octets are `FF FF FF FF 6D B6 D8 61 45 1F 11 F1 97 16 72 3C 
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
-| CMN-030 | `aldis-core` SHALL provide a modular counter type parameterized by width (1–64 bits). It SHALL support increment, the distance between two counts, and classification of a count against the previous one: in sequence, gap (with the number missing), repeat, or backwards. | — | T/V |
+| CMN-030 | `ccsds-core` SHALL provide a modular counter type parameterized by width (1–64 bits). It SHALL support increment, the distance between two counts, and classification of a count against the previous one: in sequence, gap (with the number missing), repeat, or backwards. | — | T/V |
 | CMN-031 | Gap classification SHALL treat a forward distance of 1 as in-sequence, 0 as repeat, a distance in `2..=modulus/2` as a gap, and anything else as backwards or reset. | — | T |
 
 ## 5. Field placement with SDLS

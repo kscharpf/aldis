@@ -1,0 +1,121 @@
+[package]
+name = "ccsds-link"
+description = "Sans-I/O sending and receiving engines for CCSDS packets and frames"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ccsds-core = { path = "../ccsds-core", default-features = false }
+ccsds-spp = { path = "../ccsds-spp", default-features = false, optional = true }
+ccsds-epp = { path = "../ccsds-epp", default-features = false, optional = true }
+ccsds-tm = { path = "../ccsds-tm", default-features = false, optional = true }
+ccsds-tc = { path = "../ccsds-tc", default-features = false, optional = true }
+ccsds-aos = { path = "../ccsds-aos", default-features = false, optional = true }
+ccsds-uslp = { path = "../ccsds-uslp", default-features = false, optional = true }
+
+[features]
+spp = ["dep:ccsds-spp"]
+epp = ["dep:ccsds-epp"]
+tm = ["dep:ccsds-tm"]
+tc = ["dep:ccsds-tc"]
+aos = ["dep:ccsds-aos"]
+uslp = ["dep:ccsds-uslp"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ccsds-cop1 = { path = "../ccsds-cop1", default-features = false, features = ["uslp"] }
+ccsds-testkit = { path = "../ccsds-testkit", features = ["strategies"] }
+serde_json = "1.0.154"
+
+# The vector runners and the property tests drive the engines of every protocol (M4 WP-3).
+[[test]]
+name = "packet_generator_vectors"
+required-features = ["spp", "epp", "tm", "aos", "uslp"]
+
+[[test]]
+name = "packet_extractor_vectors"
+required-features = ["spp", "epp", "tm", "aos", "uslp"]
+
+[[test]]
+name = "packet_roundtrip"
+required-features = ["spp", "epp", "tm", "aos", "uslp"]
+
+[[test]]
+name = "engine_housekeeping"
+required-features = ["spp", "epp", "tm", "aos", "uslp"]
+
+# The ChannelMux, the VC Access generator, and the AOS Bitstream generator (M4 WP-4).
+[[test]]
+name = "channel_mux_vectors"
+required-features = ["tm", "aos", "uslp"]
+
+[[test]]
+name = "channel_mux_engine"
+required-features = ["tm", "aos", "uslp"]
+
+[[test]]
+name = "generators_engine"
+required-features = ["tm", "aos", "uslp"]
+
+[[test]]
+name = "access_generator_vectors"
+required-features = ["tm", "aos", "uslp"]
+
+[[test]]
+name = "bitstream_generator_vectors"
+required-features = ["aos"]
+
+[[test]]
+name = "frame_receiver_vectors"
+required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]
+
+[[test]]
+name = "frame_receiver"
+required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]
+
+# The MapSegmenter, the MapReassembler, and the CLTU packer (M4 WP-6).
+[[test]]
+name = "map_segmenter_vectors"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+[[test]]
+name = "map_reassembler_vectors"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+[[test]]
+name = "map_segmenter_engine"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+[[test]]
+name = "map_reassembler_engine"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+[[test]]
+name = "cltu_packer"
+required-features = ["tc", "uslp"]
+
+[[test]]
+name = "map_roundtrip"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+# LNK-043: the FDUs of the segmenter are requests of FOP-1.
+[[test]]
+name = "segmenter_fop1"
+required-features = ["spp", "epp", "tc", "uslp"]
+
+# GEN-033, RS-013: every engine is `Send`, `Sync`, and `Clone` by construction.
+[[test]]
+name = "engine_contract"
+required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]
+
+# RS-012: every engine and config is const-constructible for ROM/static placement.
+[[test]]
+name = "const_init"
+required-features = ["spp", "epp", "tm", "tc", "aos", "uslp"]

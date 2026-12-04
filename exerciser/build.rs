@@ -1,7 +1,7 @@
 //! Embeds the core conformance vectors as static data for the bare-metal exerciser and selects
 //! the linker script for the target (docs/milestones/m0-foundations.md WP-5).
 //!
-//! Parsing uses the same `aldis-testkit` model as the host test suites, so the exerciser runs
+//! Parsing uses the same `ccsds-testkit` model as the host test suites, so the exerciser runs
 //! exactly the cases in `test-vectors/core/` (superseded cases excluded).
 #![expect(
     clippy::panic,
@@ -12,7 +12,7 @@
 use core::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use aldis_testkit::{CodecCase, CodecFile, VectorFile, hex};
+use ccsds_testkit::{CodecCase, CodecFile, VectorFile, hex};
 use serde_json::Value;
 
 fn load(dir: &Path, name: &str) -> CodecFile {
@@ -75,8 +75,8 @@ fn expect_u64(c: &CodecCase, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{}: expect.{name}", c.id))
 }
 
-/// Writes the `aldis-core` OCF cases and the `aldis-time`, `aldis-spp`, `aldis-epp`,
-/// `aldis-aos`, `aldis-tm`, `aldis-tc`, and `aldis-uslp` cases as a generic value tree
+/// Writes the `ccsds-core` OCF cases and the `ccsds-time`, `ccsds-spp`, `ccsds-epp`,
+/// `ccsds-aos`, `ccsds-tm`, `ccsds-tc`, and `ccsds-uslp` cases as a generic value tree
 /// (`exerciser/src/vectors.rs`), which the per-crate handlers read and compare exactly, as the
 /// host suites do (TV-012). Strings under keys ending in `_hex` become octets.
 struct Codec {
@@ -130,7 +130,7 @@ impl Codec {
     }
 
     fn case(&mut self, group: &str, c: &CodecCase) {
-        let lenient = c.mode == Some(aldis_testkit::Mode::Lenient);
+        let lenient = c.mode == Some(ccsds_testkit::Mode::Lenient);
         let input = self.bytes(&input(c));
         let params = self.map(&c.id, c.params.as_ref());
         let config = self.map(&c.id, c.config.as_ref());
@@ -332,7 +332,7 @@ fn main() {
         out_dir,
         blobs: 0,
     };
-    // The `aldis-core` OCF cases (M2 WP-1) share the value tree; the other core files have the
+    // The `ccsds-core` OCF cases (M2 WP-1) share the value tree; the other core files have the
     // typed cases above.
     for c in load(&dir, "ocf.json")
         .cases

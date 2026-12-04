@@ -19,16 +19,16 @@
 //! the `MapReassembler` reads on USLP (LNK-070); with the rule `111` it parses the TFDZ as one
 //! unit of whole packets, blocked (LNK-071).
 
-use aldis::cop1::farm1::Farm1Input;
-use aldis::core::ids::VcId;
-use aldis::core::security::{NoSecurity, SecurityLayout};
-use aldis::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
-use aldis::link::reassembler::{MapReassemblerConfig, ReassemblerChannel, ReassemblerMap};
-use aldis::link::receiver::{
+use metal_ccsds::cop1::farm1::Farm1Input;
+use metal_ccsds::core::ids::VcId;
+use metal_ccsds::core::security::{NoSecurity, SecurityLayout};
+use metal_ccsds::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
+use metal_ccsds::link::reassembler::{MapReassemblerConfig, ReassemblerChannel, ReassemblerMap};
+use metal_ccsds::link::receiver::{
     DeliveryService, FrameReceiver, FrameReceiverConfig, MapSet, PlainFrame, ReceiverChannel,
     UslpChannel, UslpVc, VcEntry,
 };
-use aldis::uslp::{
+use metal_ccsds::uslp::{
     MapConfig, OcfUse, PhysicalChannelConfig, Reason, TransferFrameType, UslpMapId,
     UslpSpacecraftId, UslpVcId, VcConfig, VcParams, VcTable, VcfCountLen, check_frame,
 };
@@ -111,8 +111,8 @@ impl UpProtocol for Uslp {
         // (732.1 §4.3.7.2, LNK-051). No OCF is delivered: the uplink has none (APP-181).
         let params = UslpVc::new(
             MapSet::new(&[ids.map]),
-            aldis::link::receiver::CopInEffect::Enabled,
-            aldis::link::receiver::VcService::Served,
+            metal_ccsds::link::receiver::CopInEffect::Enabled,
+            metal_ccsds::link::receiver::VcService::Served,
         );
         Ok(FrameReceiver::new(FrameReceiverConfig::new(
             ReceiverChannel::Uslp(UslpChannel::new(physical()?, DeliveryService::None)?),

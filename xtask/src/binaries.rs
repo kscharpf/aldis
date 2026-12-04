@@ -51,17 +51,17 @@ fn run(cmd: &mut Command, what: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|e| e.to_string())
 }
 
-/// Crates whose code must not appear in a build of `aldis-spp` alone (GEN-003).
+/// Crates whose code must not appear in a build of `ccsds-spp` alone (GEN-003).
 const FRAME_CRATES: &[&str] = &[
-    "aldis_tm",
-    "aldis_tc",
-    "aldis_aos",
-    "aldis_uslp",
-    "aldis_link",
-    "aldis_cop1",
+    "ccsds_tm",
+    "ccsds_tc",
+    "ccsds_aos",
+    "ccsds_uslp",
+    "ccsds_link",
+    "ccsds_cop1",
 ];
 
-/// `xtask symbols`: builds `aldis-spp` with all features, collects the `.rlib` archives
+/// `xtask symbols`: builds `ccsds-spp` with all features, collects the `.rlib` archives
 /// emitted by `cargo build --message-format=json-render-diagnostics`, and checks that no
 /// frame-protocol archive or symbol (`llvm-nm`) is present (VER-031, GEN-003).
 pub fn symbols() -> Result<usize, String> {
@@ -72,13 +72,13 @@ pub fn symbols() -> Result<usize, String> {
             .args([
                 "build",
                 "-p",
-                "aldis-spp",
+                "ccsds-spp",
                 "--release",
                 "--all-features",
                 "--message-format=json-render-diagnostics",
             ])
             .env("CARGO_TARGET_DIR", &target_dir),
-        "aldis-spp release build",
+        "ccsds-spp release build",
     )?;
     let mut rlibs: Vec<PathBuf> = Vec::new();
     for line in stream.lines() {
@@ -100,14 +100,14 @@ pub fn symbols() -> Result<usize, String> {
                 && path
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("libaldis_"))
+                    .is_some_and(|n| n.starts_with("libccsds_"))
             {
                 rlibs.push(path);
             }
         }
     }
     if rlibs.is_empty() {
-        return Err("no libaldis_*.rlib artifacts reported by cargo build".to_owned());
+        return Err("no libccsds_*.rlib artifacts reported by cargo build".to_owned());
     }
     let mut cmd = Command::new(llvm_tool("llvm-nm")?);
     cmd.args(["--demangle", "--defined-only"]).args(&rlibs);
@@ -126,7 +126,7 @@ pub fn symbols() -> Result<usize, String> {
             .count();
         if rlib_hit || hits > 0 {
             println!(
-                "error: GEN-003 {krate} present in a build of aldis-spp alone ({hits} symbol(s))"
+                "error: GEN-003 {krate} present in a build of ccsds-spp alone ({hits} symbol(s))"
             );
             problems += 1;
         }
@@ -165,7 +165,7 @@ fn foreign_imports(defined: &str, undefined: &str) -> Vec<String> {
         .collect()
 }
 
-/// `xtask ffi-imports <target>`: the `no_std` static library `aldis-ffi` builds for a
+/// `xtask ffi-imports <target>`: the `no_std` static library `ccsds-ffi` builds for a
 /// bare-metal target (`--no-default-features --features panic-handler,full --release`) needs
 /// nothing from the integrator beyond `memcpy`/`memset` equivalents: no heap, threads, or C
 /// runtime (CABI-004). Expects the library built.
@@ -176,10 +176,10 @@ pub fn ffi_imports(target: &str) -> Result<usize, String> {
         || repo::root().join("target"),
         |dir| repo::root().join(std::path::PathBuf::from(dir)),
     );
-    let lib = target_dir.join(target).join("release/libaldis_ffi.a");
+    let lib = target_dir.join(target).join("release/libccsds_ffi.a");
     if !lib.is_file() {
         return Err(format!(
-            "{} not found; build it with `cargo build -p aldis-ffi --no-default-features \
+            "{} not found; build it with `cargo build -p ccsds-ffi --no-default-features \
              --features panic-handler,full --target {target} --release`",
             repo::rel(&lib)
         ));
@@ -212,7 +212,7 @@ mod tests {
     // req: CABI-004
     #[test]
     fn only_memory_functions_may_be_imported() {
-        let defined = "a.o:\n00000000 T aldis_spp_decode\n00000010 T helper\n";
+        let defined = "a.o:\n00000000 T ccsds_spp_decode\n00000010 T helper\n";
         let undefined = "a.o:\n         U helper\n         U memcpy\n         U malloc\n";
         assert_eq!(foreign_imports(defined, undefined), ["malloc"]);
         assert_eq!(

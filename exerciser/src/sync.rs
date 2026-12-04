@@ -1,4 +1,4 @@
-//! Calls every public `aldis-sync` API (VER-010, M5 WP-3) and runs every `test-vectors/sync/`
+//! Calls every public `ccsds-sync` API (VER-010, M5 WP-3) and runs every `test-vectors/sync/`
 //! codec case (`vector`). Inputs pass through `black_box`.
 //!
 //! The engine scenarios of `test-vectors/sync/scenarios/` are not embedded: `build.rs` reads the
@@ -6,8 +6,8 @@
 
 use core::hint::black_box as bb;
 
-use aldis_core::{Error, ErrorKind};
-use aldis_sync::{
+use ccsds_core::{Error, ErrorKind};
+use ccsds_sync::{
     ASM, ASM_LEN, AsmErrors, AsmSearch, MAX_ASM_ERRORS, RandomizerSequence, SearchInput,
     SearchState, SyncConfig, SyncProtocol, attach_asm, max_actions, max_out_len, randomize,
 };
@@ -28,7 +28,7 @@ fn protocol(name: &str) -> Result<SyncProtocol, Fail> {
         "uslp" => Ok(SyncProtocol::Uslp),
         // The C ABI input that the Rust type cannot hold (SYNC-002).
         _ => Err(Fail::Api(
-            Error::new(ErrorKind::InvalidConfig).with_field(aldis_core::field::SYNC_PROTOCOL),
+            Error::new(ErrorKind::InvalidConfig).with_field(ccsds_core::field::SYNC_PROTOCOL),
         )),
     }
 }
@@ -141,7 +141,7 @@ pub fn run(t: &mut Tally) {
     engine(t);
 }
 
-/// One `test-vectors/sync/` codec case, as `crates/aldis-sync/tests/codec_vectors.rs` runs it.
+/// One `test-vectors/sync/` codec case, as `crates/ccsds-sync/tests/codec_vectors.rs` runs it.
 pub fn vector(case: &Case, out: &mut Out, scratch: &mut Scratch) -> Run {
     let c = case.config;
     match case.op {

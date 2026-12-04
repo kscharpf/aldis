@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use aldis_core::anomaly::{Anomaly, AnomalySet, CAPACITY};
+use ccsds_core::anomaly::{Anomaly, AnomalySet, CAPACITY};
 use libfuzzer_sys::fuzz_target;
 
 /// Every index below 32 is a flag except those in `HOLES`, so the iterator's skip path runs.
@@ -16,7 +16,7 @@ struct Flag(u8);
 const HOLES: [u8; 2] = [7, 30];
 
 // A deliberately unconstrained test double: implements the sealing trait directly.
-impl aldis_core::anomaly::__private::Sealed for Flag {}
+impl ccsds_core::anomaly::__private::Sealed for Flag {}
 
 impl Anomaly for Flag {
     fn bit(self) -> u8 {
