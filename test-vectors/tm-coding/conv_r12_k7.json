@@ -1,0 +1,423 @@
+{
+  "kind": "codec",
+  "standard": "131.0-B-6",
+  "provenance": "hand-derived",
+  "provenance_note": "Computed by the independent blind model test-vectors/models/tm_coding.py from CCSDS 131.0-B-6 (\u00a74.3, \u00a75.3, Annex F, Annex G) and docs/standards/tm-coding.md (TV-023).",
+  "cases": [
+    {
+      "id": "conv-encode-empty",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of empty input",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "",
+      "expect": {
+        "ok": true,
+        "output_hex": ""
+      }
+    },
+    {
+      "id": "conv-encode-term-empty",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of empty input (1 flush octet -> 2 symbol octets)",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "",
+      "expect": {
+        "ok": true,
+        "output_hex": "5555"
+      }
+    },
+    {
+      "id": "conv-decode-term-empty",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode of empty terminated stream",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "5555",
+      "expect": {
+        "ok": true,
+        "output_hex": ""
+      }
+    },
+    {
+      "id": "conv-encode-1b-00",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of single octet 0x00",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "00",
+      "expect": {
+        "ok": true,
+        "output_hex": "5555"
+      }
+    },
+    {
+      "id": "conv-encode-term-1b-00",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of single octet 0x00",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "00",
+      "expect": {
+        "ok": true,
+        "output_hex": "55555555"
+      }
+    },
+    {
+      "id": "conv-decode-term-1b-00-clean",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 clean Viterbi decode of 0x00",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "55555555",
+      "expect": {
+        "ok": true,
+        "output_hex": "00"
+      }
+    },
+    {
+      "id": "conv-encode-1b-ff",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of single octet 0xFF",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "FF",
+      "expect": {
+        "ok": true,
+        "output_hex": "8C1A"
+      }
+    },
+    {
+      "id": "conv-encode-term-1b-ff",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of single octet 0xFF",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "FF",
+      "expect": {
+        "ok": true,
+        "output_hex": "8C1A73E5"
+      }
+    },
+    {
+      "id": "conv-decode-term-1b-ff-clean",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 clean Viterbi decode of 0xFF",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "8C1A73E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "FF"
+      }
+    },
+    {
+      "id": "conv-encode-1b-a5",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of single octet 0xA5",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "A5",
+      "expect": {
+        "ok": true,
+        "output_hex": "B480"
+      }
+    },
+    {
+      "id": "conv-encode-term-1b-a5",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of single octet 0xA5",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "A5",
+      "expect": {
+        "ok": true,
+        "output_hex": "B480EE25"
+      }
+    },
+    {
+      "id": "conv-decode-term-1b-a5-clean",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 clean Viterbi decode of 0xA5",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "B480EE25",
+      "expect": {
+        "ok": true,
+        "output_hex": "A5"
+      }
+    },
+    {
+      "id": "conv-encode-8b",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of 8-octet payload",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "0123456789ABCDEF",
+      "expect": {
+        "ok": true,
+        "output_hex": "5556E7D9E31A1B25F015142A10E9E8D6"
+      }
+    },
+    {
+      "id": "conv-encode-term-8b",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of 8-octet payload",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "0123456789ABCDEF",
+      "expect": {
+        "ok": true,
+        "output_hex": "5556E7D9E31A1B25F015142A10E9E8D603E5"
+      }
+    },
+    {
+      "id": "conv-decode-term-8b-clean",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 clean Viterbi decode of 8-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "5556E7D9E31A1B25F015142A10E9E8D603E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "0123456789ABCDEF"
+      }
+    },
+    {
+      "id": "conv-decode-term-8b-1bit-err",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode correcting 1 spaced channel bit error(s) on 8-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "5556EFD9E31A1B25F015142A10E9E8D603E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "0123456789ABCDEF"
+      }
+    },
+    {
+      "id": "conv-decode-term-8b-2bit-err",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode correcting 2 spaced channel bit error(s) on 8-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "555667D9E31A1B25F015942A10E9E8D603E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "0123456789ABCDEF"
+      }
+    },
+    {
+      "id": "conv-decode-term-8b-3bit-err",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode correcting 3 spaced channel bit error(s) on 8-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "555EE7D9E31A1BA5F015142A1069E8D603E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "0123456789ABCDEF"
+      }
+    },
+    {
+      "id": "conv-decode-term-8b-4bit-err",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode correcting 4 spaced channel bit error(s) on 8-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "55D6E7D9E39A1B25F01D142A10E968D603E5",
+      "expect": {
+        "ok": true,
+        "output_hex": "0123456789ABCDEF"
+      }
+    },
+    {
+      "id": "conv-encode-32b",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 raw encode of 32-octet payload",
+      "operation": "conv_encode",
+      "config": {},
+      "input_hex": "99B8D7F61534537292B1D0EF0E2D4C6B8BAAC9E80726456484A3C2E1001F3E5D",
+      "expect": {
+        "ok": true,
+        "output_hex": "B919679B2E047646D01153531A235E61F83B36C78E42FFA6033F71B3C936BB812B1BE5E9ACA22FE08963D121986A1B28BD7273B50C307EBC29255630BE72F739"
+      }
+    },
+    {
+      "id": "conv-encode-term-32b",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional r=1/2 K=7 terminated encode of 32-octet payload",
+      "operation": "conv_encode_terminated",
+      "config": {},
+      "input_hex": "99B8D7F61534537292B1D0EF0E2D4C6B8BAAC9E80726456484A3C2E1001F3E5D",
+      "expect": {
+        "ok": true,
+        "output_hex": "B919679B2E047646D01153531A235E61F83B36C78E42FFA6033F71B3C936BB812B1BE5E9ACA22FE08963D121986A1B28BD7273B50C307EBC29255630BE72F7394225"
+      }
+    },
+    {
+      "id": "conv-decode-term-32b-clean",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 clean Viterbi decode of 32-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "B919679B2E047646D01153531A235E61F83B36C78E42FFA6033F71B3C936BB812B1BE5E9ACA22FE08963D121986A1B28BD7273B50C307EBC29255630BE72F7394225",
+      "expect": {
+        "ok": true,
+        "output_hex": "99B8D7F61534537292B1D0EF0E2D4C6B8BAAC9E80726456484A3C2E1001F3E5D"
+      }
+    },
+    {
+      "id": "conv-decode-term-32b-4bit-err",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional r=1/2 K=7 Viterbi decode correcting 4 spaced channel bit errors on 32-octet payload",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "B919671B2E047646D01153531A235E61F83B36478E42FFA6033F71B3C936BB812B1BE5E9AC222FE08963D121986A1B28BD7273B50C307E3C29255630BE72F7394225",
+      "expect": {
+        "ok": true,
+        "output_hex": "99B8D7F61534537292B1D0EF0E2D4C6B8BAAC9E80726456484A3C2E1001F3E5D"
+      }
+    },
+    {
+      "id": "conv-encode-err-buffer-too-small",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional raw encode rejects undersized output buffer (15 < 16) with BufferTooSmall",
+      "operation": "conv_encode",
+      "config": {
+        "out_len": 15
+      },
+      "input_hex": "0123456789ABCDEF",
+      "expect": {
+        "ok": false,
+        "error": "BufferTooSmall",
+        "needed": 16
+      }
+    },
+    {
+      "id": "conv-encode-term-err-buffer-too-small",
+      "requirements": [
+        "SYNC-033"
+      ],
+      "description": "Convolutional terminated encode rejects undersized output buffer (17 < 18) with BufferTooSmall",
+      "operation": "conv_encode_terminated",
+      "config": {
+        "out_len": 17
+      },
+      "input_hex": "0123456789ABCDEF",
+      "expect": {
+        "ok": false,
+        "error": "BufferTooSmall",
+        "needed": 18
+      }
+    },
+    {
+      "id": "conv-decode-term-err-incomplete-0",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional Viterbi decode rejects 0-octet symbol input with Incomplete",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "",
+      "expect": {
+        "ok": false,
+        "error": "Incomplete"
+      }
+    },
+    {
+      "id": "conv-decode-term-err-incomplete-1",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional Viterbi decode rejects 1-octet symbol input with Incomplete",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "55",
+      "expect": {
+        "ok": false,
+        "error": "Incomplete"
+      }
+    },
+    {
+      "id": "conv-decode-term-err-length-mismatch-odd",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional Viterbi decode rejects odd-length (>=3) symbol input with LengthMismatch",
+      "operation": "conv_decode_terminated",
+      "config": {},
+      "input_hex": "555555",
+      "expect": {
+        "ok": false,
+        "error": "LengthMismatch"
+      }
+    },
+    {
+      "id": "conv-decode-term-err-buffer-too-small",
+      "requirements": [
+        "SYNC-034"
+      ],
+      "description": "Convolutional Viterbi decode rejects undersized output buffer (7 < 8) with BufferTooSmall",
+      "operation": "conv_decode_terminated",
+      "config": {
+        "out_len": 7
+      },
+      "input_hex": "5556E7D9E31A1B25F015142A10E9E8D603E5",
+      "expect": {
+        "ok": false,
+        "error": "BufferTooSmall",
+        "needed": 8
+      }
+    }
+  ]
+}

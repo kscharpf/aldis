@@ -73,7 +73,7 @@ pub const CHECK_REQUIREMENTS: [(&str, &str); 17] = [
     ("c-sanitizers", "VER-026"),
     (
         "verus",
-        "COP-001, COP-012, COP-015, GEN-020, GEN-024, SYNC-021, SYNC-022, SYNC-023, SYNC-025",
+        "COP-001, COP-012, COP-015, GEN-020, GEN-024, SYNC-021, SYNC-022, SYNC-023, SYNC-025, SYNC-029, SYNC-030, SYNC-033",
     ),
 ];
 
