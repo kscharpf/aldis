@@ -71,7 +71,10 @@ pub const CHECK_REQUIREMENTS: [(&str, &str); 17] = [
     ("ffi-miri", "VER-026, GEN-071"),
     ("ffi-miri-lib", "VER-026, GEN-071"),
     ("c-sanitizers", "VER-026"),
-    ("verus", "COP-001, COP-012, COP-015, GEN-020, GEN-024"),
+    (
+        "verus",
+        "COP-001, COP-012, COP-015, GEN-020, GEN-024, SYNC-021, SYNC-022, SYNC-023, SYNC-025",
+    ),
 ];
 
 /// Collects artefacts for every requirement.

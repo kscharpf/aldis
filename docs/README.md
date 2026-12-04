@@ -83,6 +83,7 @@ A5 (C and C++ flight side) and A6 (bare-metal target) have no plan yet; the road
 | [USLP frames](standards/uslp-frame.md) | 732.1-B-3 |
 | [COP-1](standards/cop1.md) | 232.1-B-2 (+Cor. 1) |
 | [TM synchronization](standards/tm-sync.md) | 131.0-B-6 §9 (ASM, CADU) and §10 (pseudo-randomizer) |
+| [TC synchronization](standards/tc-sync.md) | 231.0-B-4 §3 (BCH(63,56)), §5 (CLTU), and §6 (TC pseudo-randomizer) |
 
 ### Profiles ([`profiles/`](profiles/))
 
