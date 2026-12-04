@@ -4,20 +4,16 @@
 //! applies no leap-second correction to it (TIME-014). Level 2 uses an agency-defined epoch;
 //! Aldis treats its value the same way and does not interpret the epoch.
 
-use core::num::NonZeroU128;
-
 use aldis_core::time::Instant;
 use aldis_core::{Error, ErrorKind, FieldId, Result};
 
+use crate::cuc_kernel;
 use crate::field;
 use crate::pfield::{PField, PFieldTail, TimeCodeId};
-use crate::util::{low32, nonzero, octets, wide8};
+use crate::util::wide8;
 
 /// Nanoseconds per second.
 const NANOS: u32 = 1_000_000_000;
-
-/// Nanoseconds per second as a divisor that cannot be zero.
-const NANOS_DIVISOR: NonZeroU128 = nonzero!(NonZeroU128, 1_000_000_000);
 
 /// Microseconds per second.
 const MICROS: u64 = 1_000_000;
@@ -173,25 +169,22 @@ impl CucFormat {
     /// T-field length in octets (301.0 §3.2.1, TIME-003).
     #[must_use]
     pub const fn t_len(&self) -> usize {
-        // wrap: cannot overflow, `coarse <= 7` and `fine <= 10` so `t_len <= 17`
-        octets(self.coarse).wrapping_add(octets(self.fine))
+        cuc_kernel::t_len(self.coarse, self.fine)
     }
 
     /// The largest coarse value the format's coarse octets hold: its low `coarse` octets all
     /// ones (301.0 §3.2.2, TIME-012). The shift is 8 to 56 for the 1 to 7 coarse octets the
     /// constructors allow, so it stays below 64 and the result is exact.
-    pub(crate) fn coarse_max(&self) -> u64 {
-        // wrap: cannot overflow, `self.coarse` is in `1..=7` so `8..=56` and `64 - 8*coarse` is `8..=56 < 64`
-        u64::MAX.wrapping_shr(64_u32.wrapping_sub(u32::from(self.coarse).wrapping_mul(8)))
+    pub(crate) const fn coarse_max(&self) -> u64 {
+        cuc_kernel::coarse_max(self.coarse)
     }
 
     /// The bits of a left-aligned fraction that the format's fine octets hold: its top `fine`
     /// octets all ones, so a fraction has no bit below the resolution if it ANDs to itself
     /// (301.0 §3.2.1, TIME-011). The shift is 0 to 80 for the 0 to 10 fine octets the
     /// constructors allow, so it stays below 128 and the result is exact (0 for no fine octet).
-    pub(crate) fn fine_mask(&self) -> u128 {
-        // wrap: cannot overflow, `self.fine` is in `0..=10` so `8*fine` is `0..=80 < 128`
-        !u128::MAX.wrapping_shr(u32::from(self.fine).wrapping_mul(8))
+    pub(crate) const fn fine_mask(&self) -> u128 {
+        cuc_kernel::fine_mask(self.fine)
     }
 
     /// P-field length in octets: 1, or 2 plus the undefined tail with octet 2 (301.0 §3.2.2,
@@ -310,23 +303,13 @@ impl CucValue {
     /// §3.2.1 recommends; for a Level 2 code ([`CucEpoch::Agency`]) the result is the time in
     /// seconds only if the agency's unit is the second (TIME-011).
     #[must_use]
-    pub fn to_seconds_nanos(&self) -> (u64, u32) {
-        // floor(fine × 10⁹ / 2¹²⁸) from the two 64-bit halves; each product is below 2⁹⁴.
-        let hi = self.fine >> 64;
-        let lo = self.fine & u128::from(u64::MAX);
-        let nanos = u128::from(NANOS);
-        // wrap: cannot overflow, `hi < 2^64`, `lo < 2^64`, `nanos = 10^9 < 2^30`, so each product < 2^94 and sum < 2^94
-        let sum = hi
-            .wrapping_mul(nanos)
-            .wrapping_add(lo.wrapping_mul(nanos) >> 64);
-        // fine < 2¹²⁸, so sum >> 64 = floor(fine × 10⁹ / 2¹²⁸) is below 10⁹ < 2³²: `low32` keeps
-        // all of it.
-        (self.coarse, low32(sum >> 64))
+    pub const fn to_seconds_nanos(&self) -> (u64, u32) {
+        (self.coarse, cuc_kernel::fine_to_nanos(self.fine))
     }
 }
 
 /// `OutOfRange` (`coarse`) unless `coarse` fits the format's coarse octets (TIME-012).
-fn check_coarse(format: &CucFormat, coarse: u64) -> Result<()> {
+const fn check_coarse(format: &CucFormat, coarse: u64) -> Result<()> {
     let max = format.coarse_max();
     if coarse > max {
         return Err(range(field::COARSE, max, coarse));
@@ -387,13 +370,12 @@ impl Cuc {
         // as a binary fraction of 98 bits (below 2⁹⁸, so shifting it by 30 does not overflow), and
         // the format has at most 80 fine bits: keeping its top bits is the truncation to the
         // format's resolution, the same as shifting nanos left by the fine bits first (OI-40).
-        let fraction = (u128::from(nanos) << 98) / NANOS_DIVISOR;
         // The truncated fraction has no bits below the format's resolution.
         Ok(Self {
             format,
             value: CucValue {
                 coarse: seconds,
-                fine: (fraction << 30) & format.fine_mask(),
+                fine: cuc_kernel::nanos_to_fine(nanos, format.fine),
             },
         })
     }
@@ -460,7 +442,7 @@ impl Cuc {
     /// [`from_seconds_nanos`](Self::from_seconds_nanos) (301.0 §3.2.1, TIME-011). See
     /// [`CucValue::to_seconds_nanos`].
     #[must_use]
-    pub fn to_seconds_nanos(&self) -> (u64, u32) {
+    pub const fn to_seconds_nanos(&self) -> (u64, u32) {
         self.value.to_seconds_nanos()
     }
 

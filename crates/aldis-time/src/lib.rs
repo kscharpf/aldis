@@ -38,6 +38,7 @@ pub mod cds;
 pub mod code;
 pub mod convert;
 pub mod cuc;
+mod cuc_kernel;
 pub mod field;
 pub mod pfield;
 mod util;
