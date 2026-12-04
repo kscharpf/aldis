@@ -1,43 +1,24 @@
 //! Packet Primary Header (133.0 §4.1.3; SPP-001…003, SPP-009, API-014, API-021).
 
 use crate::field;
+use crate::kernel::{self, RawHeader};
 use aldis_core::ids::{Apid, SeqCount};
 use aldis_core::{Error, ErrorDetail, ErrorKind, FieldId, Result};
 
 /// Length of the Packet Primary Header in octets (133.0 §4.1.3.1, SPP-003).
-pub const PRIMARY_HEADER_LEN: usize = 6;
+pub const PRIMARY_HEADER_LEN: usize = kernel::PRIMARY_HEADER_LEN;
 
 /// Shortest Space Packet: the primary header and one data octet (133.0 §4.1.2.2, SPP-002).
-pub const MIN_PACKET_LEN: usize = 7;
+pub const MIN_PACKET_LEN: usize = kernel::MIN_PACKET_LEN;
 
 /// Longest Space Packet: the primary header and 65 536 data octets (133.0 §4.1.2.2; SPP-002,
 /// SPP-006).
-pub const MAX_PACKET_LEN: usize = 65_542;
+pub const MAX_PACKET_LEN: usize = kernel::MAX_PACKET_LEN;
 
 /// Longest Packet Data Field (133.0 §4.1.3.5).
-pub(crate) const MAX_DATA_LEN: usize = 65_536;
+pub(crate) const MAX_DATA_LEN: usize = kernel::MAX_DATA_LEN;
 
-/// The fields of the Packet Primary Header by bit position (133.0 §4.1.3; GEN-051).
-mod layout {
-    use aldis_core::bits::Field;
-
-    use super::PRIMARY_HEADER_LEN as N;
-
-    pub(super) type Version = Field<N, 0, 3>;
-    pub(super) type Type = Field<N, 3, 1>;
-    pub(super) type SecondaryHeader = Field<N, 4, 1>;
-    pub(super) type Apid = Field<N, 5, 11>;
-    pub(super) type Flags = Field<N, 16, 2>;
-    pub(super) type Count = Field<N, 18, 14>;
-    pub(super) type Length = Field<N, 32, 16>;
-}
-
-/// Packet Version Number of a Space Packet, `000` (133.0 §4.1.3.2.2).
-const VERSION: u8 = 0;
-
-/// Version field written by an unfinished two-phase writer, which every decoder rejects
-/// (API-023).
-pub(crate) const UNFINISHED_VERSION: u8 = 0b111;
+const _: () = assert!(kernel::IDLE_APID == Apid::IDLE.get());
 
 /// Packet Type (133.0 §4.1.3.3.2, SPP-009).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,6 +110,27 @@ impl SpacePacketHeader {
         }
     }
 
+    /// Converts a verified [`RawHeader`] from `kernel` into a typed `SpacePacketHeader`.
+    ///
+    /// `kernel::decode_header_octets` proves `raw.apid <= 0x07FF` (`Apid::MAX`) and
+    /// `raw.seq_count <= 0x3FFF` (`SeqCount::MAX`), so both constructors always return `Some`.
+    pub(crate) fn from_raw(raw: RawHeader) -> Self {
+        Self {
+            fields: PacketFields {
+                packet_type: if raw.is_tc {
+                    PacketType::Telecommand
+                } else {
+                    PacketType::Telemetry
+                },
+                apid: Apid::new(raw.apid).unwrap_or(Apid::IDLE),
+                sequence_flags: SequenceFlags::from_bits(raw.seq_flags),
+                sequence_count: SeqCount::new(raw.seq_count).unwrap_or_default(),
+            },
+            secondary_header: raw.secondary_header,
+            data_len: raw.data_len,
+        }
+    }
+
     /// Decodes the Packet Primary Header from the first 6 octets of `bytes` (133.0 §4.1.3.1;
     /// SPP-001, SPP-003, API-014).
     ///
@@ -145,51 +147,36 @@ impl SpacePacketHeader {
         let Some(h) = bytes.first_chunk::<PRIMARY_HEADER_LEN>() else {
             return Err(Error::incomplete(PRIMARY_HEADER_LEN));
         };
-        let version = layout::Version::get_u8(h);
-        if version != VERSION {
-            return Err(Error::new(ErrorKind::UnsupportedVersion)
+        match kernel::decode_header_octets(*h) {
+            Ok(raw) => Ok(Self::from_raw(raw)),
+            Err(version) => Err(Error::new(ErrorKind::UnsupportedVersion)
                 .with_field(field::PACKET_VERSION)
                 .with_detail(ErrorDetail::Expected {
                     expected: 0,
                     found: version.into(),
-                }));
+                })),
         }
-        Ok(Self {
-            fields: PacketFields {
-                packet_type: if layout::Type::flag(h) {
-                    PacketType::Telecommand
-                } else {
-                    PacketType::Telemetry
-                },
-                apid: layout::Apid::apid(h),
-                sequence_flags: SequenceFlags::from_bits(layout::Flags::get_u8(h)),
-                sequence_count: layout::Count::seq_count(h),
-            },
-            secondary_header: layout::SecondaryHeader::flag(h),
-            // wrap: cannot overflow, 16-bit wire length field + 1 <= 65536 fits in u32 (133.0 §4.1.3.5.3)
-            data_len: u32::from(layout::Length::get_u16(h)).wrapping_add(1),
-        })
     }
 
     /// The 6 header octets with `version` in bits 0–2 (133.0 §4.1.3).
-    pub(crate) fn octets_with_version(&self, version: u8) -> [u8; PRIMARY_HEADER_LEN] {
-        let mut h = [0; PRIMARY_HEADER_LEN];
-        layout::Version::put_u8(&mut h, version);
-        layout::Type::put_flag(&mut h, self.fields.packet_type == PacketType::Telecommand);
-        layout::SecondaryHeader::put_flag(&mut h, self.secondary_header);
-        layout::Apid::put_u16(&mut h, self.fields.apid.get());
-        layout::Flags::put_u8(&mut h, self.fields.sequence_flags.bits());
-        layout::Count::put_u16(&mut h, self.fields.sequence_count.get());
-        // wrap: cannot overflow, `data_len` is validated in `1..=65536` by `PrimaryHeader::new` (133.0 §4.1.3.5.3)
-        let length = u16::try_from(self.data_len.wrapping_sub(1)).unwrap_or(u16::MAX);
-        layout::Length::put_u16(&mut h, length);
-        h
+    pub(crate) const fn octets_with_version(&self, version: u8) -> [u8; PRIMARY_HEADER_LEN] {
+        kernel::encode_header_octets(
+            RawHeader {
+                is_tc: matches!(self.fields.packet_type, PacketType::Telecommand),
+                secondary_header: self.secondary_header,
+                apid: self.fields.apid.get(),
+                seq_flags: self.fields.sequence_flags.bits(),
+                seq_count: self.fields.sequence_count.get(),
+                data_len: self.data_len,
+            },
+            version,
+        )
     }
 
     /// The 6 header octets as they appear on the wire (133.0 §4.1.3, API-020).
     #[must_use]
-    pub fn octets(&self) -> [u8; PRIMARY_HEADER_LEN] {
-        self.octets_with_version(VERSION)
+    pub const fn octets(&self) -> [u8; PRIMARY_HEADER_LEN] {
+        self.octets_with_version(kernel::VERSION)
     }
 
     /// The sender-chosen fields (133.0 §4.1.3; API-014, API-021).

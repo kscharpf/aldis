@@ -15,6 +15,7 @@
 use crate::error::{Error, Result, as_u64};
 use crate::field;
 use crate::ids::{Apid, MapId, PacketVersion, SeqCount, SpacecraftId, VcId};
+use crate::kernel::{compute_span, field_part};
 
 /// Octets covered by a field, and the shift that right-aligns it.
 struct Span {
@@ -25,11 +26,6 @@ struct Span {
 }
 
 impl Span {
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        reason = "`span_bits` is at most 72 (a 64-bit field spans at most 9 octets), so it fits in u32"
-    )]
     fn new(buf_len: usize, bit_offset: usize, width: u8) -> Result<Self> {
         if width == 0 {
             return Err(Error::out_of_range(field::WIDTH, 1, 0));
@@ -37,36 +33,22 @@ impl Span {
         if width > 64 {
             return Err(Error::out_of_range(field::WIDTH, 64, u64::from(width)));
         }
-        let total_bits = buf_len.saturating_mul(8);
-        let width_bits = usize::from(width);
-        let end_bit = bit_offset
-            .checked_add(width_bits)
-            .filter(|&end| end <= total_bits)
-            .ok_or_else(|| {
+        let Some(raw) = compute_span(buf_len, bit_offset, width) else {
+            let total_bits = buf_len.saturating_mul(8);
+            let width_bits = usize::from(width);
+            return Err(
                 if let Some(max_offset) = total_bits.checked_sub(width_bits) {
                     Error::out_of_range(field::BIT_OFFSET, as_u64(max_offset), as_u64(bit_offset))
                 } else {
                     Error::out_of_range(field::BUF_BITS, as_u64(width_bits), as_u64(total_bits))
-                }
-            })?;
-        // end_bit >= width >= 1 and end_bit <= total_bits, so all of these are in range.
-        let first = bit_offset >> 3;
-        // wrap: cannot overflow, `end_bit >= width >= 1`
-        let last = end_bit.wrapping_sub(1) >> 3;
-        // wrap: cannot overflow, `first <= last <= first + 8`, so `span_bits <= 72`
-        let span_bits = last.wrapping_sub(first).wrapping_add(1).wrapping_mul(8);
-        let lead = bit_offset & 7;
-        // wrap: cannot overflow, `lead + width <= span_bits` by the definition of `first` and `last`
-        let shift = span_bits
-            .wrapping_sub(lead)
-            .wrapping_sub(usize::from(width)) as u32;
-        // wrap: cannot overflow, `width` was checked to be in `1..=64`
-        let mask = u64::MAX >> (64_u8.wrapping_sub(width));
+                },
+            );
+        };
         Ok(Self {
-            first,
-            last,
-            shift,
-            mask,
+            first: raw.first,
+            last: raw.last,
+            shift: raw.shift,
+            mask: raw.mask,
         })
     }
 }
@@ -149,15 +131,7 @@ impl<const N: usize, const OFFSET: usize, const WIDTH: u8> Field<N, OFFSET, WIDT
     /// shift that right-aligns them in the octet; `None` for an octet with none of it.
     const fn part(k: usize) -> Option<(u8, u8)> {
         let () = Self::INSIDE;
-        let start = k * 8;
-        let lo = if OFFSET > start { OFFSET } else { start };
-        let end = OFFSET + WIDTH as usize;
-        let hi = if end < start + 8 { end } else { start + 8 };
-        if hi > lo {
-            Some(((hi - lo) as u8, (start + 8 - hi) as u8))
-        } else {
-            None
-        }
+        field_part(OFFSET, WIDTH, k)
     }
 
     /// The value of the field, right-aligned (GEN-051).

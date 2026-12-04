@@ -7,6 +7,7 @@ use aldis_core::{AnomalySet, DecodeMode, Error, ErrorDetail, ErrorKind, Lenient,
 use crate::anomaly::SppAnomaly;
 use crate::field;
 use crate::header::{PRIMARY_HEADER_LEN, PacketType, SequenceFlags, SpacePacketHeader, invalid};
+use crate::kernel::{self, DecodeDecision};
 use crate::secondary::{SecondaryHeaderLayout, SplitPacket};
 use crate::segment::as_u64;
 
@@ -45,17 +46,7 @@ impl<'a> SpacePacket<'a> {
     ///   if `bytes` holds octets after the packet.
     /// - Those of [`decode`](Self::decode), which are reported first.
     pub fn decode_exact(bytes: &'a [u8]) -> Result<Self> {
-        let packet = SpacePacket::decode(bytes)?;
-        if bytes.len() == packet.len() {
-            Ok(packet)
-        } else {
-            Err(Error::new(ErrorKind::LengthMismatch)
-                .with_field(field::PACKET_LEN)
-                .with_detail(ErrorDetail::Expected {
-                    expected: as_u64(packet.len()),
-                    found: as_u64(bytes.len()),
-                }))
-        }
+        SpacePacket::decode_core(bytes, DecodeMode::Strict, true).map(|(packet, _)| packet)
     }
 
     /// Decodes one packet as [`decode`](Self::decode) does, in lenient mode: an Idle Packet with
@@ -70,19 +61,61 @@ impl<'a> SpacePacket<'a> {
     }
 
     fn decode_in(bytes: &'a [u8], mode: DecodeMode) -> Result<(Self, AnomalySet<SppAnomaly>)> {
-        let header = SpacePacketHeader::decode(bytes)?;
-        let total = header.packet_len();
-        let data = bytes
-            .get(PRIMARY_HEADER_LEN..total)
-            .ok_or(Error::incomplete(total))?;
-        let mut anomalies = AnomalySet::empty();
-        if header.is_idle() && header.has_secondary_header() {
-            match mode {
-                DecodeMode::Strict => return Err(invalid(field::SECONDARY_HEADER_FLAG)),
-                DecodeMode::Lenient => anomalies.insert(SppAnomaly::IdleWithSecondaryHeader),
+        SpacePacket::decode_core(bytes, mode, false)
+    }
+
+    fn decode_core(
+        bytes: &'a [u8],
+        mode: DecodeMode,
+        exact: bool,
+    ) -> Result<(Self, AnomalySet<SppAnomaly>)> {
+        let header_result = match bytes.first_chunk::<PRIMARY_HEADER_LEN>() {
+            Some(h) => kernel::decode_header_octets(*h),
+            None => Err(0),
+        };
+        match kernel::classify_packet_decode(
+            bytes.len(),
+            header_result,
+            mode == DecodeMode::Strict,
+            exact,
+        ) {
+            DecodeDecision::Incomplete(needed) => Err(Error::incomplete(needed)),
+            DecodeDecision::UnsupportedVersion(version) => {
+                Err(Error::new(ErrorKind::UnsupportedVersion)
+                    .with_field(field::PACKET_VERSION)
+                    .with_detail(ErrorDetail::Expected {
+                        expected: 0,
+                        found: version.into(),
+                    }))
+            }
+            DecodeDecision::InvalidIdleSecondaryHeader => {
+                Err(invalid(field::SECONDARY_HEADER_FLAG))
+            }
+            DecodeDecision::LengthMismatch { expected, found } => {
+                Err(Error::new(ErrorKind::LengthMismatch)
+                    .with_field(field::PACKET_LEN)
+                    .with_detail(ErrorDetail::Expected {
+                        expected: as_u64(expected),
+                        found: as_u64(found),
+                    }))
+            }
+            DecodeDecision::Ok {
+                header: raw,
+                packet_len,
+                idle_with_secondary_header,
+            } => {
+                let header = SpacePacketHeader::from_raw(raw);
+                // `kernel::classify_packet_decode` proves `PRIMARY_HEADER_LEN < packet_len <= bytes.len()`.
+                let data = bytes
+                    .get(PRIMARY_HEADER_LEN..packet_len)
+                    .unwrap_or_default();
+                let mut anomalies = AnomalySet::empty();
+                if idle_with_secondary_header {
+                    anomalies.insert(SppAnomaly::IdleWithSecondaryHeader);
+                }
+                Ok((SpacePacket { header, data }, anomalies))
             }
         }
-        Ok((SpacePacket { header, data }, anomalies))
     }
 
     /// Total length of the packet that starts `prefix`, from its first 6 octets (133.0 §4.1.3.5;
@@ -268,7 +301,12 @@ mod tests {
 
     #[test]
     fn errors_and_lenient_idle() {
-        // req: SPP-002, SPP-004, API-032, GEN-041
+        // req: SPP-002, SPP-003, SPP-004, API-032, GEN-041
+        let e = SpacePacket::decode(&[0; 5]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.detail()),
+            (ErrorKind::Incomplete, ErrorDetail::Needed(6))
+        );
         let e = SpacePacket::decode(&[0, 1, 0xC0, 0, 0, 2, 1, 2]).unwrap_err();
         assert_eq!(
             (e.kind(), e.detail()),

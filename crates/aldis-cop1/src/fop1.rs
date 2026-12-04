@@ -1169,6 +1169,11 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1Head<Q, 
         if config.target.max_frame_len > F {
             return Err(bad_config(field::MAX_FRAME_LEN));
         }
+        let init = kernel::initial_core_state(
+            config.sliding_window_k.get(),
+            Q,
+            config.transmission_limit.get(),
+        );
         let core = Core {
             t1_initial: config.t1_initial,
             transmission_limit: config.transmission_limit,
@@ -1177,8 +1182,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1Head<Q, 
             ad_repetitions: config.ad_repetitions,
             bc_repetitions: config.bc_repetitions,
             state: Fop1State::Initial,
-            v_s: FrameSeqNum::new(0),
-            nn_r: FrameSeqNum::new(0),
+            v_s: FrameSeqNum::new(init.v_s),
+            nn_r: FrameSeqNum::new(init.nn_r),
             sent: [None; Q],
             wait: None,
             ad_out: None,
@@ -1186,7 +1191,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Fop1Head<Q, 
             bd_out: None,
             pending_initiate: None,
             deadline: None,
-            transmission_count: 1,
+            transmission_count: init.transmission_count,
             suspend_state: SuspendState::NotSuspended,
         };
         Ok(Self {
