@@ -17,11 +17,11 @@ These rules apply to every crate in Layers 0–2, and to the C ABI. Layer 3 foll
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
-| GEN-020 | No public API SHALL panic, abort, or trap for **any** input value, buffer content, or call sequence. This includes arithmetic overflow, slice indexing, and division. Misuse SHALL be reported as an error. | — | A/F |
+| GEN-020 | No public API SHALL panic, abort, or trap for **any** input value, buffer content, or call sequence. This includes arithmetic overflow, slice indexing, and division. Misuse SHALL be reported as an error. | — | A/F/P |
 | GEN-021 | Panic freedom SHALL be demonstrated by analysis: a release build of each crate's API exerciser, linked with a panic handler that references an undefined symbol, SHALL link successfully (see VER-010). | — | A |
 | GEN-022 | Every loop SHALL be bounded by the length of an input buffer, a compile-time capacity, or a constant. There SHALL be no recursion. | — | A |
 | GEN-023 | Every engine operation SHALL complete in time bounded by O(input length + configured capacities). No operation SHALL block or wait. | — | A |
-| GEN-024 | Arithmetic on wire fields SHALL use explicit wrapping, checked, or saturating operations matching the field's modulus. For example, VC frame counts are modulo 2⁸, 2²⁴, or 2^(8·n), and Space Packet sequence counts are modulo 2¹⁴. | 133.0 §4.1.3.4.3.4; 132.0 §4.1.2.5–6; 732.0 §4.1.2.4; 732.1 §4.1.2.12 | T/V |
+| GEN-024 | Arithmetic on wire fields SHALL use explicit wrapping, checked, or saturating operations matching the field's modulus. For example, VC frame counts are modulo 2⁸, 2²⁴, or 2^(8·n), and Space Packet sequence counts are modulo 2¹⁴. | 133.0 §4.1.3.4.3.4; 132.0 §4.1.2.5–6; 732.0 §4.1.2.4; 732.1 §4.1.2.12 | T/V/P |
 
 ## 3. Determinism
 
@@ -48,7 +48,7 @@ All CCSDS standards in scope use the same convention, which these rules restate.
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
 | GEN-050 | Within an N-bit field, Bit 0 is the first transmitted bit and the most significant bit. Multi-octet fields are big-endian (network order) on the wire, independent of host endianness. | 133.0 §1.6.3 | V |
-| GEN-051 | Field extraction and insertion SHALL be implemented by shared, tested bit-field primitives in `aldis-core`. Codecs SHALL NOT use ad-hoc shifting except through those primitives. | — | I |
+| GEN-051 | Field extraction and insertion SHALL be implemented by shared, tested bit-field primitives in `aldis-core`. Codecs SHALL NOT use ad-hoc shifting except through those primitives, or inside a Verus-verified standalone codec kernel that proves an exact wire-layout bijection for all inputs and is called directly by the codec's decoder and encoder. | — | I |
 | GEN-052 | Encoders SHALL set all spare and reserved bits to `0`. | e.g. 133.0 §1.6.3 ("all spare bits shall be permanently set to '0'") | V |
 | GEN-053 | Length fields that CCSDS defines as "length − 1" SHALL be exposed through the API as true lengths. The −1 adjustment SHALL be confined to the codec. | 133.0 §4.1.3.5.2; 232.0 §4.1.2.7.2; 732.1 §4.1.2.7.2; 132.0 §4.1.3.2.3.2 | T |
 

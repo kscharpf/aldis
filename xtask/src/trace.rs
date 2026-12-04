@@ -45,7 +45,7 @@ fn req_annotations(text: &str) -> impl Iterator<Item = (usize, &str)> {
 /// the check, a name or a prefix ending in `-` for the checks of each target, and the
 /// requirement IDs or ranges. The check, its record in the run, and this trace are the evidence;
 /// no prose record repeats them (VER-020, OI-63).
-pub const CHECK_REQUIREMENTS: [(&str, &str); 16] = [
+pub const CHECK_REQUIREMENTS: [(&str, &str); 17] = [
     (
         "refapp",
         "APP-102…APP-104, APP-106, APP-107, APP-153, APP-154",
@@ -71,6 +71,7 @@ pub const CHECK_REQUIREMENTS: [(&str, &str); 16] = [
     ("ffi-miri", "VER-026, GEN-071"),
     ("ffi-miri-lib", "VER-026, GEN-071"),
     ("c-sanitizers", "VER-026"),
+    ("verus", "COP-001, COP-012, COP-015, GEN-020, GEN-024"),
 ];
 
 /// Collects artefacts for every requirement.

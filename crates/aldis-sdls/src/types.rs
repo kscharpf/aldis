@@ -3,16 +3,12 @@
 use aldis_core::error::{Error, ErrorKind, Result};
 use aldis_core::field;
 
+use crate::kernel;
+
 /// Lossless `u8 -> usize` widening in `const fn`.
 #[expect(clippy::as_conversions, reason = "u8 widens losslessly to usize")]
 const fn u8_to_usize(v: u8) -> usize {
     v as usize
-}
-
-/// Lossless `u64 -> u128` widening in `const fn`.
-#[expect(clippy::as_conversions, reason = "u64 widens losslessly to u128")]
-const fn u64_to_u128(v: u64) -> u128 {
-    v as u128
 }
 
 /// Security Parameter Index, 1..=65534 (355.0-B-2 §4.1.1.2.3, Table 6-1; RS-020).
@@ -284,32 +280,9 @@ impl SequenceNumber {
 
     /// Whether `self` fits in `octets` unsigned big-endian octets (`1..=16`).
     pub(crate) const fn fits_in(self, octets: usize) -> bool {
-        match Self::max_for_octets(octets) {
+        match kernel::max_for_octets(octets) {
             Some(limit) => self.0 <= limit,
             None => false,
-        }
-    }
-
-    /// Maximum unsigned integer representable in `octets` bytes (`1..=16`).
-    const fn max_for_octets(octets: usize) -> Option<u128> {
-        match octets {
-            1 => Some(0xFF),
-            2 => Some(0xFFFF),
-            3 => Some(0xFF_FFFF),
-            4 => Some(0xFFFF_FFFF),
-            5 => Some(0xFF_FFFF_FFFF),
-            6 => Some(0xFFFF_FFFF_FFFF),
-            7 => Some(0xFF_FFFF_FFFF_FFFF),
-            8 => Some(0xFFFF_FFFF_FFFF_FFFF),
-            9 => Some(0xFF_FFFF_FFFF_FFFF_FFFF),
-            10 => Some(0xFFFF_FFFF_FFFF_FFFF_FFFF),
-            11 => Some(0xFF_FFFF_FFFF_FFFF_FFFF_FFFF),
-            12 => Some(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF),
-            13 => Some(0xFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF),
-            14 => Some(0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF),
-            15 => Some(0xFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF),
-            16 => Some(u128::MAX),
-            _ => None,
         }
     }
 
@@ -320,13 +293,10 @@ impl SequenceNumber {
     /// # Errors
     /// `Security` if `octets` is outside `1..=16` or incrementing would exceed the field width.
     pub const fn checked_next(self, octets: usize) -> Result<Self> {
-        let Some(limit) = Self::max_for_octets(octets) else {
-            return Err(Error::new(ErrorKind::Security));
-        };
-        if self.0 >= limit {
-            return Err(Error::new(ErrorKind::Security));
+        match kernel::checked_next(self.0, octets) {
+            Some(next) => Ok(Self(next)),
+            None => Err(Error::new(ErrorKind::Security)),
         }
-        Ok(Self(self.0.saturating_add(1)))
     }
 
     /// Encodes the counter into `out` as big-endian octets (`1..=16` bytes; 355.0-B-2 §4.1.1.3–4;
@@ -335,13 +305,13 @@ impl SequenceNumber {
     /// # Errors
     /// `Security` if `out.len()` is outside `1..=16` or the value does not fit in `out.len()`.
     pub fn encode_be(self, out: &mut [u8]) -> Result<()> {
-        let Some(limit) = Self::max_for_octets(out.len()) else {
+        let Some(limit) = kernel::max_for_octets(out.len()) else {
             return Err(Error::new(ErrorKind::Security));
         };
         if self.0 > limit {
             return Err(Error::new(ErrorKind::Security));
         }
-        let full = self.0.to_be_bytes();
+        let full = kernel::encode_be_array(self.0);
         // bound: `out.len() <= 16`.
         for (dst, &src) in out.iter_mut().rev().zip(full.iter().rev()) {
             *dst = src;
@@ -362,17 +332,14 @@ impl SequenceNumber {
         for (dst, &src) in full.iter_mut().rev().zip(bytes.iter().rev()) {
             *dst = src;
         }
-        Ok(Self(u128::from_be_bytes(full)))
+        Ok(Self(kernel::decode_be_array(full)))
     }
 
     /// Checks whether `received` falls within `(self, self + window]` (355.0-B-2 §4.2.4.4 g–i;
     /// OI-85).
     #[must_use]
     pub const fn accepts(self, received: Self, window: AntiReplayWindow) -> bool {
-        let Some(diff) = received.0.checked_sub(self.0) else {
-            return false;
-        };
-        diff > 0 && diff <= u64_to_u128(window.get())
+        kernel::accepts(self.0, received.0, window.get())
     }
 }
 

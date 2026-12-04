@@ -37,15 +37,18 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         match action {
             Fop1Action::CancelTimer => self.core.deadline = None,
             Fop1Action::StartTimer => self.start_timer(ctx.now),
-            Fop1Action::ReleaseBcCopy => self.remove_sent(|s| matches!(s.kind, SentKind::Bc)),
+            Fop1Action::ReleaseBcCopy => {
+                let _next = super::kernel::step_release_bc(self.core_state());
+                self.remove_sent(|s| matches!(s.kind, SentKind::Bc));
+            }
             Fop1Action::RemoveAckedFrames => self.remove_acked(ctx.n_r)?,
             Fop1Action::LookForFdu => self.look_for_fdu(base, ctx.now, out)?,
             Fop1Action::LookForDirective => self.look_for_directive(base, out)?,
             Fop1Action::InitiateAdRetransmission | Fop1Action::InitiateBcRetransmission => {
                 // §5.2.7: Abort, count, timer, then the marks.
                 self.actions.push(Fop1Output::Abort)?;
-                self.core.transmission_count =
-                    super::kernel::next_transmission_count(self.core.transmission_count);
+                let next = super::kernel::step_initiate_retransmission(self.core_state());
+                self.core.transmission_count = next.transmission_count;
                 self.start_timer(ctx.now);
                 let bc = matches!(action, Fop1Action::InitiateBcRetransmission);
                 for sent in self.core.sent.iter_mut().flatten() {
@@ -95,15 +98,18 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 // §5.2.14.
                 self.purge_sent()?;
                 self.purge_wait()?;
-                self.core.transmission_count = 1;
+                let next = super::kernel::step_initialize(self.core_state());
+                self.core.nn_r = FrameSeqNum::new(next.nn_r);
+                self.core.transmission_count = next.transmission_count;
                 self.core.suspend_state = SuspendState::NotSuspended;
             }
             Fop1Action::SetVsFromVr => {
                 let Some(Directive::InitiateAdWithSetVr { v_r }) = ctx.directive else {
                     return Err(Error::new(ErrorKind::InvalidState));
                 };
-                self.core.v_s = v_r;
-                self.core.nn_r = v_r;
+                let next = super::kernel::step_set_vs(self.core_state(), v_r.get());
+                self.core.v_s = FrameSeqNum::new(next.v_s);
+                self.core.nn_r = FrameSeqNum::new(next.nn_r);
             }
             Fop1Action::SetVs => {
                 // Table 5-1 E35 in S6: only while the AD Service is not suspended.
@@ -114,8 +120,9 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 if matches!(self.core.suspend_state, SuspendState::NotSuspended) {
                     self.actions
                         .push(directive(handle, DirectiveNotification::Accept))?;
-                    self.core.v_s = v_s;
-                    self.core.nn_r = v_s;
+                    let next = super::kernel::step_set_vs(self.core_state(), v_s.get());
+                    self.core.v_s = FrameSeqNum::new(next.v_s);
+                    self.core.nn_r = FrameSeqNum::new(next.nn_r);
                     self.actions
                         .push(directive(handle, DirectiveNotification::PositiveConfirm))?;
                 } else {
@@ -127,7 +134,9 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 let Some(Directive::SetSlidingWindowWidth { width }) = ctx.directive else {
                     return Err(Error::new(ErrorKind::InvalidState));
                 };
-                self.core.k = width;
+                let next =
+                    super::kernel::step_set_sliding_window_width(self.core_state(), width.get());
+                self.core.k = NonZeroU8::new(next.k).unwrap_or(width);
             }
             Fop1Action::SetT1Initial => {
                 let Some(Directive::SetT1Initial { duration }) = ctx.directive else {
@@ -139,7 +148,10 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
                 let Some(Directive::SetTransmissionLimit { limit }) = ctx.directive else {
                     return Err(Error::new(ErrorKind::InvalidState));
                 };
-                self.core.transmission_limit = limit;
+                let next =
+                    super::kernel::step_set_transmission_limit(self.core_state(), limit.get());
+                self.core.transmission_limit =
+                    NonZeroU8::new(next.transmission_limit).unwrap_or(limit);
             }
             Fop1Action::SetTimeoutType => {
                 let Some(Directive::SetTimeoutType { timeout_type }) = ctx.directive else {
@@ -181,6 +193,28 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         Ok(())
     }
 
+    /// Projects the draft's state into the flat verified kernel state.
+    fn core_state(&self) -> super::kernel::Fop1CoreState {
+        let mut sent_ad_len = 0_usize;
+        let mut has_bc = false;
+        for sent in self.core.sent.iter().flatten() {
+            match sent.kind {
+                SentKind::Ad(_) => sent_ad_len = sent_ad_len.saturating_add(1),
+                SentKind::Bc => has_bc = true,
+            }
+        }
+        super::kernel::Fop1CoreState {
+            v_s: self.core.v_s.get(),
+            nn_r: self.core.nn_r.get(),
+            k: self.core.k.get(),
+            q: Q,
+            transmission_count: self.core.transmission_count,
+            transmission_limit: self.core.transmission_limit.get(),
+            sent_ad_len,
+            has_bc,
+        }
+    }
+
     /// Starts or restarts the timer with `T1_Initial` (232.1 §5.1.9.1; COP-013).
     pub(super) const fn start_timer(&mut self, now: Instant) {
         self.core.deadline = Some(now.saturating_add(self.core.t1_initial));
@@ -202,7 +236,8 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
     /// Type-AD frame N(R) acknowledges, in queue order, NN(R) := N(R), and
     /// `Transmission_Count` := 1.
     fn remove_acked(&mut self, n_r: FrameSeqNum) -> Result<()> {
-        let count = usize::from(super::kernel::acked_count(n_r.get(), self.core.nn_r.get()));
+        let (next, acked) = super::kernel::step_remove_acked(self.core_state(), n_r.get());
+        let count = usize::from(acked);
         for handle in self
             .core
             .sent
@@ -222,20 +257,21 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             *slot = Some(*sent);
         }
         self.core.sent = kept;
-        self.core.nn_r = n_r;
-        self.core.transmission_count = 1;
+        self.core.nn_r = FrameSeqNum::new(next.nn_r);
+        self.core.transmission_count = next.transmission_count;
         Ok(())
     }
 
     /// Purging the `Sent_Queue` (232.1 §5.2.2): a Negative Confirm for each Type-AD frame, in
     /// queue order; the Type-BC frame goes without one. NN(R) := V(S) (OI-60).
     fn purge_sent(&mut self) -> Result<()> {
+        let next = super::kernel::step_purge_sent(self.core_state());
         for handle in self.core.sent.iter().flatten().filter_map(Sent::handle) {
             self.actions
                 .push(transfer(handle, TransferNotification::NegativeConfirm))?;
         }
         self.core.sent = [None; Q];
-        self.core.nn_r = self.core.v_s;
+        self.core.nn_r = FrameSeqNum::new(next.nn_r);
         Ok(())
     }
 
@@ -332,6 +368,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             base.target
                 .encode_at(sequence_number, Payload::Ad(waiting.meta, fdu), out)?
         };
+        let next = super::kernel::step_transmit_ad(self.core_state());
         self.push_sent(Sent {
             origin: Origin::FreshAd(source, waiting.meta),
             len: range.len(),
@@ -339,7 +376,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             kind: SentKind::Ad(waiting.handle),
             to_be_retransmitted: false,
         })?;
-        self.core.v_s = FrameSeqNum::new(super::kernel::next_seq_num(self.core.v_s.get()));
+        self.core.v_s = FrameSeqNum::new(next.v_s);
         self.start_timer(now);
         self.core.ad_out = Some(sequence_number);
         self.actions.push(Fop1Output::Transmit {
@@ -371,6 +408,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
         let range = base
             .target
             .encode_at(sequence_number, Payload::Bc(command), out)?;
+        let next = super::kernel::step_transmit_bc(self.core_state());
         self.push_sent(Sent {
             origin: Origin::FreshBc(command),
             len: range.len(),
@@ -378,7 +416,7 @@ impl<const Q: usize, const F: usize, const N: usize, P: Fop1Format> Draft<'_, Q,
             kind: SentKind::Bc,
             to_be_retransmitted: false,
         })?;
-        self.core.transmission_count = 1;
+        self.core.transmission_count = next.transmission_count;
         self.start_timer(ctx.now);
         self.core.bc_out_ready = false;
         self.actions.push(Fop1Output::Transmit {

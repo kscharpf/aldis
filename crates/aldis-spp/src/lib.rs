@@ -40,6 +40,7 @@ pub mod config;
 pub mod field;
 pub mod header;
 pub mod idle;
+mod kernel;
 pub mod octet;
 pub mod secondary;
 pub mod segment;

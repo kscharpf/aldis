@@ -230,7 +230,7 @@ fn check_verif(cell: &str) -> bool {
     cell == "—"
         || cell
             .split('/')
-            .all(|t| matches!(t, "T" | "V" | "F" | "A" | "I"))
+            .all(|t| matches!(t, "T" | "V" | "F" | "A" | "I" | "P"))
 }
 
 /// Problems with the open-issue table of `oi_doc` (the table headed `ID`, `Issue`): a row ID that
@@ -310,7 +310,7 @@ pub fn lint() -> Result<usize, String> {
         }
         if !check_verif(&r.verif) {
             problems.push(format!(
-                "{at}: {} has invalid Verif. {:?} (use T/V/F/A/I joined by '/', or —)",
+                "{at}: {} has invalid Verif. {:?} (use T/V/F/A/I/P joined by '/', or —)",
                 r.id, r.verif
             ));
         }
@@ -445,6 +445,20 @@ mod tests {
             "Withdrawn:   ",
         ] {
             assert!(withdrawal_problem(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn verif_column_accepts_known_letters_including_proof() {
+        // req: VER-020
+        use super::check_verif;
+        for ok in [
+            "—", "T", "V", "F", "A", "I", "P", "V/P", "T/P", "A/F/P", "T/V/P",
+        ] {
+            assert!(check_verif(ok), "{ok}");
+        }
+        for bad in ["", "X", "T, P", "P/", "/P", "T//P", "p"] {
+            assert!(!check_verif(bad), "{bad}");
         }
     }
 }
