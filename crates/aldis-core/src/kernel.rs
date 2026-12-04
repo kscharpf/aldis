@@ -71,15 +71,20 @@ proof fn lemma_pow2_pos(n: nat)
 proof fn lemma_pow2_add(a: nat, b: nat)
     ensures
         pow2(a + b) == pow2(a) * pow2(b),
-    decreases a,
+    decreases b,
 {
-    if a == 0 {
+    if b == 0 {
         assert(pow2(0) == 1);
+        assert(a + 0 == a);
     } else {
-        lemma_pow2_add((a - 1) as nat, b);
-        assert((a - 1) as nat + b == ((a + b) - 1) as nat);
-        assert(2 * (pow2((a - 1) as nat) * pow2(b)) == (2 * pow2((a - 1) as nat)) * pow2(b))
-            by (nonlinear_arith);
+        let b1: nat = (b - 1) as nat;
+        lemma_pow2_add(a, b1);
+        assert(a + b == (a + b1) + 1);
+        assert(pow2(a + b) == 2 * pow2(a + b1));
+        assert(pow2(b) == 2 * pow2(b1));
+        let pa: nat = pow2(a);
+        let pb1: nat = pow2(b1);
+        assert(2 * (pa * pb1) == pa * (2 * pb1)) by (nonlinear_arith);
     }
 }
 
@@ -105,15 +110,63 @@ proof fn lemma_pow2_divides_64(bits: u8)
     lemma_pow2_64();
 }
 
+proof fn lemma_mod_bound(a: int, m: int)
+    requires
+        m > 0,
+    ensures
+        0 <= a % m < m,
+{
+    let q: int = a / m;
+    let r: int = a % m;
+    assert(a == q * m + r && 0 <= r < m) by (nonlinear_arith)
+        requires
+            m > 0,
+            q == a / m,
+            r == a % m;
+}
+
+proof fn lemma_div_mod_unique(x: int, d: int, q: int, r: int)
+    requires
+        d > 0,
+        x == q * d + r,
+        0 <= r < d,
+    ensures
+        x / d == q,
+        x % d == r,
+{
+    let q0: int = x / d;
+    let r0: int = x % d;
+    assert(x == q0 * d + r0 && 0 <= r0 < d) by (nonlinear_arith)
+        requires
+            d > 0,
+            q0 == x / d,
+            r0 == x % d;
+    assert(q0 == q && r0 == r) by (nonlinear_arith)
+        requires
+            d > 0,
+            x == q0 * d + r0,
+            0 <= r0 < d,
+            x == q * d + r,
+            0 <= r < d;
+}
+
 proof fn lemma_mod_add_multiple(a: int, k: int, m: int)
     requires
         m > 0,
     ensures
         (a + k * m) % m == a % m,
 {
-    assert((a + k * m) % m == a % m) by (nonlinear_arith)
+    let q: int = a / m;
+    let r: int = a % m;
+    assert(a == q * m + r && 0 <= r < m) by (nonlinear_arith)
         requires
-            m > 0;
+            m > 0,
+            q == a / m,
+            r == a % m;
+    assert(a + k * m == (q + k) * m + r) by (nonlinear_arith)
+        requires
+            a == q * m + r;
+    lemma_div_mod_unique(a + k * m, m, q + k, r);
 }
 
 proof fn lemma_wrapping_sub_u64(a: u64, b: u64)
@@ -225,12 +278,10 @@ proof fn lemma_bitand_mask_is_mod(x: u64, bits: u8)
                 p >= 1,
                 q == (half_x as int) / p,
                 r == (half_x as int) % p;
-        assert((x as int) % (2 * p) == 2 * r + (bit0 as int)) by (nonlinear_arith)
+        assert(x as int == q * (2 * p) + (2 * r + (bit0 as int))) by (nonlinear_arith)
             requires
-                p >= 1,
-                0 <= r < p,
-                0 <= (bit0 as int) <= 1,
                 x as int == 2 * (q * p + r) + (bit0 as int);
+        lemma_div_mod_unique(x as int, 2 * p, q, 2 * r + (bit0 as int));
     }
 }
 
@@ -304,12 +355,15 @@ pub(crate) const fn counter_next(bits: u8, value: u64) -> u64 {
     proof! {
         lemma_pow2_pos(bits as nat);
         lemma_wrapping_add_one_u64(value);
+        lemma_mask_u64(bits);
         lemma_bitand_mask_is_mod(raw, bits);
+        let m: int = pow2(bits as nat) as int;
+        lemma_mod_bound(raw as int, m);
         if value == u64::MAX {
             lemma_pow2_divides_64(bits);
             let k: int = pow2((64 - bits) as nat) as int;
-            let m: int = pow2(bits as nat) as int;
             lemma_mod_add_multiple(0, k, m);
+            assert(value as int + 1 == 0 + k * m);
         }
     }
     res
@@ -331,14 +385,17 @@ pub(crate) const fn counter_distance(bits: u8, prev: u64, next: u64) -> u64 {
     proof! {
         lemma_pow2_pos(bits as nat);
         lemma_wrapping_sub_u64(next, prev);
+        lemma_mask_u64(bits);
         lemma_bitand_mask_is_mod(raw, bits);
         let m: int = pow2(bits as nat) as int;
+        lemma_mod_bound(raw as int, m);
         let diff: int = next as int - prev as int;
         lemma_mod_add_multiple(diff, 1, m);
         if next < prev {
             lemma_pow2_divides_64(bits);
             let k: int = pow2((64 - bits) as nat) as int;
             lemma_mod_add_multiple(diff, k, m);
+            assert(raw as int == diff + k * m);
         }
     }
     res

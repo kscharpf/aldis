@@ -118,6 +118,45 @@ proof fn lemma_window_monotonicity(m: u128, r: u128, w: u64)
 {
 }
 
+/// Leading zeros of a big-endian encoding: if `spec_decode_be(encoded) == value < 2^(8 * octets)`
+/// for `octets in 1..=16`, then all leading `16 - octets` octets are zero.
+proof fn lemma_encode_be_leading_zeros(value: u128, octets: usize, encoded: [u8; 16])
+    requires
+        1 <= octets <= 16,
+        (value as int) < pow2(8 * octets as nat),
+        spec_decode_be(encoded) == value as int,
+    ensures
+        forall|i: int| 0 <= i < 16 - octets as int ==> (#[trigger] encoded@[i]) == 0u8,
+{
+    lemma_pow2_octets_table();
+    assert(octets == 1 || octets == 2 || octets == 3 || octets == 4 || octets == 5 || octets == 6
+        || octets == 7 || octets == 8 || octets == 9 || octets == 10 || octets == 11
+        || octets == 12 || octets == 13 || octets == 14 || octets == 15 || octets == 16);
+    assert forall|i: int| 0 <= i < 16 - octets as int implies (#[trigger] encoded@[i]) == 0u8 by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7
+            || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14);
+    }
+}
+
+/// Upper bound of a big-endian decoding: if the leading `16 - octets` octets are zero for
+/// `octets in 1..=16`, then `spec_decode_be(bytes) < 2^(8 * octets)`.
+proof fn lemma_decode_be_bounded(bytes: [u8; 16], octets: usize)
+    requires
+        1 <= octets <= 16,
+        forall|i: int| 0 <= i < 16 - octets as int ==> (#[trigger] bytes@[i]) == 0u8,
+    ensures
+        spec_decode_be(bytes) < pow2(8 * octets as nat),
+{
+    lemma_pow2_octets_table();
+    assert(octets == 1 || octets == 2 || octets == 3 || octets == 4 || octets == 5 || octets == 6
+        || octets == 7 || octets == 8 || octets == 9 || octets == 10 || octets == 11
+        || octets == 12 || octets == 13 || octets == 14 || octets == 15 || octets == 16);
+    assert(bytes@[0] >= 0u8 && bytes@[1] >= 0u8 && bytes@[2] >= 0u8 && bytes@[3] >= 0u8);
+    assert(bytes@[4] >= 0u8 && bytes@[5] >= 0u8 && bytes@[6] >= 0u8 && bytes@[7] >= 0u8);
+    assert(bytes@[8] >= 0u8 && bytes@[9] >= 0u8 && bytes@[10] >= 0u8 && bytes@[11] >= 0u8);
+    assert(bytes@[12] >= 0u8 && bytes@[13] >= 0u8 && bytes@[14] >= 0u8 && bytes@[15] >= 0u8);
+}
+
 /// Big-endian round-trip for any counter width `1..=16` octets: encoding a value that fits in
 /// `octets` bytes zeroes the leading `16 - octets` bytes and decodes back to the exact value.
 proof fn lemma_be_round_trip(value: u128, octets: usize, encoded: [u8; 16], decoded: u128)
@@ -125,12 +164,12 @@ proof fn lemma_be_round_trip(value: u128, octets: usize, encoded: [u8; 16], deco
         1 <= octets <= 16,
         (value as int) <= pow2(8 * octets as nat) - 1,
         spec_decode_be(encoded) == value as int,
-        forall|i: int| 0 <= i < 16 - octets as int ==> encoded@[i] == 0u8,
         decoded as int == spec_decode_be(encoded),
     ensures
         decoded == value,
-        forall|i: int| 0 <= i < 16 - octets as int ==> encoded@[i] == 0u8,
+        forall|i: int| 0 <= i < 16 - octets as int ==> (#[trigger] encoded@[i]) == 0u8,
 {
+    lemma_encode_be_leading_zeros(value, octets, encoded);
 }
 
 } // verus!
@@ -216,14 +255,12 @@ pub(crate) const fn accepts(managed_sn: u128, received: u128, window: u64) -> bo
 
 /// Encodes `value` into 16 big-endian octets (355.0-B-2 §4.1.1.3–4).
 ///
-/// When `value < 2^(8 * octets)` for `octets in 1..=16`, the leading `16 - octets` octets are
-/// guaranteed to be zero so the low `octets` bytes carry the exact big-endian representation.
+/// When `value < 2^(8 * octets)` for `octets in 1..=16`, `lemma_encode_be_leading_zeros` proves
+/// that the leading `16 - octets` octets are zero so the low `octets` bytes carry the exact
+/// big-endian representation.
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     ensures
         spec_decode_be(res) == value as int,
-        forall|octets: usize| 1 <= octets <= 16 && (value as int) < pow2(8 * octets as nat) ==> (
-            forall|i: int| 0 <= i < 16 - octets as int ==> res@[i] == 0u8
-        ),
 ))]
 #[expect(
     clippy::as_conversions,
@@ -267,44 +304,8 @@ pub(crate) const fn encode_be_array(value: u128) -> [u8; 16] {
     ];
     #[cfg(verus_keep_ghost)]
     proof! {
-        lemma_pow2_octets_table();
         assert(v0 < 256);
         assert(spec_decode_be(res) == value as int);
-        assert forall|octets: usize| 1 <= octets <= 16 && (value as int) < pow2(8 * octets as nat)
-            implies (forall|i: int| 0 <= i < 16 - octets as int ==> res@[i] == 0u8)
-        by {
-            if octets == 1 {
-                assert(v14 == 0);
-            } else if octets == 2 {
-                assert(v13 == 0);
-            } else if octets == 3 {
-                assert(v12 == 0);
-            } else if octets == 4 {
-                assert(v11 == 0);
-            } else if octets == 5 {
-                assert(v10 == 0);
-            } else if octets == 6 {
-                assert(v9 == 0);
-            } else if octets == 7 {
-                assert(v8 == 0);
-            } else if octets == 8 {
-                assert(v7 == 0);
-            } else if octets == 9 {
-                assert(v6 == 0);
-            } else if octets == 10 {
-                assert(v5 == 0);
-            } else if octets == 11 {
-                assert(v4 == 0);
-            } else if octets == 12 {
-                assert(v3 == 0);
-            } else if octets == 13 {
-                assert(v2 == 0);
-            } else if octets == 14 {
-                assert(v1 == 0);
-            } else if octets == 15 {
-                assert(v0 == 0);
-            }
-        }
     }
     res
 }
@@ -313,9 +314,6 @@ pub(crate) const fn encode_be_array(value: u128) -> [u8; 16] {
 #[cfg_attr(verus_keep_ghost, vstd::prelude::verus_spec(res =>
     ensures
         res as int == spec_decode_be(bytes),
-        forall|octets: usize| 1 <= octets <= 16
-            && (forall|i: int| 0 <= i < 16 - octets as int ==> bytes@[i] == 0u8)
-            ==> (res as int) < pow2(8 * octets as nat),
 ))]
 #[expect(
     clippy::as_conversions,
@@ -340,44 +338,7 @@ pub(crate) const fn decode_be_array(bytes: [u8; 16]) -> u128 {
     acc = acc.saturating_mul(256).saturating_add(bytes[15] as u128);
     #[cfg(verus_keep_ghost)]
     proof! {
-        lemma_pow2_octets_table();
         assert(acc as int == spec_decode_be(bytes));
-        assert forall|octets: usize| 1 <= octets <= 16
-            && (forall|i: int| 0 <= i < 16 - octets as int ==> bytes@[i] == 0u8)
-            implies (acc as int) < pow2(8 * octets as nat)
-        by {
-            if octets == 1 {
-                assert(acc as int == bytes@[15] as int);
-            } else if octets == 2 {
-                assert(bytes@[13] == 0u8);
-            } else if octets == 3 {
-                assert(bytes@[12] == 0u8);
-            } else if octets == 4 {
-                assert(bytes@[11] == 0u8);
-            } else if octets == 5 {
-                assert(bytes@[10] == 0u8);
-            } else if octets == 6 {
-                assert(bytes@[9] == 0u8);
-            } else if octets == 7 {
-                assert(bytes@[8] == 0u8);
-            } else if octets == 8 {
-                assert(bytes@[7] == 0u8);
-            } else if octets == 9 {
-                assert(bytes@[6] == 0u8);
-            } else if octets == 10 {
-                assert(bytes@[5] == 0u8);
-            } else if octets == 11 {
-                assert(bytes@[4] == 0u8);
-            } else if octets == 12 {
-                assert(bytes@[3] == 0u8);
-            } else if octets == 13 {
-                assert(bytes@[2] == 0u8);
-            } else if octets == 14 {
-                assert(bytes@[1] == 0u8);
-            } else if octets == 15 {
-                assert(bytes@[0] == 0u8);
-            }
-        }
     }
     acc
 }
