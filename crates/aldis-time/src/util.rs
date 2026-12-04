@@ -50,12 +50,6 @@ pub(crate) const fn rem100(n: u64) -> u8 {
     low8(n % 100)
 }
 
-/// The low 32 bits of `n`: all of `n` when the caller has bounded it below 2³² (`const`, no cast).
-pub(crate) const fn low32(n: u128) -> u32 {
-    let [b0, b1, b2, b3, ..] = n.to_le_bytes();
-    u32::from_le_bytes([b0, b1, b2, b3])
-}
-
 /// A non-zero constant `$n` of the `NonZero` type `$ty`, so that dividing by it has no zero case.
 /// `$n` is at least 1: the subtraction is checked when the constant is built (RS-020).
 macro_rules! nonzero {
@@ -168,7 +162,7 @@ pub(crate) use reduced;
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use super::{len64, low32, octets, rem10, rem100, wide, wide8, wide16, widen16};
+    use super::{len64, octets, rem10, rem100, wide, wide8, wide16, widen16};
     use crate::calendar::{Hour, Minute, Second};
     use crate::cds::{Micros, MsOfDay, Picos};
     use core::num::{NonZeroU64, NonZeroU128};
@@ -192,9 +186,6 @@ mod tests {
             (rem100(0), rem100(99), rem100(100), rem100(u64::MAX)),
             (0, 99, 0, 15)
         );
-        assert_eq!(low32(999_999_999), 999_999_999);
-        assert_eq!(low32(u128::from(u32::MAX)), u32::MAX);
-        assert_eq!(low32(1 << 32), 0);
         assert_eq!(len64(usize::MAX), u64::MAX);
         assert_eq!(len64(7), 7);
     }
