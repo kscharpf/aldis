@@ -76,6 +76,7 @@ pub open spec fn spec_bch_step_bit(rem: u8, bit: u8) -> u8 {
 }
 
 /// One-octet BCH parity update (MSB first).
+#[verifier::opaque]
 pub open spec fn spec_bch_step_byte(rem: u8, byte: u8) -> u8 {
     let r0 = spec_bch_step_bit(rem, (byte >> 7u8) & 1u8);
     let r1 = spec_bch_step_bit(r0, (byte >> 6u8) & 1u8);
@@ -145,6 +146,7 @@ proof fn lemma_bch_step_bit_linear(r1: u8, b1: u8, r2: u8, b2: u8)
     ensures
         spec_bch_step_bit(r1 ^ r2, b1 ^ b2) == (spec_bch_step_bit(r1, b1) ^ spec_bch_step_bit(r2, b2)),
         spec_bch_step_bit(r1, b1) < 128u8,
+        spec_bch_step_bit(r2, b2) < 128u8,
 {
     assert(spec_bch_step_bit(r1 ^ r2, b1 ^ b2) == (spec_bch_step_bit(r1, b1) ^ spec_bch_step_bit(r2, b2))) by (bit_vector)
         requires
@@ -153,6 +155,9 @@ proof fn lemma_bch_step_bit_linear(r1: u8, b1: u8, r2: u8, b2: u8)
     assert(spec_bch_step_bit(r1, b1) < 128u8) by (bit_vector)
         requires
             r1 < 128u8;
+    assert(spec_bch_step_bit(r2, b2) < 128u8) by (bit_vector)
+        requires
+            r2 < 128u8;
 }
 
 /// Linearity of a single BCH octet step over GF(2).
@@ -163,7 +168,9 @@ proof fn lemma_bch_step_byte_linear(r1: u8, x1: u8, r2: u8, x2: u8)
     ensures
         spec_bch_step_byte(r1 ^ r2, x1 ^ x2) == (spec_bch_step_byte(r1, x1) ^ spec_bch_step_byte(r2, x2)),
         spec_bch_step_byte(r1, x1) < 128u8,
+        spec_bch_step_byte(r2, x2) < 128u8,
 {
+    reveal(spec_bch_step_byte);
     let mut a = r1;
     let mut b = r2;
     lemma_bch_step_bit_linear(a, (x1 >> 7u8) & 1u8, b, (x2 >> 7u8) & 1u8);
@@ -218,32 +225,26 @@ pub proof fn lemma_bch_parity_linear(a: [u8; 7], b: [u8; 7])
     let r0a = spec_bch_step_byte(0u8, a@[0]);
     let r0b = spec_bch_step_byte(0u8, b@[0]);
     lemma_bch_step_byte_linear(0u8, a@[0], 0u8, b@[0]);
-    lemma_bch_step_byte_linear(0u8, b@[0], 0u8, a@[0]);
 
     let r1a = spec_bch_step_byte(r0a, a@[1]);
     let r1b = spec_bch_step_byte(r0b, b@[1]);
     lemma_bch_step_byte_linear(r0a, a@[1], r0b, b@[1]);
-    lemma_bch_step_byte_linear(r0b, b@[1], r0a, a@[1]);
 
     let r2a = spec_bch_step_byte(r1a, a@[2]);
     let r2b = spec_bch_step_byte(r1b, b@[2]);
     lemma_bch_step_byte_linear(r1a, a@[2], r1b, b@[2]);
-    lemma_bch_step_byte_linear(r1b, b@[2], r1a, a@[2]);
 
     let r3a = spec_bch_step_byte(r2a, a@[3]);
     let r3b = spec_bch_step_byte(r2b, b@[3]);
     lemma_bch_step_byte_linear(r2a, a@[3], r2b, b@[3]);
-    lemma_bch_step_byte_linear(r2b, b@[3], r2a, a@[3]);
 
     let r4a = spec_bch_step_byte(r3a, a@[4]);
     let r4b = spec_bch_step_byte(r3b, b@[4]);
     lemma_bch_step_byte_linear(r3a, a@[4], r3b, b@[4]);
-    lemma_bch_step_byte_linear(r3b, b@[4], r3a, a@[4]);
 
     let r5a = spec_bch_step_byte(r4a, a@[5]);
     let r5b = spec_bch_step_byte(r4b, b@[5]);
     lemma_bch_step_byte_linear(r4a, a@[5], r4b, b@[5]);
-    lemma_bch_step_byte_linear(r4b, b@[5], r4a, a@[5]);
 
     lemma_bch_step_byte_linear(r5a, a@[6], r5b, b@[6]);
 }
@@ -303,6 +304,7 @@ pub proof fn lemma_tail_sequence_uncorrectable(k: int)
         spec_bch_syndrome([0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0x79u8]) == 0x43u8,
         spec_bit_parity(0x43u8 ^ spec_single_bit_syndrome(k)) == 0u8,
 {
+    reveal(spec_bch_step_byte);
     assert(spec_bch_syndrome([0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0xC5u8, 0x79u8]) == 0x43u8) by (compute);
     lemma_single_bit_syndrome_odd(k);
     let sk = spec_single_bit_syndrome(k);
@@ -323,6 +325,30 @@ pub proof fn lemma_tc_btg_nonzero(reg: u8)
             reg != 0u8;
 }
 
+/// Computes one bit step of the 7-bit BCH parity remainder (231.0-B-4 §3.3.2; SYNC-021).
+const fn bch_parity_bit(rem: u8, bit: u8) -> (out: u8)
+    requires
+        rem < 128u8,
+    ensures
+        out == spec_bch_step_bit(rem, bit),
+        out < 128u8,
+{
+    let fb = ((rem >> 6u8) & 1u8) ^ (bit & 1u8);
+    let shifted = (rem << 1u8) & 0x7Fu8;
+    let out = if fb != 0u8 {
+        shifted ^ 0x45u8
+    } else {
+        shifted
+    };
+    proof {
+        assert(out < 128u8) by (bit_vector)
+            requires
+                shifted == ((rem << 1u8) & 0x7Fu8),
+                out == (if fb != 0u8 { shifted ^ 0x45u8 } else { shifted });
+    }
+    out
+}
+
 /// Computes the 7-bit BCH parity remainder for one octet (231.0-B-4 §3.3.2; SYNC-021).
 pub(crate) const fn bch_parity_byte(rem: u8, byte: u8) -> (out: u8)
     requires
@@ -331,44 +357,17 @@ pub(crate) const fn bch_parity_byte(rem: u8, byte: u8) -> (out: u8)
         out == spec_bch_step_byte(rem, byte),
         out < 128u8,
 {
-    let mut r = rem;
-    let mut shift: u8 = 8;
-    while shift > 0
-        invariant
-            r < 128u8,
-            shift <= 8,
-            shift == 8 ==> r == rem,
-            shift == 7 ==> r == spec_bch_step_bit(rem, (byte >> 7u8) & 1u8),
-            shift == 6 ==> r == spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8),
-            shift == 5 ==> r == spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8), (byte >> 5u8) & 1u8),
-            shift == 4 ==> r == spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8), (byte >> 5u8) & 1u8), (byte >> 4u8) & 1u8),
-            shift == 3 ==> r == spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8), (byte >> 5u8) & 1u8), (byte >> 4u8) & 1u8), (byte >> 3u8) & 1u8),
-            shift == 2 ==> r == spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8), (byte >> 5u8) & 1u8), (byte >> 4u8) & 1u8), (byte >> 3u8) & 1u8), (byte >> 2u8) & 1u8),
-            shift == 1 ==> r == spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(spec_bch_step_bit(rem, (byte >> 7u8) & 1u8), (byte >> 6u8) & 1u8), (byte >> 5u8) & 1u8), (byte >> 4u8) & 1u8), (byte >> 3u8) & 1u8), (byte >> 2u8) & 1u8), (byte >> 1u8) & 1u8),
-            shift == 0 ==> r == spec_bch_step_byte(rem, byte),
-        decreases shift,
-    {
-        shift -= 1;
-        let old_r = r;
-        let bit = (byte >> shift) & 1u8;
-        let fb = ((old_r >> 6u8) & 1u8) ^ bit;
-        let shifted = (old_r << 1u8) & 0x7Fu8;
-        r = if fb != 0u8 {
-            shifted ^ 0x45u8
-        } else {
-            shifted
-        };
-        proof {
-            assert(shifted < 128u8) by (bit_vector)
-                requires
-                    shifted == ((old_r << 1u8) & 0x7Fu8);
-            assert(r < 128u8) by (bit_vector)
-                requires
-                    r == (if fb != 0u8 { shifted ^ 0x45u8 } else { shifted }),
-                    shifted < 128u8;
-        }
+    proof {
+        reveal(spec_bch_step_byte);
     }
-    r
+    let r0 = bch_parity_bit(rem, (byte >> 7u8) & 1u8);
+    let r1 = bch_parity_bit(r0, (byte >> 6u8) & 1u8);
+    let r2 = bch_parity_bit(r1, (byte >> 5u8) & 1u8);
+    let r3 = bch_parity_bit(r2, (byte >> 4u8) & 1u8);
+    let r4 = bch_parity_bit(r3, (byte >> 3u8) & 1u8);
+    let r5 = bch_parity_bit(r4, (byte >> 2u8) & 1u8);
+    let r6 = bch_parity_bit(r5, (byte >> 1u8) & 1u8);
+    bch_parity_bit(r6, byte & 1u8)
 }
 
 /// Computes the 7-bit BCH parity remainder of 7 information octets (231.0-B-4 §3.3.2; SYNC-021).
