@@ -443,11 +443,11 @@ proof fn lemma_packet_encode_decode_roundtrip(
             spec_decode_header(out[0], out[1], out[2], out[3], out[4], out[5]),
             strict,
             exact,
-        ) == DecodeDecision::Ok {
+        ) == (DecodeDecision::Ok {
             header: hdr,
             packet_len: (6 + hdr.data_len as int) as usize,
             idle_with_secondary_header: false,
-        },
+        }),
         out.subrange(6, 6 + hdr.data_len as int) =~= secondary + user,
 {
     let encoded = spec_encode_packet(hdr, secondary, user);
