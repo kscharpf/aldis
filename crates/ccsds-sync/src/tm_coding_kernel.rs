@@ -169,6 +169,9 @@ pub(crate) const fn gf_mul(a: u8, b: u8) -> (prod: u8)
     ensures
         (a == 0u8 || b == 0u8) ==> prod == 0u8,
 {
+    if a == 0u8 || b == 0u8 {
+        return 0u8;
+    }
     let mut x = a;
     let mut y = b;
     let mut p: u8 = 0;
@@ -176,8 +179,6 @@ pub(crate) const fn gf_mul(a: u8, b: u8) -> (prod: u8)
     while i < 8
         invariant
             i <= 8,
-            a == 0u8 ==> (x == 0u8 && p == 0u8),
-            b == 0u8 ==> (y == 0u8 && p == 0u8),
         decreases 8 - i,
     {
         if (y & 1u8) != 0u8 {
