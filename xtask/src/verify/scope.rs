@@ -2187,6 +2187,29 @@ mod tests {
         assert_eq!(publish::preflight(&clone.0, "HEAD", false), Ok(true));
     }
 
+    // req: VER-058, VER-059
+    #[test]
+    fn a_non_publishing_run_warns_without_failing_when_behind_or_offline() {
+        let (origin, clone, _) = history("non_publishing_warning");
+        // Current head: no warning.
+        assert_eq!(publish::non_publishing_warning(&clone.0, "HEAD"), None);
+        // Main moves ahead: warns about origin/main without failing.
+        origin.write("docs/b.md", "main moved\n");
+        origin.commit("main moved");
+        let behind = publish::non_publishing_warning(&clone.0, "HEAD").unwrap();
+        assert!(
+            behind.contains("does not contain the tip of origin/main"),
+            "{behind}"
+        );
+        // Unreachable origin (e.g. credential-less Nightly checkout): warns and continues.
+        clone.git(&["remote", "set-url", "origin", "/nonexistent/aldis.git"]);
+        let offline = publish::non_publishing_warning(&clone.0, "HEAD").unwrap();
+        assert!(
+            offline.contains("origin/main could not be fetched"),
+            "{offline}"
+        );
+    }
+
     // req: VER-058, VER-060
     #[test]
     fn a_run_that_finished_behind_main_is_announced_as_stale() {

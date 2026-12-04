@@ -873,11 +873,11 @@ fn verify(
     let commit = git(&["rev-parse", "HEAD"])?;
     let tree = git(&["rev-parse", "HEAD^{tree}"])?;
     // A head behind main cannot merge: a run that would publish, or a part of one, refuses it
-    // before the checks; any other run only says so (VER-058).
+    // before the checks; any other run only says so (VER-058, VER-059).
     if publish || part.is_some() {
         publish::preflight(&root, &commit, opts.stale_ok)?;
-    } else if !publish::contains_main(&root, &commit)? {
-        println!("verify: warning: {commit} does not contain the tip of origin/main (VER-058)");
+    } else if let Some(warning) = publish::non_publishing_warning(&root, &commit) {
+        println!("{warning}");
     }
     let all = checks::all();
     let change = scope::change(&root, &commit, scope::Main::Origin);
