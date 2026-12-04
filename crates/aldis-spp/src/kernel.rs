@@ -69,7 +69,7 @@ pub(crate) enum DecodeDecision {
 verus! {
 
 /// Field-range invariant of a valid decoded or encodable `RawHeader` (133.0 §4.1.3).
-pub open spec fn spec_valid_header(hdr: RawHeader) -> bool {
+spec fn spec_valid_header(hdr: RawHeader) -> bool {
     hdr.apid <= 0x07FFu16
         && hdr.seq_flags <= 3u8
         && hdr.seq_count <= 0x3FFFu16
@@ -78,12 +78,12 @@ pub open spec fn spec_valid_header(hdr: RawHeader) -> bool {
 }
 
 /// Packet Version Number in bits 0–2 of octet 0 (133.0 §4.1.3.2.2).
-pub open spec fn spec_decode_version(b0: u8) -> u8 {
+spec fn spec_decode_version(b0: u8) -> u8 {
     b0 >> 5u8
 }
 
 /// Decodes the non-version fields of a 6-octet Space Packet Primary Header (133.0 §4.1.3).
-pub open spec fn spec_decode_raw(
+spec fn spec_decode_raw(
     b0: u8,
     b1: u8,
     b2: u8,
@@ -102,7 +102,7 @@ pub open spec fn spec_decode_raw(
 }
 
 /// Mathematical specification of `decode_header_octets` (133.0 §4.1.3; SPP-001, SPP-003).
-pub open spec fn spec_decode_header(
+spec fn spec_decode_header(
     b0: u8,
     b1: u8,
     b2: u8,
@@ -120,7 +120,7 @@ pub open spec fn spec_decode_header(
 
 /// Octet 0 of the encoded Primary Header: version (bits 0–2), type (bit 3), secondary header
 /// flag (bit 4), and APID high 3 bits (bits 5–7) (133.0 §4.1.3).
-pub open spec fn spec_encode_b0(
+spec fn spec_encode_b0(
     version: u8,
     is_tc: bool,
     secondary_header: bool,
@@ -132,36 +132,36 @@ pub open spec fn spec_encode_b0(
 }
 
 /// Octet 1 of the encoded Primary Header: APID low 8 bits (133.0 §4.1.3.3.4).
-pub open spec fn spec_encode_b1(apid: u16) -> u8 {
+spec fn spec_encode_b1(apid: u16) -> u8 {
     (apid & 0xFFu16) as u8
 }
 
 /// Octet 2 of the encoded Primary Header: sequence flags (bits 0–1) and sequence count high
 /// 6 bits (bits 2–7) (133.0 §4.1.3.4).
-pub open spec fn spec_encode_b2(seq_flags: u8, seq_count: u16) -> u8 {
+spec fn spec_encode_b2(seq_flags: u8, seq_count: u16) -> u8 {
     ((seq_flags & 0x03u8) << 6u8) | (((seq_count >> 8u16) as u8) & 0x3Fu8)
 }
 
 /// Octet 3 of the encoded Primary Header: sequence count low 8 bits (133.0 §4.1.3.4.3).
-pub open spec fn spec_encode_b3(seq_count: u16) -> u8 {
+spec fn spec_encode_b3(seq_count: u16) -> u8 {
     (seq_count & 0xFFu16) as u8
 }
 
 /// Octet 4 of the encoded Primary Header: Packet Data Length (`data_len - 1`) high 8 bits
 /// (133.0 §4.1.3.5).
-pub open spec fn spec_encode_b4(data_len: u32) -> u8 {
+spec fn spec_encode_b4(data_len: u32) -> u8 {
     ((sub(data_len, 1u32) >> 8u32) & 0xFFu32) as u8
 }
 
 /// Octet 5 of the encoded Primary Header: Packet Data Length (`data_len - 1`) low 8 bits
 /// (133.0 §4.1.3.5).
-pub open spec fn spec_encode_b5(data_len: u32) -> u8 {
+spec fn spec_encode_b5(data_len: u32) -> u8 {
     (sub(data_len, 1u32) & 0xFFu32) as u8
 }
 
 /// Mathematical specification of `classify_packet_decode` and its exact error precedence
 /// (133.0 §4.1.2–§4.1.3; SPP-001…SPP-004, API-011, API-019, API-032).
-pub open spec fn spec_classify_packet_decode(
+spec fn spec_classify_packet_decode(
     buf_len: usize,
     header_result: Result<RawHeader, u8>,
     strict: bool,
@@ -197,7 +197,7 @@ pub open spec fn spec_classify_packet_decode(
 
 /// Specification of an encoded Space Packet: the 6-octet primary header followed by
 /// `secondary` and `user` (133.0 §4.1; API-020).
-pub open spec fn spec_encode_packet(
+spec fn spec_encode_packet(
     hdr: RawHeader,
     secondary: Seq<u8>,
     user: Seq<u8>,
