@@ -6,7 +6,8 @@
 #        scripts/interop-yamcs down
 #   build  fetch the pinned release archive from its public release page into <download-dir>
 #          (a new or empty directory outside the repository), verify its SHA-256, and build the
-#          image `metal-ccsds-yamcs:5.14.0` from refapp/interop/yamcs/Containerfile. Prints the image ID.
+#          image `metal-ccsds-yamcs:5.14.0` from refapp/interop/yamcs/Containerfile. Prints the
+#          image ID.
 #   up     run the container `metal-ccsds-yamcs` with refapp/interop/yamcs/etc mounted read-only and
 #          <data-dir> as its archive; HTTP API on 127.0.0.1:8090, TM frames on UDP 127.0.0.1:10015.
 #   down   stop and remove the container.
