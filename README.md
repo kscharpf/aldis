@@ -290,7 +290,3 @@ Licensed under either of
 at your option. This covers the code, the test vectors, and the documentation.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
-
-## About the name
-
-metal-ccsds is named after the metal-ccsds lamp, the signal lamp that ships use to send Morse code by light.
