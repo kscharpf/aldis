@@ -16,6 +16,7 @@ pub const VERUS_VERSION: &str = "0.2026.11.22.1ce6a59";
 /// Verified production Rust modules, relative to the repository root.
 const PROOFS: &[&str] = &[
     "crates/aldis-cop1/src/fop1/kernel.rs",
+    "crates/aldis-time/src/cuc_kernel.rs",
     "crates/aldis-spp/src/kernel.rs",
 ];
 
