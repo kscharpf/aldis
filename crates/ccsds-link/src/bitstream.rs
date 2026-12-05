@@ -57,16 +57,12 @@ impl BitstreamGeneratorConfig {
     }
 
     /// The VC the generator serves.
-    ///
-    /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
     /// The octets of the `B_PDU`, header included.
-    ///
-    /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn field_len(&self) -> usize {
         self.field_len
@@ -204,8 +200,6 @@ pub struct BitstreamGenerator<const Q: usize> {
 }
 
 /// Everything of a [`BitstreamGenerator`] but its queue.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitstreamGeneratorHead {
     config: BitstreamGeneratorConfig,
@@ -329,8 +323,6 @@ impl BitstreamGeneratorHead {
 
 /// The bit queue of a [`BitstreamGenerator`]: `Q` octets, valid when all zero, which is the empty
 /// state.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BitstreamGeneratorBuffers<const Q: usize> {
     queue: [u8; Q],
@@ -338,15 +330,11 @@ pub struct BitstreamGeneratorBuffers<const Q: usize> {
 
 impl<const Q: usize> BitstreamGeneratorBuffers<Q> {
     /// An empty queue.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
 impl<const Q: usize> BitstreamGenerator<Q> {
     /// A generator with an empty queue.
-    ///
-    /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn new(config: BitstreamGeneratorConfig) -> Self {
         Self {
@@ -366,16 +354,12 @@ impl<const Q: usize> BitstreamGenerator<Q> {
 
     /// The head of a generator with an empty queue: the part of [`Self::new`] that is built from
     /// the configuration.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn new_head(config: BitstreamGeneratorConfig) -> BitstreamGeneratorHead {
         BitstreamGeneratorHead::new(config)
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-021, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn config(&self) -> &BitstreamGeneratorConfig {
         &self.head.config

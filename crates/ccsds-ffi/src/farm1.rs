@@ -45,9 +45,6 @@ pub const CCSDS_FARM1_WORDS: usize = 20;
 
 /// The kind of an `ccsds_farm1_input_t` (232.1 §6.3.2, Table 6-1; COP-033, COP-035).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -78,9 +75,6 @@ mirror!(pub ccsds_farm1_input: u32 {
 
 /// The kind of an `ccsds_farm1_action_t` (232.1 §6.2, §6.3; API-057, API-083).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -108,9 +102,6 @@ mirror!(pub ccsds_farm1_action: u32 {
 });
 
 /// The kind of FDU a `DELIVER` action carries (232.1 §6.2.2).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

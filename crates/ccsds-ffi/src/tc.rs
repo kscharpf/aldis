@@ -74,9 +74,6 @@ pub const CCSDS_TC_MAX_VCS: usize = 64;
 
 /// The TC frame type (232.0 §4.1.2.3).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -96,9 +93,6 @@ pub enum ccsds_tc_frame {
 mirror!(pub ccsds_tc_frame: u8 { CCSDS_TC_FRAME_AD, CCSDS_TC_FRAME_BD, CCSDS_TC_FRAME_BC });
 
 /// The TC Sequence Flags (232.0 §4.1.4.2.2).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -121,9 +115,6 @@ pub enum ccsds_tc_sequence_flags {
 mirror!(pub ccsds_tc_sequence_flags: u8 { CCSDS_TC_SEQ_CONTINUING, CCSDS_TC_SEQ_FIRST, CCSDS_TC_SEQ_LAST, CCSDS_TC_SEQ_UNSEGMENTED });
 
 /// The Control Command of a BC frame (232.1 §4.1.3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -156,9 +147,6 @@ pub const CCSDS_TC_ANOMALY_CLCW_SPARE_SET: u32 = 1 << 2;
 
 /// The result of one step of a TC frame stream.
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -178,9 +166,6 @@ pub enum ccsds_tc_stream {
 mirror!(pub ccsds_tc_stream: u8 { CCSDS_TC_STREAM_END, CCSDS_TC_STREAM_ACCEPTED, CCSDS_TC_STREAM_DISCARDED });
 
 /// Why a TC frame was discarded.
-///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

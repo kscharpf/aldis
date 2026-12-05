@@ -82,13 +82,9 @@ pub struct Repetitions(NonZeroU16);
 
 impl Repetitions {
     /// One transfer: no systematic retransmission.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     pub const ONE: Self = Self(NonZeroU16::MIN);
 
     /// `n` transfers, or `None` for 0.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn new(n: u16) -> Option<Self> {
         match NonZeroU16::new(n) {
@@ -98,8 +94,6 @@ impl Repetitions {
     }
 
     /// The number of transfers.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn get(self) -> u16 {
         self.0.get()
@@ -153,16 +147,12 @@ impl CltuPackerConfig {
     }
 
     /// The Maximum Number of Transfer Frames Given to the Coding Sublayer as a Single Data Unit.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn max_frames(&self) -> usize {
         self.max_frames
     }
 
     /// The Maximum Length of Data Unit Given to the Coding Sublayer, in octets.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn max_unit_len(&self) -> usize {
         self.max_unit_len
@@ -278,8 +268,6 @@ pub struct CltuPacker<const U: usize> {
 }
 
 /// Everything of a [`CltuPacker`] but its unit buffer.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CltuPackerHead {
     config: CltuPackerConfig,
@@ -486,8 +474,6 @@ const fn check_capacity(config: &CltuPackerConfig, cap: usize) -> Result<()> {
 
 /// The unit buffer of a [`CltuPacker`]: `U` octets, valid when all zero, which is the empty
 /// state.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CltuPackerBuffers<const U: usize> {
     unit: [u8; U],
@@ -495,8 +481,6 @@ pub struct CltuPackerBuffers<const U: usize> {
 
 impl<const U: usize> CltuPackerBuffers<U> {
     /// An empty unit.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     pub const ZERO: Self = Self { unit: [0; U] };
 }
 
@@ -505,8 +489,6 @@ impl<const U: usize> CltuPacker<U> {
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_unit_len`) if the Maximum Length of Data Unit exceeds `U`.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     pub const fn new(config: CltuPackerConfig) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
@@ -531,8 +513,6 @@ impl<const U: usize> CltuPacker<U> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     pub const fn new_head(config: CltuPackerConfig) -> Result<CltuPackerHead> {
         if let Err(e) = check_capacity(&config, U) {
             return Err(e);
@@ -541,8 +521,6 @@ impl<const U: usize> CltuPacker<U> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-044, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn config(&self) -> &CltuPackerConfig {
         &self.head.config

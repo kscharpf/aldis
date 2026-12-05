@@ -10,18 +10,6 @@
 //!
 //! Layer 1 of metal-ccsds.
 //!
-//! | Module | Contents | Requirements |
-//! |---|---|---|
-//! | [`config`] | `SyncProtocol`, `AsmErrors`, `SyncConfig` | SYNC-002, SYNC-016 |
-//! | [`asm`] | The ASM and the CADU attach function | SYNC-001, SYNC-003, SYNC-006 |
-//! | [`randomizer`] | The two TM pseudo-random sequences and the randomizer | SYNC-004, SYNC-005, SYNC-020 |
-//! | [`search`] | The `AsmSearch` engine | SYNC-007…SYNC-015, SYNC-017, SYNC-019 |
-//! | [`bch`] | Modified BCH(63,56) encode, decode (TED/SEC), and syndrome | SYNC-021, SYNC-022, SYNC-023 |
-//! | [`tc_randomizer`] | The TC 255-bit pseudo-randomizer | SYNC-025 |
-//! | [`cltu`] | BCH CLTU configuration, encoding, and decoding | SYNC-023, SYNC-024, SYNC-026…SYNC-028 |
-//! | [`rs`] | Reed-Solomon (255,223)/(255,239) with interleaving and virtual fill | SYNC-029…SYNC-032 |
-//! | [`conv`] | Basic rate-1/2 K=7 convolutional encoder and Viterbi decoder | SYNC-033…SYNC-035 |
-//!
 //! The TM sending end randomizes the frame and then attaches the ASM, so that the marker is never
 //! randomized; the receiving end finds the ASM with the engine and then derandomizes the unit it
 //! returns (SYNC-006). The codec does not combine the two. The engine only searches (SYNC-019):

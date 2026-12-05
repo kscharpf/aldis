@@ -37,9 +37,6 @@ pub const CCSDS_SPP_REASSEMBLER_WORDS: usize = 8;
 
 /// The sequence-count result of a tracker.
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -64,9 +61,6 @@ pub enum ccsds_spp_track {
 mirror!(pub ccsds_spp_track: u32 { CCSDS_SPP_TRACK_FIRST, CCSDS_SPP_TRACK_IN_SEQUENCE, CCSDS_SPP_TRACK_GAP, CCSDS_SPP_TRACK_REPEAT, CCSDS_SPP_TRACK_BACKWARDS });
 
 /// Why a reassembler discarded a packet.
-///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -94,9 +88,6 @@ pub enum ccsds_spp_discard {
 }
 mirror!(pub ccsds_spp_discard: u32 { CCSDS_SPP_DISCARD_NONE, CCSDS_SPP_DISCARD_GAP, CCSDS_SPP_DISCARD_RESTARTED, CCSDS_SPP_DISCARD_INTERRUPTED, CCSDS_SPP_DISCARD_ORPHAN, CCSDS_SPP_DISCARD_OVERFLOW, CCSDS_SPP_DISCARD_OTHER });
 /// The state a reassembler reports after a segment.
-///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

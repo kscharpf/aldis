@@ -84,9 +84,6 @@ pub const CCSDS_TM_FHP_ONLY_IDLE_DATA: u16 = 0x7FE;
 
 /// The Data Field Content of a TM virtual channel (132.0 §4.1.4).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -106,9 +103,6 @@ pub enum ccsds_tm_content {
 mirror!(pub ccsds_tm_content: u8 { CCSDS_TM_CONTENT_PACKETS, CCSDS_TM_CONTENT_VCA_SDU });
 
 /// The kind of First Header Pointer of a TM frame (132.0 §4.1.2.7.2).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

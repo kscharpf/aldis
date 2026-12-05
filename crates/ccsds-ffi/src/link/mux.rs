@@ -98,9 +98,6 @@ pub(crate) type ChannelMuxState = ChannelMux<V, F>;
 
 /// The multiplexing policy of a `ChannelMux` (LNK-031).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -125,9 +122,6 @@ mirror!(pub ccsds_link_mux_policy: u32 {
 
 /// Whether a frame carries the data of a VC or only idle data (LNK-030).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -149,9 +143,6 @@ mirror!(pub ccsds_link_frame_class: u32 {
 
 /// The kind of an `ccsds_channel_mux_input_t` (LNK-030, LNK-033, LNK-034, LNK-076, LNK-003;
 /// API-057).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -186,9 +177,6 @@ mirror!(pub ccsds_channel_mux_input: u32 {
 });
 
 /// The kind of an `ccsds_channel_mux_action_t` (API-057).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -441,8 +429,6 @@ pub struct ccsds_channel_mux_action_t {
 }
 
 /// The actions of one input of a `ChannelMux`.
-///
-/// Requirements: LNK-030, LNK-074, CABI-040; docs/04-engines.md §4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ccsds_channel_mux_actions_t {

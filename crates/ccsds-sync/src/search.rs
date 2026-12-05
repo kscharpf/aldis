@@ -266,8 +266,6 @@ pub struct AsmSearch<const FRAME: usize, const CHUNK: usize, const ACTIONS: usiz
 
 /// Everything of an [`AsmSearch`] but its partial-unit storage: the configuration, the phase,
 /// and the counters (see [`AsmSearch`]).
-///
-/// Requirements: SYNC-012, SYNC-015, CABI-040 (in-place construction), CABI-030.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsmSearchHead {
     config: SyncConfig,
@@ -278,8 +276,6 @@ pub struct AsmSearchHead {
 
 /// The partial-unit storage of an [`AsmSearch`]: `FRAME` octets, valid when all zero, which is
 /// the empty state (see [`AsmSearch`]).
-///
-/// Requirements: SYNC-012, CABI-040 (in-place construction), CABI-030.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsmSearchBuffers<const FRAME: usize> {
     partial: [u8; FRAME],
@@ -287,8 +283,6 @@ pub struct AsmSearchBuffers<const FRAME: usize> {
 
 impl<const FRAME: usize> AsmSearchBuffers<FRAME> {
     /// Empty storage: no bit of a unit is held.
-    ///
-    /// Requirements: SYNC-012, CABI-040 (in-place construction).
     pub const ZERO: Self = Self {
         partial: [0; FRAME],
     };
@@ -345,8 +339,6 @@ impl<const FRAME: usize, const CHUNK: usize, const ACTIONS: usize>
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction), SYNC-002, SYNC-012, SYNC-013.
     pub const fn new_head(config: SyncConfig) -> Result<AsmSearchHead> {
         let () = Self::BOUND_HOLDS;
         if let Err(e) = Self::check_capacity(&config) {

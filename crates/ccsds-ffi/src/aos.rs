@@ -101,9 +101,6 @@ pub const CCSDS_AOS_VALID_BITS_MAX: u16 = 0x3FFE;
 
 /// The AOS edition (AOS-001; 732.0-B-5, 732.0-B-4).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -125,9 +122,6 @@ pub enum ccsds_aos_edition {
 mirror!(pub ccsds_aos_edition: u8 { CCSDS_AOS_EDITION_ISSUE5, CCSDS_AOS_EDITION_ISSUE4 });
 
 /// The Data Field Content of a virtual channel (732.0 Table 5-3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -151,9 +145,6 @@ pub enum ccsds_aos_content {
 mirror!(pub ccsds_aos_content: u8 { CCSDS_AOS_CONTENT_MPDU, CCSDS_AOS_CONTENT_BPDU, CCSDS_AOS_CONTENT_VCA_SDU, CCSDS_AOS_CONTENT_IDLE_DATA });
 
 /// The kind of `M_PDU` or `B_PDU` Header pointer of a frame (732.0 §4.1.4.2, §4.1.4.3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

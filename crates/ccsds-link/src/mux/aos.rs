@@ -54,8 +54,6 @@ impl AosChannel {
     }
 
     /// The Spacecraft Identifier, 10 bits (8 bits in the Issue 4 edition).
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn scid(&self) -> SpacecraftId<10> {
         self.scid
@@ -68,16 +66,12 @@ impl AosChannel {
     }
 
     /// Whether frames have a Frame Header Error Control field.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn fhec(&self) -> bool {
         self.physical.fhec()
     }
 
     /// Whether the VC Frame Count Cycle is in use.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn cycle_in_use(&self) -> bool {
         self.cycle_in_use
@@ -99,8 +93,6 @@ pub struct AosVc {
 
 impl AosVc {
     /// The VC of the configuration `config`, whose `VC_OCF` (if it has one) starts as 0.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn new(config: AosVirtualChannelConfig) -> Self {
         Self {
@@ -123,8 +115,6 @@ impl AosVc {
 
     /// The codec's configuration of the VC. Its data field content means nothing to the mux,
     /// which treats the field of an offer as opaque.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn config(&self) -> &AosVirtualChannelConfig {
         &self.config

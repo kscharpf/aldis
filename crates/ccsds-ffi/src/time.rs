@@ -28,9 +28,6 @@ use crate::mirror::{mirror, parse};
 
 /// The time code of a format or a value (CCSDS 301.0-B-4 §3.2).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -59,9 +56,6 @@ mirror!(pub ccsds_time_code: u32 { CCSDS_TIME_CUC, CCSDS_TIME_CDS, CCSDS_TIME_CC
 
 /// The day segment of a CDS code (301.0 §3.3).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -78,9 +72,6 @@ pub enum ccsds_time_cds_day {
 }
 mirror!(pub ccsds_time_cds_day: u8 { CCSDS_TIME_CDS_DAY_16, CCSDS_TIME_CDS_DAY_24 });
 /// The sub-millisecond segment of a CDS code (301.0 §3.3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -100,9 +91,6 @@ pub enum ccsds_time_cds_submillis {
 }
 mirror!(pub ccsds_time_cds_submillis: u8 { CCSDS_TIME_CDS_SUBMS_NONE, CCSDS_TIME_CDS_SUBMS_MICROS, CCSDS_TIME_CDS_SUBMS_PICOS });
 /// The calendar variation of a CCS code (301.0 §3.4).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

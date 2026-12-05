@@ -18,8 +18,6 @@ pub enum BypassFlag {
 impl BypassFlag {
     /// The flag of a wire bit: `true` for [`Self::Bypass`], `false` for
     /// [`Self::SequenceControlled`] (232.0 §4.1.2.3.1; 732.1 §4.1.2.8.1).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn from_bit(bit: bool) -> Self {
         if bit {
@@ -30,8 +28,6 @@ impl BypassFlag {
     }
 
     /// The wire bit: `true` for [`Self::Bypass`] (232.0 §4.1.2.3.1; 732.1 §4.1.2.8.1).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn bit(self) -> bool {
         matches!(self, Self::Bypass)
@@ -51,16 +47,12 @@ pub enum ControlCommandFlag {
 impl ControlCommandFlag {
     /// The flag of a wire bit: `true` for [`Self::Control`], `false` for [`Self::Data`]
     /// (232.0 §4.1.2.3.2; 732.1 §4.1.2.8.2).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn from_bit(bit: bool) -> Self {
         if bit { Self::Control } else { Self::Data }
     }
 
     /// The wire bit: `true` for [`Self::Control`] (232.0 §4.1.2.3.2; 732.1 §4.1.2.8.2).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn bit(self) -> bool {
         matches!(self, Self::Control)
@@ -84,8 +76,6 @@ pub enum CopFrameKind {
 impl CopFrameKind {
     /// The kind of the two flags, or `None` for the reserved Bypass `0` with Control Command
     /// `1` (232.0 Table 4-1; 732.1 Table 4-1).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn from_flags(
         bypass: BypassFlag,
@@ -101,8 +91,6 @@ impl CopFrameKind {
 
     /// The Bypass Flag (TC) or Bypass/Sequence Control Flag (USLP): `true` for a Type-B frame
     /// (232.0 §4.1.2.3.1; 732.1 §4.1.2.8.1).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn bypass_flag(self) -> bool {
         !matches!(self, Self::Ad)
@@ -110,8 +98,6 @@ impl CopFrameKind {
 
     /// The Control Command Flag (TC) or Protocol Control Command Flag (USLP): `true` for a
     /// Type-BC frame (232.0 §4.1.2.3.2; 732.1 §4.1.2.8.2).
-    ///
-    /// Requirements: TC-002, USLP-001, COP-001.
     #[must_use]
     pub const fn control_command_flag(self) -> bool {
         matches!(self, Self::Bc)

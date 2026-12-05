@@ -73,8 +73,6 @@ impl UslpChannel {
     }
 
     /// The initial `MC_OCF`, if the master channel has one.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn mc_ocf(&self) -> Option<[u8; OCF_LEN]> {
         self.mc_ocf
@@ -146,48 +144,36 @@ impl UslpVc {
     }
 
     /// The codec's configuration of the VC.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn config(&self) -> &UslpVcConfig {
         &self.config
     }
 
     /// The MAP ID of the VC's frames.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn map(&self) -> MapId<4> {
         self.map
     }
 
     /// The quality of service of an offered field that names none.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn qos(&self) -> Qos {
         self.qos
     }
 
     /// The VCF Count Length for sequence-controlled frames.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn vcf_len_sc(&self) -> VcfCountLen {
         self.config.vcf_count_len(false)
     }
 
     /// The VCF Count Length for expedited frames.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn vcf_len_exp(&self) -> VcfCountLen {
         self.config.vcf_count_len(true)
     }
 
     /// Whether COP-1 is in effect on the VC.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn cop(&self) -> bool {
         self.cop

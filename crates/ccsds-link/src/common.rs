@@ -97,8 +97,6 @@ impl Occupancy {
     }
 
     /// Records that the store now holds `octets`, and raises the high-water mark if needed.
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003; docs/04-engines.md §1, §5.
     pub const fn set(&mut self, octets: usize) {
         self.current = octets;
         if octets > self.high_water {
@@ -175,24 +173,18 @@ const fn acceptable(space: bool, encapsulation: bool) -> bool {
 #[cfg(any(feature = "spp", feature = "epp"))]
 impl ValidPvns {
     /// Space Packets only (feature `spp`).
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003, GEN-009; docs/04-engines.md §1, §5.
     #[cfg(feature = "spp")]
     pub const SPACE: Self = Self {
         space: true,
         encapsulation: false,
     };
     /// Encapsulation Packets only (feature `epp`).
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003, GEN-009; docs/04-engines.md §1, §5.
     #[cfg(feature = "epp")]
     pub const ENCAPSULATION: Self = Self {
         space: false,
         encapsulation: true,
     };
     /// Space Packets and Encapsulation Packets (features `spp` and `epp`).
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003, GEN-009; docs/04-engines.md §1, §5.
     #[cfg(all(feature = "spp", feature = "epp"))]
     pub const BOTH: Self = Self {
         space: true,
@@ -239,16 +231,12 @@ impl ValidPvns {
     }
 
     /// Whether Space Packets are valid.
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003; docs/04-engines.md §1, §5.
     #[must_use]
     pub const fn space(self) -> bool {
         self.space
     }
 
     /// Whether Encapsulation Packets are valid.
-    ///
-    /// Requirements: LNK-001, LNK-002, LNK-003; docs/04-engines.md §1, §5.
     #[must_use]
     pub const fn encapsulation(self) -> bool {
         self.encapsulation

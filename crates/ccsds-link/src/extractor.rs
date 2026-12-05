@@ -59,8 +59,6 @@ impl<'a> PacketRun<'a> {
 
     /// The packets in `run`, a range of `area` that a `Packets` action named; `None` if `run`
     /// does not lie inside `area`, which is the wrong area.
-    ///
-    /// Requirements: LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     #[must_use]
     pub fn new(run: OutRange, area: &'a [u8]) -> Option<Self> {
         run.slice(area).map(|rest| PacketRun { rest })
@@ -190,8 +188,6 @@ impl PacketExtractorConfig {
     /// The octets of the shortest packet the extractor delivers: 1 when idle packets are
     /// delivered, else 3 where Encapsulation Packets are valid (a 2-octet header and one data
     /// octet), else 7 for Space Packets.
-    ///
-    /// Requirements: LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     #[must_use]
     pub const fn min_packet_len(&self) -> usize {
         if self.deliver_idle {
@@ -705,8 +701,6 @@ impl PacketExtractorHead {
 
 /// The octet buffer of a [`PacketExtractor`]: the assembly buffer (`M` octets). A plain array of
 /// octets, valid when all zero, which is the empty state.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketExtractorBuffers<const M: usize> {
     buf: [u8; M],
@@ -714,8 +708,6 @@ pub struct PacketExtractorBuffers<const M: usize> {
 
 impl<const M: usize> PacketExtractorBuffers<M> {
     /// Empty buffers.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     pub const ZERO: Self = Self { buf: [0; M] };
 }
 
@@ -750,8 +742,6 @@ impl<const M: usize, const D: usize> PacketExtractor<M, D> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     pub const fn new_head(config: PacketExtractorConfig) -> Result<PacketExtractorHead> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
@@ -768,8 +758,6 @@ impl<const M: usize, const D: usize> PacketExtractor<M, D> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-060…LNK-064, LNK-002, LNK-003; docs/04-engines.md §3.2.
     #[must_use]
     pub const fn config(&self) -> &PacketExtractorConfig {
         &self.head.config

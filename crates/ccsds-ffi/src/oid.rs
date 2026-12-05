@@ -21,9 +21,6 @@ use crate::mirror::{mirror, parse};
 
 /// The form of an Only Idle Data generator (CMN-020).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]

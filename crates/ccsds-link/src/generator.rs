@@ -180,24 +180,18 @@ impl PacketGeneratorConfig {
     }
 
     /// The channel (protocol and VC/MAP) the generator serves.
-    ///
-    /// Requirements: LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     #[must_use]
     pub const fn channel(&self) -> &PacketChannel {
         &self.channel
     }
 
     /// The raw VCID the generator serves.
-    ///
-    /// Requirements: LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     #[must_use]
     pub const fn vc(&self) -> u8 {
         self.channel.vc_id()
     }
 
     /// The octets of the data field, header included.
-    ///
-    /// Requirements: LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     #[must_use]
     pub const fn field_len(&self) -> usize {
         self.field_len
@@ -729,8 +723,6 @@ impl PacketGeneratorHead {
 
 /// The octet buffers of a [`PacketGenerator`]: the data field zone (`D` octets) and the packet
 /// queue (`Q` octets). Plain arrays of octets, valid when all zero, which is the empty state
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketGeneratorBuffers<const D: usize, const Q: usize> {
     zone: [u8; D],
@@ -739,8 +731,6 @@ pub struct PacketGeneratorBuffers<const D: usize, const Q: usize> {
 
 impl<const D: usize, const Q: usize> PacketGeneratorBuffers<D, Q> {
     /// Empty buffers.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     pub const ZERO: Self = Self {
         zone: [0; D],
         queue: [0; Q],
@@ -778,8 +768,6 @@ impl<const D: usize, const Q: usize> PacketGenerator<D, Q> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     pub const fn new_head(config: PacketGeneratorConfig) -> Result<PacketGeneratorHead> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
@@ -798,8 +786,6 @@ impl<const D: usize, const Q: usize> PacketGenerator<D, Q> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-010…LNK-015, LNK-002, LNK-003; docs/04-engines.md §2.1.
     #[must_use]
     pub const fn config(&self) -> &PacketGeneratorConfig {
         &self.head.config

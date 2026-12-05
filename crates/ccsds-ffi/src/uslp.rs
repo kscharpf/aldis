@@ -78,9 +78,6 @@ pub const CCSDS_USLP_TRUNCATED_MIN_LEN_WITH_SDLS: u8 = 28;
 
 /// The USLP Transfer Frame Type (732.1 Table 5-1).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -98,9 +95,6 @@ pub enum ccsds_uslp_frame {
 mirror!(pub ccsds_uslp_frame: u8 { CCSDS_USLP_FRAME_FIXED, CCSDS_USLP_FRAME_VARIABLE });
 
 /// Whether a virtual channel carries an OCF (732.1 Table 5-3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -122,9 +116,6 @@ mirror!(pub ccsds_uslp_ocf: u8 { CCSDS_USLP_OCF_ABSENT, CCSDS_USLP_OCF_ALLOWED, 
 
 /// The scope of a security layout (732.1 Table 5-3).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -144,9 +135,6 @@ mirror!(pub ccsds_uslp_security: u8 { CCSDS_USLP_SECURITY_VC, CCSDS_USLP_SECURIT
 
 /// The Source-or-Destination Identifier (732.1 §4.1.2.2).
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -164,9 +152,6 @@ pub enum ccsds_uslp_direction {
 mirror!(pub ccsds_uslp_direction: u8 { CCSDS_USLP_SOURCE, CCSDS_USLP_DESTINATION });
 
 /// The kind of a USLP frame (732.1 Table 5-3).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -188,9 +173,6 @@ pub enum ccsds_uslp_kind {
 mirror!(pub ccsds_uslp_kind: u8 { CCSDS_USLP_KIND_SEQUENCE_CONTROLLED, CCSDS_USLP_KIND_EXPEDITED, CCSDS_USLP_KIND_PROTOCOL_CONTROL });
 
 /// The TFDF Construction Rule (732.1 Table 4-2).
-///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -248,9 +230,6 @@ pub const CCSDS_USLP_ANOMALY_OID_HEADER_MISMATCH: u32 = 1 << 1;
 
 /// The result of one step of a USLP frame stream.
 ///
-/// A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u8)]
@@ -270,9 +249,6 @@ pub enum ccsds_uslp_stream {
 mirror!(pub ccsds_uslp_stream: u8 { CCSDS_USLP_STREAM_END, CCSDS_USLP_STREAM_ACCEPTED, CCSDS_USLP_STREAM_DISCARDED });
 
 /// Why a USLP frame was discarded.
-///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
