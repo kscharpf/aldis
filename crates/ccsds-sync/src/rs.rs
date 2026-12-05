@@ -716,11 +716,25 @@ mod tests {
         assert_eq!(build_rs_gen_e16(), RS_GEN_E16);
         assert_eq!(build_rs_gen_e8(), RS_GEN_E8);
         assert_eq!(gf_inv(0), 0);
-        // Exercise berlekamp_massey l_deg > max_e rejection (single non-zero highest syndrome).
-        let mut syn = [0u8; super::MAX_PARITY];
-        syn[31] = 1;
+        // Exercise berlekamp_massey l_deg > max_e rejection through rs_decode (9 errors in E=8).
+        let mut bm_overflow = [0u8; 255];
+        for (pos, conv_val) in [
+            (9usize, 219u8),
+            (14, 24),
+            (18, 20),
+            (73, 130),
+            (79, 166),
+            (94, 158),
+            (115, 251),
+            (118, 222),
+            (212, 153),
+        ] {
+            bm_overflow[pos] = conv_to_dual(conv_val);
+        }
+        let cfg8 = RsConfig::new(RsCapability::E8, InterleaveDepth::I1, 0).unwrap();
+        let mut out8 = [0u8; 239];
         assert_eq!(
-            super::berlekamp_massey(32, 16, &syn).unwrap_err().kind(),
+            rs_decode(cfg8, &bm_overflow, &mut out8).unwrap_err().kind(),
             ErrorKind::Malformed
         );
         for x in 0u8..=255 {
