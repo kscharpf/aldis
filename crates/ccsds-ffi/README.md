@@ -68,12 +68,12 @@ if (metal_ccsds::ok(fop1.init(config))) {
     std::uint8_t area[64];
     ccsds_fop1_actions_t actions;
     if (metal_ccsds::ok(fop1.step(input, {}, now_us, area, actions))) {
-        // read actions.items[0 .. actions.count) and the ranges they name in `area`
+        // read actions.items0 .. actions.count) and the ranges they name in `area`
     }
 }
 ```
 
-On a merge conflict in the header, merge the sources and regenerate ([M2 plan](../../docs/milestones/m2-frame-codecs.md) §3).
+On a merge conflict in the header, merge the sources and regenerate ([M2 plan §3).
 
 ## Features
 

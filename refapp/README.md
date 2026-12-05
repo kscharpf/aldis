@@ -52,7 +52,7 @@ The run manifest names the implementation that produced a run; it never goes int
 
 A golden trace changes only on purpose (APP-087):
 
-1. Find the reason. A difference is resolved against the Blue Book and the requirement text, never by tuning the trace ([plan](../docs/milestones/a0-scenario.md) §5).
+1. Find the reason. A difference is resolved against the Blue Book and the requirement text, never by tuning the trace (plan §5).
 2. If the case's trace was released, bump its `trace_version` in `scenario/scenario.json`.
 3. `cargo run -p refapp-harness -- bless <case>` rewrites `golden/<case>.jsonl`.
 4. Add a row to `golden/CHANGES.md` with the case, the new trace version, the date, and the reason.

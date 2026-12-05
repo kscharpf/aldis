@@ -166,7 +166,7 @@ Tests and tools (`cpp/tests/.clang-tidy`, and its copy `cpp/vectors/.clang-tidy`
 
 | Disabled in tests and tools | Reason |
 |---|---|
-| `cert-err58-cpp` | `TEST` registers each test through a static object whose initialization may throw; tests run with exceptions enabled (D4 of the [C0 plan](../milestones/c0-foundations.md)) |
+| `cert-err58-cpp` | `TEST` registers each test through a static object whose initialization may throw; tests run with exceptions enabled (D4 of the C0 plan) |
 | `cppcoreguidelines-avoid-non-const-global-variables` | `TEST` defines a mutable static `test_info_` per test |
 | `cppcoreguidelines-owning-memory` | `TEST` allocates its test factory with `new` |
 | `cppcoreguidelines-special-member-functions`, `hicpp-special-member-functions` | `TEST` classes delete copy operations without declaring move operations |

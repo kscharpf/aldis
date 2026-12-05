@@ -2,7 +2,7 @@
 
 > Dated review: identifiers reflect the code at the time.
 
-This review fulfills [COP-003](file:///Users/kevinscharpf/school/ccsds/code/docs/standards/cop1.md#L15) and the first inspection pass of [VER-041](file:///Users/kevinscharpf/school/ccsds/code/docs/06-verification.md#L69) for Milestone 3 ([M3 plan](file:///Users/kevinscharpf/school/ccsds/code/docs/milestones/m3-cop1.md#L73-L77) WP-1a). Every cell of Table 5-1 (FOP-1, 300 cells) and Table 6-1 (FARM-1, 33 cells) is verified against the normative text of CCSDS 232.1-B-2 (September 2010) and Technical Corrigendum 1 (CCSDS 232.1-B-2 Cor. 1 / TC 19-11, April 2021).
+This review fulfills [COP-003](file:///Users/kevinscharpf/school/ccsds/code/docs/standards/cop1.md#L15) and the first inspection pass of [VER-041](file:///Users/kevinscharpf/school/ccsds/code/docs/06-verification.md#L69) for Milestone 3 (M3 plan WP-1a). Every cell of Table 5-1 (FOP-1, 300 cells) and Table 6-1 (FARM-1, 33 cells) is verified against the normative text of CCSDS 232.1-B-2 (September 2010) and Technical Corrigendum 1 (CCSDS 232.1-B-2 Cor. 1 / TC 19-11, April 2021).
 
 ## Metadata
 
@@ -15,7 +15,7 @@ This review fulfills [COP-003](file:///Users/kevinscharpf/school/ccsds/code/docs
   - CCSDS 732.1-B-1: *Unified Space Data Link Protocol*, Blue Book
 - **Artifacts Changed:**
   - Field catalogue in [docs/03-api-model.md §9.1](file:///Users/kevinscharpf/school/ccsds/code/docs/03-api-model.md#L210) (codes 150–164 reserved and generated)
-  - Milestone plan [docs/milestones/m3-cop1.md](file:///Users/kevinscharpf/school/ccsds/code/docs/milestones/m3-cop1.md#L10-L16) (WP-1a/b/c decomposition)
+  - Milestone plan docs/milestones/m3-cop1.md (WP-1a/b/c decomposition)
   - Specification notes in [docs/standards/cop1.md](file:///Users/kevinscharpf/school/ccsds/code/docs/standards/cop1.md)
   - Review record: this document ([docs/verification/reviews/cop1-tables.md](file:///Users/kevinscharpf/school/ccsds/code/docs/verification/reviews/cop1-tables.md))
 - **Status:** **Approved for implementation.** No protocol discrepancies remain; all normative readings, state names, actions, and Cor. 1 updates are established.

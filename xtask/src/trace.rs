@@ -196,32 +196,133 @@ fn golden_requirements(text: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// Requirement IDs in scope of a milestone: the exit-criteria table of `docs/milestones/<scope>-*.md`.
+/// Requirement IDs of closed milestones whose plans have been pruned from `docs/milestones/`.
+/// Kept in code so `trace --scope <m> --strict` continues to enforce their traceability.
+const CLOSED_SCOPES: &[(&str, &str)] = &[
+    (
+        "m0",
+        "VER-001 VER-002 VER-003 VER-004 VER-010 GEN-020 GEN-021 GEN-005 GEN-007 VER-030 VER-031 \
+         GEN-003 GEN-010…012 GEN-022…024 GEN-040…042 GEN-050 GEN-051 GEN-081 API-001…003 API-070 \
+         API-071 API-073 API-075 CMN-001…004 CMN-020…023 CMN-030…031 CMN-040…041 RS-010 RS-011 \
+         RS-012 RS-015 RS-016 RS-018 TV-001…003 TV-012 TV-020…022 VER-020 VER-021 VER-022 VER-024",
+    ),
+    (
+        "m1",
+        "TIME-001…006 TIME-010…014 TIME-020…022 TIME-030…034 SPP-001…013 EPP-001…012 API-010 \
+         API-011 API-013 API-014 API-020…023 API-030…033 API-040 API-041 GEN-013 GEN-014 GEN-043 \
+         GEN-052 GEN-053 GEN-060 GEN-061 GEN-081 RS-012 VER-010 GEN-020…024 VER-011 GEN-005 \
+         GEN-006 GEN-007 VER-030 VER-031 VER-022 VER-023 VER-024 VER-025 TV-001…003 TV-020 TV-021 \
+         VER-020 VER-021 VER-040",
+    ),
+    (
+        "m2",
+        "CABI-001…004 CABI-010…012 CABI-020…022 CABI-030…033 API-082 VER-054 VER-023 CMN-010 \
+         CMN-011 TM-001…011 TC-001…009 TC-020…023 TC-030 TC-031 AOS-001…003 AOS-010…020 GEN-062 \
+         USLP-001…010 USLP-012…017 API-010…014 API-020…023 API-030…033 API-040 API-041 API-070 \
+         API-072 API-075 GEN-013 GEN-014 GEN-043 GEN-052 GEN-053 GEN-060 GEN-061 RS-012 VER-010 \
+         GEN-020…024 VER-011 VER-061 GEN-022 GEN-005 GEN-006 GEN-007 VER-030 VER-031 VER-022 \
+         VER-024 VER-025 VER-064 TV-001…003 TV-020 TV-021 TV-023 VER-020 VER-021 VER-040 VER-065 \
+         VER-066",
+    ),
+    (
+        "m3",
+        "COP-001…005 RS-021 COP-010…017 COP-030…036 COP-040 COP-041 GEN-011 GEN-015 GEN-030…032 \
+         API-050 API-056 API-060 RS-020 CABI-030…033 CABI-040 API-082 VER-010 VER-011 GEN-020…024 \
+         GEN-005…007 VER-030 VER-031 VER-022…025 VER-054 TV-001…003 TV-010…012 TV-020 TV-021 \
+         TV-023 VER-020 VER-021 VER-065 VER-066 USLP-002 TC-020 USLP-015",
+    ),
+    (
+        "m4",
+        "LNK-001…003 LNK-074 LNK-075 LNK-078 RS-021 LNK-010…015 LNK-020 LNK-021 LNK-030…036 \
+         LNK-076 LNK-082 LNK-040…044 LNK-050…054 LNK-077 LNK-079…081 LNK-060…064 LNK-070…073 \
+         GEN-011 GEN-015 GEN-030…032 API-050 API-052 API-053 API-056 API-057 API-060 API-062 \
+         API-074 RS-020 RS-023 CABI-030…033 CABI-040 API-082 VER-010 VER-011 GEN-020…024 \
+         GEN-005…007 VER-030 VER-031 VER-022…025 VER-054 TV-001…003 TV-010…012 TV-020 TV-021 \
+         TV-023 VER-020 VER-021 VER-023 VER-065 VER-066",
+    ),
+    (
+        "m5",
+        "SYNC-001…020 RS-021 CABI-030…032 CABI-040 API-082 VER-026 GEN-071 VER-050 VER-051 \
+         VER-055 CABI-072 CABI-060 GEN-080 GEN-033 RS-013 CABI-050 API-054 API-059 API-080 \
+         CABI-013 CMN-024 USLP-011 VER-041 VER-012 VER-010 VER-011 VER-022…025 TV-023 VER-020 \
+         VER-023 VER-065 VER-066",
+    ),
+    (
+        "m6",
+        "GEN-051 GEN-060 GEN-061 GEN-070 LNK-001 LNK-035 LNK-050 LNK-078 COP-010 COP-011 TM-011 \
+         AOS-010 AOS-016 TC-020…023 USLP-014…016 API-015…017 API-040 API-041 API-073 API-074 \
+         CABI-002 CABI-030…032 CABI-040 RS-015 RS-020 RS-023 VER-020 VER-024 VER-025 VER-011 \
+         VER-010",
+    ),
+    (
+        "a0",
+        "APP-001 APP-002 APP-005 APP-006 APP-014 APP-020 APP-025 APP-026 APP-061 APP-062 APP-070 \
+         APP-076 APP-077 APP-084 APP-087 APP-088 APP-091 APP-101 VER-001 RS-017 VER-004 APP-102 \
+         APP-105 APP-080 APP-081 APP-085 VER-055 APP-100 APP-106 APP-107 APP-108",
+    ),
+    (
+        "a1",
+        "APP-010 APP-015 APP-023 APP-012 APP-013 APP-016 APP-017 APP-024 APP-021 APP-022 APP-060 \
+         APP-011 APP-018 APP-019 APP-072 APP-073 APP-074 APP-075 APP-126 APP-127 APP-128 APP-129 \
+         APP-130 APP-131 APP-082 APP-083 APP-086 APP-090 APP-106",
+    ),
+    (
+        "a2",
+        "APP-030 APP-031 APP-032 APP-033 APP-034 APP-035 APP-036 APP-040 APP-041 APP-042 APP-043 \
+         APP-026 APP-071 APP-090 APP-132 APP-133 APP-134 APP-135 APP-136 APP-137 APP-140 APP-128 \
+         APP-141 APP-138 APP-139 APP-142 APP-143 APP-131 APP-003 APP-086 APP-106",
+    ),
+    (
+        "a3",
+        "APP-044 APP-036 APP-004 APP-144 APP-145 APP-148 APP-149 APP-146 APP-147 APP-150 APP-151 \
+         APP-152 APP-003 APP-086 APP-106",
+    ),
+    (
+        "aint",
+        "APP-155 APP-156 APP-090 APP-100 APP-157 APP-158 APP-159 APP-160 APP-161 APP-162 APP-163 \
+         APP-006 APP-164 APP-165 APP-166 APP-106",
+    ),
+    (
+        "a4",
+        "APP-045 APP-187 APP-003 APP-188 APP-169 APP-174 APP-173 APP-175 APP-180 APP-179 APP-181 \
+         APP-184 APP-182 APP-044 APP-185 APP-186 APP-138 APP-071 APP-075 APP-076 APP-090 APP-100 \
+         APP-107 APP-082 APP-083 APP-086 APP-106 APP-189",
+    ),
+];
+
+/// Requirement IDs in scope of a milestone: `CLOSED_SCOPES` for pruned milestones, otherwise
+/// the exit-criteria table of `docs/milestones/<scope>-*.md`.
 fn scope_ids(spec: &Spec, scope: &str) -> Result<BTreeSet<String>, String> {
-    let file = repo::files("docs/milestones", &["md"])
-        .into_iter()
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&format!("{scope}-")))
-        })
-        .ok_or_else(|| format!("no docs/milestones/{scope}-*.md"))?;
     let areas = spec.area_set();
     let mut ids = BTreeSet::new();
-    for t in tables(&repo::read(&file)?) {
-        // Further columns (e.g. results at the exit review) are allowed; only Criteria is read.
-        if t.header
-            .starts_with(&["Area".to_owned(), "Criteria".to_owned()])
-        {
-            for (_, row) in t.rows {
-                for r in scan_ids(row.get(1).map_or("", String::as_str), &areas) {
-                    ids.extend(spec.expand(&r.area, r.number, r.range_end));
+    if let Some((_, list)) = CLOSED_SCOPES.iter().find(|(s, _)| *s == scope) {
+        for r in scan_ids(list, &areas) {
+            ids.extend(spec.expand(&r.area, r.number, r.range_end));
+        }
+    } else {
+        let file = repo::files("docs/milestones", &["md"])
+            .into_iter()
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&format!("{scope}-")))
+            })
+            .ok_or_else(|| format!("no docs/milestones/{scope}-*.md"))?;
+        for t in tables(&repo::read(&file)?) {
+            // Further columns (e.g. results at the exit review) are allowed; only Criteria is read.
+            if t.header
+                .starts_with(&["Area".to_owned(), "Criteria".to_owned()])
+            {
+                for (_, row) in t.rows {
+                    for r in scan_ids(row.get(1).map_or("", String::as_str), &areas) {
+                        ids.extend(spec.expand(&r.area, r.number, r.range_end));
+                    }
                 }
             }
         }
-    }
-    if ids.is_empty() {
-        return Err(format!("{}: no Area/Criteria exit table", repo::rel(&file)));
+        if ids.is_empty() {
+            return Err(format!("{}: no Area/Criteria exit table", repo::rel(&file)));
+        }
     }
     // A withdrawn or deleted requirement (00-introduction.md §5.2) has nothing left to trace.
     ids.retain(|id| {
