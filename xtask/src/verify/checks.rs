@@ -196,6 +196,7 @@ pub const VERUS: PathList = PathList {
         "crates/ccsds-core/src/kernel.rs",
         "crates/ccsds-sdls/src/kernel.rs",
         "crates/ccsds-sync/src/tc_kernel.rs",
+        "crates/ccsds-sync/src/tm_coding_kernel.rs",
     ],
 };
 
