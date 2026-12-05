@@ -864,6 +864,23 @@ mod tests {
         let sd = rs_decode(scfg, &scb, &mut sout).unwrap();
         assert_eq!(sd.corrected_symbols(), 2);
         assert_eq!(&sout[..], &info[..246]);
+
+        // A received shortened codeblock whose closest full-length codeword has a non-zero
+        // symbol in the virtual-fill prefix (p < q) must be rejected as Malformed.
+        let full_cfg = RsConfig::new(RsCapability::E16, InterleaveDepth::I1, 0).unwrap();
+        let short_cfg = RsConfig::new(RsCapability::E16, InterleaveDepth::I1, 10).unwrap();
+        let mut full_msg = [0u8; 223];
+        full_msg[0] = 0x55;
+        let mut full_cb = [0u8; 255];
+        assert_eq!(rs_encode(full_cfg, &full_msg, &mut full_cb).unwrap(), 255);
+        let mut short_out = [0xEEu8; 213];
+        assert_eq!(
+            rs_decode(short_cfg, &full_cb[10..], &mut short_out)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Malformed
+        );
+        assert_eq!(short_out, [0xEEu8; 213]);
     }
 
     #[test]
