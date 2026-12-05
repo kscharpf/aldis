@@ -90,7 +90,7 @@ A subset library (GEN-009), built with a subset of the features of `ccsds-ffi`, 
 
 ## 10. Details settled for the M1 codecs
 
-The C ABI of `ccsds-time`, `ccsds-spp`, and `ccsds-epp` ([M2 plan](../milestones/m2-frame-codecs.md) WP-0c) settles these details of the rules above, following D4 and D5. The frame codecs and the engines follow them.
+The C ABI of `ccsds-time`, `ccsds-spp`, and `ccsds-epp` (M2 plan WP-0c) settles these details of the rules above, following D4 and D5. The frame codecs and the engines follow them.
 
 - **Status codes** (CABI-020; OI-57 convention 3): a function returns a `uint32_t`, `CCSDS_OK` (0) or `CCSDS_ERR_<KIND>`, whose value is the catalogue code of the kind, so that a too-short prefix returns `CCSDS_ERR_INCOMPLETE` (2, M2 plan D14) and `ccsds_error_detail_t::kind` equals the status. The constants are the enumerators of `ccsds_status`, a mirror enum (§10 "Flags and enumerations") that no return type of the header uses. `cargo xtask status --write` generates it (`src/status.rs`) from the error catalogue of 03 §9, with a `const _` assertion per row that the constant equals `ErrorKind::<Kind>.code()`, so a code that differs from `ccsds-core` fails the build; a test checks that every `ErrorKind::ALL` entry has its constant, in order, and the header test checks the enumerators against the committed header. The negative convention, the negated `status`, and the parenthesized `#define`s are gone.
 - **Detail** (CABI-021): `ccsds_error_detail_t` is `{ uint32_t kind; uint16_t field; uint16_t detail; uint64_t needed, expected, found; }`, 32 octets. The library writes the whole struct, only when the call fails; a misaligned pointer fails the call before it does anything. `kind` is the catalogue code, the status the call returns, `field` the field code of 03 §9.1 or 0, and `detail` one of `CCSDS_DETAIL_NONE`, `_NEEDED`, `_EXPECTED`. The field codes are published as `CCSDS_FIELD_*` constants, generated from the catalogue.
@@ -110,7 +110,7 @@ The C ABI of `ccsds-time`, `ccsds-spp`, and `ccsds-epp` ([M2 plan](../milestones
 
 ## 11. Details settled for the frame codecs
 
-The C ABI of `ccsds-tm` ([M2 plan](../milestones/m2-frame-codecs.md) WP-2 module 7, #94) settles these details for the frame codecs, following D14. The C ABI of `ccsds-tc`, `ccsds-aos`, and `ccsds-uslp` follows them (maintainer decisions 2026-10-24).
+The C ABI of `ccsds-tm` (M2 plan WP-2 module 7, #94) settles these details for the frame codecs, following D14. The C ABI of `ccsds-tc`, `ccsds-aos`, and `ccsds-uslp` follows them (maintainer decisions 2026-10-24).
 
 - **Arrays of configuration structs**: an array of configuration structs, such as the virtual channels of a master channel, is a C array: a pointer and a count, the stride being `sizeof` of the struct. The pointer must be aligned for the struct, and the array must not wrap the address space or exceed `PTRDIFF_MAX`; otherwise the call is `CCSDS_ERR_INVALID_FIELD`.
 - **Master channels**: a master channel configuration embeds its physical channel configuration as a struct, as the Rust constructor takes it. A call that needs the per-VC configuration takes one master channel; a caller with several master channels on one physical channel reads the SCID with the header decoder first. The Rust lookup over several master channels has no C form.

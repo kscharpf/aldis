@@ -1,6 +1,6 @@
 # Derivation: TM Transfer Frame vectors
 
-The worked derivation that [07-test-vectors.md](../../07-test-vectors.md) TV-020 asks for a `hand-derived` vector file, for `test-vectors/tm/*.json` (TM-001…TM-011; [M2 plan](../../milestones/m2-frame-codecs.md) WP-2). 132.0-B-3 prints no example frame, only the first OID octets of Annex D, and no independent implementation has been run against these vectors yet (D15), so one frame is taken apart here by hand, field by field, and one frame is assembled. The other cases' values come from the independent Python model [`test-vectors/models/tm_frame.py`](../../../test-vectors/models/tm_frame.py) that the provenance notes name; this derivation checks that model on two cases.
+The worked derivation that [07-test-vectors.md](../../07-test-vectors.md) TV-020 asks for a `hand-derived` vector file, for `test-vectors/tm/*.json` (TM-001…TM-011; M2 plan WP-2). 132.0-B-3 prints no example frame, only the first OID octets of Annex D, and no independent implementation has been run against these vectors yet (D15), so one frame is taken apart here by hand, field by field, and one frame is assembled. The other cases' values come from the independent Python model [`test-vectors/models/tm_frame.py`](../../../test-vectors/models/tm_frame.py) that the provenance notes name; this derivation checks that model on two cases.
 
 ## 1. The format
 

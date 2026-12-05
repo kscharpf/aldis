@@ -1,6 +1,6 @@
 # Derivation: AOS Frame Header Error Control vectors
 
-The worked derivation that [07-test-vectors.md](../../07-test-vectors.md) TV-020 asks for a `hand-derived` vector file, for `test-vectors/aos/fhec_*.json` (AOS-013, AOS-014; [M2 plan](../../milestones/m2-frame-codecs.md) D10, WP-4). 732.0 prints no worked FHEC example, and no independent implementation has been run against these vectors yet (D15), so one encoding and one correction are worked here by hand, step by step. The other cases' values come from the independent Python model the provenance notes describe; this derivation checks that model on two cases.
+The worked derivation that [07-test-vectors.md](../../07-test-vectors.md) TV-020 asks for a `hand-derived` vector file, for `test-vectors/aos/fhec_*.json` (AOS-013, AOS-014; M2 plan D10, WP-4). 732.0 prints no worked FHEC example, and no independent implementation has been run against these vectors yet (D15), so one encoding and one correction are worked here by hand, step by step. The other cases' values come from the independent Python model the provenance notes describe; this derivation checks that model on two cases.
 
 ## 1. The code
 

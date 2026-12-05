@@ -37,7 +37,7 @@ metal-ccsds is written so that **invalid values cannot be constructed** (RS-020,
 ## 4. Where this is tracked
 
 - **GEN-015** ([design rules](02-design-rules.md) §1) states the assumption; it is verified by inspection of this document.
-- **The hazard and failure-mode analysis** at the M2 exit ([M2 plan](milestones/m2-frame-codecs.md) WP-8) includes an upset in unprotected memory as a failure mode, with this assumption as its control.
+- **The hazard and failure-mode analysis** at the M2 exit (M2 plan WP-8) includes an upset in unprotected memory as a failure mode, with this assumption as its control.
 - **Engine-state hardening options** (option **(a)** is the active baseline for full SEU protection; option **(c)** is implemented as an opt-in defense-in-depth layer):
   - **(a)** rely on platform EDAC/ECC and scrubbing (required for full protection against arbitrary memory corruption, including invalid Rust enum discriminants);
   - **(b)** keep long-lived state in its raw wire form and parse it on each use, so that a corrupted value fails the parse instead of being undefined;

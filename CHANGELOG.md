@@ -403,7 +403,7 @@ Milestone 3: COP-1 (FOP-1 and FARM-1 engines, their C ABI, hazard analysis).
 ## [0.3.0-m2] — 2026-10-27
 
 ### Added
-- Native C++ vector tooling (C0 WP-4, [docs/milestones/c0-foundations.md](docs/milestones/c0-foundations.md) D5;
+- Native C++ vector tooling (C0 WP-4, docs/milestones/c0-foundations.md D5;
   CPP-053, CPP-034, TV-012), test-only, in `cpp/vectors/`: a case model of literal types and one
   `constexpr` check function per core operation, shared by every runner; a host loader
   (nlohmann/json) that follows the vector schemas and the exact match of TV-012, and keeps the
@@ -629,7 +629,7 @@ Milestone 3: COP-1 (FOP-1 and FARM-1 engines, their C ABI, hazard analysis).
   exit (`exerciser/src/target.rs`, `exerciser/link-leon3.x`).
 - Verification image: Clippy on the tooling nightly, and Ubuntu's `binutils-sparc64-linux-gnu`
   (GNU ld 2.42) and `qemu-system-sparc` (QEMU 8.2.2), with their upstream versions asserted.
-- Plan for milestone M2, frame codecs ([docs/milestones/m2-frame-codecs.md](docs/milestones/m2-frame-codecs.md)): WP-0 with the C ABI of the M1 codecs, the field-code catalogue, and the shared property-test strategies, after which C1 can start; then `aldis-tm`, `aldis-tc`, `aldis-aos`, and `aldis-uslp`, each with its C ABI functions, vectors through the Rust API and the C ABI, and the M1 gates. Decisions D1–D17 accepted 2026-10-20. Linked from the roadmap and the docs index.
+- Plan for milestone M2, frame codecs (docs/milestones/m2-frame-codecs.md): WP-0 with the C ABI of the M1 codecs, the field-code catalogue, and the shared property-test strategies, after which C1 can start; then `aldis-tm`, `aldis-tc`, `aldis-aos`, and `aldis-uslp`, each with its C ABI functions, vectors through the Rust API and the C ABI, and the M1 gates. Decisions D1–D17 accepted 2026-10-20. Linked from the roadmap and the docs index.
 - Open issues OI-33 (frame anomaly flags and API-032), OI-34 (frame requirements that cross crates under GEN-002), and OI-35 (USLP and AOS readings found while planning M2) in [docs/09-open-issues.md](docs/09-open-issues.md); OI-04 records the reading of 732.0-B-4, which confirms AOS-002, AOS-003, and the FHEC for `Issue4Compatible`.
 - USLP-014 (USLP Frame Validation Checks, 732.1 §4.3.11.3) and USLP-015 (Frame Delimiting and Fill
   Data Removal, 732.1 §4.3.11.2) in [docs/standards/uslp-frame.md](docs/standards/uslp-frame.md),
@@ -1273,7 +1273,7 @@ Milestone 3: COP-1 (FOP-1 and FARM-1 engines, their C ABI, hazard analysis).
 
 ## [0.2.0-m1] — 2026-10-20
 
-Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Packet codecs `aldis-time`, `aldis-spp`, and `aldis-epp`, with their vectors, cross-checks, fuzz targets, and on-target exerciser runs ([plan](docs/milestones/m1-packets-time.md)). Each section lists the M1 changes first, then the shared verification tooling (the local merge gate), then the work in progress on the native C++ foundations (C0) and the reference application (A0).
+Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Packet codecs `aldis-time`, `aldis-spp`, and `aldis-epp`, with their vectors, cross-checks, fuzz targets, and on-target exerciser runs. Each section lists the M1 changes first, then the shared verification tooling (the local merge gate), then the work in progress on the native C++ foundations (C0) and the reference application (A0).
 
 ### Added
 - VER-055: every tool and document the specification depends on is free for this project; no commercial tools or purchased documents. PR template checklist item.
@@ -1349,7 +1349,7 @@ Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Pa
 - `cargo xtask verify` (`xtask/src/verify/`): the verification run that gates merges (VER-056…VER-058, OI-31). It runs one check per former pull-request job of `ci.yml` and `cpp.yml`, under the same names, in a pinned image (`xtask/verify/Containerfile`) on a fresh checkout of HEAD. It writes an evidence record to `target/verify/<commit>/record.json`; `--publish` pushes the record as a git note under `refs/notes/verify` and sets the commit status `aldis/verify`. `verify check` re-checks a published record.
 - `.github/workflows/verify.yml` (VER-060): the same verification run on a GitHub-hosted runner, started only by hand on a branch (`gh workflow run verify.yml --ref <branch>`). It publishes the record and status like a local run; the record's new `source` field and the status's link name the run.
 - `setup_cpp.py versions`: checks the installed C++ tools against `cpp/toolchains.lock` without reinstalling them; the script no longer calls `sudo` when it runs as root.
-- Plan for milestone C0, the foundations of the native C++ implementation ([docs/milestones/c0-foundations.md](docs/milestones/c0-foundations.md)): pinned GCC 14 and Clang 23 toolchains, CMake presets for the host and bare-metal targets, C++ CI jobs, the freestanding link check, CodeQL Coding Standards, the IKOS evaluation, and the port of `aldis-core` to `aldis_core`. Decisions D1–D19 are proposed.
+- Plan for milestone C0, the foundations of the native C++ implementation (docs/milestones/c0-foundations.md): pinned GCC 14 and Clang 23 toolchains, CMake presets for the host and bare-metal targets, C++ CI jobs, the freestanding link check, CodeQL Coding Standards, the IKOS evaluation, and the port of `aldis-core` to `aldis_core`. Decisions D1–D19 are proposed.
 - Open issues OI-27 (how a field identifier crosses the C ABI) and OI-28 (CPP-001 and header-only code) in [docs/09-open-issues.md](docs/09-open-issues.md).
 - C0 WP-0: pinned C++ toolchains in `cpp/toolchains.lock` (CPP-001, CPP-003): LLVM 23.1.3, Ubuntu 24.04 GCC 14.2.0 (host and s390x cross), Arm GNU Toolchain 14.3.Rel1, xPack RISC-V GCC 14.3.0-1, Gaisler BCC2 2.2.4 (GCC 10.2.0, LEON3, non-gating), CMake 4.4.4, Ninja 1.13.2, QEMU 8.2.2, and the CodeQL 2.21.4 bundle with the Coding Standards packs 2.62.0, each with its download URL and SHA-256 or exact package version.
 - Composite action `.github/actions/setup-cpp`, the counterpart of `setup-rust`: installs exactly the locked versions, caches archives by checksum, and checks and prints every version.
@@ -1369,7 +1369,7 @@ Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Pa
 - The C++-only modules `bytes.hpp`, the one audited place with raw element access (CPP-031), and `arith.hpp`, the wrapping, checked, and saturating helpers that no unsigned operation in them overflows (CPP-032).
 - The test-only `FixedPatternSecurity` hook in `cpp/testing/` (target `aldis::core_test_hooks`, never installed).
 - GoogleTest ports of every `aldis-core` unit test with the same `// req:` IDs, plus tests of the C++-only behaviour and `noexcept`/trivially-copyable checks of the public API; the property tests become seeded randomized tests.
-- Plan for milestone A0 (reference application scenario): [docs/milestones/a0-scenario.md](docs/milestones/a0-scenario.md), with proposed decisions on the mission story, APID and channel plans, time model, loopback link, scripted faults, golden-trace format, and the `refapp/` workspace.
+- Plan for milestone A0 (reference application scenario): docs/milestones/a0-scenario.md, with proposed decisions on the mission story, APID and channel plans, time model, loopback link, scripted faults, golden-trace format, and the `refapp/` workspace.
 - Open issues OI-23 (golden traces and the vector suite), OI-24 (out-of-process nodes in the reference application), OI-25 (framework trace format), and OI-26 (spacecraft ID for the reference scenario) in [docs/09-open-issues.md](docs/09-open-issues.md).
 - Scenario of the reference application, [docs/reference-application.md](docs/reference-application.md), with the new requirement area APP (APP-001…APP-108): flight and ground roles, nominal timeline, APIDs and packet layouts, TM/TC link plan with COP-1 parameters, time model, link model and scripted faults, golden-trace format, node interface and protocol, and implementation rules for `refapp/`. The spacecraft ID `0x155` is proposed and labelled fictional pending OI-26.
 - `refapp/`: workspace skeleton of the reference application (A0 WP-2): `refapp-scenario` (generated scenario constants and the node interface), empty `refapp-flight` (`no_std`, no heap) and `refapp-ground` nodes, and `refapp-harness` (scheduler and link model, golden-trace writer, canonical-form check, comparator, scenario schema and code generator). The scenario file `refapp/scenario/scenario.json` and the header-only golden trace `refapp/golden/a0-empty.jsonl`. See [refapp/README.md](refapp/README.md).
@@ -1410,7 +1410,7 @@ Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Pa
 - Branch protection on `main` requires the commit status `aldis/verify` and branches that are up to date with `main` (VER-058); `docs/verification/analysis-records.md` records it.
 - OI-27 resolved (maintainer): field identifiers get stable numeric field codes, catalogued in `docs/03-api-model.md` §9.1 (new API-082) and carried by the C ABI (CABI-021, CPP-021). The catalogue and the Rust `FieldId` code are added in M2 WP-0.
 - OI-28 resolved (maintainer): CPP-001 reworded. Aldis builds and the installed package require exactly C++20, the headers reject older standards, and later standards are allowed but not verified.
-- Milestone C0 started ([docs/milestones/c0-foundations.md](docs/milestones/c0-foundations.md)).
+- Milestone C0 started (docs/milestones/c0-foundations.md).
 - `docs/profiles/cpp.md` §5: `modernize-use-trailing-return-type` disabled (style only), and a second table lists the checks tests and tools relax for GoogleTest.
 - `AGENTS.md`: the checks to run when changing `cpp/`.
 - `docs/profiles/cpp.md` §5: `readability-identifier-length` and `bugprone-easily-swappable-parameters` disabled for the whole C++ code base, each with its reason (CPP-041); `cpp/.clang-format` keeps `NOLINT` comments on one line.
@@ -1437,7 +1437,7 @@ Milestone 1, Packets and time: the time code, Space Packet, and Encapsulation Pa
 
 ## [0.1.0-m0] — 2026-10-16
 
-Milestone 0, Foundations: repository, CI, verification tooling, and a verified `aldis-core` ([plan](docs/milestones/m0-foundations.md)).
+Milestone 0, Foundations: repository, CI, verification tooling, and a verified `aldis-core`.
 
 ### Added
 - `xtask` tooling (`cargo xtask help`): `spec-lint` (requirement tables and every ID reference), `trace [--scope m0] [--strict]` (requirement → artefact matrix), `vectors validate`, `vectors schema [--check]`, `links`, `layers`, and `ci`.
