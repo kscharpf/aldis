@@ -27,8 +27,9 @@ const fn u8_to_usize(x: u8) -> usize {
     x as usize
 }
 
-/// GF(2^8) antilog table (`exp[i] = alpha^i` for `i in 0..510`, `alpha = 2`).
-const GF_EXP: [u8; 510] = build_gf_exp();
+/// GF(2^8) antilog table (`exp[i] = alpha^i` for `i in 0..512`, `alpha = 2`).
+/// Length 512 lets LLVM prove `u8 + u8 <= 510 < 512` with zero bounds-check panic paths (GEN-020).
+const GF_EXP: [u8; 512] = build_gf_exp();
 /// GF(2^8) log table (`log[alpha^i] = i` for non-zero elements).
 const GF_LOG: [u8; 256] = build_gf_log();
 /// Code generator polynomial for E = 16 (`g[0..=32]`, degree 32; 131.0-B-6 §5.3.4, Annex G).
@@ -36,8 +37,8 @@ const RS_GEN_E16: [u8; 33] = build_rs_gen_e16();
 /// Code generator polynomial for E = 8 (`g[0..=16]`, degree 16; 131.0-B-6 §5.3.4, Annex G).
 const RS_GEN_E8: [u8; 17] = build_rs_gen_e8();
 
-const fn build_gf_exp() -> [u8; 510] {
-    let mut exp = [0u8; 510];
+const fn build_gf_exp() -> [u8; 512] {
+    let mut exp = [0u8; 512];
     let mut x: u8 = 1;
     let mut i: usize = 0;
     // bound: 255 iterations (i = 0..255, non-zero elements of GF(2^8))
@@ -45,7 +46,7 @@ const fn build_gf_exp() -> [u8; 510] {
         #[expect(
             clippy::indexing_slicing,
             clippy::arithmetic_side_effects,
-            reason = "const table builder: i < 255 so i and i + 255 are < 510"
+            reason = "const table builder: i < 255 so i and i + 255 are < 512"
         )]
         {
             exp[i] = x;
@@ -54,6 +55,8 @@ const fn build_gf_exp() -> [u8; 510] {
         x = gf_mul(x, 2);
         i = i.saturating_add(1);
     }
+    exp[510] = exp[0];
+    exp[511] = exp[1];
     exp
 }
 
@@ -143,7 +146,7 @@ const fn gf_mul_fast(a: u8, b: u8) -> u8 {
     }
     #[expect(
         clippy::indexing_slicing,
-        reason = "u8 indices < 256 == GF_LOG.len(); la, lb <= 254 so sum <= 508 < GF_EXP.len()"
+        reason = "u8 indices < 256 == GF_LOG.len(); u8 + u8 <= 510 < GF_EXP.len() (512)"
     )]
     {
         let la = GF_LOG[u8_to_usize(a)];
@@ -729,7 +732,9 @@ pub fn rs_decode(config: RsConfig, codeblock: &[u8], out: &mut [u8]) -> Result<R
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        InterleaveDepth, RS_GEN_E8, RS_GEN_E16, RsCapability, RsConfig, rs_decode, rs_encode,
+        GF_EXP, GF_LOG, InterleaveDepth, RS_GEN_E8, RS_GEN_E16, RsCapability, RsConfig,
+        build_gf_exp, build_gf_log, build_rs_gen_e8, build_rs_gen_e16, gf_inv, rs_decode,
+        rs_encode,
     };
     use crate::tm_coding_kernel::{conv_to_dual, dual_to_conv};
     use ccsds_core::{ErrorDetail, ErrorKind};
@@ -737,6 +742,11 @@ mod tests {
     #[test]
     fn dual_basis_is_exact_bijection_and_generators_match_annex_g() {
         // req: SYNC-029, SYNC-030
+        assert_eq!(build_gf_exp(), GF_EXP);
+        assert_eq!(build_gf_log(), GF_LOG);
+        assert_eq!(build_rs_gen_e16(), RS_GEN_E16);
+        assert_eq!(build_rs_gen_e8(), RS_GEN_E8);
+        assert_eq!(gf_inv(0), 0);
         for x in 0u8..=255 {
             assert_eq!(dual_to_conv(conv_to_dual(x)), x);
             assert_eq!(conv_to_dual(dual_to_conv(x)), x);

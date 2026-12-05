@@ -73,24 +73,15 @@ impl ConvolutionalEncoder {
     /// Encodes `input` octets into `2 * input.len()` octets in `out` (131.0-B-6 §4.3; SYNC-033).
     ///
     /// # Errors
-    /// - `OutOfRange` if `2 * input.len()` overflows `usize`.
     /// - `BufferTooSmall { needed }` if `out.len() < needed`, leaving `out` and encoder state
     ///   untouched (API-022).
     pub fn encode_octets(&mut self, input: &[u8], out: &mut [u8]) -> Result<usize> {
-        let Some(needed) = input.len().checked_mul(2) else {
-            return Err(Error::new(ErrorKind::OutOfRange));
-        };
-        if out.len() < needed {
+        let needed = input.len().saturating_mul(2);
+        let Some(dst) = out.get_mut(..needed) else {
             return Err(Error::buffer_too_small(needed));
-        }
-        let mut cursor = out;
-        for &byte in input {
-            let pair = self.encode_octet(byte);
-            let Some((dst, rest)) = cursor.split_at_mut_checked(2) else {
-                return Err(Error::buffer_too_small(needed));
-            };
-            crate::copy_octets(dst, &pair);
-            cursor = rest;
+        };
+        for (&byte, pair_dst) in input.iter().zip(dst.as_chunks_mut::<2>().0.iter_mut()) {
+            *pair_dst = self.encode_octet(byte);
         }
         Ok(needed)
     }
@@ -131,25 +122,21 @@ pub fn conv_encode(input: &[u8], out: &mut [u8]) -> Result<usize> {
 /// state `0`, writing `2 * (input.len() + 1)` symbol octets to `out`.
 ///
 /// # Errors
-/// - `OutOfRange` if `2 * (input.len() + 1)` overflows `usize`.
 /// - `BufferTooSmall { needed }` if `out.len() < needed`, leaving `out` untouched (API-022).
 pub fn conv_encode_terminated(input: &[u8], out: &mut [u8]) -> Result<usize> {
-    let Some(with_flush) = input.len().checked_add(1) else {
-        return Err(Error::new(ErrorKind::OutOfRange));
-    };
-    let Some(needed) = with_flush.checked_mul(2) else {
-        return Err(Error::new(ErrorKind::OutOfRange));
-    };
-    if out.len() < needed {
+    let needed = input.len().saturating_add(1).saturating_mul(2);
+    let Some(dst) = out.get_mut(..needed) else {
         return Err(Error::buffer_too_small(needed));
-    }
+    };
     let mut enc = ConvolutionalEncoder::new();
-    let n = enc.encode_octets(input, out)?;
-    let Some((_, tail_out)) = out.split_at_mut_checked(n) else {
-        return Err(Error::buffer_too_small(needed));
-    };
-    let f = enc.flush(tail_out)?;
-    Ok(n.saturating_add(f))
+    let pairs = dst.as_chunks_mut::<2>().0;
+    for (&byte, pair_dst) in input.iter().zip(pairs.iter_mut()) {
+        *pair_dst = enc.encode_octet(byte);
+    }
+    if let Some(last) = pairs.last_mut() {
+        *last = enc.encode_octet(0);
+    }
+    Ok(needed)
 }
 
 /// Precomputed 2-bit output `(c1 << 1) | c2_inv` for each `(prev_state, in_bit)` transition.
@@ -219,15 +206,11 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
     }
     let total_octets = symbols.len() / 2;
     let info_len = total_octets.saturating_sub(1);
-    if out.len() < info_len {
+    let Some(dst) = out.get_mut(..info_len) else {
         return Err(Error::buffer_too_small(info_len));
-    }
-
-    // Zero output slice before writing bits.
-    if let Some((dst, _)) = out.split_at_mut_checked(info_len) {
-        for b in dst {
-            *b = 0;
-        }
+    };
+    for b in dst.iter_mut() {
+        *b = 0;
     }
 
     let total_bits = total_octets.saturating_mul(8);
@@ -303,7 +286,7 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
             if emit_idx < info_bits {
                 #[expect(clippy::indexing_slicing, reason = "best_state < 64 == NUM_STATES")]
                 let oldest = ((paths[best_state] >> 63) & 1).to_le_bytes()[0];
-                set_out_bit(out, emit_idx, oldest);
+                set_out_bit(dst, emit_idx, oldest);
             }
         }
     }
@@ -317,7 +300,7 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
         if bit_idx < info_bits {
             let shift = remaining_total.saturating_sub(1).saturating_sub(i);
             let bit = ((final_path >> shift) & 1).to_le_bytes()[0];
-            set_out_bit(out, bit_idx, bit);
+            set_out_bit(dst, bit_idx, bit);
         }
     }
 
@@ -328,13 +311,15 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        ConvolutionalEncoder, conv_decode_terminated, conv_encode, conv_encode_terminated,
+        ConvolutionalEncoder, OUTPUT_TABLE, build_output_table, conv_decode_terminated,
+        conv_encode, conv_encode_terminated,
     };
     use ccsds_core::{ErrorDetail, ErrorKind};
 
     #[test]
     fn encoder_all_zeros_inverts_g2_only() {
         // req: SYNC-033
+        assert_eq!(build_output_table(), OUTPUT_TABLE);
         // All-zero input gives c1 = 0, !c2 = 1 for every bit -> 0101_0101 = 0x55.
         let mut out = [0u8; 8];
         let n = conv_encode(&[0x00; 4], &mut out).unwrap();

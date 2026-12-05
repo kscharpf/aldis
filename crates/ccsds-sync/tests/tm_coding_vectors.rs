@@ -205,26 +205,25 @@ fn run(case: &CodecCase) -> Outcome {
     }
 }
 
-fn check(name: &str) {
-    let path = format!("tm-coding/{name}.json");
-    let report = run_codec_file(&path, run);
+fn check(path: &str) {
+    let report = run_codec_file(path, run);
     report.assert_passed();
 }
 
 #[test]
 fn rs_255_223() {
     // req: SYNC-029, SYNC-030, SYNC-031, SYNC-032, TV-012, TV-023
-    check("rs_255_223");
+    check("tm-coding/rs_255_223.json");
 }
 
 #[test]
 fn rs_255_239() {
     // req: SYNC-029, SYNC-030, SYNC-031, SYNC-032, TV-012, TV-023
-    check("rs_255_239");
+    check("tm-coding/rs_255_239.json");
 }
 
 #[test]
 fn conv_r12_k7() {
     // req: SYNC-033, SYNC-034, SYNC-035, TV-012, TV-023
-    check("conv_r12_k7");
+    check("tm-coding/conv_r12_k7.json");
 }
