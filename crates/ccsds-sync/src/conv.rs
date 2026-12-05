@@ -129,12 +129,12 @@ pub fn conv_encode_terminated(input: &[u8], out: &mut [u8]) -> Result<usize> {
         return Err(Error::buffer_too_small(needed));
     };
     let mut enc = ConvolutionalEncoder::new();
-    let pairs = dst.as_chunks_mut::<2>().0;
-    for (&byte, pair_dst) in input.iter().zip(pairs.iter_mut()) {
+    for (&byte, pair_dst) in input
+        .iter()
+        .chain(core::iter::once(&0u8))
+        .zip(dst.as_chunks_mut::<2>().0.iter_mut())
+    {
         *pair_dst = enc.encode_octet(byte);
-    }
-    if let Some(last) = pairs.last_mut() {
-        *last = enc.encode_octet(0);
     }
     Ok(needed)
 }
@@ -173,15 +173,23 @@ const fn pair_distance(rx: u8, expected: u8) -> u16 {
     }
 }
 
-/// Writes one decoded bit (`0` or `1`) at bit index `bit_idx` (MSB first) in `out`.
+/// Pushes one decoded bit (MSB first) into an output byte accumulator, flushing to `out_iter`
+/// every 8 bits.
 #[inline]
-fn set_out_bit(out: &mut [u8], bit_idx: usize, bit: u8) {
-    let byte_idx = bit_idx / 8;
-    let bit_shift = 7usize.saturating_sub(bit_idx % 8);
-    if (bit & 1) != 0
-        && let Some(slot) = out.get_mut(byte_idx)
-    {
-        *slot |= 1u8 << bit_shift;
+fn push_out_bit(
+    out_iter: &mut core::slice::IterMut<'_, u8>,
+    cur_byte: &mut u8,
+    cur_bits: &mut u8,
+    bit: u8,
+) {
+    *cur_byte = (*cur_byte << 1) | (bit & 1);
+    *cur_bits = cur_bits.saturating_add(1);
+    if *cur_bits == 8 {
+        for slot in out_iter.by_ref().take(1) {
+            *slot = *cur_byte;
+        }
+        *cur_byte = 0;
+        *cur_bits = 0;
     }
 }
 
@@ -209,9 +217,9 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
     let Some(dst) = out.get_mut(..info_len) else {
         return Err(Error::buffer_too_small(info_len));
     };
-    for b in dst.iter_mut() {
-        *b = 0;
-    }
+    let mut out_iter = dst.iter_mut();
+    let mut cur_byte: u8 = 0;
+    let mut cur_bits: u8 = 0;
 
     let total_bits = total_octets.saturating_mul(8);
     let info_bits = info_len.saturating_mul(8);
@@ -269,7 +277,7 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
         }
 
         // Renormalize metrics to prevent u16 saturation on long streams.
-        if min_m > 0 && min_m < INF_METRIC {
+        if min_m > 0 {
             for m in &mut next_metrics {
                 if *m < INF_METRIC {
                     *m = m.saturating_sub(min_m);
@@ -281,13 +289,11 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
         paths = next_paths;
 
         // Once the 64-bit sliding window is full, emit the oldest bit of the best path.
+        // Since `total_bits = info_bits + 8`, `t - 63 < info_bits` always holds here.
         if t >= 63 {
-            let emit_idx = t.saturating_sub(63);
-            if emit_idx < info_bits {
-                #[expect(clippy::indexing_slicing, reason = "best_state < 64 == NUM_STATES")]
-                let oldest = ((paths[best_state] >> 63) & 1).to_le_bytes()[0];
-                set_out_bit(dst, emit_idx, oldest);
-            }
+            #[expect(clippy::indexing_slicing, reason = "best_state < 64 == NUM_STATES")]
+            let oldest = ((paths[best_state] >> 63) & 1).to_le_bytes()[0];
+            push_out_bit(&mut out_iter, &mut cur_byte, &mut cur_bits, oldest);
         }
     }
 
@@ -300,7 +306,7 @@ pub fn conv_decode_terminated(symbols: &[u8], out: &mut [u8]) -> Result<usize> {
         if bit_idx < info_bits {
             let shift = remaining_total.saturating_sub(1).saturating_sub(i);
             let bit = ((final_path >> shift) & 1).to_le_bytes()[0];
-            set_out_bit(dst, bit_idx, bit);
+            push_out_bit(&mut out_iter, &mut cur_byte, &mut cur_bits, bit);
         }
     }
 

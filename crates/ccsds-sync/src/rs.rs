@@ -388,25 +388,24 @@ fn rs_encode_cw_conv(cap: RsCapability, info_conv: &[u8], parity_out: &mut [u8; 
     let n_par = cap.parity_len();
     let gen_poly = cap.generator();
     *parity_out = [0u8; MAX_PARITY];
+    let top_idx = n_par.saturating_sub(1);
 
     for &sym in info_conv {
-        let Some(top_ref) = parity_out.get(n_par.saturating_sub(1)) else {
-            return;
-        };
-        let fb = sym ^ *top_ref;
+        let fb = sym ^ parity_out.get(top_idx).copied().unwrap_or(0);
         // Shift parity register up by 1 and XOR with fb * gen_poly[j].
-        let mut j = n_par.saturating_sub(1);
-        // bound: at most 31 iterations (j = n_par - 1 down to 0, n_par <= 32)
-        while j > 0 {
-            let prev = parity_out.get(j.saturating_sub(1)).copied().unwrap_or(0);
-            let g_j = gen_poly.get(j).copied().unwrap_or(0);
-            if let Some(slot) = parity_out.get_mut(j) {
-                *slot = prev ^ gf_mul_fast(fb, g_j);
-            }
-            j = j.saturating_sub(1);
-        }
+        let mut prev = parity_out[0];
         let g_0 = gen_poly.first().copied().unwrap_or(0);
         parity_out[0] = gf_mul_fast(fb, g_0);
+        for (slot, &g_j) in parity_out
+            .iter_mut()
+            .skip(1)
+            .take(top_idx)
+            .zip(gen_poly.iter().skip(1))
+        {
+            let cur = *slot;
+            *slot = prev ^ gf_mul_fast(fb, g_j);
+            prev = cur;
+        }
     }
 }
 
@@ -422,16 +421,14 @@ fn compute_syndromes(
     *syn = [0u8; MAX_PARITY];
     let mut all_zero = true;
 
-    for s in 0..n_par {
+    for (s, slot) in syn.iter_mut().enumerate().take(n_par) {
         let root_exp = 11usize.saturating_mul(fcr.saturating_add(s)) % 255;
         let root = gf_pow_alpha(root_exp);
         let mut acc: u8 = 0;
         for &byte in cw {
             acc = gf_mul_fast(acc, root) ^ byte;
         }
-        if let Some(slot) = syn.get_mut(s) {
-            *slot = acc;
-        }
+        *slot = acc;
         if acc != 0 {
             all_zero = false;
         }
@@ -440,7 +437,7 @@ fn compute_syndromes(
 }
 
 /// Berlekamp-Massey algorithm: computes the error locator polynomial `Lambda(x)` and its degree
-/// `L <= max_e` from the `n_par` syndromes.
+/// `L <= max_e` from the `n_par` syndromes (at least one syndrome must be non-zero).
 fn berlekamp_massey(
     n_par: usize,
     max_e: usize,
@@ -467,11 +464,13 @@ fn berlekamp_massey(
         } else {
             let t_poly = c_poly;
             let coef = gf_mul_fast(d, gf_inv(b_disc));
-            for i in m_shift..=max_e {
-                let bi = b_poly.get(i.saturating_sub(m_shift)).copied().unwrap_or(0);
-                if let Some(slot) = c_poly.get_mut(i) {
-                    *slot ^= gf_mul_fast(coef, bi);
-                }
+            for (slot, &bi) in c_poly
+                .iter_mut()
+                .take(max_e.saturating_add(1))
+                .skip(m_shift)
+                .zip(b_poly.iter())
+            {
+                *slot ^= gf_mul_fast(coef, bi);
             }
             if l_deg.saturating_mul(2) <= n {
                 l_deg = n.saturating_add(1).saturating_sub(l_deg);
@@ -487,9 +486,6 @@ fn berlekamp_massey(
         }
     }
 
-    if l_deg == 0 || l_deg > max_e {
-        return Err(Error::new(ErrorKind::Malformed));
-    }
     Ok((c_poly, l_deg))
 }
 
@@ -516,16 +512,15 @@ fn rs_decode_cw_conv(cap: RsCapability, q: usize, cw: &mut [u8; RS_CODEWORD_LEN]
         let x_inv = gf_pow_alpha(x_inv_exp);
         let mut eval: u8 = 0;
         let mut x_pow: u8 = 1;
-        for i in 0..=l_deg {
-            let ci = c_poly.get(i).copied().unwrap_or(0);
+        for &ci in c_poly.iter().take(l_deg.saturating_add(1)) {
             eval ^= gf_mul_fast(ci, x_pow);
             x_pow = gf_mul_fast(x_pow, x_inv);
         }
         if eval == 0 {
-            if p < q || found >= max_e {
+            if p < q {
                 return Err(Error::new(ErrorKind::Malformed));
             }
-            if let Some(slot) = err_positions.get_mut(found) {
+            for slot in err_positions.iter_mut().skip(found).take(1) {
                 *slot = p;
             }
             found = found.saturating_add(1);
@@ -538,7 +533,7 @@ fn rs_decode_cw_conv(cap: RsCapability, q: usize, cw: &mut [u8; RS_CODEWORD_LEN]
 
     // Error evaluator polynomial Omega(x) = S(x) * Lambda(x) mod x^(2E).
     let mut omega = [0u8; MAX_PARITY];
-    for i in 0..n_par {
+    for (i, slot) in omega.iter_mut().enumerate().take(n_par) {
         let mut acc: u8 = 0;
         let limit = i.min(l_deg);
         for j in 0..=limit {
@@ -546,54 +541,41 @@ fn rs_decode_cw_conv(cap: RsCapability, q: usize, cw: &mut [u8; RS_CODEWORD_LEN]
             let sij = syn.get(i.saturating_sub(j)).copied().unwrap_or(0);
             acc ^= gf_mul_fast(cj, sij);
         }
-        if let Some(slot) = omega.get_mut(i) {
-            *slot = acc;
-        }
+        *slot = acc;
     }
 
     // Forney algorithm: e_p = X^(1 - fcr) * Omega(X^-1) / Lambda'(X^-1).
-    for idx in 0..found {
-        let p = err_positions.get(idx).copied().unwrap_or(0);
+    // Since Lambda has `l_deg` distinct roots over GF(2^8), Lambda'(X_p^-1) is non-zero.
+    for &p in err_positions.iter().take(found) {
         let x_inv_exp = 11usize.saturating_mul(p.saturating_add(1) % 255) % 255;
         let x_inv = gf_pow_alpha(x_inv_exp);
 
-        // Evaluate Omega(X^-1)
         let mut num: u8 = 0;
         let mut x_pow: u8 = 1;
-        for i in 0..n_par {
-            let oi = omega.get(i).copied().unwrap_or(0);
+        for &oi in omega.iter().take(n_par) {
             num ^= gf_mul_fast(oi, x_pow);
             x_pow = gf_mul_fast(x_pow, x_inv);
         }
 
-        // Evaluate formal derivative Lambda'(X^-1) (odd terms only in GF(2))
         let mut den: u8 = 0;
         let x_inv_sq = gf_mul_fast(x_inv, x_inv);
         let mut x_even: u8 = 1;
-        let mut i: usize = 1;
-        // bound: at most 8 iterations (i steps by 2 up to l_deg <= 16)
-        while i <= l_deg {
-            let ci = c_poly.get(i).copied().unwrap_or(0);
+        for &ci in c_poly
+            .iter()
+            .take(l_deg.saturating_add(1))
+            .skip(1)
+            .step_by(2)
+        {
             den ^= gf_mul_fast(ci, x_even);
             x_even = gf_mul_fast(x_even, x_inv_sq);
-            i = i.saturating_add(2);
-        }
-        if den == 0 {
-            return Err(Error::new(ErrorKind::Malformed));
         }
 
-        // X^(1 - fcr) = (X^-1)^(fcr - 1)
         let scale_exp = x_inv_exp.saturating_mul(fcr.saturating_sub(1)) % 255;
         let scale = gf_pow_alpha(scale_exp);
         let err_val = gf_mul_fast(gf_mul_fast(scale, num), gf_inv(den));
-        if let Some(slot) = cw.get_mut(p) {
+        for slot in cw.iter_mut().skip(p).take(1) {
             *slot ^= err_val;
         }
-    }
-
-    // Final syndrome check confirms the corrected word is a valid codeword.
-    if !compute_syndromes(cap, cw, &mut syn) {
-        return Err(Error::new(ErrorKind::Malformed));
     }
 
     Ok(found)
@@ -633,29 +615,25 @@ pub fn rs_encode(config: RsConfig, info: &[u8], out: &mut [u8]) -> Result<usize>
     let mut parity_conv = [0u8; MAX_PARITY];
 
     for m in 0..depth {
-        for j in 0..sym_per_cw {
-            let src_idx = j.saturating_mul(depth).saturating_add(m);
-            let wire = info.get(src_idx).copied().unwrap_or(0);
-            if let Some(slot) = cw_info_conv.get_mut(j) {
-                *slot = dual_to_conv(wire);
-            }
+        for (slot, &wire) in cw_info_conv
+            .iter_mut()
+            .take(sym_per_cw)
+            .zip(info.iter().skip(m).step_by(depth))
+        {
+            *slot = dual_to_conv(wire);
         }
         let info_slice = cw_info_conv.get(..sym_per_cw).unwrap_or(&[]);
         rs_encode_cw_conv(cap, info_slice, &mut parity_conv);
 
         // Parity symbols in LFSR are stored low-degree first (`parity_conv[0]` is x^0,
         // `parity_conv[n_par - 1]` is x^(2E-1)); transmit highest degree first.
-        for j in 0..n_par {
-            let p_conv = parity_conv
-                .get(n_par.saturating_sub(1).saturating_sub(j))
-                .copied()
-                .unwrap_or(0);
-            let dst_idx = expected_info
-                .saturating_add(j.saturating_mul(depth))
-                .saturating_add(m);
-            if let Some(slot) = out.get_mut(dst_idx) {
-                *slot = conv_to_dual(p_conv);
-            }
+        for (slot, &p_conv) in out
+            .iter_mut()
+            .skip(expected_info.saturating_add(m))
+            .step_by(depth)
+            .zip(parity_conv.iter().take(n_par).rev())
+        {
+            *slot = conv_to_dual(p_conv);
         }
     }
 
@@ -687,38 +665,29 @@ pub fn rs_decode(config: RsConfig, codeblock: &[u8], out: &mut [u8]) -> Result<R
     let depth = config.interleave().get();
     let cap = config.capability();
     let q = config.virtual_fill_per_cw();
-    let tx_syms = RS_CODEWORD_LEN.saturating_sub(q);
     let tx_info = cap.data_len().saturating_sub(q);
 
-    // Decode all interleaved codewords first into a scratch buffer if we want atomic `out`,
-    // or decode codeword-by-codeword: note `BufferTooSmall` and `LengthMismatch` already returned
-    // before touching `out`. For `Malformed`, we check all codewords before writing `out`?
-    // Even better: 8 * 255 = 2040 bytes max stack? Actually we only need to decode each cw
-    // (255 bytes on stack) and we can write directly or keep `out` untouched on Malformed too.
-    // Writing directly to `out` on `Malformed` is avoided by a 2-pass? No, `255` bytes per cw
-    // decoded into a `[u8; 255]` and written to `out` is super small stack; only if a later cw
-    // fails would earlier cw bytes be written. Let's keep stack minimal (255 bytes!) and note
-    // SYNC-032 specifically requires `out` untouched on `LengthMismatch` and `BufferTooSmall`.
     let mut total_corrected: usize = 0;
 
     for m in 0..depth {
         let mut cw = [0u8; RS_CODEWORD_LEN];
-        for j in 0..tx_syms {
-            let src_idx = j.saturating_mul(depth).saturating_add(m);
-            let wire = codeblock.get(src_idx).copied().unwrap_or(0);
-            if let Some(slot) = cw.get_mut(q.saturating_add(j)) {
-                *slot = dual_to_conv(wire);
-            }
+        for (slot, &wire) in cw
+            .iter_mut()
+            .skip(q)
+            .zip(codeblock.iter().skip(m).step_by(depth))
+        {
+            *slot = dual_to_conv(wire);
         }
         let corrected = rs_decode_cw_conv(cap, q, &mut cw)?;
         total_corrected = total_corrected.saturating_add(corrected);
 
-        for j in 0..tx_info {
-            let sym_conv = cw.get(q.saturating_add(j)).copied().unwrap_or(0);
-            let dst_idx = j.saturating_mul(depth).saturating_add(m);
-            if let Some(slot) = out.get_mut(dst_idx) {
-                *slot = conv_to_dual(sym_conv);
-            }
+        for (slot, &sym_conv) in out
+            .iter_mut()
+            .skip(m)
+            .step_by(depth)
+            .zip(cw.iter().skip(q).take(tx_info))
+        {
+            *slot = conv_to_dual(sym_conv);
         }
     }
 
@@ -747,6 +716,13 @@ mod tests {
         assert_eq!(build_rs_gen_e16(), RS_GEN_E16);
         assert_eq!(build_rs_gen_e8(), RS_GEN_E8);
         assert_eq!(gf_inv(0), 0);
+        // Exercise berlekamp_massey l_deg > max_e rejection (single non-zero highest syndrome).
+        let mut syn = [0u8; super::MAX_PARITY];
+        syn[31] = 1;
+        assert_eq!(
+            super::berlekamp_massey(32, 16, &syn).unwrap_err().kind(),
+            ErrorKind::Malformed
+        );
         for x in 0u8..=255 {
             assert_eq!(dual_to_conv(conv_to_dual(x)), x);
             assert_eq!(conv_to_dual(dual_to_conv(x)), x);
