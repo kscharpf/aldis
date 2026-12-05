@@ -71,8 +71,8 @@ The first 20 output octets are `FF FF FF FF 6D B6 D8 61 45 1F 11 F1 97 16 72 3C 
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
-| CMN-030 | `ccsds-core` SHALL provide a modular counter type parameterized by width (1–64 bits). It SHALL support increment, the distance between two counts, and classification of a count against the previous one: in sequence, gap (with the number missing), repeat, or backwards. | — | T/V |
-| CMN-031 | Gap classification SHALL treat a forward distance of 1 as in-sequence, 0 as repeat, a distance in `2..=modulus/2` as a gap, and anything else as backwards or reset. | — | T |
+| CMN-030 | `ccsds-core` SHALL provide a modular counter type parameterized by width (1–64 bits). It SHALL support increment, the distance between two counts, and classification of a count against the previous one: in sequence, gap (with the number missing), repeat, or backwards. | — | T/V/P |
+| CMN-031 | Gap classification SHALL treat a forward distance of 1 as in-sequence, 0 as repeat, a distance in `2..=modulus/2` as a gap, and anything else as backwards or reset. | — | T/P |
 
 ## 5. Field placement with SDLS
 

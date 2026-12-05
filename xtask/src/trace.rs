@@ -73,7 +73,13 @@ pub const CHECK_REQUIREMENTS: [(&str, &str); 17] = [
     ("c-sanitizers", "VER-026"),
     (
         "verus",
-        "COP-001, COP-012, COP-015, GEN-020, GEN-024, SYNC-021, SYNC-022, SYNC-023, SYNC-025, SYNC-029, SYNC-030, SYNC-033",
+        "API-011, API-014, API-019, API-020, API-023, API-032, API-070, API-073, API-074, \
+         CMN-030, CMN-031, \
+         COP-001, COP-012, COP-015, \
+         GEN-020, GEN-024, GEN-050, GEN-051, GEN-053, \
+         SPP-001, SPP-002, SPP-003, SPP-004, SPP-009, \
+         SYNC-021, SYNC-022, SYNC-023, SYNC-025, SYNC-029, SYNC-030, SYNC-033, \
+         TIME-003, TIME-010, TIME-011, TIME-012",
     ),
 ];
 
@@ -493,6 +499,30 @@ mod tests {
                 assert!(withdrawn.iter().all(|w| !ids.contains(*w)), "{scope}");
             }
         }
+    }
+
+    #[test]
+    fn verus_check_matches_proof_method_requirements() {
+        // req: VER-020
+        let spec = crate::spec::Spec::load().unwrap();
+        let (_, verus_ids) = super::CHECK_REQUIREMENTS
+            .iter()
+            .find(|(name, _)| *name == "verus")
+            .expect("verus entry in CHECK_REQUIREMENTS");
+        let in_check: std::collections::BTreeSet<String> = scan_ids(verus_ids, &spec.area_set())
+            .into_iter()
+            .flat_map(|r| spec.expand(&r.area, r.number, r.range_end))
+            .collect();
+        let marked_p: std::collections::BTreeSet<String> = spec
+            .requirements
+            .values()
+            .filter(|r| r.verif.split('/').any(|m| m == "P"))
+            .map(|r| r.id.clone())
+            .collect();
+        assert_eq!(
+            in_check, marked_p,
+            "CHECK_REQUIREMENTS[\"verus\"] must match the set of requirements with Verif. method P"
+        );
     }
 
     #[test]
