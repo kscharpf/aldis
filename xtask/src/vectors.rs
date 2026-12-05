@@ -655,6 +655,7 @@ const GENERATORS: &[(&str, &str)] = &[
     ("test-vectors/link/recv", "test-vectors/models/link_recv.py"),
     ("test-vectors/link/send", "test-vectors/models/link_send.py"),
     ("test-vectors/sync", "test-vectors/models/sync.py"),
+    ("test-vectors/tc-sync", "test-vectors/models/tc_sync.py"),
 ];
 
 /// The `.json` files under `dir`, as paths relative to it.

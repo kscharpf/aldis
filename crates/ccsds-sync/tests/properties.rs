@@ -11,8 +11,10 @@
 )]
 
 use ccsds_sync::{
-    ASM, AsmErrors, AsmSearch, RandomizerSequence, SearchInput, SyncConfig, SyncProtocol,
-    attach_asm, max_actions, randomize,
+    ASM, AsmErrors, AsmSearch, BchDecodeMode, CLTU_FILL_OCTET, CltuConfig, CltuRandomize,
+    RandomizerSequence, SearchInput, StartSeqErrors, SyncConfig, SyncProtocol, attach_asm,
+    bch_decode, bch_encode, cltu_decode, cltu_encode, cltu_encoded_len, max_actions, randomize,
+    randomize_tc,
 };
 use ccsds_testkit::strategies::proptest::prelude::*;
 use ccsds_testkit::strategies::{self, octets};
@@ -176,6 +178,75 @@ proptest! {
         prop_assume!(expect.len() == frames.len());
         let units = search(cfg, &pack(&bits), &cuts);
         prop_assert_eq!(units, expect);
+    }
+
+    #[test]
+    fn bch_single_bit_flip_corrects_and_double_bit_flip_rejects(
+        info in prop::array::uniform7(any::<u8>()),
+        bit1 in 0usize..63,
+        bit2 in 0usize..63,
+        flip_f0 in any::<bool>(),
+    ) {
+        // req: SYNC-021, SYNC-022, VER-023
+        let mut cw = bch_encode(info);
+        if flip_f0 {
+            cw[7] ^= 1;
+        }
+        let d0 = bch_decode(cw, BchDecodeMode::ErrorDetecting).unwrap();
+        prop_assert_eq!(d0.info(), &info);
+        prop_assert_eq!(d0.corrected_errors(), 0);
+
+        let mut cw1 = cw;
+        cw1[bit1 / 8] ^= 1u8 << (7 - (bit1 % 8));
+        prop_assert!(bch_decode(cw1, BchDecodeMode::ErrorDetecting).is_err());
+        let d1 = bch_decode(cw1, BchDecodeMode::ErrorCorrecting).unwrap();
+        prop_assert_eq!(d1.info(), &info);
+        prop_assert_eq!(d1.corrected_errors(), 1);
+
+        if bit1 != bit2 {
+            let mut cw2 = cw1;
+            cw2[bit2 / 8] ^= 1u8 << (7 - (bit2 % 8));
+            prop_assert!(bch_decode(cw2, BchDecodeMode::ErrorDetecting).is_err());
+            prop_assert!(bch_decode(cw2, BchDecodeMode::ErrorCorrecting).is_err());
+        }
+    }
+
+    #[test]
+    fn tc_randomizer_is_involution(data in octets(0..=300)) {
+        // req: SYNC-025, VER-023
+        let mut buf = data.clone();
+        randomize_tc(&mut buf);
+        randomize_tc(&mut buf);
+        prop_assert_eq!(buf, data);
+    }
+
+    #[test]
+    fn cltu_encode_decode_round_trips(
+        data in octets(1..=120),
+        use_rand in any::<bool>(),
+    ) {
+        // req: SYNC-024, SYNC-026, SYNC-027, VER-023
+        let rand = if use_rand {
+            CltuRandomize::Enabled
+        } else {
+            CltuRandomize::Disabled
+        };
+        let cltu_len = cltu_encoded_len(data.len()).unwrap();
+        let mut cltu = vec![0u8; cltu_len];
+        let written = cltu_encode(&data, rand, &mut cltu).unwrap();
+        prop_assert_eq!(written, cltu_len);
+
+        let cfg = CltuConfig::new(BchDecodeMode::ErrorCorrecting, StartSeqErrors::One, rand).unwrap();
+        let padded_len = data.len().div_ceil(7) * 7;
+        let mut out = vec![0u8; padded_len];
+        let res = cltu_decode(&cltu, cfg, &mut out).unwrap();
+        prop_assert_eq!(res.data_len(), padded_len);
+        prop_assert!(res.terminated_by_rejection());
+        prop_assert_eq!(res.consumed(), cltu_len);
+        prop_assert_eq!(&out[..data.len()], &data[..]);
+        for &fill in &out[data.len()..] {
+            prop_assert_eq!(fill, CLTU_FILL_OCTET);
+        }
     }
 }
 

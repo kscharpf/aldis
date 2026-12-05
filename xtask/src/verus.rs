@@ -20,6 +20,7 @@ const PROOFS: &[&str] = &[
     "crates/ccsds-spp/src/kernel.rs",
     "crates/ccsds-core/src/kernel.rs",
     "crates/ccsds-sdls/src/kernel.rs",
+    "crates/ccsds-sync/src/tc_kernel.rs",
 ];
 
 /// Extracts the release string from `verus --version` output (`Version: <ver>`).

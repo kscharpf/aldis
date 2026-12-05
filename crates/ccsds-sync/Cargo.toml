@@ -1,6 +1,6 @@
 [package]
 name = "ccsds-sync"
-description = "CCSDS 131.0-B-6 synchronization: ASM attach, pseudo-randomizer, and the ASM search engine"
+description = "CCSDS 131.0-B-6 TM synchronization (ASM, CADU, randomizer) and 231.0-B-4 TC coding (BCH, CLTU, randomizer)"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
