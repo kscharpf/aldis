@@ -163,26 +163,25 @@ fn run(case: &CodecCase) -> Outcome {
     }
 }
 
-fn check(name: &str) {
-    let path = format!("tc-sync/{name}.json");
-    let report = run_codec_file(&path, run);
+fn check(path: &str) {
+    let report = run_codec_file(path, run);
     report.assert_passed();
 }
 
 #[test]
 fn tc_bch() {
     // req: SYNC-021, SYNC-022, SYNC-023, TV-012, TV-023
-    check("tc_bch");
+    check("tc-sync/tc_bch.json");
 }
 
 #[test]
 fn tc_randomizer() {
     // req: SYNC-025, TV-012, TV-023
-    check("tc_randomizer");
+    check("tc-sync/tc_randomizer.json");
 }
 
 #[test]
 fn tc_cltu() {
     // req: SYNC-021, SYNC-022, SYNC-023, SYNC-024, SYNC-025, SYNC-026, SYNC-027, SYNC-028, TV-012, TV-023
-    check("tc_cltu");
+    check("tc-sync/tc_cltu.json");
 }

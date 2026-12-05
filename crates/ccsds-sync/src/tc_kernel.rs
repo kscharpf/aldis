@@ -581,3 +581,38 @@ pub(crate) const fn bch_decode_raw(cw: [u8; 8], error_correcting: bool) -> Optio
     // If 56 <= pos < 63, the single-bit error was in the 7 parity bits; info is untouched.
     Some((info, 1))
 }
+
+/// Extracts and corrects the 7 information octets of a codeword already validated by
+/// [`bch_decode_raw`].
+pub(crate) const fn bch_decode_validated(cw: [u8; 8]) -> ([u8; 7], u8) {
+    let mut info = [cw[0], cw[1], cw[2], cw[3], cw[4], cw[5], cw[6]];
+    let syn = bch_syndrome(cw);
+    if syn == 0 {
+        return (info, 0);
+    }
+    let pos = bch_error_pos(syn);
+    if pos < 56 {
+        let byte_idx = u8_to_usize(pos / 8);
+        let bit_shift = 7u8.saturating_sub(pos % 8);
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "pos < 56 implies byte_idx = pos / 8 < 7 == info.len()"
+        )]
+        {
+            info[byte_idx] ^= 1u8 << bit_shift;
+        }
+    }
+    (info, 1)
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::{SYNDROME_TO_BIT, build_syndrome_table};
+
+    #[test]
+    fn syndrome_table_builder_matches_const_table() {
+        // req: SYNC-022
+        assert_eq!(build_syndrome_table(), SYNDROME_TO_BIT);
+    }
+}

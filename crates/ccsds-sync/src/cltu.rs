@@ -167,20 +167,17 @@ impl CltuDecoded {
 /// Returns `None` if `data_len == 0` or if the calculation overflows `usize`.
 #[must_use]
 pub const fn cltu_encoded_len(data_len: usize) -> Option<usize> {
-    if data_len == 0 {
+    const MAX_DATA_LEN: usize =
+        ((usize::MAX - CLTU_START_LEN - CLTU_TAIL_LEN) / BCH_CODEWORD_LEN) * BCH_INFO_LEN;
+    if data_len == 0 || data_len > MAX_DATA_LEN {
         return None;
     }
-    let Some(padded) = data_len.checked_add(BCH_INFO_LEN - 1) else {
-        return None;
-    };
-    let codewords = padded / BCH_INFO_LEN;
-    let Some(cw_bytes) = codewords.checked_mul(BCH_CODEWORD_LEN) else {
-        return None;
-    };
-    let Some(with_start) = cw_bytes.checked_add(CLTU_START_LEN) else {
-        return None;
-    };
-    with_start.checked_add(CLTU_TAIL_LEN)
+    let codewords = data_len.div_ceil(BCH_INFO_LEN);
+    Some(
+        CLTU_START_LEN
+            .saturating_add(codewords.saturating_mul(BCH_CODEWORD_LEN))
+            .saturating_add(CLTU_TAIL_LEN),
+    )
 }
 
 /// Encodes `data` into a BCH(63,56) CLTU in `out`, returning the number of octets written
@@ -191,27 +188,26 @@ pub const fn cltu_encoded_len(data_len: usize) -> Option<usize> {
 ///
 /// # Errors
 /// - `LengthMismatch` if `data` is empty (a CLTU carries at least one codeword).
-/// - `OutOfRange` if the encoded length overflows `usize`.
 /// - `BufferTooSmall { needed }` if `out.len() < needed`; `out` is left untouched on error
 ///   (API-022).
 pub fn cltu_encode(data: &[u8], randomize: CltuRandomize, out: &mut [u8]) -> Result<usize> {
     if data.is_empty() {
         return Err(Error::new(ErrorKind::LengthMismatch));
     }
-    let Some(needed) = cltu_encoded_len(data.len()) else {
-        return Err(Error::new(ErrorKind::OutOfRange));
-    };
-    if out.len() < needed {
+    let codewords = data.len().div_ceil(BCH_INFO_LEN);
+    let needed = CLTU_START_LEN
+        .saturating_add(codewords.saturating_mul(BCH_CODEWORD_LEN))
+        .saturating_add(CLTU_TAIL_LEN);
+    let Some(dst) = out.get_mut(..needed) else {
         return Err(Error::buffer_too_small(needed));
+    };
+
+    let mut iter = dst.iter_mut();
+    for (&s, d) in CLTU_START_SEQUENCE.iter().zip(iter.by_ref()) {
+        *d = s;
     }
 
-    let Some((start_dst, rest)) = out.split_at_mut_checked(CLTU_START_LEN) else {
-        return Err(Error::buffer_too_small(needed));
-    };
-    copy_octets(start_dst, &CLTU_START_SEQUENCE);
-
     let mut reg = TC_RANDOMIZER_SEED;
-    let mut cursor = rest;
     for chunk in data.chunks(BCH_INFO_LEN) {
         let mut block = [CLTU_FILL_OCTET; BCH_INFO_LEN];
         copy_octets(&mut block, chunk);
@@ -223,17 +219,14 @@ pub fn cltu_encode(data: &[u8], randomize: CltuRandomize, out: &mut [u8]) -> Res
             }
         }
         let cw = bch_encode(block);
-        let Some((cw_dst, next_cursor)) = cursor.split_at_mut_checked(BCH_CODEWORD_LEN) else {
-            return Err(Error::buffer_too_small(needed));
-        };
-        copy_octets(cw_dst, &cw);
-        cursor = next_cursor;
+        for (&s, d) in cw.iter().zip(iter.by_ref()) {
+            *d = s;
+        }
     }
 
-    let Some((tail_dst, _)) = cursor.split_at_mut_checked(CLTU_TAIL_LEN) else {
-        return Err(Error::buffer_too_small(needed));
-    };
-    copy_octets(tail_dst, &CLTU_TAIL_SEQUENCE);
+    for (&s, d) in CLTU_TAIL_SEQUENCE.iter().zip(iter) {
+        *d = s;
+    }
 
     Ok(needed)
 }
@@ -295,37 +288,27 @@ pub fn cltu_decode(input: &[u8], config: CltuConfig, out: &mut [u8]) -> Result<C
         return Err(Error::new(ErrorKind::Malformed));
     }
 
-    let Some(data_len) = codewords.checked_mul(BCH_INFO_LEN) else {
-        return Err(Error::new(ErrorKind::OutOfRange));
-    };
-    if out.len() < data_len {
+    let data_len = codewords.saturating_mul(BCH_INFO_LEN);
+    let Some(dst) = out.get_mut(..data_len) else {
         return Err(Error::buffer_too_small(data_len));
-    }
+    };
 
-    // Pass 2: decode and write into `out`.
+    // Pass 2: decode and write into `dst` (all `codewords` blocks passed Pass 1 validation).
     let mut corrected_errors: usize = 0;
-    let mut src = body;
-    let mut dst = &mut *out;
-    for _ in 0..codewords {
-        let Some((cw_slice, next_src)) = src.split_at_checked(BCH_CODEWORD_LEN) else {
-            return Err(Error::new(ErrorKind::InternalError));
-        };
-        let mut cw = [0u8; BCH_CODEWORD_LEN];
-        copy_octets(&mut cw, cw_slice);
-        let decoded = bch_decode(cw, config.decode_mode())?;
-        corrected_errors = corrected_errors.saturating_add(usize::from(decoded.corrected_errors()));
-        let Some((info_dst, next_dst)) = dst.split_at_mut_checked(BCH_INFO_LEN) else {
-            return Err(Error::buffer_too_small(data_len));
-        };
-        copy_octets(info_dst, decoded.info());
-        src = next_src;
-        dst = next_dst;
+    for (&cw, info_dst) in body
+        .as_chunks::<BCH_CODEWORD_LEN>()
+        .0
+        .iter()
+        .take(codewords)
+        .zip(dst.as_chunks_mut::<BCH_INFO_LEN>().0.iter_mut())
+    {
+        let (info, corr) = tc_kernel::bch_decode_validated(cw);
+        corrected_errors = corrected_errors.saturating_add(usize::from(corr));
+        *info_dst = info;
     }
 
-    if matches!(config.randomize(), CltuRandomize::Enabled)
-        && let Some((decoded_slice, _)) = out.split_at_mut_checked(data_len)
-    {
-        randomize_tc(decoded_slice);
+    if matches!(config.randomize(), CltuRandomize::Enabled) {
+        randomize_tc(dst);
     }
 
     let total_cw = codewords.saturating_add(usize::from(terminated_by_rejection));
@@ -429,10 +412,10 @@ mod tests {
         let data = [0x20, 0x01, 0x00, 0x09, 0x00, 0xAA, 0xBB, 0xCC, 0xDD];
         let mut cltu = [0u8; 64];
         let n = cltu_encode(&data, CltuRandomize::Enabled, &mut cltu).unwrap();
-        // Flip 1 bit in Start Sequence and 1 bit in each of the 2 codewords.
+        // Flip 1 bit in Start Sequence, 1 info bit in cw0, and 1 parity bit in cw1.
         cltu[0] ^= 0x01;
         cltu[2] ^= 0x80;
-        cltu[10] ^= 0x04;
+        cltu[17] ^= 0x04;
 
         let ted = CltuConfig::new(
             BchDecodeMode::ErrorDetecting,
