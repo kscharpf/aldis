@@ -2,6 +2,9 @@
 //! - CCSDS 131.0-B-6 §9 and §10: the Attached Sync Marker, the Channel Access Data Unit, the
 //!   TM pseudo-randomizer, and the ASM search engine (`docs/standards/tm-sync.md`,
 //!   SYNC-001…SYNC-020).
+//! - CCSDS 131.0-B-6 §4.3 and §5: basic rate-1/2 K=7 convolutional coding and Reed-Solomon
+//!   (255,223)/(255,239) with interleaving and virtual fill (`docs/standards/tm-coding.md`,
+//!   SYNC-029…SYNC-035).
 //! - CCSDS 231.0-B-4 §3, §5, and §6: modified BCH(63,56) coding, CLTU encoding and decoding, and
 //!   the TC 255-bit pseudo-randomizer (`docs/standards/tc-sync.md`, SYNC-021…SYNC-028).
 //!
@@ -16,6 +19,8 @@
 //! | [`bch`] | Modified BCH(63,56) encode, decode (TED/SEC), and syndrome | SYNC-021, SYNC-022, SYNC-023 |
 //! | [`tc_randomizer`] | The TC 255-bit pseudo-randomizer | SYNC-025 |
 //! | [`cltu`] | BCH CLTU configuration, encoding, and decoding | SYNC-023, SYNC-024, SYNC-026…SYNC-028 |
+//! | [`rs`] | Reed-Solomon (255,223)/(255,239) with interleaving and virtual fill | SYNC-029…SYNC-032 |
+//! | [`conv`] | Basic rate-1/2 K=7 convolutional encoder and Viterbi decoder | SYNC-033…SYNC-035 |
 //!
 //! The TM sending end randomizes the frame and then attaches the ASM, so that the marker is never
 //! randomized; the receiving end finds the ASM with the engine and then derandomizes the unit it
@@ -33,10 +38,13 @@ pub mod asm;
 pub mod bch;
 pub mod cltu;
 pub mod config;
+pub mod conv;
 pub mod randomizer;
+pub mod rs;
 pub mod search;
 mod tc_kernel;
 pub mod tc_randomizer;
+mod tm_coding_kernel;
 
 pub use asm::{ASM, ASM_LEN, attach_asm};
 pub use bch::{
@@ -48,7 +56,11 @@ pub use cltu::{
     cltu_encoded_len,
 };
 pub use config::{AsmErrors, MAX_ASM_ERRORS, SyncConfig, SyncProtocol};
+pub use conv::{ConvolutionalEncoder, conv_decode_terminated, conv_encode, conv_encode_terminated};
 pub use randomizer::{RandomizerSequence, randomize};
+pub use rs::{
+    InterleaveDepth, RS_CODEWORD_LEN, RsCapability, RsConfig, RsDecoded, rs_decode, rs_encode,
+};
 pub use search::{
     AsmSearch, AsmSearchBuffers, AsmSearchHead, SearchAction, SearchActions, SearchInput,
     SearchState, SearchStatus, max_actions, max_out_len,

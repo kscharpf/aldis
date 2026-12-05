@@ -220,7 +220,7 @@ Numeric codes are stable across profiles. In the C ABI, `0` is success and an er
 
 ### 9.1 Field codes
 
-An error that names a field (GEN-041), such as `InvalidField`, carries a **field code**: a stable number shared by all profiles, so that the C ABI can carry it (CABI-010, CABI-021) and the differential tests can compare it (VER-053). Profiles may also expose the field's name for display. The catalogue below was created in M2 WP-0 ([M2 plan](milestones/m2-frame-codecs.md) D2, OI-27), with every field identifier that `ccsds-core`, `ccsds-time`, `ccsds-spp`, and `ccsds-epp` name, and grows with each crate. Since 2026-10-24 its codes are divided into blocks (D2 as amended that day).
+An error that names a field (GEN-041), such as `InvalidField`, carries a **field code**: a stable number shared by all profiles, so that the C ABI can carry it (CABI-010, CABI-021) and the differential tests can compare it (VER-053). Profiles may also expose the field's name for display. The catalogue below was created in M2 WP-0 (M2 plan D2, OI-27), with every field identifier that `ccsds-core`, `ccsds-time`, `ccsds-spp`, and `ccsds-epp` name, and grows with each crate. Since 2026-10-24 its codes are divided into blocks (D2 as amended that day).
 
 | ID | Requirement | Source | Verif. |
 |---|---|---|---|
@@ -238,11 +238,11 @@ An error that names a field (GEN-041), such as `InvalidField`, carries a **field
 
 | Codes | Owner | Reserved by |
 |---|---|---|
-| 1–106 | legacy | M1 and M2: the codes assigned before the blocks ([M2 plan](milestones/m2-frame-codecs.md) D2) |
+| 1–106 | legacy | M1 and M2: the codes assigned before the blocks (M2 plan D2) |
 | 107–149 | common | M2 plan D2 as amended 2026-10-24: fields that several crates name, or that a crate without a block names |
 | 150–199 | `cop1` | Pre-assigned 2026-10-24 to `ccsds-cop1`, for M3 ([roadmap](08-roadmap.md) §1) |
 | 200–249 | `link` | Pre-assigned 2026-10-24 to `ccsds-link`, for M4 ([roadmap](08-roadmap.md) §1) |
-| 250–299 | `sync` | Reserved 2026-11-05 for `ccsds-sync`, for M5 ([M5 plan](milestones/m5-c-abi-completion.md) D2) |
+| 250–299 | `sync` | Reserved 2026-11-05 for `ccsds-sync`, for M5 (M5 plan D2) |
 | 300–349 | `sdls` | Reserved 2026-11-29 for `ccsds-sdls` (PR #761, OI-84/OI-85) |
 
 The next crate's block is 350–399. `cargo xtask fields` checks that the table of blocks has this shape (the legacy range, the common block, then one block of 50 per crate, each following the one before) and that every code lies in its owner's block: a code of 1–106 is grandfathered; above them, a code that one crate with a block names alone lies in that crate's block, a code of a crate's block is named by that crate, and every other code lies in the common block.

@@ -1,6 +1,6 @@
 # YAMCS black box (AINT)
 
-The configuration this project writes for the independent ground system of the AINT milestone ([plan](../../../docs/milestones/aint-interoperability.md) D1, D2; [specification §11](../../../docs/reference-application.md#11-interoperability-profile-aint)). Nothing of YAMCS is in the repository: the release is fetched and an image is built locally. No YAMCS source is read.
+The configuration this project writes for the independent ground system of the AINT milestone (plan D1, D2; [specification §11](../../../docs/reference-application.md#11-interoperability-profile-aint)). Nothing of YAMCS is in the repository: the release is fetched and an image is built locally. No YAMCS source is read.
 
 | File | Use |
 |---|---|

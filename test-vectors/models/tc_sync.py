@@ -1,5 +1,5 @@
-"""Independent model of TC synchronization and channel coding: BCH(63,56), CLTU, and the TC
-255-bit pseudo-randomizer, for the vector files under test-vectors/tc-sync/
+"""Independent model of TC synchronization and channel coding (BCH(63,56), CLTU, and the TC
+255-bit pseudo-randomizer) for the vector files under test-vectors/tc-sync/
 (SYNC-021...SYNC-028, TV-023).
 
 Sources: CCSDS 231.0-B-4: section 3 (BCH(63,56) modified code: codeword structure, generator

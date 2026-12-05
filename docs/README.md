@@ -51,23 +51,9 @@ This directory holds the specification for a family of libraries that add CCSDS 
 
 | Document | Milestone |
 |---|---|
-| [M0 Foundations](milestones/m0-foundations.md) | Repository, CI, verification tooling, `ccsds-core` (complete, `v0.1.0-m0`) |
-| [M1 Packets and time](milestones/m1-packets-time.md) | `ccsds-time`, `ccsds-spp`, `ccsds-epp` (complete, `v0.2.0-m1`) |
-| [M2 Frame codecs](milestones/m2-frame-codecs.md) | C ABI for the M1 codecs, field codes, shared property-test strategies; `ccsds-tm`, `ccsds-tc`, `ccsds-aos`, `ccsds-uslp` (complete, `v0.3.0-m2`) |
-| [M3 COP-1](milestones/m3-cop1.md) | `ccsds-cop1`: FOP-1 and FARM-1, with their C ABI handles (complete, `v0.4.0-m3`) |
-| [M4 Link engines](milestones/m4-link-engines.md) | `ccsds-link`: generators, multiplexer, receiver, extractor, segmentation, CLTU packer (complete, `v0.5.0-m4`) |
-| [M5 C ABI completion](milestones/m5-c-abi-completion.md) | `ccsds-sync` (ASM, CADU, randomizer), C test harness, ABI versioning, `ccsds.hpp` (complete, `v0.6.0-m5`) |
-| [M6 Crate architecture simplification](milestones/m6-architecture.md) | One checking pipeline, one frame-format trait per codec, a generic C ABI over the engines (complete, `v0.7.0-m6`) |
-| [C0 Foundations (native C++)](milestones/c0-foundations.md) | Native C++ track foundations (retired; deferred to Phase 3) |
-| [A0 Scenario](milestones/a0-scenario.md) | Reference application: scenario specification (area APP) and `refapp/` skeleton (exited) |
-| [A1 Packets](milestones/a1-packets.md) | Reference application: housekeeping Space Packets and the first golden trace (exited) |
-| [A2 Frames](milestones/a2-frames.md) | Reference application: TM and TC frames through the `ccsds-link` engines (exited) |
-| [A3 COP-1](milestones/a3-cop1.md) | Reference application: FOP-1, FARM-1 and the CLCW over a lossy link (exited) |
-| [A4 Variants](milestones/a4-variants.md) | Reference application: the AOS and USLP variants on the same engines, with COP-1 over USLP (exited; interim release `v0.8.0-a4`) |
-| [AINT Interoperability](milestones/aint-interoperability.md) | The Rust flight node against an independent ground system run as a black box (complete; no release) |
 | [ACFS cFS flight side](milestones/acfs-flight-side.md) | Reference application: a cFS flight side over the C ABI, reproducing the golden traces in three phases (plan approved; decisions D1–D19 accepted) |
 
-A5 (C and C++ flight side) and A6 (bare-metal target) have no plan yet; the roadmap ([§3](08-roadmap.md)) lists them. Track-A milestones cut no release, except the interim `v0.8.0-a4` after A4 ([roadmap §5](08-roadmap.md#5-releases)); the tags `v0.N.0-mN` mark the track-R milestones.
+Completed and retired milestone plans (M0–M6, C0, A0–A4, AINT) live in git history. A5 (C and C++ flight side) and A6 (bare-metal target) have no plan yet; the roadmap ([§3](08-roadmap.md)) lists them. Track-A milestones cut no release, except the interim `v0.8.0-a4` after A4 ([roadmap §5](08-roadmap.md#5-releases)); the tags `v0.N.0-mN` mark the track-R milestones.
 
 ### Per-standard specifications ([`standards/`](standards/))
 
@@ -83,6 +69,7 @@ A5 (C and C++ flight side) and A6 (bare-metal target) have no plan yet; the road
 | [USLP frames](standards/uslp-frame.md) | 732.1-B-3 |
 | [COP-1](standards/cop1.md) | 232.1-B-2 (+Cor. 1) |
 | [TM synchronization](standards/tm-sync.md) | 131.0-B-6 §9 (ASM, CADU) and §10 (pseudo-randomizer) |
+| [TM channel coding](standards/tm-coding.md) | 131.0-B-6 §4.3 (convolutional rate 1/2, K=7) and §5 (Reed-Solomon (255,223)/(255,239) with interleaving) |
 | [TC synchronization](standards/tc-sync.md) | 231.0-B-4 §3 (BCH(63,56)), §5 (CLTU), and §6 (TC pseudo-randomizer) |
 
 ### Profiles ([`profiles/`](profiles/))

@@ -1,6 +1,6 @@
 # Reference application — scenario
 
-**Area:** APP · **Track:** A ([roadmap](08-roadmap.md) §3) · **Plan:** [A0 Scenario](milestones/a0-scenario.md) (decisions D1–D16); §10 [ACFS cFS flight side](milestones/acfs-flight-side.md) (decisions D1–D19) · **Code:** `refapp/` · **Scenario version:** 1 (draft for maintainer review)
+**Area:** APP · **Track:** A ([roadmap](08-roadmap.md) §3) · **Plan:** A0 Scenario (decisions D1–D16); §10 [ACFS cFS flight side](milestones/acfs-flight-side.md) (decisions D1–D19) · **Code:** `refapp/` · **Scenario version:** 1 (draft for maintainer review)
 
 ## Summary
 
@@ -28,7 +28,7 @@
 
 ## 1. Purpose and scope
 
-The reference application shows an integrator how the libraries fit together end to end, gives the library tracks API feedback before the v1.0 freeze, and shows that the Rust-backed and native libraries are interchangeable: every implementation must reproduce the same golden traces byte for byte (GEN-030). It is built once, in A1, and grown by A2–A6 ([plan](milestones/a0-scenario.md) §2.1):
+The reference application shows an integrator how the libraries fit together end to end, gives the library tracks API feedback before the v1.0 freeze, and shows that the Rust-backed and native libraries are interchangeable: every implementation must reproduce the same golden traces byte for byte (GEN-030). It is built once, in A1, and grown by A2–A6 (plan §2.1):
 
 | Milestone | Link level | Adds |
 |---|---|---|
@@ -316,7 +316,7 @@ Frame layout: primary header 5 ‖ Segment Header 1 ‖ user data ≤ 120 ‖ FE
 
 ### 4.3 AOS and USLP variants (A4)
 
-The `variant` of a case (§6.5) selects the frame protocols of the two links. Packets, applications, slots, and the ops script do not change (APP-002, APP-003). The variant `tm_tc`, the default, is §4.1 and §4.2. Of APP-030 to APP-043, the rules of the TM downlink (APP-030 to APP-036) are those of `tm_tc`, and the downlinks of the two other variants restate what they keep of them (APP-033, APP-035) in §4.3.1 and §4.3.2; the rules of the TC uplink (APP-040 to APP-043) hold in `tm_tc` and `aos`; APP-044 holds in every variant, with the USLP target of FOP-1 in `uslp` (§4.3.3). The variant `uslp` exists only at the level `cop1` (APP-187), because its uplink is specified with COP-1 in effect alone; the variant `aos` exists at `frames` and `cop1`. The two others are fixed by decisions D4 to D7 of the [A4 plan](milestones/a4-variants.md) (accepted 2026-11-16) and are specified in §4.3.1 to §4.3.3; their schedules are in §4.6.
+The `variant` of a case (§6.5) selects the frame protocols of the two links. Packets, applications, slots, and the ops script do not change (APP-002, APP-003). The variant `tm_tc`, the default, is §4.1 and §4.2. Of APP-030 to APP-043, the rules of the TM downlink (APP-030 to APP-036) are those of `tm_tc`, and the downlinks of the two other variants restate what they keep of them (APP-033, APP-035) in §4.3.1 and §4.3.2; the rules of the TC uplink (APP-040 to APP-043) hold in `tm_tc` and `aos`; APP-044 holds in every variant, with the USLP target of FOP-1 in `uslp` (§4.3.3). The variant `uslp` exists only at the level `cop1` (APP-187), because its uplink is specified with COP-1 in effect alone; the variant `aos` exists at `frames` and `cop1`. The two others are fixed by decisions D4 to D7 of the A4 plan (accepted 2026-11-16) and are specified in §4.3.1 to §4.3.3; their schedules are in §4.6.
 
 | Variant | Downlink | Uplink | Notes |
 |---|---|---|---|
@@ -431,7 +431,7 @@ The quality of service of the downlink frames is OI-99, decided by the maintaine
 
 #### 4.3.3 USLP uplink (`uslp`)
 
-USLP variable-length frames of 732.1-B-3 on VC 0 with COP-1 ([cop1.md](standards/cop1.md) §2.1), for the commands and the table upload. The reading of the Blue Books and the library constraints behind the choices are D6 and D7 of the [A4 plan](milestones/a4-variants.md); the deviation from §4.2 is stated in §4.3.
+USLP variable-length frames of 732.1-B-3 on VC 0 with COP-1 ([cop1.md](standards/cop1.md) §2.1), for the commands and the table upload. The reading of the Blue Books and the library constraints behind the choices are D6 and D7 of the A4 plan; the deviation from §4.2 is stated in §4.3.
 
 | Level | Managed parameter | Value | Source |
 |---|---|---|---|
@@ -1572,7 +1572,7 @@ Not applicable to the cFS node, which is C code inside a framework with tasks an
 
 ## 11. Interoperability profile (AINT)
 
-**Plan:** [AINT Interoperability](milestones/aint-interoperability.md) (decisions D1–D9, accepted 2026-11-11). The scenario of §2 to §6 is run against an independent ground system, used as a black box, over a transport driver outside the crates. This section is written from the repository's own specification before any driver exists; it fixes what a person needs to configure the other system and to judge a run, and it changes no node, no case, and no golden trace (APP-002, APP-004, APP-005). The loss script's drop indexes are in §11.6; the downlink ones were observed by WP-3 (§11.8) and the uplink ones by WP-4 (§11.9).
+**Plan:** AINT Interoperability (decisions D1–D9, accepted 2026-11-11). The scenario of §2 to §6 is run against an independent ground system, used as a black box, over a transport driver outside the crates. This section is written from the repository's own specification before any driver exists; it fixes what a person needs to configure the other system and to judge a run, and it changes no node, no case, and no golden trace (APP-002, APP-004, APP-005). The loss script's drop indexes are in §11.6; the downlink ones were observed by WP-3 (§11.8) and the uplink ones by WP-4 (§11.9).
 
 ### 11.1 The ground system
 
