@@ -20,9 +20,6 @@ pub const CCSDS_OCF_LEN: u32 = 4;
 
 /// The report an Operational Control Field holds (CMN-010).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]

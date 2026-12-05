@@ -32,8 +32,6 @@ pub struct TmChannel {
 
 impl TmChannel {
     /// A channel of the physical channel `physical` with no `MC_OCF` and no `MC_FSH`.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn new(
         physical: TmPhysicalChannelConfig,
@@ -68,8 +66,6 @@ pub struct TmVc {
 impl TmVc {
     /// The VC of the configuration `config`, whose `VC_OCF` (if it has one) and `VC_FSH` data
     /// (of the length it gives) start as 0.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn new(config: TmVirtualChannelConfig) -> Self {
         Self {
@@ -111,8 +107,6 @@ impl TmVc {
     }
 
     /// The codec's configuration of the VC.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn config(&self) -> &TmVirtualChannelConfig {
         &self.config

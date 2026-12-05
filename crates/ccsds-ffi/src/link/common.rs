@@ -44,9 +44,6 @@ pub(super) fn fill_actions<T: Copy, C, const N: usize>(
 /// Where the OCF or the Secondary Header of a frame is delivered (132.0 §3.5–3.9, 732.1
 /// §3.11.2.4; LNK-053).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -70,9 +67,6 @@ mirror!(pub ccsds_link_service: u32 {
 });
 
 /// What a virtual channel of a `FrameReceiver` carries (LNK-050, LNK-077).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -100,9 +94,6 @@ mirror!(pub ccsds_link_content: u32 {
 });
 
 /// Why a frame was discarded (LNK-050, LNK-080; docs/04-engines.md §5).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -134,9 +125,6 @@ mirror!(pub ccsds_link_discard: u32 {
 
 /// The channel an action of a `FrameReceiver` is about (LNK-051, LNK-053).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -157,9 +145,6 @@ mirror!(pub ccsds_link_scope: u32 {
 });
 
 /// What a MAP carries (232.0 §5.3 Table 5-3; 732.1 §5.4 Table 5-4; LNK-040, LNK-042, LNK-070).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -188,9 +173,6 @@ mirror!(pub ccsds_map_service: u32 {
 
 /// How an FDU or TFDF relates to the SDU it carries (232.0 Table 4-2; 732.1 Table 4-3;
 /// LNK-041).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

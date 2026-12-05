@@ -95,9 +95,6 @@ pub mod segmenter;
 
 /// The frame protocol of a link engine (LNK-001).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -125,9 +122,6 @@ mirror!(pub ccsds_link_protocol: u32 {
 
 /// The quality of service of a USLP MAP (732.1 §4.1.2.8; LNK-043).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -149,9 +143,6 @@ mirror!(pub ccsds_link_qos: u32 {
 
 /// What a generator does when it has nothing to release (LNK-014).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -172,9 +163,6 @@ mirror!(pub ccsds_link_idle_policy: u32 {
 });
 
 /// The kind of idle packet that completes a field (LNK-013).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

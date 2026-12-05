@@ -2,20 +2,6 @@
 //!
 //! Layer 2 of metal-ccsds. Specification: `docs/04-engines.md`.
 //!
-//! | Module | Contents | Requirements |
-//! |---|---|---|
-//! | [`common`] | Counters, occupancy, `QoS`, the valid-PVN set and idle packet kind (with `spp` or `epp`), idle policy | LNK-002, LNK-013, LNK-014, LNK-078 |
-//! | [`protocol`] | Shared protocol tag [`LinkProtocol`](protocol::LinkProtocol) and packet-protocol parameters/idle helpers with `spp` or `epp` | LNK-001, LNK-013, LNK-063 |
-//! | `generator` | The `PacketGenerator` (feature `spp` or `epp`) | LNK-010…LNK-015, LNK-074, LNK-075 |
-//! | `extractor` | The `PacketExtractor` (feature `spp` or `epp`) | LNK-060…LNK-064, LNK-074, LNK-075 |
-//! | [`access`] | The `AccessGenerator` (VC and MAP Access) | LNK-020, LNK-074, LNK-075 |
-//! | [`bitstream`] | The `BitstreamGenerator` (AOS `B_PDU`) | LNK-021, LNK-074, LNK-075 |
-//! | [`mux`], [`policy`] | The `ChannelMux` and its multiplexing policies | LNK-030…LNK-036, LNK-076, LNK-082 |
-//! | `receiver` | The `FrameReceiver` | LNK-050…LNK-054, LNK-077, LNK-079…LNK-081 |
-//! | `segmenter` | The `MapSegmenter` (feature `spp` or `epp`) | LNK-040…LNK-043, LNK-074, LNK-075, LNK-078 |
-//! | `reassembler` | The `MapReassembler` (feature `spp` or `epp`) | LNK-070…LNK-073, LNK-074, LNK-075 |
-//! | [`cltu`] | The `CltuPacker` | LNK-044, LNK-074, LNK-075, LNK-078 |
-//!
 //! **Packet codecs (GEN-009).** The packet engines (`generator`, `extractor`, `segmenter`,
 //! `reassembler`) build with `spp`, with `epp`, or with both, and compile no code of a codec not
 //! selected: a packet of its PVN is refused at `SubmitPacket` (`InvalidField`, `packet_version`,

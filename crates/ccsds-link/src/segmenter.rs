@@ -304,40 +304,30 @@ impl MapEntry {
     }
 
     /// The MAP Identifier (0–63 on TC, 0–15 on USLP).
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn id(&self) -> u8 {
         self.id
     }
 
     /// What the MAP carries.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn service(&self) -> SegmenterService {
         self.service
     }
 
     /// The maximum `MAP_SDU` length if the MAP permits segmentation, else `None`.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn segmentation(&self) -> Option<usize> {
         self.max_sdu_len
     }
 
     /// Whether blocking of packets is permitted.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn blocking(&self) -> bool {
         self.blocking
     }
 
     /// The protocol-specific parameters of the MAP.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn params(&self) -> SegmenterMapParams {
         self.params
@@ -446,40 +436,30 @@ impl<const M: usize> MapSegmenterConfig<M> {
     }
 
     /// The VC the segmenter serves.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
     /// The protocol-specific parameters of the VC.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn channel(&self) -> &SegmenterChannel {
         &self.channel
     }
 
     /// The longest FDU or TFDF, header included.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn max_fdu_len(&self) -> usize {
         self.max_fdu_len
     }
 
     /// The longest user data of one FDU or TFDF: `max_fdu_len` without the header.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn zone_len(&self) -> usize {
         self.max_fdu_len.saturating_sub(self.channel.header_len())
     }
 
     /// The MAP `id`, or `None` if it is not configured.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub fn map(&self, id: u8) -> Option<&MapEntry> {
         self.maps.iter().flatten().find(|m| m.id == id)
@@ -494,8 +474,6 @@ impl<const M: usize> MapSegmenterConfig<M> {
     }
 
     /// The MAPs, in the order of configuration.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     pub fn maps(&self) -> impl Iterator<Item = &MapEntry> {
         self.maps.iter().flatten()
     }
@@ -706,8 +684,6 @@ pub struct MapSegmenter<const M: usize, const Q: usize> {
 }
 
 /// Everything of a [`MapSegmenter`] but its queue.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSegmenterHead<const M: usize> {
     config: MapSegmenterConfig<M>,
@@ -716,8 +692,6 @@ pub struct MapSegmenterHead<const M: usize> {
 }
 
 /// The queue of a [`MapSegmenter`]: `Q` octets, valid when all zero, which is the empty state
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSegmenterBuffers<const Q: usize> {
     queue: [u8; Q],
@@ -725,8 +699,6 @@ pub struct MapSegmenterBuffers<const Q: usize> {
 
 impl<const Q: usize> MapSegmenterBuffers<Q> {
     /// An empty queue.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
@@ -736,8 +708,6 @@ impl<const M: usize, const Q: usize> MapSegmenter<M, Q> {
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`, `max_fdu_len`) if the queue cannot hold the longest SDU
     /// of a MAP, or a TFDZ of an octet stream, with the four octets of its entry.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003, RS-012; docs/04-engines.md §2.3.
     pub const fn new(config: MapSegmenterConfig<M>) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
@@ -762,8 +732,6 @@ impl<const M: usize, const Q: usize> MapSegmenter<M, Q> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-040…LNK-043, LNK-002, LNK-003, RS-012; docs/04-engines.md §2.3.
     pub const fn new_head(config: MapSegmenterConfig<M>) -> Result<MapSegmenterHead<M>> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
@@ -801,8 +769,6 @@ impl<const M: usize, const Q: usize> MapSegmenter<M, Q> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
     #[must_use]
     pub const fn config(&self) -> &MapSegmenterConfig<M> {
         &self.head.config
@@ -1109,24 +1075,18 @@ mod tc_impl {
         }
 
         /// Whether every FDU has a Segment Header.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn segment_header(&self) -> bool {
             self.segment_header
         }
 
         /// The managed parameters of the physical channel.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn physical(&self) -> &PhysicalChannelConfig {
             &self.physical
         }
 
         /// Whether the Physical Channel has a FECF.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn fecf(&self) -> bool {
             self.physical.fecf()
@@ -1213,8 +1173,6 @@ mod uslp_impl {
         /// # Errors
         /// `InvalidConfig` (`transfer_frame_type`) for a VC of fixed-length frames: the
         /// segmenter serves the variable-length TFDZ (732.1 §4.1.4.2.2.1.1).
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003, LNK-078; docs/04-engines.md §2.3.
         pub const fn new(vc: VcParams) -> Result<Self> {
             match vc.frame_type {
                 TransferFrameType::Variable => Ok(Self { vc }),
@@ -1225,24 +1183,18 @@ mod uslp_impl {
         }
 
         /// The VC's managed parameters in the codec.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn vc(&self) -> &VcParams {
             &self.vc
         }
 
         /// The VCF Count Length of the sequence-controlled service.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn vcf_len_sc(&self) -> VcfCountLen {
             self.vc.vcf_count_len_sequence
         }
 
         /// The VCF Count Length of the expedited service.
-        ///
-        /// Requirements: LNK-040…LNK-043, LNK-002, LNK-003; docs/04-engines.md §2.3.
         #[must_use]
         pub const fn vcf_len_exp(&self) -> VcfCountLen {
             self.vc.vcf_count_len_expedited

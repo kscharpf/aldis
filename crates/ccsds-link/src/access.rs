@@ -144,8 +144,6 @@ impl AccessGeneratorConfig {
     /// # Errors
     /// `InvalidConfig` (`field_len`) unless the field holds the header and at least one octet of
     /// zone and the zone has at most 65 535 octets (the length of a queued SDU has 16 bits).
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const fn new(channel: AccessChannel, field_len: usize) -> Result<Self> {
         let zone = field_len.saturating_sub(channel.sdu_header_len());
         // The queue holds the length of an SDU in 16 bits, so a zone above 65 535 octets could
@@ -197,40 +195,30 @@ impl AccessGeneratorConfig {
     }
 
     /// The channel (protocol and VC/MAP) the generator serves.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn channel(&self) -> &AccessChannel {
         &self.channel
     }
 
     /// The raw VCID the generator serves.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn vc(&self) -> u8 {
         self.channel.vc_id()
     }
 
     /// The octets of the data field, header included.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn field_len(&self) -> usize {
         self.field_len
     }
 
     /// The longest SDU.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn max_sdu_len(&self) -> usize {
         self.max_sdu_len
     }
 
     /// The octet that fills the zone after an SDU.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn idle_pattern(&self) -> u8 {
         self.idle_pattern
@@ -324,8 +312,6 @@ pub struct AccessGenerator<const Q: usize> {
 }
 
 /// Everything of an [`AccessGenerator`] but its queue.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGeneratorHead {
     config: AccessGeneratorConfig,
@@ -512,8 +498,6 @@ const fn check_capacity(config: &AccessGeneratorConfig, cap: usize) -> Result<()
 
 /// The SDU queue of an [`AccessGenerator`]: `Q` octets, valid when all zero, which is the empty
 /// state.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGeneratorBuffers<const Q: usize> {
     queue: [u8; Q],
@@ -521,8 +505,6 @@ pub struct AccessGeneratorBuffers<const Q: usize> {
 
 impl<const Q: usize> AccessGeneratorBuffers<Q> {
     /// An empty queue.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const ZERO: Self = Self { queue: [0; Q] };
 }
 
@@ -531,8 +513,6 @@ impl<const Q: usize> AccessGenerator<Q> {
     ///
     /// # Errors
     /// `CapacityExceeded` (`max_sdu_len`) if the longest SDU and its length do not fit the queue.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const fn new(config: AccessGeneratorConfig) -> Result<Self> {
         match Self::new_head(config) {
             Ok(head) => Ok(Self {
@@ -557,8 +537,6 @@ impl<const Q: usize> AccessGenerator<Q> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     pub const fn new_head(config: AccessGeneratorConfig) -> Result<AccessGeneratorHead> {
         if let Err(e) = check_capacity(&config, Q) {
             return Err(e);
@@ -567,8 +545,6 @@ impl<const Q: usize> AccessGenerator<Q> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-020, LNK-002, LNK-003; docs/04-engines.md §2.2.
     #[must_use]
     pub const fn config(&self) -> &AccessGeneratorConfig {
         &self.head.config

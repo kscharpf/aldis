@@ -2,20 +2,6 @@
 //!
 //! Layer 1 of metal-ccsds. Specification: `docs/standards/aos-frame.md`.
 //!
-//! | Module | Contents | Clauses | Requirements |
-//! |---|---|---|---|
-//! | [`fhec`] | Frame Header Error Control: `encode`, `write`, `decode` with up to two symbol corrections, `CorrectedHeader`, `CorrectedSymbols` | 732.0 §4.1.2.6 | AOS-013, AOS-014 |
-//! | [`config`] | `AosEdition`, `AosPhysicalChannelConfig`, `AosVirtualChannelConfig`, `DataFieldContent`, its `VcTable` | 732.0 §5, §6.6; 732.0-B-4 | AOS-001, AOS-002, AOS-018, GEN-060, GEN-062, API-040, API-041, API-070 |
-//! | [`header`] | Owned `AosPrimaryHeader` read after FHEC correction, `VcFrameCount`, `FrameCountCycle`, `OID_VCID` | 732.0 §4.1.2, §4.3.7.2 | AOS-002, AOS-010…AOS-014, API-014 |
-//! | [`view`] | Zero-copy `AosFrame` decoder (strict `decode`, lenient `decode_lenient`) with `DataUnit`, `peek_length` | 732.0 §4.1, §4.3.7, §6.3 | AOS-010…AOS-017, API-010, API-012, API-013, API-072, GEN-013 |
-//! | `checked` | `AosFrame::check` (`ccsds_core::Check`), rejecting a frame of a channel the lookup did not hold, returning an `ccsds_core::Checked<AosFrame>` | 732.0 §4.3.5.4, §4.3.6.3 | AOS-010, AOS-016, API-016 |
-//! | `security` | `SecuritySlices` for `AosFrame`: `into_plain` through `NoSecurity` returns an `ccsds_core::Plain`, the frame input of an engine | 355.0 §2.3 | RS-023, API-070, API-074 |
-//! | [`mpdu`], [`bpdu`] | `Mpdu`, `PacketPointer` (both editions), and `PacketOffset`, `Bpdu`, `BitstreamPointer`, and `ValidBitCount` | 732.0 §4.1.4.2–3; 732.0-B-4 §4.1.4.2 | AOS-003, AOS-017, AOS-018 |
-//! | [`writer`] | One-shot `encode` and `encode_oid`, two-phase `AosFrameWriter`, OID frames on VCID 63 | 732.0 §4.1, §4.1.4.1.5, §4.2.7, §6.3 | AOS-015, AOS-016, AOS-019, API-020…API-023, API-072 |
-//! | [`anomaly`] | `AosAnomaly` lenient-mode flags | 732.0 §4.1.2.5.5.3, §4.1.4.3.2; 732.0-B-4 §4.1.2.5.4, §4.1.4.2.2 | API-032, API-033, GEN-043 |
-//! | [`field`] | The field codes its errors name, re-exported from `ccsds_core::field` | 732.0 §4.1, §5 | API-082, GEN-041 |
-//! | [`format`] | `AosFormat`: the `FrameFormat` geometry (Primary Header, data field header lengths) the link engines are generic over | 732.0 §4.1 | LNK-001, GEN-003 |
-//!
 //! The OCF is returned as an [`Ocf`](ccsds_core::ocf::Ocf); a Type-1 Report (CLCW) is decoded
 //! with `ccsds-tc` (CMN-011, M2 plan D7).
 //!

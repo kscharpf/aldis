@@ -24,6 +24,9 @@
 //!   ranges into the input (CABI-012).
 //! - The decode mode is a `uint32_t` (`CCSDS_MODE_STRICT`, `CCSDS_MODE_LENIENT`), and
 //!   anomalies a `uint32_t` mask whose bit `n` is the flag with the `Anomaly` index `n`.
+//! - Enum-valued arguments and struct fields are fixed-width integers (`uint8_t` / `uint32_t`)
+//!   holding one of the corresponding `CCSDS_*` enumerators; the Rust enum types themselves are
+//!   not field types of the header (OI-57 convention 2; CABI-010).
 //! - No call keeps a pointer it is given (API-060); the stateful helpers keep their state in
 //!   storage the caller owns (CABI-031, CABI-032).
 //!

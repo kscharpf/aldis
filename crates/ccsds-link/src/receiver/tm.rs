@@ -49,8 +49,6 @@ pub struct TmChannel {
 impl TmChannel {
     /// The channel of the physical channel `physical` whose OCF is delivered by `ocf` and whose
     /// Secondary Header by `fsh`.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn new(
         physical: TmPhysicalChannelConfig,
@@ -67,16 +65,12 @@ impl TmChannel {
     }
 
     /// How the OCF is delivered.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn ocf(&self) -> DeliveryService {
         self.ocf
     }
 
     /// How the Secondary Header is delivered.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn fsh(&self) -> DeliveryService {
         self.fsh
@@ -112,24 +106,18 @@ pub struct TmVc {
 impl TmVc {
     /// The VC of the configuration `config`, which the receiver serves if `served`: with
     /// `served` false it does not provide the VC's service, and its frames are `NotServed`.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn new(config: TmVirtualChannelConfig, served: bool) -> Self {
         Self { config, served }
     }
 
     /// The codec's configuration of the VC.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn config(&self) -> &TmVirtualChannelConfig {
         &self.config
     }
 
     /// What the VC carries, and so what the receiver delivers for it.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn content(&self) -> TmContent {
         match (self.served, self.config.content()) {
@@ -140,16 +128,12 @@ impl TmVc {
     }
 
     /// Whether its frames have an OCF.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn ocf(&self) -> bool {
         self.config.ocf()
     }
 
     /// The octets of its Secondary Header, the ID octet included, if it has one.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-077; 132.0 §4.3.3–§4.3.7; docs/04-engines.md §3.1.
     #[must_use]
     #[expect(
         clippy::as_conversions,

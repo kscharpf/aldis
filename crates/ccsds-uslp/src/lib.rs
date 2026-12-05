@@ -2,22 +2,6 @@
 //!
 //! Layer 1 of metal-ccsds. Specification: `docs/standards/uslp-frame.md`.
 //!
-//! | Module | Contents | Clauses | Requirements |
-//! |---|---|---|---|
-//! | [`upid`] | `Upid`, generated from the SANA registry snapshot, and `UnassignedUpid` | 732.1 §4.1.4.2.3 | USLP-007 |
-//! | [`config`] | `PhysicalChannelConfig`, `VcConfig`, `VcParams`, `MapConfig`, `TransferFrameType`, `OcfUse`, `SecurityScope`, `TruncatedFrameLen`, its `VcTable` | 732.1 §5, §6.6, Annex D1.2 | USLP-002, USLP-004, USLP-008, USLP-012, GEN-060, GEN-061, API-040, API-041, API-070, API-075 |
-//! | [`header`] | `FrameKind`, `SourceOrDestination`, `VcfCountLen`, `VcfCount`, `ChannelFields`, owned `UslpPrimaryHeader` | 732.1 §4.1.2, Annex D1.3 | USLP-001, USLP-003, USLP-004, API-014, GEN-053 |
-//! | [`view`] | Zero-copy `UslpFrame` (full or truncated) and `UslpFullFrame`, `peek_length` | 732.1 §4.1, §6.3 | USLP-001, USLP-003…USLP-007, USLP-016, API-010…API-014, API-072 |
-//! | [`truncated`] | Zero-copy `UslpTruncatedFrame` | 732.1 Annex D | USLP-002, USLP-012, API-075 |
-//! | [`tfdf`] | `TfdfHeader`, `TfdzRule`, `ConstructionRule`, `FirstHeaderPointer`, `LastValidOctet`, `TfdzOffset` | 732.1 §4.1.4.2 | USLP-005, USLP-006, USLP-016 |
-//! | [`writer`] | One-shot `encode`, two-phase `UslpFrameWriter`, `encode_truncated`, `encode_oid` and `encode_oid_galois` | 732.1 §4.1, §6.3, Annex D | USLP-009, USLP-010, API-020…API-023 |
-//! | [`anomaly`] | `UslpAnomaly` lenient-mode flags | 732.1 §4.1.2.9, §4.1.4.1.8–9 | API-032, API-033 |
-//! | [`delimit`] | Frame Delimiting and Fill Data Removal: stateless `next_frame`, `FrameDelimiter` | 732.1 §4.3.11.2 | USLP-015 |
-//! | `security` | `SecuritySlices` for `UslpFrame`: `into_plain` through `NoSecurity` returns an `ccsds_core::Plain`, the frame input of an engine | 355.0 §2.3 | RS-023, API-070, API-074 |
-//! | [`checked`] | USLP Frame Validation Checks: `check_frame` (strict and lenient) returning a `Checked<UslpFrame>`, `Reason` | 732.1 §4.3.11.3 | USLP-014, API-016 |
-//! | [`field`] | The field codes its errors name, re-exported from `ccsds_core::field` | 732.1 §4.1, §5 | API-082, GEN-041 |
-//! | [`format`] | `UslpFormat`: the `FrameFormat` geometry (Primary Header, data field header lengths) the link engines are generic over | 732.1 §4.1 | LNK-001, GEN-003 |
-//!
 //! The Frame Length field holds the frame length minus one (732.1 §4.1.2.7); the API works in
 //! total lengths and converts at the wire (GEN-053). The OCF is returned as an
 //! [`Ocf`](ccsds_core::ocf::Ocf); a Type-1 Report (CLCW) is decoded with `ccsds-tc` (CMN-011,

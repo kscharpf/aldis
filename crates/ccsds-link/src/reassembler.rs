@@ -179,8 +179,6 @@ impl ReassemblerMap {
     }
 
     /// An octet-stream MAP: no SDU is assembled, so it has no maximum.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn octet_stream(vc: VcId<6>, id: u8) -> Self {
         Self {
@@ -205,32 +203,24 @@ impl ReassemblerMap {
     }
 
     /// The VC of the MAP.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn vc(&self) -> VcId<6> {
         self.vc
     }
 
     /// The MAP Identifier (0–63 on TC, 0–15 on USLP).
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn id(&self) -> u8 {
         self.id
     }
 
     /// What the MAP carries.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn service(&self) -> MapService {
         self.service
     }
 
     /// The maximum SDU length; `None` for an octet stream.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn max_sdu_len(&self) -> Option<usize> {
         match self.service {
@@ -257,8 +247,6 @@ impl<const M: usize> MapReassemblerConfig<M> {
     /// `InvalidConfig` (`map_id`) for no MAP and for two MAPs of one VC with one Identifier;
     /// `OutOfRange` (`map_id`) for a MAP Identifier above the protocol's range (63 on TC, 15 on
     /// USLP); `CapacityExceeded` (`map_id`) for more than `M` MAPs.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003, RS-012; docs/04-engines.md §3.3.
     pub const fn new(channel: ReassemblerChannel, maps: &[ReassemblerMap]) -> Result<Self> {
         let bad = Error::new(ErrorKind::InvalidConfig).with_field(field::MAP_ID);
         if maps.is_empty() {
@@ -305,16 +293,12 @@ impl<const M: usize> MapReassemblerConfig<M> {
     }
 
     /// The protocol-specific parameters of the VCs.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn channel(&self) -> &ReassemblerChannel {
         &self.channel
     }
 
     /// The MAPs, in the order of configuration.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     pub fn maps(&self) -> impl Iterator<Item = &ReassemblerMap> {
         self.maps.iter().flatten()
     }
@@ -497,8 +481,6 @@ pub struct MapReassembler<const M: usize, const S: usize> {
 }
 
 /// Everything of a [`MapReassembler`] but its assembly buffers.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
 /// LNK-003; docs/04-engines.md §3.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapReassemblerHead<const M: usize> {
@@ -509,8 +491,6 @@ pub struct MapReassemblerHead<const M: usize> {
 
 /// The assembly buffers of a [`MapReassembler`]: `S` octets for each of `M` MAPs, valid when all
 /// zero, which is the empty state.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
 /// LNK-003; docs/04-engines.md §3.3.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapReassemblerBuffers<const M: usize, const S: usize> {
@@ -519,8 +499,6 @@ pub struct MapReassemblerBuffers<const M: usize, const S: usize> {
 
 impl<const M: usize, const S: usize> MapReassemblerBuffers<M, S> {
     /// Empty buffers.
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
     /// LNK-003; docs/04-engines.md §3.3.
     pub const ZERO: Self = Self { maps: [[0; S]; M] };
 }
@@ -554,8 +532,6 @@ impl<const M: usize, const S: usize> MapReassembler<M, S> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-070…LNK-073, LNK-002,
     /// LNK-003; docs/04-engines.md §3.3.
     pub const fn new_head(config: MapReassemblerConfig<M>) -> Result<MapReassemblerHead<M>> {
         if let Err(e) = Self::check_capacity(&config) {
@@ -584,8 +560,6 @@ impl<const M: usize, const S: usize> MapReassembler<M, S> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
     #[must_use]
     pub const fn config(&self) -> &MapReassemblerConfig<M> {
         &self.head.config
@@ -851,8 +825,6 @@ mod tc_impl {
 
     impl TcReassemblerParams {
         /// VCs whose FDUs have a Segment Header, which names the MAP and the sequence flags.
-        ///
-        /// Requirements: LNK-070…LNK-073, LNK-002, LNK-003; docs/04-engines.md §3.3.
         #[must_use]
         pub const fn with_segment_header() -> Self {
             Self {

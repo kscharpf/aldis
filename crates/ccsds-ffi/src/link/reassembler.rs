@@ -62,9 +62,6 @@ pub(crate) type MapReassemblerState = MapReassembler<M, S>;
 
 /// The kind of an `ccsds_map_reassembler_input_t` (LNK-070, LNK-003; API-057).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -86,9 +83,6 @@ mirror!(pub ccsds_map_reassembler_input: u32 {
 });
 
 /// The kind of an `ccsds_map_reassembler_action_t` (API-057).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -119,9 +113,6 @@ mirror!(pub ccsds_map_reassembler_action: u32 {
 });
 
 /// A reassembly event (LNK-070, LNK-073; docs/04-engines.md §5).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -243,8 +234,6 @@ pub struct ccsds_map_reassembler_action_t {
 }
 
 /// The actions of one input of a `MapReassembler`.
-///
-/// Requirements: LNK-040, LNK-070, LNK-074, CABI-040; docs/04-engines.md §4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ccsds_map_reassembler_actions_t {

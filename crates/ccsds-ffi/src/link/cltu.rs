@@ -56,9 +56,6 @@ pub(crate) type CltuPackerState = CltuPacker<U>;
 
 /// The kind of an `ccsds_cltu_packer_input_t` (LNK-044, LNK-003; API-057).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -84,9 +81,6 @@ mirror!(pub ccsds_cltu_packer_input: u32 {
 });
 
 /// The kind of an `ccsds_cltu_packer_action_t` (API-057).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -182,8 +176,6 @@ pub struct ccsds_cltu_packer_action_t {
 }
 
 /// The actions of one input of a `CltuPacker`.
-///
-/// Requirements: LNK-044, LNK-074, CABI-040; docs/04-engines.md §4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ccsds_cltu_packer_actions_t {

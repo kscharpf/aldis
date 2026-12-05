@@ -86,9 +86,6 @@ type UslpEngine = Fop1<
 
 /// The frame protocol of a FOP-1 instance (232.1 §5; COP-010, USLP-013).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -160,9 +157,6 @@ unsafe impl<P: Fop1Format> InPlace
 
 /// The kind of an `ccsds_fop1_input_t` (232.1 §5.3.2, Table 5-1; API-057).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -201,9 +195,6 @@ mirror!(pub ccsds_fop1_input: u32 {
 });
 
 /// The directive of an `CCSDS_FOP1_INPUT_DIRECTIVE` (232.1 §4.2, Table 4-1; COP-015).
-///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -253,9 +244,6 @@ mirror!(pub ccsds_fop1_directive: u32 {
 
 /// The kind of frame a transmit request or response names (232.1 §5.1.6).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -280,9 +268,6 @@ mirror!(pub ccsds_fop1_frame: u32 {
 
 /// The `Timeout_Type` parameter (232.1 §5.1.10.3, Table 7-1).
 ///
-/// A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
-/// field type of the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -300,9 +285,6 @@ pub enum ccsds_fop1_timeout {
 mirror!(pub ccsds_fop1_timeout: u32 { CCSDS_FOP1_TIMEOUT_TT0, CCSDS_FOP1_TIMEOUT_TT1 });
 
 /// The kind of an `ccsds_fop1_action_t` (232.1 §4, §5.2; API-057, API-083).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -338,9 +320,6 @@ mirror!(pub ccsds_fop1_action: u32 {
 
 /// The status of a transfer or directive notification (232.1 §4.2 Table 4-2, §4.4 Table 4-5).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -367,9 +346,6 @@ mirror!(pub ccsds_fop1_notice: u32 {
 });
 
 /// The reason of an Alert (232.1 §4.3, Table 4-4; COP-004).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
-/// header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None

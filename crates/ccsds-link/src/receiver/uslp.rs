@@ -51,24 +51,18 @@ impl UslpChannel {
     }
 
     /// Whether the frames vary in length.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn is_variable(&self) -> bool {
         matches!(self.physical.frame_type(), TransferFrameType::Variable)
     }
 
     /// The octets of the Insert Zone.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn insert_zone_len(&self) -> usize {
         self.physical.insert_zone_len()
     }
 
     /// How the OCF is delivered.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn ocf(&self) -> DeliveryService {
         self.ocf
@@ -81,8 +75,6 @@ pub struct MapSet(u16);
 
 impl MapSet {
     /// The set of `maps`.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     #[expect(
         clippy::as_conversions,
@@ -101,8 +93,6 @@ impl MapSet {
     }
 
     /// Whether `map` is in the set.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     #[expect(
         clippy::as_conversions,
@@ -155,24 +145,18 @@ impl UslpVc {
     }
 
     /// The MAPs of the VC.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn maps(&self) -> MapSet {
         self.maps
     }
 
     /// Whether the COP is in effect.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn cop(&self) -> bool {
         self.cop
     }
 
     /// Whether the receiver serves the VC.
-    ///
-    /// Requirements: LNK-050…LNK-053, LNK-079…LNK-081; 732.1 §4.3.5–§4.3.11; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn served(&self) -> bool {
         self.served

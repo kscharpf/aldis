@@ -70,8 +70,6 @@ impl Fsh {
     ///
     /// # Errors
     /// `InvalidConfig` (`fsh_len`) unless `data` holds 1 to 63 octets.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[expect(
         clippy::as_conversions,
         clippy::cast_possible_truncation,
@@ -114,8 +112,6 @@ impl Fsh {
     }
 
     /// The number of data octets, 1 to 63.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub fn len(&self) -> usize {
         usize::from(self.len)
@@ -123,8 +119,6 @@ impl Fsh {
 
     /// The length of the whole Secondary Header as the codec's configuration states it: the
     /// Identification Field and the data, 2 to 64 octets (132.0 §4.1.3.1.3).
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[cfg(feature = "tm")]
     #[must_use]
     pub fn fsh_len(&self) -> Option<FshLen> {
@@ -132,16 +126,12 @@ impl Fsh {
     }
 
     /// Always `false`: the data holds at least one octet.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         false
     }
 
     /// The data octets.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     pub fn octets(&self) -> impl Iterator<Item = u8> + '_ {
         self.data.iter().copied().take(self.len())
     }
@@ -216,8 +206,6 @@ impl Cop {
     }
 
     /// The kind of the frame, shared with the codecs and FOP-1 (OI-96).
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn kind(self) -> CopFrameKind {
         match self {
@@ -228,24 +216,18 @@ impl Cop {
     }
 
     /// The Bypass/Sequence Control Flag.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn bypass(self) -> bool {
         self.kind().bypass_flag()
     }
 
     /// The Protocol Control Command Flag.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn protocol_control(self) -> bool {
         self.kind().control_command_flag()
     }
 
     /// The VCF Count the mux takes as given: the Frame Sequence Number of a Type-AD frame.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn vcf_count(self) -> Option<u64> {
         match self {
@@ -752,8 +734,6 @@ pub struct VcConfig {
 
 impl VcConfig {
     /// A VC with the parameters `params`, priority 0, and weight 1.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn new(params: MuxVcParams) -> Self {
         Self {
@@ -782,8 +762,6 @@ impl VcConfig {
     }
 
     /// The VCID (0–7 on TM, 0–63 on AOS/USLP).
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn vc(&self) -> u8 {
         self.params.vc_id()
@@ -808,8 +786,6 @@ impl VcConfig {
     }
 
     /// The protocol's parameters of the VC.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn params(&self) -> &MuxVcParams {
         &self.params
@@ -1128,24 +1104,18 @@ impl<const V: usize> ChannelMuxConfig<V> {
     }
 
     /// The physical channel's parameters.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn channel(&self) -> &MuxChannel {
         &self.channel
     }
 
     /// The frame length in octets.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn frame_len(&self) -> usize {
         self.channel.frame_len()
     }
 
     /// Whether frames have a FECF.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn fecf(&self) -> bool {
         self.channel.fecf()
@@ -1164,8 +1134,6 @@ impl<const V: usize> ChannelMuxConfig<V> {
     }
 
     /// The number of VCs.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn vc_count(&self) -> usize {
         self.count
@@ -1230,8 +1198,6 @@ pub struct ChannelMux<const V: usize, const F: usize> {
 }
 
 /// Everything of a [`ChannelMux`] but its octet buffers.
-///
-/// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelMuxHead<const V: usize> {
     config: ChannelMuxConfig<V>,
@@ -1339,8 +1305,6 @@ impl<const V: usize, const F: usize> ChannelMux<V, F> {
     ///
     /// # Errors
     /// As [`Self::new`].
-    ///
-    /// Requirements: CABI-040 (in-place construction, M4 plan WP-7), LNK-030…LNK-036, LNK-076, LNK-082, RS-012; docs/04-engines.md §2.4.
     pub const fn new_head(config: ChannelMuxConfig<V>) -> Result<ChannelMuxHead<V>> {
         if let Err(e) = Self::check_capacity(&config) {
             return Err(e);
@@ -1368,8 +1332,6 @@ impl<const V: usize, const F: usize> ChannelMux<V, F> {
     /// calls it on the engine it has zeroed and given its head, whose buffers are private.
     /// Calling it on a running mux resets the caller's OCF slots and the Insert Zone to their
     /// configured values.
-    ///
-    /// Requirements: LNK-033, LNK-034, CABI-040; docs/04-engines.md §2.4.
     #[doc(hidden)]
     pub fn place_slots(&mut self) {
         self.init_slots();
@@ -1384,8 +1346,6 @@ impl<const V: usize, const F: usize> ChannelMux<V, F> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-030…LNK-036, LNK-076, LNK-082; docs/04-engines.md §2.4.
     #[must_use]
     pub const fn config(&self) -> &ChannelMuxConfig<V> {
         &self.head.config

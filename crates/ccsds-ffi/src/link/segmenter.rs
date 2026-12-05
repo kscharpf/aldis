@@ -72,9 +72,6 @@ pub(crate) type MapSegmenterState = MapSegmenter<M, Q>;
 
 /// The kind of an `ccsds_map_segmenter_input_t` (LNK-040…LNK-043, LNK-012, LNK-003; API-057).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -109,9 +106,6 @@ mirror!(pub ccsds_map_segmenter_input: u32 {
 });
 
 /// The kind of an `ccsds_map_segmenter_action_t` (API-057).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -249,8 +243,6 @@ pub struct ccsds_map_segmenter_action_t {
 }
 
 /// The actions of one input of a `MapSegmenter`.
-///
-/// Requirements: LNK-040, LNK-070, LNK-074, CABI-040; docs/04-engines.md §4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ccsds_map_segmenter_actions_t {

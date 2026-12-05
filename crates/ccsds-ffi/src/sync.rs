@@ -69,9 +69,6 @@ const _: () = assert!(size_of::<handle::Slot<Engine>>() <= CCSDS_SYNC_SEARCH_WOR
 
 /// The kind of an `ccsds_sync_search_input_t` (SYNC-015; API-057).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -98,9 +95,6 @@ mirror!(pub ccsds_sync_search_input: u32 {
 
 /// The kind of an `ccsds_sync_search_action_t` (API-057, API-080).
 ///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
-///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
 #[repr(u32)]
@@ -118,9 +112,6 @@ mirror!(pub ccsds_sync_search_action: u32 {
 });
 
 /// The state of the search engine, `state` of an `ccsds_sync_search_status_t` (SYNC-012).
-///
-/// A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
-/// the header (OI-57 convention 2; CABI-010).
 ///
 /// cbindgen:prefix-with-name=false
 /// cbindgen:rename-all=None
@@ -206,8 +197,6 @@ pub struct ccsds_sync_search_action_t {
 }
 
 /// The actions of one input of the search engine.
-///
-/// Requirements: SYNC-011, SYNC-013, CABI-040; docs/04-engines.md §4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ccsds_sync_search_actions_t {

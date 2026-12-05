@@ -1872,9 +1872,6 @@
 /**
  * The kind of an `ccsds_access_generator_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_access_generator_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -1900,9 +1897,6 @@ typedef uint32_t ccsds_access_generator_action;
 
 /**
  * The kind of an `ccsds_access_generator_input_t` (LNK-020, LNK-003; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_access_generator_input
@@ -1934,9 +1928,6 @@ typedef uint32_t ccsds_access_generator_input;
 
 /**
  * The Data Field Content of a virtual channel (732.0 Table 5-3).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_aos_content
@@ -1973,9 +1964,6 @@ typedef uint8_t ccsds_aos_content;
 /**
  * The AOS edition (AOS-001; 732.0-B-5, 732.0-B-4).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_aos_edition
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2005,9 +1993,6 @@ typedef uint8_t ccsds_aos_edition;
 
 /**
  * The kind of `M_PDU` or `B_PDU` Header pointer of a frame (732.0 §4.1.4.2, §4.1.4.3).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_aos_pointer
@@ -2061,9 +2046,6 @@ typedef uint8_t ccsds_aos_pointer;
 /**
  * The kind of an `ccsds_bitstream_generator_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_bitstream_generator_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2089,9 +2071,6 @@ typedef uint32_t ccsds_bitstream_generator_action;
 
 /**
  * The kind of an `ccsds_bitstream_generator_input_t` (LNK-021, LNK-003; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_bitstream_generator_input
@@ -2124,9 +2103,6 @@ typedef uint32_t ccsds_bitstream_generator_input;
 /**
  * The kind of an `ccsds_channel_mux_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_channel_mux_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2157,9 +2133,6 @@ typedef uint32_t ccsds_channel_mux_action;
 /**
  * The kind of an `ccsds_channel_mux_input_t` (LNK-030, LNK-033, LNK-034, LNK-076, LNK-003;
  * API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_channel_mux_input
@@ -2204,9 +2177,6 @@ typedef uint32_t ccsds_channel_mux_input;
 /**
  * The kind of an `ccsds_cltu_packer_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_cltu_packer_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2232,9 +2202,6 @@ typedef uint32_t ccsds_cltu_packer_action;
 
 /**
  * The kind of an `ccsds_cltu_packer_input_t` (LNK-044, LNK-003; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_cltu_packer_input
@@ -2267,9 +2234,6 @@ typedef uint32_t ccsds_cltu_packer_input;
 
 /**
  * The kind of an `ccsds_farm1_action_t` (232.1 §6.2, §6.3; API-057, API-083).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_farm1_action
@@ -2306,9 +2270,6 @@ typedef uint32_t ccsds_farm1_action;
 /**
  * The kind of FDU a `DELIVER` action carries (232.1 §6.2.2).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_farm1_fdu
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2334,9 +2295,6 @@ typedef uint32_t ccsds_farm1_fdu;
 
 /**
  * The kind of an `ccsds_farm1_input_t` (232.1 §6.3.2, Table 6-1; COP-033, COP-035).
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_farm1_input
@@ -2374,9 +2332,6 @@ typedef uint32_t ccsds_farm1_input;
 
 /**
  * The kind of an `ccsds_fop1_action_t` (232.1 §4, §5.2; API-057, API-083).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_fop1_action
@@ -2420,9 +2375,6 @@ typedef uint32_t ccsds_fop1_action;
 
 /**
  * The reason of an Alert (232.1 §4.3, Table 4-4; COP-004).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_fop1_alert
@@ -2473,9 +2425,6 @@ typedef uint32_t ccsds_fop1_alert;
 
 /**
  * The directive of an `CCSDS_FOP1_INPUT_DIRECTIVE` (232.1 §4.2, Table 4-1; COP-015).
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_fop1_directive
@@ -2539,9 +2488,6 @@ typedef uint32_t ccsds_fop1_directive;
 /**
  * The kind of frame a transmit request or response names (232.1 §5.1.6).
  *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_fop1_frame
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2571,9 +2517,6 @@ typedef uint32_t ccsds_fop1_frame;
 
 /**
  * The kind of an `ccsds_fop1_input_t` (232.1 §5.3.2, Table 5-1; API-057).
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_fop1_input
@@ -2624,9 +2567,6 @@ typedef uint32_t ccsds_fop1_input;
 /**
  * The status of a transfer or directive notification (232.1 §4.2 Table 4-2, §4.4 Table 4-5).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_fop1_notice
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2661,9 +2601,6 @@ typedef uint32_t ccsds_fop1_notice;
 /**
  * The frame protocol of a FOP-1 instance (232.1 §5; COP-010, USLP-013).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of the
- * header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_fop1_protocol
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2690,9 +2627,6 @@ typedef uint32_t ccsds_fop1_protocol;
 /**
  * The `Timeout_Type` parameter (232.1 §5.1.10.3, Table 7-1).
  *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_fop1_timeout
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2718,9 +2652,6 @@ typedef uint32_t ccsds_fop1_timeout;
 
 /**
  * The kind of an `ccsds_frame_receiver_action_t` (API-057; docs/04-engines.md §4–§5).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_frame_receiver_action
@@ -2785,9 +2716,6 @@ typedef uint32_t ccsds_frame_receiver_action;
  * The kind of an `ccsds_frame_receiver_input_t` (LNK-050, LNK-053, LNK-079, LNK-080, LNK-003;
  * API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_frame_receiver_input
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2827,9 +2755,6 @@ typedef uint32_t ccsds_frame_receiver_input;
 /**
  * What a virtual channel of a `FrameReceiver` carries (LNK-050, LNK-077).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_link_content
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2863,9 +2788,6 @@ typedef uint32_t ccsds_link_content;
 
 /**
  * Why a frame was discarded (LNK-050, LNK-080; docs/04-engines.md §5).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_discard
@@ -2905,9 +2827,6 @@ typedef uint32_t ccsds_link_discard;
 /**
  * Whether a frame carries the data of a VC or only idle data (LNK-030).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_link_frame_class
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2933,9 +2852,6 @@ typedef uint32_t ccsds_link_frame_class;
 
 /**
  * The kind of idle packet that completes a field (LNK-013).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_idle_packet
@@ -2963,9 +2879,6 @@ typedef uint32_t ccsds_link_idle_packet;
 /**
  * What a generator does when it has nothing to release (LNK-014).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_link_idle_policy
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -2991,9 +2904,6 @@ typedef uint32_t ccsds_link_idle_policy;
 
 /**
  * The multiplexing policy of a `ChannelMux` (LNK-031).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_mux_policy
@@ -3024,9 +2934,6 @@ typedef uint32_t ccsds_link_mux_policy;
 
 /**
  * The frame protocol of a link engine (LNK-001).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_protocol
@@ -3062,9 +2969,6 @@ typedef uint32_t ccsds_link_protocol;
 /**
  * The quality of service of a USLP MAP (732.1 §4.1.2.8; LNK-043).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_link_qos
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3090,9 +2994,6 @@ typedef uint32_t ccsds_link_qos;
 
 /**
  * The channel an action of a `FrameReceiver` is about (LNK-051, LNK-053).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_scope
@@ -3120,9 +3021,6 @@ typedef uint32_t ccsds_link_scope;
 /**
  * Where the OCF or the Secondary Header of a frame is delivered (132.0 §3.5–3.9, 732.1
  * §3.11.2.4; LNK-053).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_link_service
@@ -3154,9 +3052,6 @@ typedef uint32_t ccsds_link_service;
 /**
  * How an FDU or TFDF relates to the SDU it carries (232.0 Table 4-2; 732.1 Table 4-3;
  * LNK-041).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_map_framing
@@ -3196,9 +3091,6 @@ typedef uint32_t ccsds_map_framing;
 /**
  * The kind of an `ccsds_map_reassembler_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_map_reassembler_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3237,9 +3129,6 @@ typedef uint32_t ccsds_map_reassembler_action;
 /**
  * The kind of an `ccsds_map_reassembler_input_t` (LNK-070, LNK-003; API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_map_reassembler_input
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3266,9 +3155,6 @@ typedef uint32_t ccsds_map_reassembler_input;
 
 /**
  * A reassembly event (LNK-070, LNK-073; docs/04-engines.md §5).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_map_reassembly_event
@@ -3304,9 +3190,6 @@ typedef uint32_t ccsds_map_reassembly_event;
 /**
  * The kind of an `ccsds_map_segmenter_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_map_segmenter_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3332,9 +3215,6 @@ typedef uint32_t ccsds_map_segmenter_action;
 
 /**
  * The kind of an `ccsds_map_segmenter_input_t` (LNK-040…LNK-043, LNK-012, LNK-003; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_map_segmenter_input
@@ -3379,9 +3259,6 @@ typedef uint32_t ccsds_map_segmenter_input;
 
 /**
  * What a MAP carries (232.0 §5.3 Table 5-3; 732.1 §5.4 Table 5-4; LNK-040, LNK-042, LNK-070).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_map_service
@@ -3444,9 +3321,6 @@ typedef uint32_t ccsds_mode;
 /**
  * The report an Operational Control Field holds (CMN-010).
  *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_ocf_report
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3480,9 +3354,6 @@ typedef uint32_t ccsds_ocf_report;
 /**
  * The form of an Only Idle Data generator (CMN-020).
  *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_oid_form
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3510,9 +3381,6 @@ typedef uint32_t ccsds_oid_form;
 
 /**
  * The kind of an `ccsds_packet_extractor_action_t` (API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_packet_extractor_action
@@ -3548,9 +3416,6 @@ typedef uint32_t ccsds_packet_extractor_action;
 /**
  * An extraction error of a `PacketExtractor` (LNK-061, LNK-062; docs/04-engines.md §5).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_packet_extractor_error
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3581,9 +3446,6 @@ typedef uint32_t ccsds_packet_extractor_error;
 /**
  * The kind of an `ccsds_packet_extractor_input_t` (LNK-060…LNK-064, LNK-003; API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_packet_extractor_input
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3611,9 +3473,6 @@ typedef uint32_t ccsds_packet_extractor_input;
 /**
  * The kind of an `ccsds_packet_generator_action_t` (API-057).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_packet_generator_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3639,9 +3498,6 @@ typedef uint32_t ccsds_packet_generator_action;
 
 /**
  * The kind of an `ccsds_packet_generator_input_t` (LNK-010…LNK-015, LNK-003; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_packet_generator_input
@@ -3678,9 +3534,6 @@ typedef uint32_t ccsds_packet_generator_input;
 
 /**
  * Why a reassembler discarded a packet.
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_spp_discard
@@ -3728,9 +3581,6 @@ typedef uint32_t ccsds_spp_discard;
 /**
  * The Packet Type (133.0 §4.1.3.3.2).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_spp_packet_type
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3756,9 +3606,6 @@ typedef uint8_t ccsds_spp_packet_type;
 
 /**
  * The state a reassembler reports after a segment.
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_spp_reassembly
@@ -3791,9 +3638,6 @@ typedef uint32_t ccsds_spp_reassembly;
 /**
  * The layout of the Packet Secondary Header (133.0 §4.1.4.2).
  *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_spp_secondary
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -3825,9 +3669,6 @@ typedef uint32_t ccsds_spp_secondary;
 
 /**
  * The Sequence Flags (133.0 §4.1.3.4.2).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_spp_sequence_flags
@@ -3862,9 +3703,6 @@ typedef uint8_t ccsds_spp_sequence_flags;
 
 /**
  * The sequence-count result of a tracker.
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_spp_track
@@ -4007,9 +3845,6 @@ typedef uint32_t ccsds_status;
 /**
  * The kind of an `ccsds_sync_search_action_t` (API-057, API-080).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_sync_search_action
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4031,9 +3866,6 @@ typedef uint32_t ccsds_sync_search_action;
 
 /**
  * The kind of an `ccsds_sync_search_input_t` (SYNC-015; API-057).
- *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_sync_search_input
@@ -4067,9 +3899,6 @@ typedef uint32_t ccsds_sync_search_input;
 /**
  * The state of the search engine, `state` of an `ccsds_sync_search_status_t` (SYNC-012).
  *
- * A `uint32_t` field is one of the enumerators below; the type itself is not a field type of
- * the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_sync_search_state
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4095,9 +3924,6 @@ typedef uint32_t ccsds_sync_search_state;
 
 /**
  * The Control Command of a BC frame (232.1 §4.1.3).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_tc_control
@@ -4129,9 +3955,6 @@ typedef uint8_t ccsds_tc_control;
 
 /**
  * Why a TC frame was discarded.
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_tc_discard
@@ -4204,9 +4027,6 @@ typedef uint32_t ccsds_tc_discard;
 /**
  * The TC frame type (232.0 §4.1.2.3).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_tc_frame
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4236,9 +4056,6 @@ typedef uint8_t ccsds_tc_frame;
 
 /**
  * The TC Sequence Flags (232.0 §4.1.4.2.2).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_tc_sequence_flags
@@ -4274,9 +4091,6 @@ typedef uint8_t ccsds_tc_sequence_flags;
 /**
  * The result of one step of a TC frame stream.
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_tc_stream
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4307,9 +4121,6 @@ typedef uint8_t ccsds_tc_stream;
 /**
  * The calendar variation of a CCS code (301.0 §3.4).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_time_ccs_variation
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4338,9 +4149,6 @@ typedef uint8_t ccsds_time_ccs_variation;
 /**
  * The day segment of a CDS code (301.0 §3.3).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_time_cds_day
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4366,9 +4174,6 @@ typedef uint8_t ccsds_time_cds_day;
 
 /**
  * The sub-millisecond segment of a CDS code (301.0 §3.3).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_time_cds_submillis
@@ -4399,9 +4204,6 @@ typedef uint8_t ccsds_time_cds_submillis;
 
 /**
  * The time code of a format or a value (CCSDS 301.0-B-4 §3.2).
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_time_code
@@ -4447,9 +4249,6 @@ typedef uint32_t ccsds_time_code;
 /**
  * The Data Field Content of a TM virtual channel (132.0 §4.1.4).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_tm_content
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4477,9 +4276,6 @@ typedef uint8_t ccsds_tm_content;
 
 /**
  * The kind of First Header Pointer of a TM frame (132.0 §4.1.2.7.2).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_tm_pointer
@@ -4516,9 +4312,6 @@ typedef uint8_t ccsds_tm_pointer;
 /**
  * The Source-or-Destination Identifier (732.1 §4.1.2.2).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_uslp_direction
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4544,9 +4337,6 @@ typedef uint8_t ccsds_uslp_direction;
 
 /**
  * Why a USLP frame was discarded.
- *
- * A `uint32_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_uslp_discard
@@ -4655,9 +4445,6 @@ typedef uint32_t ccsds_uslp_discard;
 /**
  * The USLP Transfer Frame Type (732.1 Table 5-1).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_uslp_frame
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4683,9 +4470,6 @@ typedef uint8_t ccsds_uslp_frame;
 
 /**
  * The kind of a USLP frame (732.1 Table 5-3).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_uslp_kind
@@ -4718,9 +4502,6 @@ typedef uint8_t ccsds_uslp_kind;
 /**
  * Whether a virtual channel carries an OCF (732.1 Table 5-3).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_uslp_ocf
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4750,9 +4531,6 @@ typedef uint8_t ccsds_uslp_ocf;
 
 /**
  * The TFDF Construction Rule (732.1 Table 4-2).
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_uslp_rule
@@ -4805,9 +4583,6 @@ typedef uint8_t ccsds_uslp_rule;
 /**
  * The scope of a security layout (732.1 Table 5-3).
  *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
- *
  */
 enum ccsds_uslp_security
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -4834,9 +4609,6 @@ typedef uint8_t ccsds_uslp_security;
 
 /**
  * The result of one step of a USLP frame stream.
- *
- * A `uint8_t` argument or field is one of the enumerators below; the type itself is not a
- * field type of the header (OI-57 convention 2; CABI-010).
  *
  */
 enum ccsds_uslp_stream
@@ -5985,8 +5757,6 @@ typedef struct {
 
 /**
  * The actions of one input of an `AccessGenerator`.
- *
- * Requirements: LNK-010, LNK-020, LNK-021, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -6134,8 +5904,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `BitstreamGenerator`.
- *
- * Requirements: LNK-010, LNK-020, LNK-021, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -6288,8 +6056,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `CltuPacker`.
- *
- * Requirements: LNK-044, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -6445,8 +6211,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `PacketExtractor`.
- *
- * Requirements: LNK-050, LNK-060, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -6629,8 +6393,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `PacketGenerator`.
- *
- * Requirements: LNK-010, LNK-020, LNK-021, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -6976,8 +6738,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `ChannelMux`.
- *
- * Requirements: LNK-030, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -7168,8 +6928,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `MapReassembler`.
- *
- * Requirements: LNK-040, LNK-070, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -7431,8 +7189,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `FrameReceiver`.
- *
- * Requirements: LNK-050, LNK-060, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -7679,8 +7435,6 @@ typedef struct {
 
 /**
  * The actions of one input of a `MapSegmenter`.
- *
- * Requirements: LNK-040, LNK-070, LNK-074, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**
@@ -8200,8 +7954,6 @@ typedef struct {
 
 /**
  * The actions of one input of the search engine.
- *
- * Requirements: SYNC-011, SYNC-013, CABI-040; docs/04-engines.md §4.
  */
 typedef struct {
   /**

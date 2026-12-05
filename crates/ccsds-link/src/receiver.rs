@@ -623,8 +623,6 @@ pub struct VcEntry {
 
 impl VcEntry {
     /// A TM VC entry.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[cfg(feature = "tm")]
     #[must_use]
     pub const fn tm(vc: VcId<3>, params: TmVc) -> Self {
@@ -635,8 +633,6 @@ impl VcEntry {
     }
 
     /// A TC VC entry.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[cfg(feature = "tc")]
     #[must_use]
     pub const fn tc(vc: VcId<6>, params: TcVc) -> Self {
@@ -647,8 +643,6 @@ impl VcEntry {
     }
 
     /// An AOS VC entry.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[cfg(feature = "aos")]
     #[must_use]
     pub const fn aos(vc: VcId<6>, params: AosVc) -> Self {
@@ -659,8 +653,6 @@ impl VcEntry {
     }
 
     /// A USLP VC entry.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[cfg(feature = "uslp")]
     #[must_use]
     pub const fn uslp(vc: VcId<6>, params: UslpVc) -> Self {
@@ -671,16 +663,12 @@ impl VcEntry {
     }
 
     /// The VCID (0–7 on TM, 0–63 on TC/AOS/USLP).
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn vc(&self) -> u8 {
         self.vc
     }
 
     /// The parameters of the VC.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn params(&self) -> ReceiverVcParams {
         self.params
@@ -769,32 +757,24 @@ impl<const V: usize> FrameReceiverConfig<V> {
     }
 
     /// The frame length of the physical channel.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn frame_len(&self) -> usize {
         self.channel.frame_len()
     }
 
     /// Whether frames carry a FECF.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn fecf(&self) -> bool {
         self.channel.fecf()
     }
 
     /// The parameters of the physical channel.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn channel(&self) -> &ReceiverChannel {
         &self.channel
     }
 
     /// The configured VCs, in the order they were given.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     pub fn vcs(&self) -> impl Iterator<Item = &VcEntry> {
         self.vcs.iter().flatten()
     }
@@ -1209,8 +1189,6 @@ impl<const V: usize> FrameReceiver<V> {
     }
 
     /// The configuration in force.
-    ///
-    /// Requirements: LNK-050…LNK-054, LNK-002, LNK-003; docs/04-engines.md §3.1.
     #[must_use]
     pub const fn config(&self) -> &FrameReceiverConfig<V> {
         &self.config
